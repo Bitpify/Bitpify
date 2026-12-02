@@ -17,6 +17,8 @@
 
 <p>
   <a href="LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-F7931A?style=flat-square"></a>
+  <a href="https://github.com/Bitpify/Bitpify/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Bitpify/Bitpify/ci.yml?branch=main&label=CI&style=flat-square"></a>
+  <a href="https://github.com/Bitpify/Bitpify/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/Bitpify/Bitpify/codeql.yml?branch=main&label=CodeQL&style=flat-square"></a>
   <a href="package.json"><img alt="Version 1.0.0" src="https://img.shields.io/badge/version-1.0.0-3f3f46?style=flat-square"></a>
   <a href="#known-limits"><img alt="Status: 1.0, independent audit pending" src="https://img.shields.io/badge/status-1.0_·_audit_pending-EAB308?style=flat-square"></a>
   <a href="SECURITY.md"><img alt="Security policy" src="https://img.shields.io/badge/security-policy-22C55E?style=flat-square"></a>

@@ -4,6 +4,10 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Added: CI and CodeQL badges
+- The README header shows the status of the CI and CodeQL workflows on `main`.
+- No code change, no migration.
+
 ### Changed: shorter CLA allowlist
 - One account that is no longer used was removed from the CLA allowlist in `.github/workflows/cla.yml` and from the list in CONTRIBUTING. The check stays off until the CLA is in force.
 - Changes under `.github/workflows/` run from `main`, so this does not change that PR's own check run.
