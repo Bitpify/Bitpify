@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+import { checkRefund, refundable, refundAmountString } from '../core/refunds';
+import { CURRENCY } from '../core/catalog';
+import type { Env, OrderView, Settings } from '../types';
+import { createRefund } from './btcpay';
+import { refundEmail, sendMail } from './mail';
+import { addEvent, invoiceTotal } from './orders';
+import { money } from './util';
+import { emitWebhook } from './webhooks';
+import { revokeAccess } from './digital';
+
+export type RefundRow = { id: number; amount_cents: number; currency: string; view_link: string; note: string; created_by: string; created_at: number };
+
+export async function listRefunds(db: D1Database, orderId: string): Promise<RefundRow[]> {
+  return (await db.prepare('SELECT id, amount_cents, currency, view_link, note, created_by, created_at FROM order_refunds WHERE order_id = ?1 ORDER BY id').bind(orderId).all<RefundRow>()).results ?? [];
+}
+
+export const refundedCents = (rows: Pick<RefundRow, 'amount_cents'>[]) => rows.reduce((a, r) => a + r.amount_cents, 0);
+
+/** An order that was paid through a BTCPay invoice this shop knows can be refunded from here. */
+export const canRefund = (o: Pick<OrderView, 'status' | 'btcpay_invoice_id'>) => !!o.btcpay_invoice_id && (o.status === 'paid' || o.status === 'shipped');
+
+/**
+ * Creates the refund in BTCPay, records it, and (when asked) emails the buyer the claim link. Nothing is
+ * recorded when BTCPay refuses, so staff can fix the cause (API key permission, payout method) and retry.
+ */
+export async function issueRefund(
+  env: Env, s: Settings, o: OrderView,
+  opts: { cents: number | null; note: string; by: string; emailBuyer: boolean; fetchImpl?: typeof fetch },
+): Promise<{ ok: true; cents: number; emailed: boolean } | { ok: false; error: string }> {
+  if (!canRefund(o)) return { ok: false, error: 'Only a paid order with a BTCPay invoice can be refunded here.' };
+  const prior = refundedCents(await listRefunds(env.DB, o.id));
+  const check = checkRefund(opts.cents, invoiceTotal(o), prior);
+  if (!check.ok) return check;
+  let pp: { id: string; viewLink: string };
+  try {
+    pp = await createRefund(env, o.btcpay_invoice_id!, {
+      amount: refundAmountString(check.cents), currency: CURRENCY, name: `Refund ${o.id}`, description: opts.note || `Refund for order ${o.id}`,
+    }, opts.fetchImpl);
+  } catch (e) {
+    const msg = String((e as Error)?.message || e).slice(0, 240);
+    return { ok: false, error: /\b40[13]\b/.test(msg) ? `BTCPay refused: its API key may lack the permission to create pull payments (${msg})` : msg };
+  }
+  await env.DB.prepare('INSERT INTO order_refunds (order_id, amount_cents, currency, pull_payment_id, view_link, note, created_by, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)')
+    .bind(o.id, check.cents, CURRENCY, pp.id, pp.viewLink, opts.note.slice(0, 300), opts.by, Date.now()).run();
+  await addEvent(env.DB, o.id, 'refund', `Refund of ${money(check.cents)} created in BTCPay (${money(refundable(invoiceTotal(o), prior + check.cents))} left to refund)${opts.note ? ` · ${opts.note}` : ''}`, opts.by);
+  await emitWebhook(env, 'order.refunded', o.id, { extra: { refund: { amount_cents: check.cents, currency: CURRENCY } } });
+  // A refund closes the order's downloads (staff can reset access on the order page). Keys stay assigned.
+  if (await revokeAccess(env.DB, o.id)) await addEvent(env.DB, o.id, 'digital', 'Downloads closed by the refund', opts.by);
+  let emailed = false;
+  if (opts.emailBuyer) {
+    const m = await sendMail(env, { to: o.buyer_email, ...refundEmail(s, o, money(check.cents), pp.viewLink) });
+    await addEvent(env.DB, o.id, 'email', m.ok ? 'Refund claim link emailed to the buyer' : `Refund email failed: ${m.error}`);
+    emailed = m.ok;
+  }
+  return { ok: true, cents: check.cents, emailed };
+}

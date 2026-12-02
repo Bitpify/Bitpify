@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+import { Hono } from 'hono';
+import type { Context } from 'hono';
+import type { Address, AppEnv } from '../types';
+import { flash, ipKey, recordFailure, tooManyAttempts } from '../lib/auth';
+import { handleBtcpayWebhook } from '../lib/btcpayWebhook';
+import { subscribe } from '../lib/newsletter';
+import { eidx, openAddress, piiKeyId } from '../lib/pii';
+import { localDevOrderIpLimit, skipTurnstile } from '../lib/devmode';
+import { btcpayReady } from '../lib/autoInvoice';
+import { cleanLines, completeCheckout, isCheckoutToken, saveCheckout } from '../lib/checkouts';
+import { clientIp, isEmail, now, str } from '../lib/util';
+import { INDEX_CHECK } from '../core/store';
+import { pickDiscounts, claimIpSlot, placeOrder, subscriptionSavings } from '../core/placeOrder';
+import { getProducts, splitKey, STOCK_KEY_RE } from '../core/catalog';
+import { CODE_RE, normalizeCode } from '../core/discounts';
+import { readOrderSummary } from '../core/orderSummary';
+import { quoteShipping } from '../core/shipping';
+import { allDigital } from '../core/digital';
+import { formatRate, loadTaxRates, orderVatForCountry, taxMode } from '../core/vat';
+import { cleanHit, recordHit } from '../core/analytics';
+import { shippingZones } from '../lib/shipping';
+import { storeSearch } from './shop';
+import { readShopStock } from '../core/stock';
+import { getBtcRate } from '../lib/btcRate';
+import { shopData } from '../views/shop';
+import { MAX_QUERY, queryTerms } from '../core/search';
+import { CURRENCY, productImageUrl } from '../core/catalog';
+
+const api = new Hono<AppEnv>();
+
+// Unauthenticated per-IP budgets for endpoints that do D1 work per request:
+// the analytics beacon writes rows, store search loads the catalog (and the
+// BTC rate), and a code-less discount preview reads products and discounts.
+// Without a budget, a script could spend the day's D1 rows — and checkout
+// goes down with them — at line rate. Each accepted call claims one keyed
+// throttle row (a keyed hash, never the IP; pruned after a day), the same
+// claim as the per-IP order limit. The code-guessing throttle on previews
+// (lib/routes: "discount" scope) is separate and stricter.
+const BEACON_PER_MIN = 60;
+const SEARCH_PER_MIN = 60;
+const PREVIEW_PER_MIN = 60;
+const CART_LINES_PER_MIN = 60;
+
+/**
+ * For the storefront checkout: who is signed in and their default shipping
+ * details, so OrderForm can prefill. Same-origin only (cookie, no CORS).
+ */
+api.get('/me', async (c) => {
+  c.header('cache-control', 'no-store');
+  const cu = c.var.customer;
+  if (!cu) return c.json({ signedIn: false });
+  const a = await openAddress(await c.env.DB.prepare('SELECT * FROM cms_addresses WHERE customer_id = ? ORDER BY is_default DESC, created_at LIMIT 1')
+    .bind(cu.id).first<Address>());
+  return c.json({
+    signedIn: true,
+    email: cu.email,
+    name: `${cu.first_name} ${cu.last_name}`.trim(),
+    address: a ? { name: a.name, phone: a.phone, country: a.country, city: a.city, address: a.address, postalCode: a.postal_code } : null,
+  });
+});
+
+/**
+ * Checkout: the storefront POSTs the cart and buyer details here (JSON,
+ * same origin). Prices come from store.config.ts, never the client; buyer
+ * data is sealed before it touches the database. See core/placeOrder.ts.
+ */
+api.post('/orders', async (c) => {
+  // No BTCPay connection yet (a new shop, or a saved one that can't be opened): no order is reserved, so no stock is held
+  // for an invoice that can't be made. The checkout page says the same before the buyer fills it in.
+  if (!btcpayReady(c.env)) return c.json({ error: 'payments_not_connected' }, 503);
+  await shippingZones(c.env.DB, c.var.settings);
+  const res = await placeOrder({
+    request: c.req.raw,
+    env: c.env,
+    ctx: c.executionCtx,
+    // Same rule as account forms (lib/auth.ts): no Turnstile secret is only allowed
+    // on a local-dev request. A public host never skips, even when DEV=1.
+    skipTurnstile: skipTurnstile(c.env, c.req.url, c.req.header('host')),
+    // Tests only: wrangler.test.toml raises the per-IP cap (one IP places every test order).
+    ipLimitPerHour: localDevOrderIpLimit(c.env, c.req.url, c.req.header('host')),
+    customer: c.var.customer ? { id: c.var.customer.id, verified: !!c.var.customer.email_verified_at } : null,
+  });
+  // The checkout this browser saved (Abandoned checkouts) is now an order.
+  const token = c.req.header('x-bp-checkout');
+  if (res.status === 201 && isCheckoutToken(token)) {
+    const orderId = await res.clone().json().then((b: any) => (typeof b?.orderId === 'string' ? b.orderId : '')).catch(() => '');
+    if (orderId) await completeCheckout(c.env.DB, token, orderId, now()).catch(() => console.warn('checkout completion failed'));
+  }
+  return res;
+});
+
+/**
+ * Abandoned checkouts (lib/checkouts.ts): the checkout page sends the cart and
+ * the email once the email is valid, and again when the cart or details
+ * change. Always 204, so the page learns nothing from it.
+ */
+api.post('/checkouts', async (c) => {
+  if (!c.var.settings.abandoned_checkouts) return c.body(null, 204);
+  if (!(c.req.header('content-type') || '').includes('application/json') || Number(c.req.header('content-length')) > 8000) return c.body(null, 204);
+  if ((await claimIpSlot(c.env.DB, `ck:${clientIp(c)}`, 120, Date.now())) == null) return c.body(null, 204);
+  const b: any = await c.req.json().catch(() => null);
+  if (!b || !isCheckoutToken(b.token)) return c.body(null, 204);
+  await saveCheckout(c.env, {
+    token: b.token, email: str(b.email, 254), name: str(b.name, 200), country: str(b.country, 80),
+    lines: cleanLines(b.lines), discountCode: str(b.discountCode, 40), customerId: c.var.customer?.id ?? null, at: now(),
+  }).catch((e) => console.warn('checkout save failed', e instanceof Error ? e.name : 'Error'));
+  return c.body(null, 204);
+});
+
+/**
+ * Analytics beacon (core/analytics.ts): no cookies, no IP stored. Always 204,
+ * so it tells a caller nothing; anything malformed or cross-site is dropped.
+ */
+api.post('/v', async (c) => {
+  const origin = c.req.header('origin');
+  const host = new URL(c.req.url).host;
+  let sameSite = false;
+  try { sameSite = !!origin && new URL(origin).host === host; } catch { /* malformed */ }
+  if (!sameSite) return c.body(null, 204);
+  if (!(await claimIpSlot(c.env.DB, await ipKey(c, 'beacon'), BEACON_PER_MIN, Date.now(), 60_000))) return c.body(null, 204);
+  // Refuse oversized bodies before buffering them.
+  if (Number(c.req.header('content-length')) > 2000) return c.body(null, 204);
+  const text = await c.req.text().catch(() => '');
+  if (text.length > 2000) return c.body(null, 204);
+  let body: unknown;
+  try { body = JSON.parse(text); } catch { return c.body(null, 204); }
+  const hit = cleanHit(body, new URL(c.req.url).hostname);
+  if (hit) {
+    const cf = (c.req.raw as { cf?: { country?: string } }).cf;
+    await recordHit(c.env.DB, hit, { ip: clientIp(c), ua: (c.req.header('user-agent') ?? '').slice(0, 400), country: cf?.country ?? null, now: Date.now() })
+      .catch((e) => console.warn('analytics', e instanceof Error ? e.message : e));
+  }
+  return c.body(null, 204, { 'cache-control': 'no-store' });
+});
+
+/** Public order summary for the thank-you page: needs the one-time receipt token (?t=), shows no buyer data. */
+/**
+ * Cart and checkout: what the lines would cost after discounts (automatic
+ * ones, plus a code if given). Wrong codes count against the visitor's IP,
+ * like a failed sign-in, so codes can't be guessed in bulk.
+ */
+api.post('/discounts/preview', async (c) => {
+  c.header('cache-control', 'no-store');
+  if (Number(c.req.header('content-length')) > 8000) return c.json({ error: 'invalid' }, 400);
+  if (!(await claimIpSlot(c.env.DB, await ipKey(c, 'preview'), PREVIEW_PER_MIN, Date.now(), 60_000))) {
+    return c.json({ error: 'rate_limited', codeError: 'Too many tries. Wait a few minutes.' }, 429);
+  }
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'invalid' }, 400); }
+  const lines = Array.isArray(body?.lines) ? body.lines.slice(0, 20).flatMap((l: any) =>
+    typeof l?.slug === 'string' && STOCK_KEY_RE.test(l.slug) && Number.isInteger(l?.qty) && l.qty > 0 && l.qty <= 200
+      ? [Number.isInteger(l?.plan) && l.plan > 0 ? { slug: l.slug, quantity: l.qty, plan: l.plan } : { slug: l.slug, quantity: l.qty }] : []) : [];
+  const code = body?.code ? normalizeCode(body.code) : null;
+  if (code && !CODE_RE.test(code)) return c.json({ error: 'invalid', codeError: 'This code isn’t valid.' }, 400);
+  const ipKeyD = await ipKey(c, 'discount');
+  if (code) {
+    const tries = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM cms_login_attempts WHERE key = ?1 AND at > ?2').bind(ipKeyD, now() - 15 * 60_000).first<{ n: number }>();
+    if ((tries?.n ?? 0) >= 20) return c.json({ error: 'rate_limited', codeError: 'Too many tries. Wait a few minutes.' }, 429);
+  }
+  const products = [...(await getProducts(c.env.DB, lines.map((l: { slug: string }) => l.slug))).values()].filter((p) => p.status === 'active');
+  const kindOf = (key: string) => products.find((p) => p.slug === splitKey(key).slug);
+  const weightG = lines.reduce((n: number, l: { slug: string; quantity: number }) => { const p = kindOf(l.slug); return n + l.quantity * (p?.kind === 'digital' ? 0 : p?.weightG ?? 0); }, 0);
+  // Every line digital: the checkout asks for no address and quotes no shipping (core/placeOrder.ts).
+  const digitalOnly = allDigital(lines.map((l: { slug: string }) => kindOf(l.slug)?.kind));
+  const picked = await pickDiscounts(c.env.DB, products, lines, code, null);
+  // "Subscribe and save" stacks after codes and automatic discounts, as at checkout.
+  const subs = await subscriptionSavings(c.env.DB, new Map(products.map((p) => [p.slug, p])), lines);
+  const r = { ...picked, discountCents: Math.min(picked.subtotalCents, picked.discountCents + subs.cents) };
+  if (code && r.codeError === 'This code isn’t valid.') await c.env.DB.prepare('INSERT INTO cms_login_attempts(key, at) VALUES (?1, ?2)').bind(ipKeyD, now()).run();
+  const amount = r.applied.find((a) => !a.freeShipping);
+  // Shipping options, when the checkout knows the country.
+  const country = typeof body?.country === 'string' ? body.country.slice(0, 80) : '';
+  let shipping: { rates: { id: number; name: string; priceCents: number }[]; selected: number | null; error: string | null } | null = null;
+  if (country.trim() && !digitalOnly) {
+    const q = quoteShipping(await shippingZones(c.env.DB, c.var.settings), country, r.subtotalCents - r.discountCents, r.freeShipping, weightG);
+    const want = Number.isInteger(body?.shippingRate) ? body.shippingRate : null;
+    shipping = q.ok
+      ? { rates: q.rates, selected: q.rates.find((x) => x.id === want)?.id ?? q.rates[0]?.id ?? null, error: null }
+      : { rates: [], selected: null, error: q.error };
+  }
+  const shippingCents = shipping?.rates.find((x) => x.id === shipping!.selected)?.priceCents ?? null;
+  // VAT of the buyer's country, under the shop's mode. Inclusive prices
+  // contain it (grand total unchanged); exclusive prices have it added on top.
+  const mode = taxMode(c.var.settings);
+  const vat = country.trim()
+    ? orderVatForCountry(await loadTaxRates(c.env.DB), mode, country, r.lineCents, r.discountCents, shippingCents ?? 0)
+    : { rateBps: 0, vatCents: 0, netCents: 0 };
+  return c.json({
+    shipping, shippingCents, digitalOnly,
+    grandTotalCents: r.subtotalCents - r.discountCents + (shippingCents ?? 0) + (mode === 'exclusive' ? vat.vatCents : 0),
+    subtotalCents: r.subtotalCents, discountCents: r.discountCents, totalCents: r.subtotalCents - r.discountCents,
+    tax: vat.rateBps > 0 ? { rate: formatRate(vat.rateBps), vatCents: vat.vatCents, added: mode === 'exclusive' } : null,
+    subscriptionCents: subs.cents, subscriptionError: subs.bad ? 'A subscription option in your cart isn’t available any more.' : null,
+    title: amount?.discount.title ?? null, freeShipping: r.freeShipping,
+    shippingTitle: r.applied.find((a) => a.freeShipping)?.discount.title ?? null,
+    code: code && !r.codeError ? code : null, codeError: r.codeError,
+  });
+});
+
+/**
+ * The cart drawer shows on any page, but a page only knows its own products.
+ * This returns the public price, name, image and stock of the active products
+ * behind the given cart keys (`slug` or `slug:variant`), in the same shape as
+ * the page's own #shop-data. Only what a visitor can already see; drafts and
+ * archived products are left out.
+ */
+api.get('/cart-lines', async (c) => {
+  c.header('cache-control', 'no-store');
+  const keys = [...new Set((c.req.query('keys') ?? '').split(',').filter((k) => STOCK_KEY_RE.test(k)))].slice(0, 20);
+  if (!keys.length) return c.json(shopData([], {}, null));
+  if (!(await claimIpSlot(c.env.DB, await ipKey(c, 'cartlines'), CART_LINES_PER_MIN, Date.now(), 60_000))) return c.json({ error: 'rate_limited' }, 429);
+  const products = [...(await getProducts(c.env.DB, keys)).values()].filter((p) => p.status === 'active');
+  const [stock, rate] = await Promise.all([
+    readShopStock(c.env.DB, products),
+    getBtcRate((p) => { try { c.executionCtx.waitUntil(p); } catch { /* no ctx in tests */ } }),
+  ]);
+  return c.json(shopData(products, stock.bySlug, rate));
+});
+
+/**
+ * Store search as JSON, for a storefront hosted elsewhere (or a search-as-you-
+ * type box). Same rules as /search: only what visitors can already see.
+ */
+api.get('/search', async (c) => {
+  const q = (c.req.query('q') ?? '').slice(0, MAX_QUERY);
+  const limit = Math.min(50, Math.max(1, Number(c.req.query('limit')) || 20));
+  if (!queryTerms(q).length) return c.json({ q, products: [], collections: [], pages: [], articles: [] });
+  if (!(await claimIpSlot(c.env.DB, await ipKey(c, 'search'), SEARCH_PER_MIN, Date.now(), 60_000))) return c.json({ error: 'rate_limited' }, 429);
+  const { d, r } = await storeSearch(c, q);
+  return c.json({
+    q,
+    products: r.products.slice(0, limit).map((p) => ({
+      slug: p.slug, name: p.name, url: `/shop/${p.slug}`, image: p.image ? productImageUrl(p.image) : null,
+      minPriceCents: p.minPriceCents, maxPriceCents: p.maxPriceCents, currency: CURRENCY,
+      available: (d.stock[p.slug] ?? 1) > 0,
+    })),
+    collections: r.collections.slice(0, limit).map((x) => ({ handle: x.handle, title: x.title, url: `/collections/${x.handle}` })),
+    pages: r.pages.slice(0, limit).map((x) => ({ handle: x.handle, title: x.title, url: `/pages/${x.handle}` })),
+    articles: r.articles.slice(0, limit).map((x) => ({ blog: x.blog, handle: x.handle, title: x.title, url: `/blogs/${x.blog}/${x.handle}`, publishedAt: x.publishedAt })),
+  }, 200, { 'cache-control': 'no-store' });
+});
+
+api.get('/orders/:id/summary', (c) => readOrderSummary(c.env.DB, c.req.param('id'), c.req.query('t') ?? ''));
+
+/** Key fingerprints: lets you confirm every sealing service uses the same keys. No key material. */
+api.get('/pii-check', async (c) => {
+  c.header('cache-control', 'no-store');
+  return c.json({ seal: piiKeyId(), index: (await eidx(INDEX_CHECK)).slice(0, 12) });
+});
+
+/** Newsletter signup (form post from the account footer, or JSON from the storefront). Double opt-in. */
+api.post('/newsletter', async (c) => {
+  const isJson = (c.req.header('content-type') || '').includes('application/json');
+  const body: any = isJson ? await c.req.json().catch(() => ({})) : await c.req.parseBody();
+  const email = str(body.email, 254).toLowerCase();
+  const cu = c.var.customer;
+  // Per-IP and per-address throttle (shared login-attempt table, "nl" scope).
+  if (isEmail(email) && (await tooManyAttempts(c, 'nl', email))) {
+    if (isJson) return c.json({ error: 'rate_limited' }, 429);
+    flash(c, 'err', 'Too many attempts — try again in 15 minutes.');
+    return c.redirect('/account', 303);
+  }
+  if (isEmail(email)) await recordFailure(c, 'nl', email);
+  const ok = isEmail(email);
+  // An email signup section can tag its sign-ups (theme setting "Tag sign-ups as"), e.g. a waitlist.
+  const tag = typeof body.tag === 'string' && /^[a-z0-9-]{1,24}$/.test(body.tag) ? body.tag : '';
+  const r = ok ? await subscribe(c.env, c.var.settings, email, tag ? `form:${tag}` : 'form', !!(cu?.email_verified_at && cu.email.toLowerCase() === email)) : null;
+  if (isJson) return ok ? c.json({ ok: true, status: r }) : c.json({ error: 'invalid_email' }, 400);
+  flash(c, ok ? 'ok' : 'err', !ok ? 'Please enter a valid email.' : r === 'pending' ? 'Almost done — check your inbox to confirm.' : 'You’re subscribed.');
+  const ref = c.req.header('referer');
+  return c.redirect(ref && ref.startsWith(new URL(c.req.url).origin) ? ref : '/account', 303);
+});
+
+/**
+ * BTCPay webhook. The body only says WHICH invoice changed; the state always
+ * comes from a fresh GET to BTCPay, so forged/replayed deliveries can't mark
+ * anything paid.
+ */
+export const btcpayWebhook = async (c: Context<AppEnv>) => {
+  const raw = await c.req.arrayBuffer();
+  return handleBtcpayWebhook({ env: c.env, settings: c.var.settings, raw, signature: c.req.header('btcpay-sig') });
+};
+
+export default api;

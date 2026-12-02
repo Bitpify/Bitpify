@@ -1,0 +1,14 @@
+# Every text file is LF in the repository and on checkout, on every platform.
+# The test harness parses migrations line by line (test/sql.ts), the e2e
+# scripts are POSIX, and a default Windows clone (core.autocrlf=true) would
+# otherwise break `npm run test:unit` on the first run.
+* text=auto eol=lf
+
+# Binaries stay untouched.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.avif binary
+*.woff2 binary

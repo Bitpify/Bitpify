@@ -1,0 +1,67 @@
+name: Regtest e2e
+# Optional, on-demand: the end-to-end suite against a real BTCPay Server in
+# regtest (test/regtest/), instead of the mock on :9911. `npm test` on every
+# push stays the gate; this workflow is for verifying the integration and the
+# stack after changes to the checkout ↔ BTCPay surface.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regtest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regtest:
+    name: End-to-end against a real BTCPay Server (regtest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Pull the regtest stack (Bitcoin Core, NBXplorer, BTCPay Server)
+        run: docker compose -f test/regtest/docker-compose.yml pull
+      - name: Start the stack
+        run: docker compose -f test/regtest/docker-compose.yml up -d
+      - name: Wait for BTCPay to answer after its first boot (postgres, NBXplorer, migrations)
+        run: |
+          for i in $(seq 1 90); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ || true)
+            if [ "$code" != "000" ] && [ "$code" != "" ]; then echo "up after ~$((i * 10))s (HTTP $code)"; exit 0; fi
+            sleep 10
+          done
+          echo "BTCPay did not answer in 15 minutes:"; docker compose -f test/regtest/docker-compose.yml ps; exit 1
+      - name: Onboard a store headlessly (admin, wallet, API key, webhook, 101 blocks)
+        run: node test/regtest/setup.mjs
+      - name: Point .dev.vars at the regtest server
+        run: |
+          cp .dev.vars.example .dev.vars
+          # dotenv keeps the first occurrence: drop the mock BTCPAY_* lines,
+          # then append the regtest values setup.mjs just wrote.
+          sed -i '/^BTCPAY_URL=/d;/^BTCPAY_STORE_ID=/d;/^BTCPAY_API_KEY=/d;/^BTCPAY_WEBHOOK_SECRET=/d' .dev.vars
+          grep -E '^(BTCPAY_|WEBHOOK_ID)' .dev.vars.regtest >> .dev.vars
+          grep -q '^DEV=' .dev.vars || echo 'DEV=1' >> .dev.vars
+          grep -c '=' .dev.vars >/dev/null && echo ".dev.vars ready (values not printed)"
+      - name: Run the suite (REGTEST=1 — pay, mine, BTCPay delivers the webhooks)
+        run: |
+          BIND_IP=0.0.0.0 ./test/reset.sh
+          REGTEST=1 node test/run.mjs
+      - name: Regtest stack logs
+        if: failure()
+        run: docker compose -f test/regtest/docker-compose.yml logs --tail 250 btcpay nbxplorer bitcoin postgres
+      - name: BTCPay diagnostics (invoice and webhook delivery history)
+        if: failure()
+        run: node test/regtest/diagnose.mjs
+      - name: Server logs
+        if: failure()
+        run: |
+          echo "::group::wrangler"; tail -n 200 /tmp/wrangler.log || true; echo "::endgroup::"
+          echo "::group::mock BTCPay"; tail -n 100 /tmp/mock.log || true; echo "::endgroup::"

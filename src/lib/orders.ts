@@ -1,0 +1,456 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+/**
+ * Orders live in `orders`, `order_lines` and `stock` (migrations/0001_shop.sql).
+ * The checkout (core/placeOrder.ts) writes them; everything else only moves
+ * orders.status along these transitions:
+ *
+ *   reserved ──invoice──▶ awaiting_payment ──BTCPay Settled──▶ paid ──ship──▶ shipped
+ *       │                      │
+ *       │                      ├── Processing: still awaiting_payment (confirmations)
+ *       │                      └── Expired/Invalid: grace, then expired (stock restored)
+ *       └──────────── cancel / expire (stock restored by restoreOrder) ───┘
+ *
+ * Everything extra (shipping quote, BTCPay invoice, tracking, flags) is in
+ * cms_order_meta.
+ */
+import { eidx, openOrder } from './pii';
+import type { Env, Flag, Issue, OrderLine, OrderView, Settings } from '../types';
+import { getInvoice, getPaymentTxids, type Invoice } from './btcpay';
+import { hmacSha256Hex, timingSafeEqual } from './crypto';
+import { invoiceEmail, orderPaidEmail, sendMail } from './mail';
+import { notifyOwner } from '../core/notify';
+import { emitWebhook } from './webhooks';
+import { expiryReleasePolicy, type ExpiryRelease } from '../core/paymentPolicy.ts';
+import { restoreOrder } from './site';
+import { IMAGE_REF_RE, keySlugSql, splitKey } from '../core/catalog';
+import { money, now } from './util';
+import { onOrderPaid } from './subscriptions';
+import { digitalBlock, onPaidDigital, revokeAccess } from './digital';
+
+const META_COLS = `m.source, m.shipping_cents, m.invoice_total_cents, m.btcpay_invoice_id, m.checkout_link, m.invoice_status,
+  m.invoice_additional, m.invoice_checked_at, COALESCE(m.invoice_attempts, 0) AS invoice_attempts, m.invoice_next_at, m.stock_release_at, m.invoice_invalidate_id,
+  COALESCE(m.flag, '') AS flag, COALESCE(m.flag_note, '') AS flag_note, m.paid_at,
+  COALESCE(m.issue, '') AS issue, COALESCE(m.issue_invoice, '') AS issue_invoice, m.issue_at, m.issue_resolved_at, COALESCE(m.issue_resolution, '') AS issue_resolution, COALESCE(m.issue_payout_link, '') AS issue_payout_link,
+  COALESCE(m.tracking_carrier, '') AS tracking_carrier, COALESCE(m.tracking_number, '') AS tracking_number,
+  COALESCE(m.tracking_status, '') AS tracking_status, COALESCE(m.tracking_code, '') AS tracking_code, m.tracking_checked_at,
+  m.shipped_at, m.delivered_at, m.pii_erased_at, m.customer_id, COALESCE(m.preorder_note, '') AS preorder_note, COALESCE(m.delivery, '') AS delivery, COALESCE(m.payment_txids, '') AS payment_txids`;
+
+export const ORDER_SELECT = `SELECT o.id, o.status, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, o.discount_title, o.free_shipping, o.shipping_rate, o.shipping_quote_cents, o.vat_rate_bps, o.vat_cents, o.vat_mode, o.buyer_name, o.buyer_email, o.buyer_country,
+  o.buyer_address, o.buyer_city, o.buyer_postal_code, o.buyer_phone, o.buyer_note, o.buyer_pii, o.buyer_email_idx, o.ack_optional, o.invoice_sent_at,
+  o.created_at, o.updated_at, CAST(strftime('%s', o.created_at) AS INTEGER) * 1000 AS created_ms, (SELECT COUNT(*) FROM order_shipments sh WHERE sh.order_id = o.id) AS parcels, (SELECT group_concat(tag, ',') FROM (SELECT tag FROM order_tags WHERE order_id = o.id ORDER BY tag)) AS tag_list, ${META_COLS}
+  FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id`;
+
+/** One order with buyer fields opened (lib/pii.ts). */
+export async function getOrder(db: D1Database, id: string): Promise<OrderView | null> {
+  return openOrder(await db.prepare(`${ORDER_SELECT} WHERE o.id = ?`).bind(id).first<OrderView>());
+}
+
+export async function getLines(db: D1Database, id: string): Promise<OrderLine[]> {
+  const { results } = await db
+    .prepare(`SELECT l.slug, l.quantity, l.unit_price_cents, l.line_cents, l.variant_title, p.name AS pname, p.images AS pimages, p.weight_g AS pweight, p.kind AS pkind, v.image AS vimage, v.sku AS vsku
+              FROM order_lines l
+              LEFT JOIN products p ON p.slug = ${keySlugSql('l.slug')}
+              LEFT JOIN product_variants v ON instr(l.slug, ':') > 0 AND v.product_slug = p.slug AND v.id = substr(l.slug, instr(l.slug, ':') + 1)
+              WHERE l.order_id = ? ORDER BY l.slug`)
+    .bind(id)
+    .all<Omit<OrderLine, 'name' | 'image' | 'weightG' | 'digital'> & { pname: string | null; pimages: string | null; pweight: number | null; pkind: string | null; vimage: string | null; vsku: string | null }>();
+  return results.map(({ pname, pimages, pweight, pkind, vimage, vsku, ...l }) => {
+    let image: string | null = vimage && IMAGE_REF_RE.test(vimage) ? vimage : null;
+    if (!image) try { const first = JSON.parse(pimages ?? '[]')[0]; image = typeof first === 'string' && IMAGE_REF_RE.test(first) ? first : null; } catch { /* none */ }
+    const base = pname ?? splitKey(l.slug).slug;
+    const digital = pkind === 'digital';
+    return { ...l, weightG: digital ? null : pweight ?? null, digital, sku: vsku ?? '', name: l.variant_title ? `${base} — ${l.variant_title}` : base, image };
+  });
+}
+
+/** What the buyer pays: items + quoted shipping (once quoted). */
+export const invoiceTotal = (o: OrderView) => o.invoice_total_cents ?? o.total_cents + (o.shipping_cents ?? 0);
+
+export async function updateMeta(db: D1Database, id: string, patch: Record<string, unknown>, source: 'web' | 'admin' = 'web') {
+  const keys = Object.keys(patch);
+  await db.batch([
+    db.prepare('INSERT OR IGNORE INTO cms_order_meta(order_id, source, updated_at) VALUES (?, ?, ?)').bind(id, source, now()),
+    db.prepare(`UPDATE cms_order_meta SET ${[...keys.map((k) => `${k} = ?`), 'updated_at = ?'].join(', ')} WHERE order_id = ?`)
+      .bind(...keys.map((k) => patch[k] as any), now(), id),
+  ]);
+}
+
+export async function addEvent(db: D1Database, orderId: string, kind: string, message: string, author = '') {
+  await db.prepare('INSERT INTO cms_order_events(order_id, at, kind, author, message) VALUES (?,?,?,?,?)')
+    .bind(orderId, now(), kind, author, message).run();
+}
+
+// ── Status presentation ──────────────────────────────────────────────────
+export type Badge = [label: string, cls: string];
+
+/** Staff may create or replace an invoice: still reserved, or unpaid and expired / due to release. */
+export function canSendInvoice(o: Pick<OrderView, 'status' | 'flag' | 'stock_release_at'>): boolean {
+  return o.status === 'reserved' || (o.status === 'awaiting_payment' && (o.flag === 'invoice_expired' || o.stock_release_at != null));
+}
+
+export function paymentBadge(o: Pick<OrderView, 'status' | 'flag'>): Badge {
+  if (o.flag === 'needs_attention') return ['Needs attention', 'b-bad'];
+  switch (o.status) {
+    case 'reserved': return ['Order request', 'b-warn'];
+    case 'awaiting_payment':
+      if (o.flag === 'processing') return ['Confirming', 'b-info'];
+      if (o.flag === 'invoice_expired') return ['Invoice expired', 'b-bad'];
+      return ['Invoice sent', 'b-warn'];
+    case 'paid':
+    case 'shipped': return ['Paid', 'b-ok'];
+    case 'cancelled': return ['Cancelled', ''];
+    case 'expired': return ['Expired', ''];
+  }
+}
+
+export function fulfillmentBadge(o: Pick<OrderView, 'status' | 'delivered_at'> & { parcels?: number }): Badge | null {
+  if (o.status === 'paid') return o.parcels ? ['Partly shipped', 'b-info'] : ['Unfulfilled', 'b-warn'];
+  if (o.status === 'shipped') return o.delivered_at ? ['Delivered', 'b-ok'] : ['Shipped', 'b-info'];
+  return null;
+}
+
+// ── Guest order links ────────────────────────────────────────────────────
+export async function orderToken(env: Env, orderId: string): Promise<string> {
+  if (!env.ORDER_LINK_SECRET) throw new Error('ORDER_LINK_SECRET not set');
+  return (await hmacSha256Hex(env.ORDER_LINK_SECRET, `order:${orderId}`)).slice(0, 32);
+}
+export async function checkOrderToken(env: Env, orderId: string, t: string | undefined) {
+  return !!t && timingSafeEqual(await orderToken(env, orderId), t);
+}
+export async function orderLink(env: Env, orderId: string) {
+  return `${env.PUBLIC_URL.replace(/\/$/, '')}/account/order/${orderId}?t=${await orderToken(env, orderId)}`;
+}
+
+export const itemDesc = (lines: OrderLine[]) => lines.map((l) => `${l.quantity}× ${l.name}`).join(', ');
+
+// Creating the invoice lives in lib/autoInvoice.ts (idempotent checkout + staff send).
+// Re-exported here so existing callers keep one import. The cycle is safe:
+// autoInvoice only calls these functions from inside a request, never at load.
+export { issueStaffInvoice as sendInvoice } from './autoInvoice';
+
+export async function emailInvoice(env: Env, s: Settings, o: OrderView) {
+  if (!o.checkout_link) return;
+  const lines = await getLines(env.DB, o.id);
+  const r = await sendMail(env, { to: o.buyer_email, ...invoiceEmail(s, o, lines, o.checkout_link, await orderLink(env, o.id)) });
+  await addEvent(env.DB, o.id, 'email', r.ok ? 'Invoice emailed to the buyer' : `Invoice email failed: ${r.error}`);
+}
+
+// ── Invoices this shop created (migrations/0015_order_invoices.sql) ──────
+export type IssuedInvoice = { invoice_id: string; order_id: string; amount_cents: number; currency: string; connection: string | null };
+
+/** The BTCPay connection an invoice belongs to: server origin and store id (migrations/0041). */
+export function connectionOf(env: { BTCPAY_URL?: string; BTCPAY_STORE_ID?: string }): string {
+  let origin = '';
+  try { origin = new URL(env.BTCPAY_URL ?? '').origin; } catch { /* not connected */ }
+  return `${origin}|${env.BTCPAY_STORE_ID ?? ''}`;
+}
+
+/** True when the invoice was created on a connection other than the current one (NULL: created before 0041, the old rule applies). */
+export const fromOtherConnection = (env: { BTCPAY_URL?: string; BTCPAY_STORE_ID?: string }, rec: Pick<IssuedInvoice, 'connection'> | null) =>
+  !!rec?.connection && rec.connection !== connectionOf(env);
+
+export async function recordInvoice(db: D1Database, orderId: string, invoiceId: string, amountCents: number, currency: string, connection: string) {
+  await db.prepare('INSERT OR IGNORE INTO order_invoices(invoice_id, order_id, amount_cents, currency, created_at, connection) VALUES (?,?,?,?,?,?)')
+    .bind(invoiceId, orderId, amountCents, currency, now(), connection).run();
+}
+
+export const issuedInvoice = (db: D1Database, invoiceId: string) =>
+  db.prepare('SELECT invoice_id, order_id, amount_cents, currency, connection FROM order_invoices WHERE invoice_id = ?').bind(invoiceId).first<IssuedInvoice>();
+
+const OTHER_CONNECTION_NOTE = 'This order\'s invoice was created on a previous BTCPay connection (server or store changed in Settings → Payments). Its payment status can no longer be read here: check it in that BTCPay, then mark the order paid or cancel it.';
+
+/** BTCPay's amount is a decimal string ("164.50"); it must be exactly what the shop asked for. */
+export function invoiceAmountMatches(rec: Pick<IssuedInvoice, 'amount_cents' | 'currency'>, inv: Pick<Invoice, 'amount' | 'currency'>): boolean {
+  if (String(inv.currency).toUpperCase() !== rec.currency.toUpperCase()) return false;
+  if (!/^\d+(\.\d{1,8})?$/.test(String(inv.amount))) return false;
+  return Math.round(Number(inv.amount) * 100) === rec.amount_cents;
+}
+
+// ── Payment state machine (BTCPay → site statuses) ───────────────────────
+async function setFlag(env: Env, o: OrderView, flag: Flag, note: string, eventMsg?: string) {
+  if (o.flag === flag && o.flag_note === note) return;
+  await updateMeta(env.DB, o.id, { flag, flag_note: note });
+  if (eventMsg) await addEvent(env.DB, o.id, 'payment', eventMsg);
+  if (flag === 'needs_attention') await notifyOwner(env, { title: `⚠️ ${o.id} needs attention`, body: note });
+}
+
+export const ISSUE_LABELS: Record<Exclude<Issue, ''>, string> = {
+  underpaid: 'Underpaid',
+  overpaid: 'Overpaid',
+  late: 'Paid after the order closed',
+  double: 'Paid twice',
+  unknown_invoice: 'Payment on an unknown invoice',
+  invalid: 'Invoice became Invalid after payment',
+  old_connection: 'Invoice from a previous BTCPay connection',
+};
+
+/**
+ * Records why this order's payment needs a person (Orders → Payment issues).
+ * The same issue on the same invoice is recorded once, even when resolved,
+ * so a redelivered webhook never reopens it; a different one replaces it.
+ */
+export async function raiseIssue(env: Env, o: OrderView, issue: Exclude<Issue, ''>, invoiceId = ''): Promise<void> {
+  const inv = invoiceId.slice(0, 100);
+  if (o.issue === issue && (o.issue_invoice ?? '') === inv) return;
+  await updateMeta(env.DB, o.id, { issue, issue_invoice: inv, issue_at: now(), issue_resolved_at: null, issue_resolution: '', issue_payout_link: '' });
+  await addEvent(env.DB, o.id, 'payment', `Payment issue: ${ISSUE_LABELS[issue]}. See Orders → Payment issues.`);
+  await emitWebhook(env, 'payment_issue.opened', o.id, { extra: { issue: { kind: issue } } });
+}
+
+/**
+ * Idempotent; safe from the webhook, the cron and page views at once. The
+ * paid transition is a conditional UPDATE, so only one caller emails.
+ */
+/**
+ * Expired with nothing paid, or Invalid: either flag the order (hold) or
+ * schedule the stock to go back. A second delivery does not move the clock.
+ * Grace 0 restores on this call. Partial payments are not released.
+ */
+async function onInvoiceUnpayable(env: Env, o: OrderView, kind: 'expired' | 'invalid', release: ExpiryRelease): Promise<void> {
+  const invalid = kind === 'invalid';
+  if (!release.release) {
+    if (invalid) await setFlag(env, o, 'needs_attention', 'BTCPay marked the invoice Invalid.', 'Invoice Invalid');
+    else await setFlag(env, o, 'invoice_expired', '', 'Invoice expired unpaid — send a new invoice or expire the order (restores stock)');
+    return;
+  }
+  if (release.graceMs <= 0) {
+    if (invalid) await setFlag(env, o, 'needs_attention', 'BTCPay marked the invoice Invalid.', 'Invoice Invalid');
+    else await setFlag(env, o, 'invoice_expired', '', 'Invoice expired unpaid');
+    await updateMeta(env.DB, o.id, { stock_release_at: null });
+    await closeOrder(env, o, 'expired', false, 'BTCPay');
+    return;
+  }
+  if (invalid) {
+    await setFlag(env, o, 'needs_attention',
+      'BTCPay marked the invoice Invalid. Reserved stock returns after the grace period unless you send a new invoice.',
+      'Invoice Invalid');
+  } else {
+    await setFlag(env, o, 'invoice_expired', '',
+      'Invoice expired unpaid — stock returns after the grace period unless a payment arrives or you send a new invoice');
+  }
+  // Keep the first deadline so a duplicate webhook cannot extend the grace.
+  if (o.stock_release_at == null) await updateMeta(env.DB, o.id, { stock_release_at: now() + release.graceMs });
+}
+
+export async function applyInvoice(env: Env, s: Settings, o: OrderView, inv: Invoice, release: ExpiryRelease = expiryReleasePolicy()): Promise<OrderView> {
+  // Only invoices this shop created for this order, for the amount it asked,
+  // can move it. Anything else that names the order (BTCPay metadata is free
+  // text: pay buttons, other plugins and the BTCPay UI can all set it) is
+  // flagged when money arrives on it, and never counts as payment.
+  const rec = await issuedInvoice(env.DB, inv.id);
+  // A status only counts from the connection that created the invoice: another server cannot confirm it by echoing its id and amount.
+  if (fromOtherConnection(env, rec)) {
+    if (o.status === 'awaiting_payment') {
+      await setFlag(env, o, 'needs_attention', OTHER_CONNECTION_NOTE, 'Invoice belongs to a previous BTCPay connection');
+      await raiseIssue(env, o, 'old_connection', inv.id);
+    }
+    return (await getOrder(env.DB, o.id))!;
+  }
+  if (!rec || rec.order_id !== o.id || !invoiceAmountMatches(rec, inv)) {
+    if (inv.status === 'Settled' || inv.status === 'Processing') {
+      const what = `${String(inv.amount).slice(0, 24)} ${String(inv.currency).slice(0, 8)}`;
+      await setFlag(env, o, 'needs_attention',
+        `Money arrived on BTCPay invoice ${inv.id.slice(0, 100)} (${what}), which this shop did not create for this order${rec && rec.order_id === o.id ? ' with that amount' : ''}. It does not count as payment: check it in BTCPay.`,
+        `Payment on an invoice this shop did not issue: ${inv.id.slice(0, 100)}`);
+      await raiseIssue(env, o, 'unknown_invoice', inv.id);
+    }
+    return (await getOrder(env.DB, o.id))!;
+  }
+  if (inv.id !== o.btcpay_invoice_id) {
+    // An older invoice of this order (replaced by a new one) received money.
+    if (inv.status !== 'Settled' && inv.status !== 'Processing') return o;
+    if (o.status === 'paid' || o.status === 'shipped') {
+      await setFlag(env, o, 'needs_attention', `Old invoice ${inv.id} was also paid (${inv.status}) — possible double payment, refund in BTCPay.`, `Payment on old invoice ${inv.id}`);
+      await raiseIssue(env, o, 'double', inv.id);
+      return (await getOrder(env.DB, o.id))!;
+    }
+    await updateMeta(env.DB, o.id, { btcpay_invoice_id: inv.id, checkout_link: inv.checkoutLink });
+    await addEvent(env.DB, o.id, 'payment', `Payment arrived on earlier invoice ${inv.id} — switched to it`);
+    o = (await getOrder(env.DB, o.id))!;
+  }
+  await updateMeta(env.DB, o.id, { invoice_status: inv.status, invoice_additional: inv.additionalStatus, invoice_checked_at: now() });
+
+  if (o.status === 'paid' || o.status === 'shipped') {
+    if (inv.status === 'Invalid' && o.invoice_status !== 'Invalid') {
+      await setFlag(env, o, 'needs_attention', 'BTCPay marked the invoice Invalid after it was paid.', 'Invoice became Invalid after payment');
+      await raiseIssue(env, o, 'invalid', inv.id);
+    }
+    return (await getOrder(env.DB, o.id))!;
+  }
+
+  if (o.status === 'cancelled' || o.status === 'expired') {
+    if (inv.status === 'Settled' || inv.status === 'Processing') {
+      await setFlag(env, o, 'needs_attention',
+        `Payment received (${inv.status}) after the order was ${o.status} and its stock released. Re-check stock, then ship or refund in BTCPay.`,
+        `Late payment on a ${o.status} order`);
+      await raiseIssue(env, o, 'late', inv.id);
+    }
+    return (await getOrder(env.DB, o.id))!;
+  }
+
+  switch (inv.status) {
+    case 'Settled':
+      // Processing is not paid: BTCPay has seen the transaction and is waiting
+      // for the configured confirmations. Settled is the paid transition.
+    {
+      const paid = await markPaid(env, s, o, inv.additionalStatus === 'PaidOver' ? 'overpaid — see policy' : inv.additionalStatus === 'PaidLate' ? 'paid after expiry' : '');
+      if (inv.additionalStatus !== 'PaidOver') return paid;
+      // Paid in full and more: the order goes ahead, and the extra waits for a decision.
+      await raiseIssue(env, paid, 'overpaid', inv.id);
+      return (await getOrder(env.DB, o.id))!;
+    }
+    case 'Processing':
+      await updateMeta(env.DB, o.id, { stock_release_at: null });
+      await setFlag(env, o, 'processing', '', 'Payment seen — waiting for confirmations');
+      break;
+    case 'Expired':
+      if (inv.additionalStatus === 'PaidPartial') {
+        // Money is in limbo. Keep the stock; staff decide in BTCPay.
+        await updateMeta(env.DB, o.id, { stock_release_at: null });
+        await setFlag(env, o, 'needs_attention', 'Invoice expired after a partial payment (underpayment).', 'Invoice expired — underpaid');
+        await raiseIssue(env, o, 'underpaid', inv.id);
+      } else {
+        await onInvoiceUnpayable(env, o, 'expired', release);
+      }
+      break;
+    case 'Invalid':
+      await onInvoiceUnpayable(env, o, 'invalid', release);
+      break;
+    case 'New':
+      if (o.stock_release_at != null) await updateMeta(env.DB, o.id, { stock_release_at: null });
+      if (o.flag === 'processing') await setFlag(env, o, '', '');
+      break;
+  }
+  return (await getOrder(env.DB, o.id))!;
+}
+
+/** awaiting_payment (or reserved, for manual sales) → paid, exactly once. */
+export async function markPaid(env: Env, s: Settings, o: OrderView, note = '', author = ''): Promise<OrderView> {
+  const iso = new Date().toISOString();
+  const res = await env.DB.prepare(
+    "UPDATE orders SET status = 'paid', updated_at = ? WHERE id = ? AND status IN ('awaiting_payment','reserved')",
+  ).bind(iso, o.id).run();
+  if (!res.meta.changes) return (await getOrder(env.DB, o.id))!;
+  await updateMeta(env.DB, o.id, { paid_at: now(), flag: '', flag_note: '', stock_release_at: null });
+  await addEvent(env.DB, o.id, 'payment', `${author ? `Marked as paid by ${author}` : 'Payment confirmed by BTCPay'}${note ? ` (${note})` : ''}`, author);
+  // Best effort: the order is paid either way. Manual sales have no BTCPay invoice, so there is nothing to ask.
+  if (!author && o.btcpay_invoice_id) {
+    const txids = await getPaymentTxids(env, o.btcpay_invoice_id).catch((e) => { console.error('payment txids', o.id, e instanceof Error ? e.name : 'Error'); return [] as string[]; });
+    if (txids.length) await updateMeta(env.DB, o.id, { payment_txids: txids.join(',') });
+  }
+  await onOrderPaid(env, o.id).catch((e) => console.error('subscription start', o.id, e instanceof Error ? e.name : 'Error'));
+  const lines = await getLines(env.DB, o.id);
+  // Digital products: downloads open, keys are assigned, and an order with nothing to ship is delivered now.
+  const digital = await onPaidDigital(env, s, o, lines);
+  const paid = (await getOrder(env.DB, o.id))!;
+  const block = digital.has ? await digitalBlock(env, o.id, 'email').catch(() => null) : null;
+  const r = await sendMail(env, { to: paid.buyer_email, ...orderPaidEmail(s, paid, lines, await orderLink(env, paid.id), block, digital.digitalOnly) });
+  await addEvent(env.DB, o.id, 'email', r.ok ? 'Payment confirmation emailed to the buyer' : `Confirmation email failed: ${r.error}`);
+  await notifyOwner(env, { title: `🟠 ${paid.id} paid`, body: `${money(invoiceTotal(paid))}\n${itemDesc(lines)}` });
+  await emitWebhook(env, 'order.paid', paid.id);
+  return paid;
+}
+
+/** Re-asks BTCPay; never trusts webhook bodies. */
+export async function refreshFromBtcpay(env: Env, s: Settings, o: OrderView, minAgeMs = 20_000): Promise<OrderView> {
+  if (!o.btcpay_invoice_id || o.status !== 'awaiting_payment') return o;
+  if (o.invoice_checked_at && now() - o.invoice_checked_at < minAgeMs) return o;
+  // Never ask a new server about an invoice the old one created: flag it once instead.
+  if (fromOtherConnection(env, await issuedInvoice(env.DB, o.btcpay_invoice_id))) {
+    if (o.flag !== 'needs_attention') await setFlag(env, o, 'needs_attention', OTHER_CONNECTION_NOTE, 'Invoice belongs to a previous BTCPay connection');
+    await raiseIssue(env, o, 'old_connection', o.btcpay_invoice_id);
+    await updateMeta(env.DB, o.id, { invoice_checked_at: now() });
+    return (await getOrder(env.DB, o.id))!;
+  }
+  try {
+    const inv = await getInvoice(env, o.btcpay_invoice_id);
+    return inv ? await applyInvoice(env, s, o, inv) : o;
+  } catch (e) {
+    console.error('BTCPay refresh failed', o.id, e);
+    return o;
+  }
+}
+
+// ── Cancel / expire ──────────────────────────────────────────────────────
+/**
+ * Unpaid orders go through restoreOrder (status + stock in one
+ * batch). Paid orders can be cancelled too (refund happens in BTCPay); their
+ * stock is only put back if staff tick "restock".
+ */
+export async function closeOrder(env: Env, o: OrderView, to: 'cancelled' | 'expired', restockPaid: boolean, author: string) {
+  if (o.status === 'reserved' || o.status === 'awaiting_payment') {
+    const r = await restoreOrder(env.DB, o.id, to);
+    if (r.restored) { await addEvent(env.DB, o.id, 'system', `Order ${to} by ${author} — stock restored`, author); await emitWebhook(env, `order.${to}`, o.id); }
+    await updateMeta(env.DB, o.id, { flag: '', flag_note: '', stock_release_at: null });
+    return r.restored;
+  }
+  if (o.status === 'paid' && to === 'cancelled') {
+    const iso = new Date().toISOString();
+    const stmts = [env.DB.prepare("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'paid'").bind(iso, o.id)];
+    if (restockPaid) {
+      stmts.push(env.DB.prepare(
+        `UPDATE stock SET qty = qty + (SELECT quantity FROM order_lines WHERE order_id = ?1 AND order_lines.slug = stock.slug), updated_at = ?2
+          WHERE changes() = 1 AND slug IN (SELECT slug FROM order_lines WHERE order_id = ?1)`,
+      ).bind(o.id, iso));
+    }
+    await env.DB.batch(stmts);
+    const revoked = await revokeAccess(env.DB, o.id);
+    await addEvent(env.DB, o.id, 'system', `Paid order cancelled by ${author}${restockPaid ? ' — stock restored' : ''}${revoked ? ' — downloads closed' : ''}. Refund it in BTCPay.`, author);
+    await emitWebhook(env, 'order.cancelled', o.id);
+    return true;
+  }
+  return false;
+}
+
+export const ERASED = '[erased]';
+
+/**
+ * Privacy: remove the buyer's name, address, phone, note AND email from an
+ * order (SECURITY.md: 30 days after delivery, or when an order ends unpaid).
+ * Kept: order id, dates, pieces, amounts and country, as an anonymous sales
+ * record. A verified account with that email keeps the order in its history
+ * through cms_order_meta.customer_id. Emails inside the order's event log are
+ * scrubbed, and staff notes go once no order or account uses the email.
+ */
+export async function erasePii(db: D1Database, orderId: string, author: string, reason = '') {
+  const o = await getOrder(db, orderId); // opened: real email in memory only
+  if (!o) return;
+  const email = o.buyer_email && o.buyer_email !== ERASED && o.buyer_email !== '[sealed]' ? o.buyer_email : null;
+  const key = o.buyer_email_idx ?? (email ? await eidx(email) : null);
+  const t = now();
+  const stmts: D1PreparedStatement[] = [
+    db.prepare("INSERT OR IGNORE INTO cms_order_meta(order_id, source, updated_at) VALUES (?, 'web', ?)").bind(orderId, t),
+  ];
+  if (key) {
+    stmts.push(
+      // Keep the order in a verified owner's history (accounts are keyed by the index).
+      db.prepare(
+        `UPDATE cms_order_meta SET customer_id = (SELECT id FROM cms_customers WHERE email = ?1 AND email_verified_at IS NOT NULL)
+          WHERE order_id = ?2 AND customer_id IS NULL`,
+      ).bind(key, orderId),
+    );
+  }
+  if (email) stmts.push(db.prepare("UPDATE cms_order_events SET message = replace(message, ?1, '[erased]') WHERE order_id = ?2").bind(email, orderId));
+  stmts.push(db.prepare("UPDATE return_requests SET note = '' WHERE order_id = ?1").bind(orderId));
+  stmts.push(
+    db.prepare(
+      `UPDATE orders SET buyer_name = '[erased]', buyer_email = '[erased]', buyer_address = NULL, buyer_city = NULL,
+         buyer_postal_code = NULL, buyer_phone = NULL, buyer_note = NULL, buyer_pii = NULL, buyer_email_idx = NULL, updated_at = ? WHERE id = ?`,
+    ).bind(new Date(t).toISOString(), orderId),
+  );
+  if (key) {
+    // Staff notes about the buyer go once no order or account uses the email.
+    stmts.push(
+      db.prepare(
+        `DELETE FROM cms_customer_notes WHERE email = ?1
+           AND NOT EXISTS (SELECT 1 FROM orders WHERE buyer_email_idx = ?1)
+           AND NOT EXISTS (SELECT 1 FROM cms_customers WHERE email = ?1)`,
+      ).bind(key),
+    );
+  }
+  await db.batch(stmts);
+  await updateMeta(db, orderId, { pii_erased_at: t, payment_txids: '' });
+  await addEvent(db, orderId, 'system', `Shipping details and email erased${reason ? ` (${reason})` : ''} by ${author}`, author);
+}

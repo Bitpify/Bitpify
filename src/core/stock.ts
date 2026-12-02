@@ -1,0 +1,601 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+/**
+ * D1 stock for the products in the `products` table.
+ *
+ * Storefronts read through `readShopStock`. Orders reserve and restore stock
+ * only through `reserveOrder` / `restoreOrder`. Both
+ * run in one `db.batch`, which D1 executes as a single transaction.
+ *
+ * A decrement that changes zero rows is not an error by itself. The
+ * following statement inserts that slug into `stock_write_guard`. A
+ * BEFORE INSERT trigger aborts with `out_of_stock:<slug>`, so the batch
+ * fails and D1 rolls the order insert and every earlier decrement back.
+ *
+ * Restore is idempotent. Stock is added back only when this call moves
+ * the order from reserved or awaiting_payment to cancelled or expired,
+ * in the same batch as that status change. A second call, or a call on
+ * paid/shipped, changes nothing.
+ */
+
+import { type Indexer, rowAad, type Sealer, seal } from "./seal.ts";
+import { orderVat, orderVatAdded } from "./vat.ts";
+import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
+import { CURRENCY, getProducts, purchaseKeys, resolveKey, splitKey, type Product } from "./catalog.ts";
+import { ORDER_PREFIX } from "./store.ts";
+
+/** `<prefix>-` + UTC `YYYYMMDD` + `-` + 8 lowercase hex chars. */
+export const ORDER_ID_PATTERN = new RegExp(`^${ORDER_PREFIX}-\\d{8}-[a-f0-9]{8}$`);
+
+/** Hard cap on one line; stock on the row is the real limit. */
+const MAX_LINE_QTY = 200;
+const HOLDING_STATUSES = ["reserved", "awaiting_payment"] as const;
+const RELEASE_STATUSES = ["cancelled", "expired"] as const;
+
+export type HoldingStatus = (typeof HOLDING_STATUSES)[number];
+export type ReleaseStatus = (typeof RELEASE_STATUSES)[number];
+
+export type ReserveLineInput = {
+  /** Stock key: a product slug, or `<slug>:<variant id>` for a variant. */
+  slug: string;
+  quantity: number;
+};
+
+/** Placeholder kept in NOT NULL buyer columns of a sealed row. */
+export const SEALED = "[sealed]";
+
+export type ReserveOrderInput = {
+  id: string;
+  lines: readonly ReserveLineInput[];
+  buyerName: string;
+  buyerEmail: string;
+  buyerCountry: string;
+  buyerAddress?: string | null;
+  buyerCity?: string | null;
+  buyerPostalCode?: string | null;
+  buyerPhone?: string | null;
+  buyerNote?: string | null;
+  ackPayInvoiced?: boolean;
+  ackReadPayPage?: boolean;
+  ackOptional?: boolean;
+  /** SHA-256 hex of the receipt token. The token itself is not stored. */
+  receiptSha256?: string | null;
+  receiptExpiresAt?: string | null;
+  /** Stock stays held for both. Default `reserved`. */
+  status?: HoldingStatus;
+  /**
+   * Discounts already chosen for these lines (core/discounts.ts). Each one is
+   * recorded as a redemption in the same batch; a usage limit reached in the
+   * meantime aborts the whole order with code "discount".
+   */
+  discounts?: { id: number; amountCents: number; freeShipping: boolean; title: string; usageLimit: number | null; oncePerCustomer: boolean }[];
+  /**
+   * Price reductions that are not discount codes or automatic discounts, such
+   * as a subscription's "subscribe and save" (lib/subscriptions.ts). They count
+   * towards discount_cents and the order's discount title, with no redemption row.
+   */
+  extraDiscounts?: { title: string; amountCents: number }[];
+  /** Blind index of the buyer email, for once-per-customer discounts. */
+  emailIdx?: string | null;
+  /**
+   * When set and greater than zero, the batch refuses to reserve if this
+   * email (blind index, or the plain column when unsealed) already holds this
+   * many unpaid orders. The count in core/placeOrder.ts stays for the common
+   * case; this one runs inside the transaction, so concurrent checkouts cannot
+   * all pass it. Aborts with code "email_limit".
+   */
+  maxOpenOrders?: number | null;
+  /** The shipping rate the buyer picked and its price (0 with free shipping). */
+  shipping?: { name: string; quoteCents: number } | null;
+  /**
+   * The VAT of this order's shape (core/vat.ts), stamped on the row so later
+   * rate changes never rewrite receipts. Omitted: untaxed (NULL columns).
+   */
+  vat?: import('./vat.ts').OrderVat | null;
+  /** How the order was sold: 'inclusive' prices contained the tax, 'exclusive' it is added on top. */
+  vatMode?: 'inclusive' | 'exclusive' | null;
+  /**
+   * Seal the buyer fields (src/lib/seal.ts). When given, only `[sealed]`
+   * placeholders reach the plain columns; the details go into buyer_pii and
+   * the email's blind index into buyer_email_idx.
+   */
+  seal?: { sealer: Sealer; indexer: Indexer };
+};
+
+export type ReservedOrder = {
+  id: string;
+  status: HoldingStatus;
+  /** After discounts. */
+  totalCents: number;
+  subtotalCents: number;
+  discountCents: number;
+  freeShipping: boolean;
+  lines: Array<{
+    slug: string;
+    quantity: number;
+    unitPriceCents: number;
+    lineCents: number;
+    variantTitle: string | null;
+  }>;
+};
+
+export type ShopStock = {
+  /** False when the DB binding is missing or the read failed. */
+  known: boolean;
+  bySlug: Record<string, number | null>;
+};
+
+export class StockError extends Error {
+  readonly code: "invalid" | "unavailable" | "discount" | "email_limit";
+  readonly slug?: string;
+
+  constructor(code: "invalid" | "unavailable" | "discount" | "email_limit", message: string, slug?: string) {
+    super(message);
+    this.name = "StockError";
+    this.code = code;
+    this.slug = slug;
+  }
+}
+
+type RuntimeLocals = {
+  runtime?: {
+    env?: {
+      DB?: D1Database;
+    };
+  };
+};
+
+const DECREMENT_SQL = `UPDATE stock
+  SET qty = qty - ?1, updated_at = ?2
+  WHERE slug = ?3 AND qty >= ?1`;
+
+const GUARD_SQL = `INSERT INTO stock_write_guard (sentinel, slug) SELECT 1, ?1 WHERE changes() <> 1`;
+
+export function isOrderId(id: string): boolean {
+  return ORDER_ID_PATTERN.test(id);
+}
+
+export function createOrderId(now = new Date()): string {
+  const year = now.getUTCFullYear().toString().padStart(4, "0");
+  const month = (now.getUTCMonth() + 1).toString().padStart(2, "0");
+  const day = now.getUTCDate().toString().padStart(2, "0");
+  const bytes = new Uint8Array(4);
+  crypto.getRandomValues(bytes);
+  const suffix = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${ORDER_PREFIX}-${year}${month}${day}-${suffix}`;
+}
+
+export function getDb(locals: RuntimeLocals | undefined | null): D1Database | null {
+  const db = locals?.runtime?.env?.DB;
+  if (!db || typeof db.prepare !== "function" || typeof db.batch !== "function") return null;
+  return db;
+}
+
+export function stockLabel(qty: number | null, style: "short" | "long" = "short"): string {
+  if (qty === null) return style === "long" ? "Ask — stock unavailable" : "Ask";
+  if (qty <= 0) return "Sold out";
+  if (qty === 1) return "1 unit remaining";
+  return `${qty} units available`;
+}
+
+/** Creates a qty-0 stock row for every product that has none (idempotent). */
+export async function ensureStockRows(db: D1Database): Promise<void> {
+  await db.batch([
+    db.prepare(`INSERT OR IGNORE INTO stock (slug, qty) SELECT slug, 0 FROM products`),
+    db.prepare(`INSERT OR IGNORE INTO stock (slug, qty) SELECT product_slug || ':' || id, 0 FROM product_variants`),
+  ]);
+}
+
+export async function readAllStock(db: D1Database): Promise<Record<string, number>> {
+  const result = await db.prepare(`SELECT slug, qty FROM stock`).all<{ slug: string; qty: number }>();
+  const out: Record<string, number> = {};
+  for (const row of result.results ?? []) {
+    out[row.slug] = row.qty;
+  }
+  return out;
+}
+
+export async function readStock(db: D1Database, slug: string): Promise<number | null> {
+  const row = await db.prepare(`SELECT qty FROM stock WHERE slug = ?1`).bind(slug).first<{ qty: number }>();
+  return row ? row.qty : null;
+}
+
+/**
+ * Shop pages: stock for these products, by stock key. A product with variants
+ * also gets an entry under its slug: the sum of its variants (null if any
+ * variant's stock is unknown). A failed read shows every key as unknown.
+ */
+export async function readShopStock(db: D1Database | null, products: readonly Pick<Product, "slug" | "variants">[]): Promise<ShopStock> {
+  const keys = (p: Pick<Product, "slug" | "variants">) => (p.variants?.length ? [p.slug, ...purchaseKeys(p)] : [p.slug]);
+  const unknown = (): ShopStock => ({ known: false, bySlug: Object.fromEntries(products.flatMap(keys).map((k) => [k, null])) });
+  if (!db) return unknown();
+  try {
+    const rows = await readAllStock(db);
+    const has = (k: string) => Object.prototype.hasOwnProperty.call(rows, k);
+    const bySlug: Record<string, number | null> = {};
+    for (const p of products) {
+      if (!p.variants?.length) { bySlug[p.slug] = has(p.slug) ? rows[p.slug] : null; continue; }
+      let sum: number | null = 0;
+      for (const v of p.variants) {
+        const q = has(v.key) ? rows[v.key] : null;
+        bySlug[v.key] = q;
+        sum = q === null || sum === null ? null : sum + q;
+      }
+      bySlug[p.slug] = sum;
+    }
+    return { known: true, bySlug };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unknown error";
+    console.warn(`Stock read failed; showing stock as unavailable: ${message}`);
+    return unknown();
+  }
+}
+
+function cleanField(value: string, label: string, max: number): string {
+  const cleaned = value.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!cleaned || cleaned.length > max) {
+    throw new StockError("invalid", `${label} is required.`);
+  }
+  return cleaned;
+}
+
+function optionalField(value: string | null | undefined, label: string, max: number): string | null {
+  if (value == null) return null;
+  const cleaned = value.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!cleaned) return null;
+  if (cleaned.length > max) throw new StockError("invalid", `${label} is too long.`);
+  return cleaned;
+}
+
+async function pricedLines(db: D1Database, lines: readonly ReserveLineInput[]): Promise<ReservedOrder["lines"]> {
+  if (lines.length === 0) throw new StockError("invalid", "An order needs at least one line.");
+  const products = await getProducts(db, lines.map((l) => l.slug));
+  const seen = new Set<string>();
+  return lines.map((line) => {
+    const product = products.get(splitKey(line.slug).slug);
+    // Archived products can't be ordered; drafts only by staff (admin orders).
+    if (!product || product.status === "archived") throw new StockError("invalid", `Unknown product: ${line.slug}`);
+    // A product with variants sells only through them; one without, only under its slug.
+    const item = resolveKey(product, line.slug);
+    if (!item) throw new StockError("invalid", `Unknown variant: ${line.slug}`);
+    if (seen.has(item.key)) throw new StockError("invalid", `Duplicate line: ${line.slug}`);
+    seen.add(item.key);
+    if (!Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > MAX_LINE_QTY) {
+      throw new StockError("invalid", `Quantity for ${line.slug} must be a whole number from 1 to ${MAX_LINE_QTY}.`);
+    }
+    return {
+      slug: item.key,
+      quantity: line.quantity,
+      unitPriceCents: item.priceCents,
+      lineCents: item.priceCents * line.quantity,
+      variantTitle: item.title,
+    };
+  });
+}
+
+function readGuardFailure(error: unknown): { failed: boolean; slug?: string } {
+  const message = error instanceof Error ? error.message : String(error);
+  const failed = message.includes("sentinel = 0") || message.includes("out_of_stock:");
+  const match = /out_of_stock:([a-z0-9-]+(?::[a-f0-9]{8})?)/.exec(message);
+  const slug = match?.[1] && match[1] !== "unknown" ? match[1] : undefined;
+  return { failed, slug };
+}
+
+export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Promise<ReservedOrder> {
+  if (!isOrderId(input.id)) {
+    throw new StockError("invalid", `Order id must look like ${ORDER_PREFIX}-YYYYMMDD-xxxxxxxx.`);
+  }
+  const status = input.status ?? "reserved";
+  if (!HOLDING_STATUSES.includes(status)) {
+    throw new StockError("invalid", "A new order can only be reserved or awaiting payment.");
+  }
+  const buyerName = cleanField(input.buyerName, "Name", 200);
+  const buyerEmail = cleanField(input.buyerEmail, "Email", 320);
+  if (!buyerEmail.includes("@") || buyerEmail.includes(" ")) {
+    throw new StockError("invalid", "Email is required.");
+  }
+  const buyerCountry = cleanField(input.buyerCountry, "Shipping country", 80);
+  const buyerAddress = optionalField(input.buyerAddress, "Address", 300);
+  const buyerCity = optionalField(input.buyerCity, "City", 80);
+  const buyerPostalCode = optionalField(input.buyerPostalCode, "Postal code", 20);
+  const buyerPhone = optionalField(input.buyerPhone, "Phone", 40);
+  const buyerNote = optionalField(input.buyerNote, "Note", 1000);
+  const lines = await pricedLines(db, input.lines);
+  const subtotalCents = lines.reduce((sum, line) => sum + line.lineCents, 0);
+  const discounts = input.discounts ?? [];
+  const extra = (input.extraDiscounts ?? []).filter((d) => d.amountCents > 0);
+  const discountCents = Math.min(subtotalCents, [...discounts, ...extra].reduce((n, d) => n + Math.max(0, Math.floor(d.amountCents)), 0));
+  const totalCents = subtotalCents - discountCents;
+  const freeShipping = discounts.some((d) => d.freeShipping);
+  const discountTitle = [...extra, ...discounts].filter((d) => d.amountCents > 0).map((d) => d.title).join(", ").slice(0, 200) || null;
+  const now = new Date().toISOString();
+
+  let pii: string | null = null;
+  let emailIdx: string | null = null;
+  let plain = { buyerName, buyerEmail, buyerAddress, buyerCity, buyerPostalCode, buyerPhone, buyerNote };
+  if (input.seal) {
+    pii = await seal(
+      input.seal.sealer,
+      { name: buyerName, email: buyerEmail, address: buyerAddress, city: buyerCity, postalCode: buyerPostalCode, phone: buyerPhone, note: buyerNote },
+      rowAad("orders", input.id),
+    );
+    emailIdx = await input.seal.indexer(buyerEmail);
+    plain = { buyerName: SEALED, buyerEmail: SEALED, buyerAddress: null, buyerCity: null, buyerPostalCode: null, buyerPhone: null, buyerNote: null };
+  }
+
+  const statements: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `INSERT INTO orders (
+           id, status, currency, total_cents,
+           buyer_name, buyer_email, buyer_country,
+           buyer_address, buyer_city, buyer_postal_code, buyer_phone, buyer_note,
+           ack_pay_invoiced, ack_read_pay_page, ack_optional,
+           created_at, updated_at, receipt_sha256, receipt_expires_at,
+           buyer_pii, buyer_email_idx, subtotal_cents, discount_cents, discount_title, free_shipping, shipping_rate, shipping_quote_cents,
+            vat_rate_bps, vat_cents, vat_mode
+         ) VALUES (?1, ?2, ?20, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16, ?17, ?18, ?19, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)`,
+      )
+      .bind(
+        input.id,
+        status,
+        totalCents,
+        plain.buyerName,
+        plain.buyerEmail,
+        buyerCountry,
+        plain.buyerAddress,
+        plain.buyerCity,
+        plain.buyerPostalCode,
+        plain.buyerPhone,
+        plain.buyerNote,
+        input.ackPayInvoiced ? 1 : 0,
+        input.ackReadPayPage ? 1 : 0,
+        input.ackOptional ? 1 : 0,
+        now,
+        input.receiptSha256 ?? null,
+        input.receiptExpiresAt ?? null,
+        pii,
+        emailIdx,
+        CURRENCY,
+        subtotalCents,
+        discountCents,
+        discountTitle,
+        freeShipping ? 1 : 0,
+        input.shipping?.name ?? null,
+        input.shipping ? Math.max(0, Math.round(input.shipping.quoteCents)) : null,
+        input.vat?.rateBps ?? null,
+        input.vat?.vatCents ?? null,
+        input.vat && input.vat.rateBps > 0 ? input.vatMode ?? null : null,
+      ),
+  ];
+
+  // The per-email cap, inside the same transaction as the insert: a plain count
+  // before the batch lets concurrent checkouts from many IPs all pass. Aborts
+  // through order_email_guard (migrations/0019) before any row is written.
+  if (input.maxOpenOrders && input.maxOpenOrders > 0) {
+    const openIdx = input.emailIdx ?? emailIdx;
+    if (openIdx || buyerEmail) {
+      statements.unshift(
+        db
+          .prepare(
+            `INSERT INTO order_email_guard (sentinel)
+             SELECT 1 WHERE (SELECT COUNT(*) FROM orders
+                 WHERE (buyer_email_idx = ?1 OR buyer_email = ?2 COLLATE NOCASE)
+                   AND status IN ('reserved', 'awaiting_payment')) >= ?3`,
+          )
+          .bind(openIdx, buyerEmail, input.maxOpenOrders),
+      );
+    }
+  }
+
+  // Each discount used: a redemption, inserted only while its limits allow.
+  const buyerIdx = input.emailIdx ?? emailIdx;
+  for (const d of discounts) {
+    statements.push(
+      db.prepare(
+        `INSERT INTO discount_redemptions (discount_id, order_id, email_idx, amount_cents, created_at)
+         SELECT ?1, ?2, ?3, ?4, ?5
+         WHERE (?6 IS NULL OR (SELECT COUNT(*) FROM discount_redemptions r JOIN orders o ON o.id = r.order_id
+                               WHERE r.discount_id = ?1 AND o.status NOT IN ('cancelled', 'expired')) < ?6)
+           AND (?7 = 0 OR ?3 IS NULL OR NOT EXISTS (SELECT 1 FROM discount_redemptions r JOIN orders o ON o.id = r.order_id
+                               WHERE r.discount_id = ?1 AND r.email_idx = ?3 AND o.status NOT IN ('cancelled', 'expired')))`,
+      ).bind(d.id, input.id, buyerIdx, Math.max(0, Math.floor(d.amountCents)), Date.now(), d.usageLimit, d.oncePerCustomer ? 1 : 0),
+      db.prepare(`INSERT INTO discount_guard (sentinel) SELECT 1 WHERE changes() <> 1`),
+    );
+  }
+
+  for (const line of lines) {
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO order_lines (order_id, slug, quantity, unit_price_cents, line_cents, variant_title)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+        )
+        .bind(input.id, line.slug, line.quantity, line.unitPriceCents, line.lineCents, line.variantTitle),
+    );
+  }
+
+  for (const line of lines) {
+    statements.push(db.prepare(DECREMENT_SQL).bind(line.quantity, now, line.slug));
+    statements.push(db.prepare(GUARD_SQL).bind(line.slug));
+  }
+
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    const message = String(error instanceof Error ? error.message : error);
+    if (message.includes("discount_unavailable")) {
+      throw new StockError("discount", "This discount is no longer available.");
+    }
+    if (message.includes("too_many_open_orders")) {
+      throw new StockError("email_limit", "This email already holds the maximum number of unpaid orders.");
+    }
+    const guard = readGuardFailure(error);
+    if (guard.failed) {
+      throw new StockError("unavailable", "Not enough stock to reserve this order.", guard.slug);
+    }
+    throw error;
+  }
+
+  return { id: input.id, status, totalCents, subtotalCents, discountCents, freeShipping, lines };
+}
+
+export async function restoreOrder(
+  db: D1Database,
+  orderId: string,
+  nextStatus: ReleaseStatus,
+): Promise<{ restored: boolean }> {
+  if (!isOrderId(orderId)) {
+    throw new StockError("invalid", `Order id must look like ${ORDER_PREFIX}-YYYYMMDD-xxxxxxxx.`);
+  }
+  if (!RELEASE_STATUSES.includes(nextStatus)) {
+    throw new StockError("invalid", "Stock is restored only when the order is cancelled or expired.");
+  }
+  const now = new Date().toISOString();
+  const results = await db.batch([
+    db
+      .prepare(
+        `UPDATE orders
+         SET status = ?1, updated_at = ?2
+         WHERE id = ?3 AND status IN ('reserved', 'awaiting_payment')
+         RETURNING id`,
+      )
+      .bind(nextStatus, now, orderId),
+    db
+      .prepare(
+        `UPDATE stock
+         SET qty = qty + (
+               SELECT quantity FROM order_lines
+               WHERE order_id = ?1 AND order_lines.slug = stock.slug
+             ),
+             updated_at = ?2
+         WHERE changes() = 1
+           AND slug IN (SELECT slug FROM order_lines WHERE order_id = ?1)`,
+      )
+      .bind(orderId, now),
+  ]);
+
+  const restored = (results[0]?.results?.length ?? 0) === 1;
+  return { restored };
+}
+
+/**
+ * Replace the lines of an order request that hasn't been invoiced yet
+ * (Shopify: Edit order). One batch: the old lines' stock goes back, the new
+ * lines are reserved (stock guard), and the totals are recomputed. Lines kept
+ * from the original order keep their original price; new ones use today's.
+ * A discount is kept, capped at the new subtotal.
+ */
+export async function editReservedOrder(
+  db: D1Database,
+  orderId: string,
+  next: readonly ReserveLineInput[],
+): Promise<{ subtotalCents: number; discountCents: number; totalCents: number; lines: ReservedOrder["lines"] }> {
+  if (!isOrderId(orderId)) throw new StockError("invalid", "Unknown order.");
+  const current = await db
+    .prepare("SELECT status, discount_cents, shipping_quote_cents, vat_rate_bps, vat_mode FROM orders WHERE id = ?1")
+    .bind(orderId)
+    .first<{ status: string; discount_cents: number | null; shipping_quote_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null }>();
+  if (!current || current.status !== "reserved") throw new StockError("invalid", "Only order requests that haven't been invoiced can be edited.");
+  const { results: old } = await db.prepare("SELECT slug, unit_price_cents FROM order_lines WHERE order_id = ?1").bind(orderId).all<{ slug: string; unit_price_cents: number }>();
+  const oldPrice = new Map((old ?? []).map((l) => [l.slug, l.unit_price_cents]));
+  const lines = (await pricedLines(db, next)).map((l) => {
+    const keep = oldPrice.get(l.slug);
+    return keep === undefined ? l : { ...l, unitPriceCents: keep, lineCents: keep * l.quantity };
+  });
+  const subtotalCents = lines.reduce((n, l) => n + l.lineCents, 0);
+  const discountCents = Math.min(current.discount_cents ?? 0, subtotalCents);
+  const totalCents = subtotalCents - discountCents;
+  // New lines, same rate and mode: restamp the VAT of the edited shape (the
+  // invoice stamps it again with the shipping it actually sends).
+  const vat = current.vat_mode === 'exclusive'
+    ? orderVatAdded(lines.map((l) => l.lineCents), discountCents, current.shipping_quote_cents ?? 0, current.vat_rate_bps ?? 0)
+    : orderVat(lines.map((l) => l.lineCents), discountCents, current.shipping_quote_cents ?? 0, current.vat_rate_bps ?? 0);
+  const now = new Date().toISOString();
+  const statements: D1PreparedStatement[] = [
+    // Still a request? Otherwise abort everything.
+    db.prepare("UPDATE orders SET updated_at = ?2 WHERE id = ?1 AND status = 'reserved'").bind(orderId, now),
+    db.prepare("INSERT INTO order_edit_guard (sentinel) SELECT 1 WHERE changes() <> 1"),
+    db.prepare(
+      `UPDATE stock SET qty = qty + (SELECT quantity FROM order_lines WHERE order_id = ?1 AND order_lines.slug = stock.slug), updated_at = ?2
+       WHERE slug IN (SELECT slug FROM order_lines WHERE order_id = ?1)`,
+    ).bind(orderId, now),
+    db.prepare("DELETE FROM order_lines WHERE order_id = ?1").bind(orderId),
+  ];
+  for (const line of lines) {
+    statements.push(
+      db.prepare("INSERT INTO order_lines (order_id, slug, quantity, unit_price_cents, line_cents, variant_title) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+        .bind(orderId, line.slug, line.quantity, line.unitPriceCents, line.lineCents, line.variantTitle),
+      db.prepare(DECREMENT_SQL).bind(line.quantity, now, line.slug),
+      db.prepare(GUARD_SQL).bind(line.slug),
+    );
+  }
+  statements.push(
+    db.prepare("UPDATE orders SET subtotal_cents = ?2, discount_cents = ?3, total_cents = ?4, vat_rate_bps = ?5, vat_cents = ?6 WHERE id = ?1")
+      .bind(orderId, subtotalCents, discountCents, totalCents, vat.rateBps, vat.vatCents),
+    db.prepare("UPDATE discount_redemptions SET amount_cents = MIN(amount_cents, ?2) WHERE order_id = ?1").bind(orderId, subtotalCents),
+  );
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    if (String(error instanceof Error ? error.message : error).includes("order_not_editable")) {
+      throw new StockError("invalid", "The order moved on meanwhile (invoiced or closed), so it can't be edited.");
+    }
+    const guard = readGuardFailure(error);
+    if (guard.failed) throw new StockError("unavailable", "Not enough stock for this change.", guard.slug);
+    throw error;
+  }
+  return { subtotalCents, discountCents, totalCents, lines };
+}
+
+export const RETURN_REASONS = {
+  changed_mind: "Changed their mind",
+  damaged: "Arrived damaged",
+  wrong_item: "Wrong item sent",
+  not_as_described: "Not as described",
+  other: "Other",
+} as const;
+export type ReturnReason = keyof typeof RETURN_REASONS;
+
+/**
+ * Record a return on a paid or shipped order. Quantities can't exceed what
+ * was bought minus earlier returns; restocking puts the pieces back in the
+ * same batch. The refund is made in BTCPay; this records the amount.
+ */
+export async function recordReturn(
+  db: D1Database,
+  orderId: string,
+  input: { lines: { slug: string; quantity: number }[]; reason: ReturnReason; note: string; restock: boolean; refundCents: number; author: string },
+): Promise<{ id: number; pieces: number }> {
+  const order = await db.prepare("SELECT status FROM orders WHERE id = ?1").bind(orderId).first<{ status: string }>();
+  if (!order || (order.status !== "paid" && order.status !== "shipped")) throw new StockError("invalid", "Returns are recorded on paid or shipped orders.");
+  if (!(input.reason in RETURN_REASONS)) throw new StockError("invalid", "Pick a reason.");
+  const [{ results: bought }, { results: earlier }] = await Promise.all([
+    db.prepare("SELECT slug, quantity FROM order_lines WHERE order_id = ?1").bind(orderId).all<{ slug: string; quantity: number }>(),
+    db.prepare("SELECT lines FROM order_returns WHERE order_id = ?1").bind(orderId).all<{ lines: string }>(),
+  ]);
+  const left = new Map((bought ?? []).map((l) => [l.slug, l.quantity]));
+  for (const r of earlier ?? []) {
+    for (const l of JSON.parse(r.lines) as { slug: string; quantity: number }[]) left.set(l.slug, (left.get(l.slug) ?? 0) - l.quantity);
+  }
+  const lines = input.lines.filter((l) => l.quantity > 0);
+  if (!lines.length) throw new StockError("invalid", "Pick at least one item to return.");
+  for (const l of lines) {
+    if (!Number.isInteger(l.quantity) || l.quantity < 0 || l.quantity > (left.get(l.slug) ?? 0)) {
+      throw new StockError("invalid", `You can return at most ${Math.max(0, left.get(l.slug) ?? 0)} of ${l.slug}.`);
+    }
+  }
+  if (!Number.isInteger(input.refundCents) || input.refundCents < 0) throw new StockError("invalid", "The refund must be zero or more.");
+  const now = Date.now();
+  const stmts: D1PreparedStatement[] = [
+    db.prepare(
+      `INSERT INTO order_returns (order_id, lines, reason, note, restocked, refund_cents, author, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) RETURNING id`,
+    ).bind(orderId, JSON.stringify(lines), input.reason, input.note.slice(0, 1000), input.restock ? 1 : 0, input.refundCents, input.author, now),
+  ];
+  if (input.restock) {
+    for (const l of lines) stmts.push(db.prepare("UPDATE stock SET qty = qty + ?1, updated_at = ?2 WHERE slug = ?3").bind(l.quantity, new Date(now).toISOString(), l.slug));
+  }
+  const [ins] = await db.batch<{ id: number }>(stmts);
+  return { id: ins.results[0].id, pieces: lines.reduce((n, l) => n + l.quantity, 0) };
+}

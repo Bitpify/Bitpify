@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+import type { Context } from 'hono';
+import type { AppEnv } from '../types';
+import storeConfig from 'bitpify-store-config';
+import { CURRENCY } from '../core/catalog';
+import { SHOP_TZ } from '../core/store';
+import { fromTzInput as fromTz, toTzInput as toTz } from '../core/time';
+
+export { SHOP_TZ };
+/** Shop-zone wrappers. Callers that omit the zone get `store.timeZone` (UTC if unset). */
+export const toTzInput = (ms: number | null | undefined, tz: string = SHOP_TZ) => toTz(ms, tz);
+export const fromTzInput = (v: unknown, tz: string = SHOP_TZ) => fromTz(v, tz);
+
+export const now = () => Date.now();
+
+export function money(cents: number, currency: string = CURRENCY): string {
+  return new Intl.NumberFormat('en-IE', { style: 'currency', currency }).format((cents || 0) / 100);
+}
+
+/** "12.50" / "12,50" / "12" → 1250. Returns null on garbage. */
+export function parseMoney(v: unknown): number | null {
+  if (v === undefined || v === null) return null;
+  const s = String(v).trim().replace(',', '.');
+  if (s === '') return null;
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
+  return Math.round(parseFloat(s) * 100);
+}
+
+export function centsToInput(c: number | null | undefined): string {
+  if (c === null || c === undefined) return '';
+  return (c / 100).toFixed(2);
+}
+
+export function fmtDate(ms: number | null | undefined, withTime = true): string {
+  if (!ms) return '—';
+  const d = new Date(ms);
+  return d.toLocaleString('en-GB', {
+    day: '2-digit', month: 'short', year: 'numeric',
+    ...(withTime ? { hour: '2-digit', minute: '2-digit' } : {}),
+    timeZone: SHOP_TZ,
+  });
+}
+
+export function relTime(ms: number): string {
+  const s = Math.round((Date.now() - ms) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return fmtDate(ms, false);
+}
+
+export function slugify(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80) || 'item';
+}
+
+export const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[a-z]{2,}$/i;
+export const isEmail = (s: string) => s.length <= 254 && EMAIL_RE.test(s);
+
+/** Trim and clamp a form field. */
+export function str(v: unknown, max = 200): string {
+  if (typeof v !== 'string') return '';
+  return v.trim().slice(0, max);
+}
+
+export function int(v: unknown, def = 0): number {
+  const n = parseInt(String(v ?? ''), 10);
+  return Number.isFinite(n) ? n : def;
+}
+
+export function clientIp(c: Context<AppEnv>): string {
+  return c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for')?.split(',')[0].trim() || '0.0.0.0';
+}
+
+export function publicUrl(c: Context<AppEnv>, path = ''): string {
+  const base = (c.env.PUBLIC_URL || new URL(c.req.url).origin).replace(/\/$/, '');
+  return base + path;
+}
+
+/** Carrier id → display name, from store.config.ts, plus a catch-all. */
+export const CARRIERS: Record<string, string> = {
+  ...Object.fromEntries(storeConfig.carriers.map((c) => [c.id, c.name])),
+  other: 'Other',
+};
+
+export function trackingUrl(carrier: string, number: string): string | null {
+  if (!number) return null;
+  const c = storeConfig.carriers.find((x) => x.id === carrier);
+  return c ? c.trackingUrl.replace('{n}', encodeURIComponent(number)) : null;
+}

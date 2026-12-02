@@ -1,0 +1,515 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+import { getProducts, resolveKey, splitKey, STOCK_KEY_RE, type Product } from "./catalog.ts";
+import { cartLines, chooseDiscounts, CODE_RE, loadLiveDiscounts, loadUsage, normalizeCode, type Applied } from "./discounts.ts";
+import { loadZones, quoteShipping } from "./shipping.ts";
+import { loadTaxRates, orderVatForCountry, taxMode, type OrderVat } from "./vat.ts";
+import { loadSettings } from "../lib/settings.ts";
+import { LIMITS } from "./orderLimits.ts";
+import { PHONE_POLICY } from "./store.ts";
+import { loadIndexer, loadSealer } from "./seal.ts";
+import { isSameOrigin, json } from "./http.ts";
+import { issueCheckoutInvoice } from "../lib/autoInvoice.ts";
+import { emitWebhook } from "../lib/webhooks.ts";
+import { notifyOwner, orderReservedNotice, type WaitUntilCtx } from "./notify.ts";
+import { createReceiptToken, receiptExpiresAt, sha256Hex } from "./receipt.ts";
+import { createOrderId, getDb, reserveOrder, StockError } from "./stock.ts";
+import { createSubscriptionId, planDiscountCents, type Plan } from "./subscriptions.ts";
+import { allDigital } from "./digital.ts";
+import { rowAad, seal } from "./seal.ts";
+import { clientIp, isTurnstileToken, verifyTurnstile } from "./turnstile.ts";
+
+const EMAIL_RE =
+  /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+
+export type OrderEnv = {
+  DB?: import("@cloudflare/workers-types").D1Database;
+  TURNSTILE_SECRET_KEY?: string;
+  NTFY_TOPIC_URL?: string;
+  NTFY_TOKEN?: string;
+  /** Customer-data encryption (src/lib/seal.ts). Both required: no keys, no orders. */
+  PII_SEAL_PUBLIC_KEY?: string;
+  PII_INDEX_KEY?: string;
+};
+
+export type WaitUntil = WaitUntilCtx;
+
+/** Distinct products in one order. */
+const MAX_LINES = 20;
+
+type FieldError = { error: "invalid"; field: string };
+
+function invalid(field: string): FieldError {
+  return { error: "invalid", field };
+}
+
+function textField(value: unknown, field: string, max: number, required: boolean): string | FieldError | null {
+  if (value == null || value === "") return required ? invalid(field) : null;
+  if (typeof value !== "string") return invalid(field);
+  if (/[\u0000-\u001F\u007F]/.test(value)) return invalid(field);
+  const cleaned = value.replace(/\s+/g, " ").trim();
+  if (!cleaned) return required ? invalid(field) : null;
+  if (cleaned.length > max) return invalid(field);
+  return cleaned;
+}
+
+function isFieldError(value: unknown): value is FieldError {
+  return Boolean(value) && typeof value === "object" && (value as FieldError).error === "invalid";
+}
+
+export type ParsedOrder = {
+  honeypot: boolean;
+  /** `plan`: a subscription plan id (core/subscriptions.ts); absent = one-time purchase. */
+  lines: Array<{ slug: string; quantity: number; plan?: number }>;
+  buyerName: string;
+  buyerEmail: string;
+  buyerCountry: string;
+  /** Null when not sent: only a digital-only order may leave the shipping fields out (checked in placeOrder). */
+  buyerAddress: string | null;
+  buyerCity: string | null;
+  buyerPostalCode: string | null;
+  buyerPhone: string | null;
+  buyerNote: string | null;
+  ackOptional: boolean;
+  turnstileToken: string;
+  /** Normalized (uppercase) discount code, or null. */
+  discountCode: string | null;
+  /** The shipping rate the buyer picked (core/shipping.ts), or null for the cheapest. */
+  shippingRate: number | null;
+};
+
+export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return invalid("body");
+  const record = body as Record<string, unknown>;
+  if (typeof record.website !== "string") return invalid("website");
+  if (record.website.length > 0) {
+    return {
+      honeypot: true,
+      lines: [],
+      buyerName: "",
+      buyerEmail: "",
+      buyerCountry: "",
+      buyerAddress: "",
+      buyerCity: "",
+      buyerPostalCode: "",
+      buyerPhone: null,
+      buyerNote: null,
+      ackOptional: false,
+      turnstileToken: "",
+      discountCode: null,
+      shippingRate: null,
+    };
+  }
+
+  const buyer = record.buyer;
+  if (!buyer || typeof buyer !== "object" || Array.isArray(buyer)) return invalid("buyer");
+  const buyerRecord = buyer as Record<string, unknown>;
+  const buyerName = textField(buyerRecord.name, "buyer.name", 200, true);
+  const buyerEmail = textField(buyerRecord.email, "buyer.email", 320, true);
+  const buyerCountry = textField(buyerRecord.country, "buyer.country", 80, true);
+  // Shipping fields are optional here: placeOrder requires them unless every line is a digital product.
+  const buyerAddress = textField(buyerRecord.address, "buyer.address", 300, false);
+  const buyerCity = textField(buyerRecord.city, "buyer.city", 80, false);
+  const buyerPostalCode = textField(buyerRecord.postalCode, "buyer.postalCode", 20, false);
+  const buyerPhone = textField(buyerRecord.phone, "buyer.phone", 40, false);
+  const buyerNote = textField(buyerRecord.note, "buyer.note", 1000, false);
+  for (const value of [buyerName, buyerEmail, buyerCountry, buyerAddress, buyerCity, buyerPostalCode, buyerPhone, buyerNote]) {
+    if (isFieldError(value)) return value;
+  }
+  if (typeof buyerEmail !== "string" || !EMAIL_RE.test(buyerEmail) || buyerEmail.split("@")[1]?.split(".").pop()!.length < 2) {
+    return invalid("buyer.email");
+  }
+
+  const acks = record.acks;
+  if (!acks || typeof acks !== "object" || Array.isArray(acks)) return invalid("acks");
+  const ackRecord = acks as Record<string, unknown>;
+  if (ackRecord.payInvoicedAmount !== true) return invalid("acks.payInvoicedAmount");
+  if (ackRecord.readPayPage !== true) return invalid("acks.readPayPage");
+  if (ackRecord.optional != null && typeof ackRecord.optional !== "boolean") return invalid("acks.optional");
+
+  if (!Array.isArray(record.lines) || record.lines.length === 0 || record.lines.length > MAX_LINES) return invalid("lines");
+  const lines: ParsedOrder["lines"] = [];
+  const seen = new Set<string>();
+  for (const line of record.lines) {
+    if (!line || typeof line !== "object" || Array.isArray(line)) return invalid("lines");
+    const row = line as Record<string, unknown>;
+    if (typeof row.slug !== "string" || !STOCK_KEY_RE.test(row.slug)) return invalid("lines.slug");
+    if (seen.has(row.slug)) return invalid("lines.slug");
+    seen.add(row.slug);
+    if (!Number.isInteger(row.qty) || (row.qty as number) < 1 || (row.qty as number) > LIMITS.maxPerPiece) return invalid("lines.qty");
+    if (row.plan != null && (!Number.isInteger(row.plan) || (row.plan as number) < 1)) return invalid("lines.plan");
+    lines.push(row.plan != null ? { slug: row.slug, quantity: row.qty as number, plan: row.plan as number } : { slug: row.slug, quantity: row.qty as number });
+  }
+
+  let discountCode: string | null = null;
+  if (record.discountCode != null && record.discountCode !== "") {
+    const code = normalizeCode(record.discountCode);
+    if (!CODE_RE.test(code)) return invalid("discountCode");
+    discountCode = code;
+  }
+
+  let shippingRate: number | null = null;
+  if (record.shippingRate != null && record.shippingRate !== "") {
+    if (!Number.isInteger(record.shippingRate) || (record.shippingRate as number) < 1) return invalid("shippingRate");
+    shippingRate = record.shippingRate as number;
+  }
+
+  const turnstileToken = typeof record.turnstileToken === "string" ? record.turnstileToken : "";
+  if (turnstileToken && !isTurnstileToken(turnstileToken)) return invalid("turnstileToken");
+
+  return {
+    honeypot: false,
+    lines,
+    buyerName: buyerName as string,
+    buyerEmail: buyerEmail as string,
+    buyerCountry: buyerCountry as string,
+    buyerAddress: buyerAddress as string | null,
+    buyerCity: buyerCity as string | null,
+    buyerPostalCode: buyerPostalCode as string | null,
+    buyerPhone: buyerPhone as string | null,
+    buyerNote: buyerNote as string | null,
+    ackOptional: ackRecord.optional === true,
+    turnstileToken,
+    discountCode,
+    shippingRate,
+  };
+}
+
+/**
+ * The discounts these lines get (core/discounts.ts). Shared by checkout and
+ * the cart/checkout preview, so the buyer sees exactly what the order gets.
+ * `lineCents` is each priced line's gross, for per-line VAT extraction.
+ */
+export async function pickDiscounts(
+  db: import("@cloudflare/workers-types").D1Database,
+  products: Product[],
+  lines: Array<{ slug: string; quantity: number }>,
+  code: string | null,
+  emailIdx: string | null,
+): Promise<{ applied: Applied[]; codeError: string | null; subtotalCents: number; discountCents: number; freeShipping: boolean; lineCents: number[] }> {
+  const bySlug = new Map(products.map((p) => [p.slug, p]));
+  const priced = lines.flatMap((l) => {
+    const p = bySlug.get(splitKey(l.slug).slug);
+    const item = p ? resolveKey(p, l.slug) : null;
+    return item ? [{ slug: item.key, quantity: l.quantity, unitPriceCents: item.priceCents }] : [];
+  });
+  const subtotalCents = priced.reduce((n, l) => n + l.unitPriceCents * l.quantity, 0);
+  const lineCents = priced.map((l) => l.unitPriceCents * l.quantity);
+  const live = await loadLiveDiscounts(db);
+  if (!live.length) return { applied: [], codeError: code ? "This code isn’t valid." : null, subtotalCents, discountCents: 0, freeShipping: false, lineCents };
+  const [usage, cart] = await Promise.all([
+    loadUsage(db, live.map((d) => d.id), emailIdx),
+    cartLines(db, priced, products, live),
+  ]);
+  const r = chooseDiscounts(live, code, cart, Date.now(), usage);
+  const applied = [r.amount, r.shipping].filter((x): x is Applied => !!x);
+  const discountCents = Math.min(subtotalCents, r.amount?.amountCents ?? 0);
+  return { applied, codeError: r.codeError, subtotalCents, discountCents, freeShipping: !!r.shipping, lineCents };
+}
+
+/**
+ * The subscription plans of these lines and what they save. `bad` is the
+ * first line whose plan is unknown, archived, or belongs to another product.
+ */
+export async function subscriptionSavings(
+  db: import("@cloudflare/workers-types").D1Database,
+  products: Map<string, Product>,
+  lines: Array<{ slug: string; quantity: number; plan?: number }>,
+): Promise<{ plans: Map<number, Plan>; cents: number; bad: string | null }> {
+  const plans = new Map<number, Plan>();
+  const planLines = lines.filter((l) => l.plan != null);
+  if (!planLines.length) return { plans, cents: 0, bad: null };
+  const ids = [...new Set(planLines.map((l) => l.plan as number))];
+  const { results } = await db
+    .prepare(`SELECT * FROM subscription_plans WHERE active = 1 AND id IN (${ids.map(() => "?").join(",")})`)
+    .bind(...ids)
+    .all<Plan>();
+  for (const p of results ?? []) plans.set(p.id, p);
+  let cents = 0;
+  for (const l of planLines) {
+    const p = products.get(splitKey(l.slug).slug);
+    const plan = plans.get(l.plan as number);
+    const item = p ? resolveKey(p, l.slug) : null;
+    if (!plan || !item || plan.product_slug !== p!.slug) return { plans, cents: 0, bad: l.slug };
+    cents += planDiscountCents(item.priceCents * l.quantity, plan.discount_pct);
+  }
+  return { plans, cents, bad: null };
+}
+
+/**
+ * Inserts one throttle row only when `key` is still under `limit` in the past
+ * `windowMs`. One statement, so concurrent callers can't all observe a stale
+ * count. Returns that row's id so a failed order can release just this slot.
+ * The public API routes use it as a plain per-IP budget (nothing to release).
+ */
+export async function claimIpSlot(db: NonNullable<OrderEnv["DB"]>, key: string, limit: number, at: number, windowMs = 3600_000): Promise<number | null> {
+  const res = await db
+    .prepare(
+      `INSERT INTO cms_login_attempts(key, at)
+       SELECT ?1, ?2
+       WHERE (SELECT COUNT(*) FROM cms_login_attempts WHERE key = ?1 AND at > ?3) < ?4`,
+    )
+    .bind(key, at, at - windowMs, limit)
+    .run();
+  if (res.meta.changes !== 1 || !res.meta.last_row_id) return null;
+  return res.meta.last_row_id;
+}
+
+export async function placeOrder(input: {
+  request: Request;
+  env: OrderEnv;
+  ctx?: WaitUntil;
+  fetchImpl?: typeof fetch;
+  /** Local development only (no Turnstile secret on localhost): skip the bot check. */
+  skipTurnstile?: boolean;
+  /** Overrides store.config.ts limits.maxOrdersPerIpPerHour (tests). */
+  ipLimitPerHour?: number;
+  /**
+   * Overrides payment.autoInvoice (tests). Omit to follow store.config.ts,
+   * which defaults to creating the BTCPay invoice at checkout.
+   */
+  autoInvoice?: boolean;
+  /** The signed-in shopper, if any. Subscription lines need a verified account. */
+  customer?: { id: string; verified: boolean } | null;
+}): Promise<Response> {
+  if (input.request.method !== "POST") return json(405, { error: "method_not_allowed" });
+  if (!isSameOrigin(input.request)) return json(403, { error: "bad_origin" });
+
+  const secret = input.env.TURNSTILE_SECRET_KEY?.trim() ?? "";
+  if (!secret && !input.skipTurnstile) return json(503, { error: "not_configured" });
+
+  // Cheap first refusal before the body is buffered: a maximal request is
+  // never materialized into isolate memory. Chunked requests have no
+  // Content-Length and fall through to the check after the read.
+  if (Number(input.request.headers.get("content-length")) > 16_000) return json(400, invalid("body"));
+  let body: unknown;
+  try {
+    const text = await input.request.text();
+    if (text.length > 16_000) return json(400, invalid("body"));
+    body = JSON.parse(text);
+  } catch {
+    return json(400, invalid("body"));
+  }
+
+  const parsed = parseOrderPayload(body);
+  if (isFieldError(parsed)) return json(400, parsed);
+  if (parsed.honeypot) {
+    return json(201, { orderId: createOrderId(), receiptToken: createReceiptToken() });
+  }
+
+  if (!input.skipTurnstile) {
+    if (!parsed.turnstileToken) return json(400, invalid("turnstileToken"));
+    const turnstile = await verifyTurnstile({
+      secret,
+      token: parsed.turnstileToken,
+      remoteIp: clientIp(input.request),
+      fetchImpl: input.fetchImpl,
+    });
+    if (!turnstile.ok) return json(403, { error: "turnstile_failed" });
+  }
+
+  const db = getDb({ runtime: { env: { DB: input.env.DB } } });
+  if (!db) return json(503, { error: "not_configured" });
+
+  // Prices and availability come from the products table, never the client.
+  const products = await getProducts(db, parsed.lines.map((l) => l.slug));
+  const unknown = parsed.lines.find((l) => {
+    const p = products.get(splitKey(l.slug).slug);
+    return p?.status !== "active" || !resolveKey(p, l.slug);
+  });
+  if (unknown) return json(400, { error: "invalid", field: "lines.slug", slug: unknown.slug });
+
+  // Digital-only orders ship nothing: no address, phone or shipping rate is asked for or kept.
+  const digitalOnly = allDigital(parsed.lines.map((l) => products.get(splitKey(l.slug).slug)?.kind));
+  if (digitalOnly) {
+    parsed.buyerAddress = null; parsed.buyerCity = null; parsed.buyerPostalCode = null; parsed.buyerPhone = null;
+  } else {
+    // The phone follows Settings → Checkout text: required (default), optional, or not asked and never kept.
+    if (PHONE_POLICY === "off") parsed.buyerPhone = null;
+    const missing = ([["buyer.address", parsed.buyerAddress], ["buyer.city", parsed.buyerCity], ["buyer.postalCode", parsed.buyerPostalCode], ["buyer.phone", PHONE_POLICY === "required" ? parsed.buyerPhone : "-"]] as const)
+      .find(([, v]) => !v);
+    if (missing) return json(400, invalid(missing[0]));
+  }
+
+  // Subscription lines: a verified account (renewal invoices go to its email),
+  // and a live plan of that very product. The saving is computed here.
+  const planLines = parsed.lines.filter((l) => l.plan != null);
+  if (planLines.length && !input.customer?.verified) return json(403, { error: "subscription_needs_account" });
+  const { plans, cents: planCents, bad } = await subscriptionSavings(db, products, parsed.lines);
+  if (bad) return json(400, { error: "invalid", field: "lines.plan", slug: bad, message: "That subscription option isn’t available any more. Pick another." });
+  // Fails closed: an order is never stored with readable buyer details.
+  let sealKeys;
+  try {
+    const [sealer, indexer] = await Promise.all([loadSealer(input.env.PII_SEAL_PUBLIC_KEY), loadIndexer(input.env.PII_INDEX_KEY)]);
+    sealKeys = sealer && indexer ? { sealer, indexer } : null;
+  } catch {
+    sealKeys = null;
+  }
+  if (!sealKeys) {
+    console.warn("order refused: customer-data encryption keys are not configured");
+    return json(503, { error: "not_configured" });
+  }
+
+  // Reservations hold stock unpaid: cap how many one email can hold at once.
+  const open = await db
+    .prepare(
+      "SELECT COUNT(*) AS n FROM orders WHERE (buyer_email_idx = ?1 OR buyer_email = ?2 COLLATE NOCASE) AND status IN ('reserved', 'awaiting_payment')",
+    )
+    .bind(await sealKeys.indexer(parsed.buyerEmail), parsed.buyerEmail)
+    .first<{ n: number }>();
+  if ((open?.n ?? 0) >= LIMITS.maxOpenOrdersPerEmail) return json(429, { error: "too_many_open_orders" });
+
+  // And per IP, so many emails can't hold a whole drop either. Only orders
+  // actually placed count. The key is a keyed hash, so no IP is stored; rows
+  // go after a day (src/index.tsx cron).
+  const ip = clientIp(input.request);
+  const ipKey = ip ? `order:ip:${(await sealKeys.indexer(`ip:${ip}`)).slice(0, 32)}` : null;
+  const ipLimit = input.ipLimitPerHour ?? LIMITS.maxOrdersPerIpPerHour;
+
+  // Discounts: computed here from the products table, never sent by the browser.
+  const emailIdx = await sealKeys.indexer(parsed.buyerEmail);
+  const picked = await pickDiscounts(db, [...products.values()], parsed.lines, parsed.discountCode, emailIdx);
+  if (picked.codeError) return json(400, { error: "invalid", field: "discountCode", message: picked.codeError });
+  // Codes and automatic discounts first, then the subscription saving; never below zero.
+  const discountCents = Math.min(picked.subtotalCents, picked.discountCents + planCents);
+
+  // Shipping: the zone for the country, and the rate picked (or the cheapest).
+  // Weight brackets count the products' weight; an unweighed product is 0 g.
+  const [zones, taxRates, taxSettings] = await Promise.all([loadZones(db), loadTaxRates(db), loadSettings(db)]);
+  // Digital products weigh nothing; a digital-only order has no shipping at all.
+  const weightG = parsed.lines.reduce((n, l) => { const p = products.get(splitKey(l.slug).slug); return n + l.quantity * (p?.kind === "digital" ? 0 : p?.weightG ?? 0); }, 0);
+  let rate: { id: number; name: string; priceCents: number } | null = null;
+  if (!digitalOnly) {
+    const quote = quoteShipping(zones, parsed.buyerCountry, picked.subtotalCents - discountCents, picked.freeShipping, weightG);
+    if (!quote.ok) return json(400, { error: "invalid", field: "buyer.country", message: quote.error });
+    const pickedRate = parsed.shippingRate === null ? quote.rates[0] ?? null : quote.rates.find((r) => r.id === parsed.shippingRate);
+    if (pickedRate === undefined) return json(400, { error: "invalid", field: "shippingRate", message: "That shipping option isn’t available for this order. Pick another." });
+    rate = pickedRate;
+  }
+
+  // VAT: the buyer's country's rate under the shop's mode. Inclusive prices
+  // contain the tax (it changes no total); exclusive prices are pre-tax and
+  // the invoice adds it on top (lib/autoInvoice adds it to the total).
+  const mode = taxMode(taxSettings);
+  const vat: OrderVat = orderVatForCountry(taxRates, mode, parsed.buyerCountry, picked.lineCents, discountCents, rate?.priceCents ?? 0);
+
+  const receiptToken = createReceiptToken();
+  const receiptSha256 = await sha256Hex(receiptToken);
+  // Claim the IP slot in the same statement that checks the cap. A count
+  // followed by a later insert lets concurrent requests all pass the count.
+  let ipSlot: number | null = null;
+  if (ipKey) {
+    ipSlot = await claimIpSlot(db, ipKey, ipLimit, Date.now());
+    if (ipSlot == null) return json(429, { error: "rate_limited" });
+  }
+  let reserved;
+  try {
+    reserved = await reserveOrder(db, {
+      id: createOrderId(),
+      receiptSha256,
+      receiptExpiresAt: receiptExpiresAt(),
+      lines: parsed.lines,
+      buyerName: parsed.buyerName,
+      buyerEmail: parsed.buyerEmail,
+      buyerCountry: parsed.buyerCountry,
+      buyerAddress: parsed.buyerAddress,
+      buyerCity: parsed.buyerCity,
+      buyerPostalCode: parsed.buyerPostalCode,
+      buyerPhone: parsed.buyerPhone,
+      buyerNote: parsed.buyerNote,
+      ackPayInvoiced: true,
+      ackReadPayPage: true,
+      ackOptional: parsed.ackOptional,
+      status: "reserved",
+      seal: sealKeys,
+      // Enforced again inside the reservation batch: the count above can be
+      // raced by concurrent checkouts from many IPs.
+      maxOpenOrders: LIMITS.maxOpenOrdersPerEmail,
+      discounts: picked.applied.map((a) => ({
+        id: a.discount.id, amountCents: a.amountCents, freeShipping: a.freeShipping, title: a.discount.title,
+        usageLimit: a.discount.usageLimit, oncePerCustomer: a.discount.oncePerCustomer,
+      })),
+      extraDiscounts: planCents > 0 ? [{ title: "Subscribe and save", amountCents: planCents }] : [],
+      emailIdx,
+      shipping: rate ? { name: rate.name, quoteCents: rate.priceCents } : null,
+      vat,
+      vatMode: vat.rateBps > 0 && mode !== 'off' ? mode : null,
+    });
+  } catch (error) {
+    if (ipSlot != null) await db.prepare("DELETE FROM cms_login_attempts WHERE rowid = ?1").bind(ipSlot).run();
+    if (error instanceof StockError && error.code === "unavailable") {
+      return json(409, { error: "out_of_stock", slug: error.slug ?? parsed.lines[0]?.slug });
+    }
+    if (error instanceof StockError && error.code === "invalid") {
+      return json(400, { error: "invalid" });
+    }
+    if (error instanceof StockError && error.code === "discount") {
+      return json(409, { error: "discount_unavailable" });
+    }
+    if (error instanceof StockError && error.code === "email_limit") {
+      return json(429, { error: "too_many_open_orders" });
+    }
+    console.warn("order reserve failed");
+    return json(500, { error: "server_error" });
+  }
+
+  // Subscriptions start pending; the first payment activates them (lib/subscriptions.ts).
+  if (planLines.length && input.customer) {
+    const at = Date.now();
+    const subs = await Promise.all(planLines.map(async (l) => {
+      const id = createSubscriptionId();
+      const pii = await seal(sealKeys.sealer, {
+        name: parsed.buyerName, address: parsed.buyerAddress || null, city: parsed.buyerCity || null,
+        postalCode: parsed.buyerPostalCode || null, phone: parsed.buyerPhone,
+      }, rowAad("subscriptions", id));
+      return { id, l, p: plans.get(l.plan as number)!, pii };
+    }));
+    try {
+      await db.batch(subs.flatMap(({ id, l, p, pii }) => [
+        db.prepare(
+          `INSERT INTO subscriptions (id, customer_id, plan_id, item_key, quantity, interval, interval_count, discount_pct,
+             status, pii, country, shipping_rate, origin_order_id, last_order_id, last_order_at, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', ?9, ?10, ?11, ?12, ?12, ?13, ?13, ?13)`,
+        ).bind(id, input.customer!.id, p.id, l.slug, l.quantity, p.interval, p.interval_count, p.discount_pct, pii,
+          parsed.buyerCountry, rate?.name ?? null, reserved.id, at),
+        db.prepare("INSERT INTO subscription_orders (subscription_id, cycle, order_id, created_at) VALUES (?1, 0, ?2, ?3)").bind(id, reserved.id, at),
+      ]));
+    } catch {
+      console.warn("subscription create failed", reserved.id);
+    }
+  }
+
+  // One call, after the reservation exists. Failure leaves the order reserved;
+  // the buyer then sees the manual-invoice page. See lib/autoInvoice.ts.
+  // The IP slot was already claimed above; a failed reserve deletes it.
+  let checkoutUrl: string | undefined;
+  if (input.autoInvoice !== false) {
+    checkoutUrl = await issueCheckoutInvoice({
+      db,
+      env: input.env,
+      orderId: reserved.id,
+      shippingCents: rate?.priceCents ?? 0,
+      fetchImpl: input.fetchImpl,
+      enabled: input.autoInvoice,
+    });
+  }
+
+  // Pre-order items: the order keeps the note it was placed with.
+  const preorder = [...new Set(parsed.lines.map((l) => products.get(splitKey(l.slug).slug)?.preorderNote).filter((n): n is string => !!n))].join('; ');
+  if (preorder) {
+    await db.prepare("INSERT INTO cms_order_meta (order_id, source, updated_at, preorder_note) VALUES (?1, 'web', ?2, ?3) ON CONFLICT(order_id) DO UPDATE SET preorder_note = excluded.preorder_note")
+      .bind(reserved.id, Date.now(), preorder.slice(0, 300)).run();
+  }
+  await emitWebhook({ DB: db }, 'order.created', reserved.id, { ctx: input.ctx });
+  const itemCount = reserved.lines.reduce((sum, line) => sum + line.quantity, 0);
+  // Cloudflare cancels a bare fire-and-forget fetch once the response returns.
+  // waitUntil keeps it alive; without ctx we await with a short timeout instead.
+  await notifyOwner(
+    input.env,
+    orderReservedNotice({ id: reserved.id, totalCents: reserved.totalCents, itemCount }),
+    { ctx: input.ctx, fetchImpl: input.fetchImpl },
+  );
+
+  return json(201, checkoutUrl ? { orderId: reserved.id, receiptToken, checkoutUrl } : { orderId: reserved.id, receiptToken });
+}

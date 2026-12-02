@@ -1,0 +1,1257 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+/*
+ * Bitpify storefront: cart, product page, cart page, checkout and the
+ * order-received page. Plain JS, no build step.
+ *
+ * Prices and stock come from the server (#shop-data). The cart in
+ * localStorage holds only { slug, quantity }; the server re-prices every
+ * order from the products table.
+ */
+(function () {
+  'use strict';
+
+  var CART_KEY = 'bitpifyCart';
+  var dataEl = document.getElementById('shop-data');
+  var DATA = { currency: 'EUR', maxPerPiece: 10, rate: null, invoiceHours: 6, products: {} };
+  try { if (dataEl) DATA = JSON.parse(dataEl.textContent); } catch (e) { /* keep defaults */ }
+
+  // ── Analytics (core/analytics.ts): no cookies, nothing stored here ─────
+  // Staff browsers (flagged by the admin), the theme editor's preview frame
+  // and automated browsers are not counted.
+  var counted = (function () {
+    try { if (localStorage.getItem('bitpifyStaff') === '1') return false; } catch (e) { /* storage off: still count */ }
+    return window.self === window.top && !navigator.webdriver;
+  })();
+  function track(kind, slug) {
+    if (!counted || !navigator.sendBeacon) return;
+    var body = { k: kind, p: location.pathname, r: document.referrer || '', u: new URLSearchParams(location.search).get('utm_source') || '' };
+    if (slug) body.s = String(slug).split(':')[0];
+    try { navigator.sendBeacon('/api/cms/v', new Blob([JSON.stringify(body)], { type: 'application/json' })); } catch (e) { /* never break the page */ }
+  }
+  (function () {
+    var productEl = document.querySelector('section.product[data-product]');
+    track('view', productEl ? productEl.getAttribute('data-product') : null);
+    if (document.querySelector('[data-page="checkout"]')) track('checkout');
+  })();
+
+  // ── Small page helpers (no inline scripts: CSP) ─────────────────────────
+  // <div data-autoreload="30">: refresh while waiting for a payment.
+  var reloadEl = document.querySelector('[data-autoreload]');
+  if (reloadEl) setTimeout(function () { location.reload(); }, Math.max(5, +reloadEl.getAttribute('data-autoreload') || 30) * 1000);
+  // <form data-confirm="…">: ask before submitting (account deletion and the like).
+  document.addEventListener('submit', function (e) {
+    var f = e.target;
+    if (f && f.dataset && f.dataset.confirm && !confirm(f.dataset.confirm)) e.preventDefault();
+  });
+
+  // "Buy again" on an account order: put its lines in the cart (slug~qty,…) and open it.
+  // The cart page caps to stock and the server re-prices at checkout.
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-buy-again]');
+    if (!b) return;
+    var max = Math.max(1, +b.getAttribute('data-max') || 10);
+    var lines = [];
+    try { var raw = JSON.parse(localStorage.getItem('bitpifyCart') || '{}'); if (raw && Array.isArray(raw.lines)) lines = raw.lines.filter(function (l) { return l && typeof l.slug === 'string' && typeof l.quantity === 'number'; }); } catch (x) { lines = []; }
+    b.getAttribute('data-buy-again').split(',').forEach(function (pair) {
+      var i = pair.lastIndexOf('~'), slug = pair.slice(0, i), qty = Math.floor(+pair.slice(i + 1));
+      if (!slug || !(qty > 0)) return;
+      var at = lines.findIndex(function (l) { return l.slug === slug; });
+      if (at < 0) lines.push({ slug: slug, quantity: Math.min(max, qty) });
+      else lines[at].quantity = Math.min(max, lines[at].quantity + qty);
+    });
+    try { localStorage.setItem('bitpifyCart', JSON.stringify({ lines: lines })); } catch (x) { /* private mode */ }
+    location.href = '/shop/cart';
+  });
+
+  // ── Money ─────────────────────────────────────────────────────────────
+  // Prices show in BTC, with the store-currency value below. Products priced
+  // in BTC carry exact sats; others are converted at the shop rate. Without a
+  // rate, store-currency prices only. Same rules as views/shop.tsx <Price>.
+  var fiatFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: DATA.currency });
+  function fiatText(cents) { return fiatFmt.format((cents || 0) / 100); }
+  function sats(cents) { return DATA.rate ? Math.round((cents * 1e6) / DATA.rate.perBtc) : null; }
+  function btcText(s) {
+    var t = (Math.abs(s) / 1e8).toFixed(8).replace(/\.?0+$/, '');
+    return (s < 0 ? '−' : '') + Number(t).toLocaleString('en-US', { maximumFractionDigits: 8 }) + ' BTC';
+  }
+  /** One amount as text: BTC when there is a rate (or exact sats), else the store currency. */
+  function fiat(cents, exactSats) {
+    var s = exactSats != null ? exactSats : sats(cents);
+    return s === null ? fiatText(cents) : btcText(s);
+  }
+  /** Fills a [data-price] block: BTC on top, store currency below. */
+  function fillPrice(root, cents, exactSats, from) {
+    if (!root) return;
+    var s = exactSats != null ? exactSats : sats(cents);
+    root.classList.toggle('no-btc', s === null);
+    var m = root.querySelector('[data-price-main]');
+    if (m) m.textContent = (from ? 'From ' : '') + (s === null ? fiatText(cents) : btcText(s));
+    var sub = root.querySelector('[data-price-sub]');
+    if (sub) {
+      var show = s !== null && !!DATA.rate;
+      sub.hidden = !show;
+      sub.textContent = show ? (exactSats != null ? '≈ ' : '') + fiatText(cents) : '';
+    }
+  }
+  function lineSats(l) { return l.lineSats != null ? l.lineSats : sats(l.lineCents); }
+  function totalSats(lines) {
+    var t = 0;
+    for (var i = 0; i < lines.length; i++) { var x = lineSats(lines[i]); if (x === null) return null; t += x; }
+    return t;
+  }
+
+  // ── Checkout token (abandoned checkouts) ──────────────────────────────
+  // A random id for this browser's checkout; the server stores only its hash.
+  var CHECKOUT_KEY = 'bitpifyCheckout';
+  function checkoutToken(create) {
+    var t = '';
+    try { t = localStorage.getItem(CHECKOUT_KEY) || ''; } catch (e) { return ''; }
+    if (!/^[A-Za-z0-9_-]{32,64}$/.test(t)) t = '';
+    if (!t && create) {
+      var b = crypto.getRandomValues(new Uint8Array(32));
+      t = btoa(String.fromCharCode.apply(null, Array.from(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      try { localStorage.setItem(CHECKOUT_KEY, t); } catch (e) { return ''; }
+    }
+    return t;
+  }
+  function forgetCheckoutToken() { try { localStorage.removeItem(CHECKOUT_KEY); } catch (e) { /* private mode */ } }
+
+  // ── Cart storage ──────────────────────────────────────────────────────
+  function readLines() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(CART_KEY) || '{}');
+      if (!raw || !Array.isArray(raw.lines)) return [];
+      return raw.lines.filter(function (l) {
+        return l && typeof l.slug === 'string' && typeof l.quantity === 'number' && isFinite(l.quantity);
+      });
+    } catch (e) { return []; }
+  }
+  function writeLines(lines) {
+    try { localStorage.setItem(CART_KEY, JSON.stringify({ lines: lines })); } catch (e) { /* private mode */ }
+    updateBadge();
+    window.dispatchEvent(new CustomEvent('bitpify:cart'));
+  }
+  function capFor(slug) {
+    var p = DATA.products[slug];
+    var stock = p ? p.stock : null;
+    return Math.min(DATA.maxPerPiece, stock === null || stock === undefined ? DATA.maxPerPiece : stock);
+  }
+  /** Lines for products this page knows, capped to stock and the per-order limit. */
+  function resolvedCart() {
+    var lines = [], removed = [], seen = {};
+    readLines().forEach(function (l) {
+      if (seen[l.slug]) return;
+      seen[l.slug] = true;
+      var p = DATA.products[l.slug];
+      if (!p) return;
+      if (p.stock === 0) { removed.push(p.variant ? p.name + ' (' + p.variant + ')' : p.name); return; }
+      var qty = Math.min(capFor(l.slug), Math.max(0, Math.floor(l.quantity)));
+      // A subscription line keeps its plan; the server checks it and prices the saving.
+      var plan = Number.isInteger(l.plan) && l.plan > 0 ? l.plan : null;
+      if (qty > 0) lines.push({ slug: l.slug, name: p.name, variant: p.variant || '', preorder: p.preorder || '', image: p.image, priceCents: p.priceCents, priceSats: p.priceSats != null ? p.priceSats : null, quantity: qty, lineCents: p.priceCents * qty, lineSats: p.priceSats != null ? p.priceSats * qty : null, plan: plan, planLabel: plan ? String(l.planLabel || 'Subscription').slice(0, 80) : '' });
+    });
+    var total = lines.reduce(function (s, l) { return s + l.lineCents; }, 0);
+    return { lines: lines, removed: removed, totalCents: total, totalSats: lines.length ? totalSats(lines) : null };
+  }
+  /** `plan`: undefined keeps the line's purchase option; null makes it one-time; {id, label} subscribes. */
+  function setQuantity(slug, qty, plan) {
+    var old = readLines().find(function (l) { return l.slug === slug; }) || {};
+    var lines = readLines().filter(function (l) { return l.slug !== slug; });
+    var next = Math.min(capFor(slug), Math.max(0, Math.floor(qty)));
+    if (next > 0) {
+      var line = { slug: slug, quantity: next };
+      var keep = plan === undefined ? (old.plan ? { id: old.plan, label: old.planLabel } : null) : plan;
+      if (keep && keep.id) { line.plan = keep.id; line.planLabel = keep.label; }
+      var at = readLines().findIndex(function (l) { return l.slug === slug; });
+      if (at < 0) lines.push(line);
+      else lines.splice(Math.min(at, lines.length), 0, line);
+    }
+    writeLines(lines);
+    return next;
+  }
+  function addToCart(slug, qty, plan) {
+    var p = DATA.products[slug];
+    if (!p || p.stock === 0) return { ok: false, message: 'This piece is not available.' };
+    var current = (readLines().find(function (l) { return l.slug === slug; }) || {}).quantity || 0;
+    var cap = capFor(slug);
+    var want = current + Math.max(1, Math.floor(qty || 1));
+    var next = setQuantity(slug, want, plan === undefined ? null : plan);
+    if (next > current) track('cart', slug);
+    if (next === current) return { ok: true, capped: true, message: 'Already at the limit (' + cap + ').' };
+    if (next < want) return { ok: true, capped: true, message: 'Added up to the limit (' + cap + ').' };
+    return { ok: true, message: 'Added to cart.' };
+  }
+  /** The header badge counts stored lines (other pages may not know every product). */
+  function updateBadge() {
+    var n = readLines().reduce(function (s, l) { return s + Math.max(0, Math.floor(l.quantity)); }, 0);
+    document.querySelectorAll('[data-cart-count]').forEach(function (el) { el.textContent = String(n); el.hidden = n === 0; });
+  }
+  window.addEventListener('storage', function (e) { if (e.key === CART_KEY) { updateBadge(); window.dispatchEvent(new CustomEvent('bitpify:cart')); } });
+  updateBadge();
+
+  // Sort and filter forms on product lists apply as soon as they change.
+  document.addEventListener('change', function (e) {
+    var f = e.target.closest && e.target.closest('form[data-autosubmit]');
+    if (f) f.submit();
+  });
+
+  // ── Theme: announcement rotation, reveal on scroll ────────────────────
+  document.documentElement.classList.add('js');
+  var rotators = [];
+  // Scroll depth for layered showcases: --py runs from 1 (below the fold) through 0 (centred) to -1 (scrolled past).
+  // --pa is the same distance without its sign, for effects that zoom in on the way in and out on the way out.
+  // Timelines get --prog (how far the reading line has travelled down the list) and light each step it passes.
+  var depthArts = [], timelines = [], depthQueued = false;
+  function depthFrame() {
+    depthQueued = false;
+    var vh = window.innerHeight || 1;
+    depthArts.forEach(function (art) {
+      var r = art.getBoundingClientRect();
+      if (r.bottom < -200 || r.top > vh + 200) return;
+      var p = Math.max(-1, Math.min(1, ((r.top + r.height / 2) - vh / 2) / (vh / 2 + r.height / 2)));
+      art.style.setProperty('--py', p.toFixed(3));
+      art.style.setProperty('--pa', Math.abs(p).toFixed(3));
+    });
+    var line = vh * 0.62;
+    timelines.forEach(function (tl) {
+      var r = tl.getBoundingClientRect();
+      if (r.bottom < -200 || r.top > vh + 200) return;
+      tl.style.setProperty('--prog', Math.max(0, Math.min(1, (line - r.top) / Math.max(1, r.height))).toFixed(3));
+      tl.querySelectorAll('.t-tl-step').forEach(function (st) { st.classList.toggle('on', st.getBoundingClientRect().top < line); });
+    });
+  }
+  function queueDepth() { if ((depthArts.length || timelines.length) && !depthQueued) { depthQueued = true; requestAnimationFrame(depthFrame); } }
+  window.addEventListener('scroll', queueDepth, { passive: true });
+  window.addEventListener('resize', queueDepth, { passive: true });
+  function setupTheme() {
+    rotators.forEach(clearInterval);
+    rotators = [];
+    document.querySelectorAll('[data-rotate]').forEach(function (box) {
+      var items = Array.prototype.filter.call(box.children, function (x) { return x.style.display !== 'none'; });
+      if (items.length < 2) return;
+      var i = 0;
+      items[0].classList.add('on');
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      rotators.push(setInterval(function () { items[i].classList.remove('on'); i = (i + 1) % items.length; items[i].classList.add('on'); }, 5000));
+    });
+    // Slideshows: the track scrolls and snaps natively; this adds arrows, dots and optional autoplay.
+    var calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    document.querySelectorAll('[data-slideshow]').forEach(function (box) {
+      var track = box.querySelector('[data-ss-track]'), slides = box.querySelectorAll('[data-ss-slide]');
+      if (!track || slides.length < 2) return;
+      var dots = box.querySelectorAll('[data-ss-dot]'), n = slides.length, paused = false, hold = false;
+      function current() { return Math.max(0, Math.min(n - 1, Math.round(track.scrollLeft / Math.max(1, track.clientWidth)))); }
+      function mark() { var c = current(); dots.forEach(function (d, i) { if (i === c) d.setAttribute('aria-current', 'true'); else d.removeAttribute('aria-current'); }); }
+      function go(i) { track.scrollTo({ left: ((i % n) + n) % n * track.clientWidth, behavior: calm ? 'auto' : 'smooth' }); }
+      var raf = 0;
+      track.addEventListener('scroll', function () { cancelAnimationFrame(raf); raf = requestAnimationFrame(mark); }, { passive: true });
+      var prev = box.querySelector('[data-ss-prev]'), next = box.querySelector('[data-ss-next]');
+      if (prev) prev.addEventListener('click', function () { go(current() - 1); });
+      if (next) next.addEventListener('click', function () { go(current() + 1); });
+      dots.forEach(function (d) { d.addEventListener('click', function () { go(parseInt(d.getAttribute('data-ss-dot'), 10)); }); });
+      track.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowLeft') { e.preventDefault(); go(current() - 1); }
+        if (e.key === 'ArrowRight') { e.preventDefault(); go(current() + 1); }
+      });
+      var secs = parseInt(box.getAttribute('data-autoplay') || '', 10), pause = box.querySelector('[data-ss-pause]');
+      if (secs && !calm) {
+        box.addEventListener('mouseenter', function () { hold = true; });
+        box.addEventListener('mouseleave', function () { hold = false; });
+        box.addEventListener('focusin', function () { hold = true; });
+        box.addEventListener('focusout', function () { hold = false; });
+        if (pause) pause.addEventListener('click', function () {
+          paused = !paused;
+          pause.setAttribute('aria-pressed', String(paused));
+          pause.setAttribute('aria-label', paused ? 'Play slideshow' : 'Pause slideshow');
+        });
+        rotators.push(setInterval(function () { if (!paused && !hold && !document.hidden) go(current() + 1); }, secs * 1000));
+      } else if (pause) pause.hidden = true;
+      mark();
+    });
+    // Hero: rotating last line, and the background video for visitors who can use it.
+    var heroCalm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    document.querySelectorAll('[data-rot]').forEach(function (box) {
+      var items = box.children, k = 0;
+      if (items.length < 2) return;
+      box.classList.add('live');
+      items[0].classList.add('on');
+      if (heroCalm) return;
+      var hero = box.closest('.t-hero') || box, hold = false;
+      hero.addEventListener('mouseenter', function () { hold = true; });
+      hero.addEventListener('mouseleave', function () { hold = false; });
+      hero.addEventListener('focusin', function () { hold = true; });
+      hero.addEventListener('focusout', function () { hold = false; });
+      rotators.push(setInterval(function () {
+        if (hold || document.hidden) return;
+        items[k].classList.remove('on'); k = (k + 1) % items.length; items[k].classList.add('on');
+      }, 4000));
+    });
+    document.querySelectorAll('[data-hero-video]').forEach(function (v) {
+      var c = navigator.connection;
+      if (v.getAttribute('src') || heroCalm || window.innerWidth < 760 || (c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || '')))) return;
+      v.setAttribute('src', v.getAttribute('data-hero-video'));
+      v.muted = true;
+      var play = v.play && v.play();
+      if (play && play.catch) play.catch(function () { v.removeAttribute('src'); });
+    });
+    // Slogan tabs: choosing a phrase slides its row of pictures in; optional autoplay.
+    document.querySelectorAll('[data-slogans]').forEach(function (box) {
+      var tabs = Array.prototype.slice.call(box.querySelectorAll('[role="tab"]'));
+      var rows = Array.prototype.slice.call(box.querySelectorAll('[role="tabpanel"]'));
+      var track = box.querySelector('.t-slogan-track');
+      if (!tabs.length || tabs.length !== rows.length || !track) return;
+      var cur = 0, hold = false, last = Date.now(), secs = parseInt(box.getAttribute('data-autoplay') || '', 10);
+      box.classList.add('live');
+      function show(i, focus) {
+        cur = ((i % tabs.length) + tabs.length) % tabs.length;
+        last = Date.now();
+        tabs.forEach(function (t, k) {
+          t.classList.toggle('on', k === cur);
+          t.setAttribute('aria-selected', k === cur ? 'true' : 'false');
+          t.tabIndex = k === cur ? 0 : -1;
+        });
+        rows.forEach(function (r, k) {
+          r.classList.toggle('on', k === cur);
+          if (k === cur) r.removeAttribute('inert'); else r.setAttribute('inert', '');
+        });
+        track.style.transform = 'translate3d(' + (-cur * 100) + '%,0,0)';
+        if (focus) tabs[cur].focus();
+      }
+      tabs.forEach(function (t, k) {
+        t.addEventListener('click', function () { show(k); });
+        t.addEventListener('keydown', function (e) {
+          var d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+          if (d) { e.preventDefault(); show(cur + d, true); }
+          else if (e.key === 'Home') { e.preventDefault(); show(0, true); }
+          else if (e.key === 'End') { e.preventDefault(); show(tabs.length - 1, true); }
+        });
+      });
+      show(0);
+      if (secs && !calm && tabs.length > 1) {
+        box.addEventListener('mouseenter', function () { hold = true; });
+        box.addEventListener('mouseleave', function () { hold = false; last = Date.now(); });
+        box.addEventListener('focusin', function () { hold = true; });
+        box.addEventListener('focusout', function () { hold = false; last = Date.now(); });
+        rotators.push(setInterval(function () {
+          if (hold || document.hidden || Date.now() - last < secs * 1000) return;
+          var r = box.getBoundingClientRect();
+          if (r.bottom > 0 && r.top < (window.innerHeight || 0)) show(cur + 1);
+        }, 500));
+      }
+    });
+    // Expanding panels: hover, focus or a press opens one; on narrow screens all are open.
+    document.querySelectorAll('[data-panels]').forEach(function (box) {
+      var panels = Array.prototype.slice.call(box.querySelectorAll('[data-panel]'));
+      if (!panels.length) return;
+      var wide = window.matchMedia('(min-width: 861px)');
+      box.classList.add('live');
+      function sync() {
+        panels.forEach(function (p) {
+          var b = p.querySelector('.t-panel-btn');
+          if (b) b.setAttribute('aria-expanded', !wide.matches || p.classList.contains('open') ? 'true' : 'false');
+        });
+      }
+      function open(p) { panels.forEach(function (q) { q.classList.toggle('open', q === p); }); sync(); }
+      panels.forEach(function (p) {
+        p.addEventListener('mouseenter', function () { if (wide.matches) open(p); });
+        p.addEventListener('focusin', function () { if (wide.matches) open(p); });
+        var b = p.querySelector('.t-panel-btn');
+        if (b) b.addEventListener('click', function () { open(p); });
+      });
+      if (wide.addEventListener) wide.addEventListener('change', sync);
+      sync();
+    });
+    // Layered showcase: chips arrive once the pictures are on screen; the layers then follow scroll and pointer.
+    depthArts = calm ? [] : Array.prototype.slice.call(document.querySelectorAll('[data-parallax],[data-scroll]'));
+    timelines = calm ? [] : Array.prototype.slice.call(document.querySelectorAll('[data-timeline]'));
+    if (calm) document.querySelectorAll('[data-timeline] .t-tl-step').forEach(function (st) { st.classList.add('on'); });
+    // Feature grids: cards rise one after another the first time the grid is on screen.
+    document.querySelectorAll('[data-stagger]').forEach(function (g) {
+      if (calm || !('IntersectionObserver' in window)) { g.classList.add('on'); return; }
+      var io2 = new IntersectionObserver(function (en) { if (en[0].isIntersecting) { g.classList.add('on'); io2.disconnect(); } }, { threshold: 0.12 });
+      io2.observe(g);
+    });
+    depthArts.forEach(function (art) {
+      if (!art.hasAttribute('data-parallax')) return;
+      if (!('IntersectionObserver' in window)) { art.classList.add('on'); return; }
+      var seen = new IntersectionObserver(function (en) { if (en[0].isIntersecting) { art.classList.add('on'); seen.disconnect(); } }, { threshold: 0.25 });
+      seen.observe(art);
+      if (!window.matchMedia('(pointer: fine)').matches) return;
+      var sec = art.closest('.t-section') || art;
+      sec.addEventListener('pointermove', function (e) {
+        var r = sec.getBoundingClientRect();
+        art.style.setProperty('--mx', (((e.clientX - r.left) / Math.max(1, r.width)) * 2 - 1).toFixed(3));
+        art.style.setProperty('--my', (((e.clientY - r.top) / Math.max(1, r.height)) * 2 - 1).toFixed(3));
+      });
+      sec.addEventListener('pointerleave', function () { art.style.setProperty('--mx', '0'); art.style.setProperty('--my', '0'); });
+    });
+    depthFrame();
+    // Stats with "Count up when shown": the number climbs from zero once; the full figure is already in the markup.
+    document.querySelectorAll('dd[data-count]').forEach(function (dd) {
+      if (calm || !('IntersectionObserver' in window) || dd.getAttribute('data-counted')) return;
+      var full = dd.textContent, num = dd.getAttribute('data-count'), at = full.indexOf(num);
+      var target = parseFloat(num.replace(/,/g, '')), dec = (num.split('.')[1] || '').length, commas = num.indexOf(',') > -1;
+      if (at < 0 || !(target > 0)) return;
+      var pre = full.slice(0, at), post = full.slice(at + num.length);
+      function fmt(x) { var s = x.toFixed(dec); return commas ? s.replace(/\B(?=(\d{3})+(?!\d))/g, ',') : s; }
+      dd.textContent = pre + fmt(0) + post;
+      var watch = new IntersectionObserver(function (en) {
+        if (!en[0].isIntersecting) return;
+        watch.disconnect();
+        dd.setAttribute('data-counted', '1');
+        var t0 = performance.now();
+        (function tick(t) {
+          var p = Math.min(1, (t - t0) / 1400), e = p === 1 ? 1 : 1 - Math.pow(2, -10 * p);
+          dd.textContent = p === 1 ? full : pre + fmt(target * e) + post;
+          if (p < 1) requestAnimationFrame(tick);
+        })(t0);
+      }, { threshold: 0.6 });
+      watch.observe(dd);
+    });
+    var reveal = document.querySelectorAll('.t-reveal:not(.is-in)');
+    if (!reveal.length) return;
+    if (!('IntersectionObserver' in window)) { reveal.forEach(function (el) { el.classList.add('is-in'); }); return; }
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) { if (en.isIntersecting) { en.target.classList.add('is-in'); io.unobserve(en.target); } });
+    }, { rootMargin: '0px 0px -8% 0px' });
+    reveal.forEach(function (el) { io.observe(el); });
+  }
+  setupTheme();
+  // The theme editor swaps the page body after each change.
+  window.addEventListener('bitpify:rerender', function () { updateBadge(); setupTheme(); });
+
+  // ── Code block sections: Copy puts the code on the clipboard ──────────
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-copy-code]');
+    if (!b) return;
+    var code = b.parentNode.querySelector('code');
+    if (!code || !navigator.clipboard) return;
+    navigator.clipboard.writeText(code.textContent).then(function () {
+      b.textContent = 'Copied';
+      setTimeout(function () { b.textContent = 'Copy'; }, 1600);
+    }, function () { /* clipboard refused: the code stays selectable */ });
+  });
+
+  // ── Video sections: YouTube and Vimeo load only after the visitor presses play ──
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest && e.target.closest('[data-video-play]');
+    if (!btn) return;
+    var box = btn.closest('[data-video]'), id = box.getAttribute('data-video-id'), kind = box.getAttribute('data-video');
+    var src = kind === 'youtube'
+      ? 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) + '?autoplay=1&rel=0'
+      : kind === 'vimeo' ? 'https://player.vimeo.com/video/' + encodeURIComponent(id) + '?autoplay=1&dnt=1' : '';
+    if (!src) return;
+    var f = document.createElement('iframe');
+    f.src = src;
+    f.title = box.getAttribute('data-video-title') || 'Video';
+    f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+    f.allowFullscreen = true;
+    f.referrerPolicy = 'strict-origin-when-cross-origin';
+    box.replaceChildren(f);
+    f.focus();
+  });
+
+  // ── Product page ──────────────────────────────────────────────────────
+  var product = document.querySelector('.product[data-slug]');
+  if (product) {
+    var productSlug = product.getAttribute('data-product') || product.getAttribute('data-slug');
+    var qtyInput = document.getElementById('qty');
+    var status = document.getElementById('add-status');
+    var readQty = function () { var v = parseInt(qtyInput ? qtyInput.value : '1', 10); return isFinite(v) && v > 0 ? v : 1; };
+    // Purchase options: one-time (null) or a subscription plan ({ id, label }).
+    var selectedPlan = function () {
+      var r = product.querySelector('input[name="purchase"]:checked');
+      var id = r ? Number(r.value) : 0;
+      return id > 0 ? { id: id, label: r.getAttribute('data-plan-label') || 'Subscription' } : null;
+    };
+    var currentKey = function () { return product.getAttribute('data-slug'); };
+    product.addEventListener('click', function (e) {
+      var step = e.target.closest('[data-step]');
+      if (step && qtyInput) {
+        var max = parseInt(qtyInput.max || '99', 10);
+        qtyInput.value = String(Math.min(max, Math.max(1, readQty() + parseInt(step.getAttribute('data-step'), 10))));
+      }
+      var thumb = e.target.closest('.thumb-btn');
+      if (thumb) showImage(thumb.getAttribute('data-src'));
+      if (e.target.closest('[data-add-to-cart]')) {
+        var r = addToCart(currentKey(), readQty(), selectedPlan());
+        if (status) status.textContent = r.message + (r.ok ? ' ' : '');
+        if (r.ok && drawerEl()) { if (status) status.textContent = r.message; openDrawer(); }
+        else if (status && r.ok) { var a = document.createElement('a'); a.href = '/shop/cart'; a.textContent = 'View cart →'; status.appendChild(a); }
+      }
+      if (e.target.closest('[data-buy-now]')) {
+        var b = addToCart(currentKey(), readQty(), selectedPlan());
+        if (b.ok) location.assign('/shop/checkout'); else if (status) status.textContent = b.message;
+      }
+    });
+    function showImage(src) {
+      var main = document.getElementById('gallery-main');
+      var thumb = null;
+      product.querySelectorAll('.thumb-btn').forEach(function (b) { if (b.getAttribute('data-src') === src) thumb = b; });
+      if (main && src) {
+        main.src = src;
+        var set = thumb && thumb.getAttribute('data-srcset');
+        if (set) main.setAttribute('srcset', set); else main.removeAttribute('srcset');
+        if (thumb && thumb.getAttribute('data-alt')) main.alt = thumb.getAttribute('data-alt');
+      }
+      product.querySelectorAll('.thumb-btn').forEach(function (b) { var on = b.getAttribute('data-src') === src; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    }
+
+    // Variants: the option radios pick a stock key; price, stock, photo and the buttons follow it.
+    var variants = Object.keys(DATA.products).filter(function (k) { return DATA.products[k].product === productSlug && DATA.products[k].options; });
+    if (variants.length) {
+      var selected = function () {
+        return Array.prototype.map.call(product.querySelectorAll('fieldset.variant-opt'), function (fs) {
+          var c = fs.querySelector('input:checked'); return c ? c.value : null;
+        });
+      };
+      var find = function (opts) {
+        return variants.find(function (k) { return DATA.products[k].options.every(function (v, i) { return v === opts[i]; }); }) || null;
+      };
+      var stockText = function (q) { return q === null || q === undefined ? 'Ask' : q <= 0 ? 'Sold out' : q === 1 ? '1 unit remaining' : q + ' units available'; };
+      var applyVariant = function (moveImage) {
+        var opts = selected();
+        var key = find(opts);
+        var item = key ? DATA.products[key] : null;
+        var q = item ? item.stock : 0;
+        var out = !item || (q !== null && q <= 0);
+        product.setAttribute('data-slug', key || productSlug);
+        product.querySelectorAll('[data-opt-value]').forEach(function (el) { el.textContent = opts[+el.getAttribute('data-opt-value')] ? ': ' + opts[+el.getAttribute('data-opt-value')] : ''; });
+        // Pills whose combination with the other choices is sold out are struck through (still selectable).
+        product.querySelectorAll('input[data-opt]').forEach(function (inp) {
+          var i = +inp.getAttribute('data-opt'), trial = opts.slice(); trial[i] = inp.value;
+          var k = find(trial), st = k ? DATA.products[k].stock : 0;
+          inp.parentElement.classList.toggle('oos', !k || (st !== null && st <= 0));
+        });
+        var price = document.getElementById('product-price');
+        if (price && item) {
+          var pb = price.querySelector('[data-price]');
+          fillPrice(pb, item.priceCents, item.priceSats);
+          var was = price.querySelector('[data-price-was]'), pill = price.querySelector('[data-sale-pill]');
+          if (was) { var onSale = item.wasCents && item.wasCents > item.priceCents; was.hidden = !onSale; was.textContent = onSale ? fiat(item.wasCents, item.wasSats) : ''; if (pill) { pill.hidden = !onSale; pill.textContent = onSale ? 'Save ' + Math.max(1, Math.round((1 - item.priceCents / item.wasCents) * 100)) + '%' : ''; } }
+        }
+        var badge = document.getElementById('stock-badge');
+        if (badge) { badge.textContent = item ? stockText(q) : 'Unavailable'; badge.className = 'stock-badge ' + (q === null ? 'unknown' : out ? 'out' : 'in'); }
+        if (qtyInput) { var cap = Math.max(1, Math.min(DATA.maxPerPiece, q === null ? DATA.maxPerPiece : q)); qtyInput.max = String(cap); if (readQty() > cap) qtyInput.value = String(cap); }
+        product.querySelectorAll('[data-add-to-cart],[data-buy-now]').forEach(function (btn) {
+          btn.disabled = out;
+          btn.setAttribute(btn.hasAttribute('data-buy-now') ? 'data-buy-now' : 'data-add-to-cart', key || '');
+          if (btn.hasAttribute('data-buy-now')) btn.textContent = out ? 'Sold out' : (btn.getAttribute('data-buy-label') || 'Buy now');
+        });
+        if (moveImage && item && item.image) showImage(item.image);
+        if (key && history.replaceState) {
+          var url = new URL(location.href); url.searchParams.set('variant', key.split(':')[1]);
+          history.replaceState(null, '', url.pathname + url.search);
+        }
+        if (status) status.textContent = '';
+      };
+      product.addEventListener('change', function (e) { if (e.target.matches('input[data-opt]')) applyVariant(true); });
+      applyVariant(false);
+    }
+  }
+
+  // ── Line rendering (cart and checkout) ────────────────────────────────
+  var linesEl = document.getElementById('cart-lines');
+  var template = document.getElementById('line-template');
+  var show = function (el, msg) { if (el) { el.textContent = msg || ''; el.hidden = !msg; } };
+  function stockText(slug) {
+    var p = DATA.products[slug];
+    return !p || p.stock === null || p.stock === undefined ? 'Ask about stock' : p.stock + ' available';
+  }
+  function renderLines(editable) {
+    if (!linesEl || !template) return null;
+    var cart = resolvedCart();
+    var has = cart.lines.length > 0;
+    var loading = document.getElementById('cart-loading');
+    if (loading) loading.hidden = true;
+    var empty = document.getElementById('cart-empty');
+    if (empty) empty.hidden = has;
+    var filled = document.getElementById('cart-filled');
+    if (filled) filled.hidden = !has;
+    linesEl.replaceChildren();
+    cart.lines.forEach(function (l) {
+      var frag = template.content.cloneNode(true);
+      var art = frag.querySelector('[data-line]');
+      art.dataset.slug = l.slug;
+      art.dataset.qty = String(l.quantity);
+      frag.querySelector('[data-line-name]').textContent = l.name;
+      var vEl = frag.querySelector('[data-line-variant]');
+      if (vEl) { var vt = [l.variant, l.planLabel, l.preorder ? 'Pre-order: ' + l.preorder : ''].filter(Boolean).join(' · '); vEl.textContent = vt; vEl.hidden = !vt; }
+      art.dataset.plan = l.plan ? String(l.plan) : '';
+      var img = frag.querySelector('[data-line-image]');
+      if (l.image) { img.src = l.image; img.alt = l.name; } else img.remove();
+      var q = frag.querySelector('[data-line-qty]');
+      if (q) q.textContent = String(l.quantity);
+      var qi = frag.querySelector('[data-line-qty-input]');
+      if (qi) { qi.value = String(l.quantity); qi.max = String(capFor(l.slug)); qi.setAttribute('aria-label', 'Quantity for ' + l.name); }
+      var each = frag.querySelector('[data-line-each]');
+      if (each) each.textContent = fiat(l.priceCents, l.priceSats);
+      var stock = frag.querySelector('[data-line-stock]');
+      if (stock) stock.textContent = stockText(l.slug);
+      var total = frag.querySelector('[data-line-total]');
+      if (total) total.textContent = fiat(l.lineCents, l.lineSats);
+      var unit = frag.querySelector('[data-line-unit]');
+      if (unit) { unit.hidden = l.quantity <= 1; fillPrice(unit.querySelector('[data-price]'), l.priceCents, l.priceSats); }
+      fillPrice(frag.querySelector('.line-total [data-price]'), l.lineCents, l.lineSats);
+      linesEl.appendChild(frag);
+    });
+    fillPrice(document.getElementById('cart-total'), cart.totalCents, cart.totalSats);
+    var note = document.getElementById('estimate-note');
+    if (note) note.hidden = !has || !DATA.rate;
+    return cart;
+  }
+
+  /** One cart line as the API reads it. */
+  function apiLine(l) { return l.plan ? { slug: l.slug, qty: l.quantity, plan: l.plan } : { slug: l.slug, qty: l.quantity }; }
+  /** The discount row's label: codes and automatic discounts, the subscription saving, or both. */
+  function discountLabel(r) {
+    var sub = r.subscriptionCents || 0;
+    if (!sub) return r.title || 'Discount';
+    return r.discountCents > sub ? (r.title || 'Discount') + ' + Subscribe and save' : 'Subscribe and save';
+  }
+
+  // ── Discounts ─────────────────────────────────────────────────────────
+  // The server prices every discount; this only asks it what the cart would get.
+  var CODE_KEY = 'bitpify.discount';
+  function storedCode() { try { return sessionStorage.getItem(CODE_KEY) || ''; } catch (e) { return ''; } }
+  function storeCode(code) { try { if (code) sessionStorage.setItem(CODE_KEY, code); else sessionStorage.removeItem(CODE_KEY); } catch (e) { /* private mode */ } }
+  var previewSeq = 0;
+  function previewDiscount(lines, code, extra) {
+    var seq = ++previewSeq;
+    var body = { lines: lines, code: code || undefined };
+    if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; }
+    return fetch('/api/cms/discounts/preview', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify(body),
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (b) { return seq === previewSeq ? (b || {}) : null; });
+    }).catch(function () { return seq === previewSeq ? {} : null; });
+  }
+  function showFreeShipping(r) {
+    var el = document.getElementById('free-shipping');
+    if (el) show(el, r && r.freeShipping ? 'Free shipping' + (r.shippingTitle ? ' — ' + r.shippingTitle : '') : '');
+  }
+
+  // ── Cart page ─────────────────────────────────────────────────────────
+  if (document.querySelector('[data-page="cart"]')) {
+    var message = document.getElementById('cart-message');
+    var codeInput = document.getElementById('cart-code');
+    var codeError = document.getElementById('cart-code-error');
+    function showCodeTag(code) {
+      var tag = document.getElementById('cart-code-tag'), entry = document.getElementById('cart-code-entry');
+      if (tag) tag.hidden = !code;
+      if (entry) entry.hidden = !!code;
+      var name = document.getElementById('cart-code-name');
+      if (name) name.textContent = code || '';
+    }
+    var renderCart = function () {
+      var cart = renderLines(true);
+      if (!cart) return;
+      var has = cart.lines.length > 0;
+      var count = cart.lines.reduce(function (n, l) { return n + l.quantity; }, 0);
+      var statusEl = document.getElementById('cart-status');
+      if (statusEl) statusEl.textContent = has ? 'Ready for checkout' : 'Your cart is empty';
+      var pill = document.getElementById('cart-pill');
+      if (pill) { pill.textContent = has ? 'On this device' : 'No items'; pill.classList.toggle('on', has); }
+      var countEl = document.getElementById('cart-count');
+      if (countEl) countEl.textContent = count + ' item' + (count === 1 ? '' : 's');
+      var totalEl = document.getElementById('cart-total');
+      if (totalEl) totalEl.textContent = fiat(cart.totalCents, cart.totalSats);
+      var btn = document.getElementById('checkout-btn');
+      if (btn) {
+        btn.setAttribute('aria-disabled', has ? 'false' : 'true');
+        if (has) btn.setAttribute('href', '/shop/checkout'); else btn.removeAttribute('href');
+      }
+      if (cart.removed.length && message && message.hidden) show(message, cart.removed.join(', ') + (cart.removed.length === 1 ? ' is' : ' are') + ' sold out and was left out of the cart.');
+      var dRow = document.getElementById('cart-discount');
+      if (!has) { if (dRow) dRow.hidden = true; showFreeShipping(null); return; }
+      var code = storedCode();
+      previewDiscount(cart.lines.map(apiLine), code || null).then(function (r) {
+        if (!r) return;
+        if (code && r.codeError) { storeCode(''); showCodeTag(''); show(codeError, r.codeError); }
+        else if (code && r.code) showCodeTag(r.code);
+        var on = r.discountCents > 0;
+        if (dRow) dRow.hidden = !on;
+        if (on) {
+          document.getElementById('cart-discount-label').textContent = discountLabel(r);
+          document.getElementById('cart-discount-fiat').textContent = '−' + fiat(r.discountCents);
+          if (totalEl) totalEl.textContent = fiat(r.totalCents);
+        }
+        showFreeShipping(r);
+      });
+    };
+    var apply = function (slug, want) {
+      var applied = setQuantity(slug, want);
+      var p = DATA.products[slug];
+      if (want > applied && applied > 0) {
+        show(message, p && p.stock !== null && p.stock !== undefined && p.stock < DATA.maxPerPiece
+          ? 'That is the published stock for this piece. Stock is confirmed again before invoicing.'
+          : 'That is the most you can order of one piece.');
+      } else show(message, '');
+    };
+    renderCart();
+    window.addEventListener('bitpify:cart', renderCart);
+    linesEl.addEventListener('click', function (e) {
+      var line = e.target.closest('[data-line]');
+      if (!line) return;
+      var slug = line.dataset.slug, qty = parseInt(line.dataset.qty, 10);
+      var step = e.target.closest('[data-line-step]');
+      if (step) apply(slug, qty + parseInt(step.getAttribute('data-line-step'), 10));
+      if (e.target.closest('[data-line-remove]')) apply(slug, 0);
+    });
+    linesEl.addEventListener('change', function (e) {
+      var input = e.target.closest('[data-line-qty-input]');
+      if (!input) return;
+      var v = parseInt(input.value, 10);
+      apply(input.closest('[data-line]').dataset.slug, isFinite(v) ? Math.max(0, v) : 0);
+    });
+    var checkoutBtn = document.getElementById('checkout-btn');
+    if (checkoutBtn) checkoutBtn.addEventListener('click', function (e) { if (checkoutBtn.getAttribute('aria-disabled') === 'true') e.preventDefault(); });
+    // A code entered here is kept for the checkout (same session key) and priced by the server.
+    var applyCartCode = function () {
+      var code = String((codeInput && codeInput.value) || '').replace(/\s+/g, '').toUpperCase();
+      show(codeError, '');
+      if (!code) { show(codeError, 'Enter a discount code.'); return; }
+      if (!/^[A-Z0-9_-]{3,40}$/.test(code)) { show(codeError, 'This code isn’t valid.'); return; }
+      var cart = renderLines(true);
+      if (!cart || !cart.lines.length) return;
+      var btn = document.getElementById('cart-code-apply');
+      if (btn) btn.disabled = true;
+      previewDiscount(cart.lines.map(apiLine), code).then(function (r) {
+        if (btn) btn.disabled = false;
+        if (!r) return;
+        if (r.codeError || !r.code) { show(codeError, r.codeError || 'This code can’t be used on this cart.'); return; }
+        storeCode(r.code);
+        if (codeInput) codeInput.value = '';
+        renderCart();
+      });
+    };
+    var cartApply = document.getElementById('cart-code-apply');
+    if (cartApply) cartApply.addEventListener('click', applyCartCode);
+    if (codeInput) codeInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); applyCartCode(); } });
+    var cartRemove = document.getElementById('cart-code-remove');
+    if (cartRemove) cartRemove.addEventListener('click', function () { storeCode(''); showCodeTag(''); show(codeError, ''); renderCart(); if (codeInput) codeInput.focus(); });
+  }
+
+  // ── Cart drawer (theme setting "Cart type: Drawer") ───────────────────
+  // The drawer lives in every storefront page except the cart and checkout. It
+  // reads the same cart as the cart page, asks the server for the products this
+  // page doesn't know (/api/cms/cart-lines), and lets the server price discounts.
+  var drawerFrom = null, drawerTimer = null;
+  function drawerEl() { return document.querySelector('[data-cart-drawer]'); }
+  function dq(sel) { var d = drawerEl(); return d ? d.querySelector(sel) : null; }
+  function drawerOpen() { var d = drawerEl(); return !!d && !d.hidden && d.classList.contains('open'); }
+  function drawerNote(msg) { var m = dq('[data-drawer-msg]'); if (m) { m.textContent = msg || ''; m.hidden = !msg; } }
+  function loadMissingProducts() {
+    var missing = readLines().map(function (l) { return l.slug; }).filter(function (k) { return !DATA.products[k]; });
+    if (!missing.length || typeof fetch !== 'function') return Promise.resolve();
+    return fetch('/api/cms/cart-lines?keys=' + encodeURIComponent(missing.slice(0, 20).join(',')), { credentials: 'same-origin', headers: { accept: 'application/json' } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j || !j.products) return;
+        Object.keys(j.products).forEach(function (k) { if (!DATA.products[k]) DATA.products[k] = j.products[k]; });
+        if (!DATA.rate && j.rate) DATA.rate = j.rate;
+      })
+      .catch(function () { /* the lines we know are still shown */ });
+  }
+  var drawerSeq = 0;
+  function renderDrawer() {
+    var d = drawerEl(), tpl = document.getElementById('drawer-line-template');
+    if (!d || !tpl) return;
+    var cart = resolvedCart(), has = cart.lines.length > 0, box = dq('[data-drawer-lines]');
+    dq('[data-drawer-loading]').hidden = true;
+    dq('[data-drawer-empty]').hidden = has;
+    dq('[data-drawer-foot]').hidden = !has;
+    box.replaceChildren();
+    cart.lines.forEach(function (l) {
+      var frag = tpl.content.cloneNode(true), art = frag.querySelector('[data-line]');
+      art.dataset.slug = l.slug; art.dataset.qty = String(l.quantity);
+      frag.querySelector('[data-line-name]').textContent = l.name;
+      var v = frag.querySelector('[data-line-variant]'); if (v) { var vt2 = [l.variant, l.planLabel].filter(Boolean).join(' · '); v.textContent = vt2; v.hidden = !vt2; }
+      var img = frag.querySelector('[data-line-image]'); if (l.image) { img.src = l.image; img.alt = l.name; } else img.remove();
+      var qi = frag.querySelector('[data-line-qty-input]'); qi.value = String(l.quantity); qi.max = String(capFor(l.slug)); qi.setAttribute('aria-label', 'Quantity for ' + l.name);
+      frag.querySelector('[data-line-total]').textContent = fiat(l.lineCents, l.lineSats);
+      box.appendChild(frag);
+    });
+    dq('[data-drawer-total]').textContent = fiat(cart.totalCents, cart.totalSats);
+    var dRow = dq('[data-drawer-discount]'); dRow.hidden = true;
+    if (cart.removed.length) drawerNote(cart.removed.join(', ') + (cart.removed.length === 1 ? ' is' : ' are') + ' sold out and was left out of the cart.');
+    if (!has) return;
+    var seq = ++drawerSeq;
+    previewDiscount(cart.lines.map(apiLine), null).then(function (r) {
+      if (!r || seq !== drawerSeq || !drawerEl()) return;
+      if (r.discountCents > 0) {
+        dq('[data-drawer-discount-label]').textContent = discountLabel(r);
+        dq('[data-drawer-discount-fiat]').textContent = '−' + fiat(r.discountCents);
+        dRow.hidden = false;
+        dq('[data-drawer-total]').textContent = fiat(r.totalCents);
+      }
+    });
+  }
+  function openDrawer() {
+    var d = drawerEl();
+    if (!d) return false;
+    if (!drawerOpen()) drawerFrom = document.activeElement;
+    clearTimeout(drawerTimer);
+    d.hidden = false;
+    document.documentElement.classList.add('cd-lock');
+    drawerNote('');
+    renderDrawer();
+    loadMissingProducts().then(function () { if (drawerEl() === d && !d.hidden) renderDrawer(); });
+    requestAnimationFrame(function () { d.classList.add('open'); var panel = d.querySelector('.cd-panel'); if (panel) panel.focus(); });
+    // No animation frame (hidden tab, tests): still open.
+    d.classList.add('open');
+    return true;
+  }
+  function closeDrawer() {
+    var d = drawerEl();
+    if (!d || d.hidden) return;
+    d.classList.remove('open');
+    document.documentElement.classList.remove('cd-lock');
+    var done = function () { d.hidden = true; };
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) done(); else drawerTimer = setTimeout(done, 230);
+    if (drawerFrom && drawerFrom.focus && document.contains(drawerFrom)) drawerFrom.focus();
+    drawerFrom = null;
+  }
+  document.addEventListener('click', function (e) {
+    var link = e.target.closest && e.target.closest('[data-cart-link]');
+    if (link && drawerEl() && e.button === 0 && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) { e.preventDefault(); openDrawer(); return; }
+    if (e.target.closest && e.target.closest('[data-drawer-close]')) { closeDrawer(); return; }
+    var line = e.target.closest && e.target.closest('.cd [data-line]');
+    if (!line) return;
+    var slug = line.dataset.slug, qty = parseInt(line.dataset.qty, 10), step = e.target.closest('[data-line-step]');
+    if (step) setQuantity(slug, qty + parseInt(step.getAttribute('data-line-step'), 10));
+    if (e.target.closest('[data-line-remove]')) setQuantity(slug, 0);
+  });
+  document.addEventListener('change', function (e) {
+    var input = e.target.closest && e.target.closest('.cd [data-line-qty-input]');
+    if (!input) return;
+    var v = parseInt(input.value, 10);
+    setQuantity(input.closest('[data-line]').dataset.slug, isFinite(v) ? Math.max(0, v) : 0);
+  });
+  document.addEventListener('keydown', function (e) {
+    if (!drawerOpen()) return;
+    if (e.key === 'Escape') { e.preventDefault(); closeDrawer(); return; }
+    if (e.key !== 'Tab') return;
+    var panel = dq('.cd-panel');
+    var items = Array.prototype.filter.call(panel.querySelectorAll('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])'), function (n) { return !n.disabled && !n.hidden && !n.closest('[hidden]') && n.tabIndex >= 0; });
+    if (!items.length) { e.preventDefault(); panel.focus(); return; }
+    var first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === panel)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    else if (!panel.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+  });
+  window.addEventListener('bitpify:cart', function () { if (drawerOpen()) renderDrawer(); });
+  // The theme editor swaps the page's body: a drawer that was open does not survive it.
+  window.addEventListener('bitpify:rerender', function () { document.documentElement.classList.remove('cd-lock'); });
+
+  // ── Cart recovery link ────────────────────────────────────────────────
+  // /shop/recover/<token> (emailed by the shop): puts the saved cart back, adopts the checkout, opens checkout.
+  var recover = document.querySelector('[data-recover]');
+  if (recover) {
+    try {
+      var rec = JSON.parse(recover.getAttribute('data-recover') || '{}');
+      if (Array.isArray(rec.lines) && rec.lines.length) writeLines(rec.lines);
+      if (typeof rec.token === 'string' && /^[A-Za-z0-9_-]{32,64}$/.test(rec.token)) localStorage.setItem(CHECKOUT_KEY, rec.token);
+      if (typeof rec.email === 'string' && rec.email) sessionStorage.setItem('bitpifyPrefillEmail', rec.email);
+    } catch (e) { /* the link on the page still works */ }
+    location.replace('/shop/checkout');
+  }
+
+  // ── Checkout ──────────────────────────────────────────────────────────
+  var checkout = document.querySelector('[data-page="checkout"]');
+  var form = document.getElementById('order-form');
+  if (checkout && form) {
+    var turnstileMode = checkout.getAttribute('data-turnstile'); // on | skip | off
+    var formError = document.getElementById('form-error');
+    var linesError = document.getElementById('lines-error');
+    var submit = document.getElementById('submit');
+    // The server renders data-payments="off" when BTCPay isn't connected yet: the button stays off.
+    var checkoutPage = document.querySelector('[data-page="checkout"]');
+    var paymentsClosed = !!checkoutPage && checkoutPage.dataset.payments === 'off';
+    var EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    var fields = [
+      ['buyer.name', 'f-name', 'Name'], ['buyer.email', 'f-email', 'Email'], ['buyer.country', 'f-country', 'Country'],
+      ['buyer.address', 'f-address', 'Street address'], ['buyer.city', 'f-city', 'City'],
+      ['buyer.postalCode', 'f-postal', 'Postal code'], ['buyer.phone', 'f-phone', 'Phone'],
+    ];
+    try {
+      var pre = sessionStorage.getItem('bitpifyPrefillEmail');
+      var emailEl = document.getElementById('f-email');
+      if (pre && emailEl && !emailEl.value) emailEl.value = pre;
+      sessionStorage.removeItem('bitpifyPrefillEmail');
+    } catch (e) { /* storage off */ }
+    // Every item digital (the server says so in the totals preview): no address or phone, no shipping.
+    var digitalOnly = false;
+    var SHIP_FIELDS = ['buyer.address', 'buyer.city', 'buyer.postalCode', 'buyer.phone'];
+    // The server renders data-phone="required|optional|off" on the checkout page.
+    var phonePolicy = (checkoutPage && checkoutPage.dataset.phone) || 'required';
+    function setDigitalOnly(on) {
+      digitalOnly = !!on;
+      var box = document.getElementById('ship-fields'), note = document.getElementById('digital-note');
+      if (box) box.hidden = digitalOnly;
+      if (note) note.hidden = !digitalOnly;
+      if (digitalOnly) SHIP_FIELDS.forEach(function (f) { var id = idFor[f]; if (id) setError(id, ''); });
+    }
+    var idFor = { 'buyer.note': 'f-note', 'acks.payInvoicedAmount': 'f-ack-pay', 'acks.readPayPage': 'f-ack-read', turnstileToken: 'turnstile' };
+    fields.forEach(function (f) { idFor[f[0]] = f[1]; });
+
+    var clean = function (v) { return String(v || '').replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim(); };
+    var val = function (id) { var el = document.getElementById(id); return el ? el.value : ''; };
+    var checked = function (id) { var el = document.getElementById(id); return !!(el && el.checked); };
+    var unavailable = document.getElementById('unavailable');
+    function setError(id, msg) {
+      var el = document.getElementById(id);
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {
+        if (msg) { el.setAttribute('aria-invalid', 'true'); el.setAttribute('aria-describedby', id + '-error'); } else el.removeAttribute('aria-invalid');
+      }
+      show(document.getElementById(id + '-error'), msg);
+    }
+    function clearErrors() {
+      Object.keys(idFor).forEach(function (k) { setError(idFor[k], ''); });
+      show(formError, ''); show(linesError, '');
+      if (unavailable) unavailable.hidden = true;
+      document.querySelectorAll('[data-line-error]').forEach(function (n) { show(n, ''); });
+    }
+    function token() {
+      var w = document.querySelector('#turnstile [name="cf-turnstile-response"]');
+      return w ? clean(w.value) : '';
+    }
+    function currentLines() {
+      return Array.prototype.map.call(document.querySelectorAll('#cart-lines [data-line]'), function (n) {
+        var plan = Number(n.dataset.plan);
+        return plan > 0 ? { slug: n.dataset.slug, qty: Number(n.dataset.qty), plan: plan } : { slug: n.dataset.slug, qty: Number(n.dataset.qty) };
+      });
+    }
+    /** Same checks as the server; returns { errors } or { payload }. */
+    function build() {
+      if (clean(val('website')) !== '') return { honeypot: true, errors: [] };
+      var errors = [];
+      fields.forEach(function (f) {
+        if (digitalOnly && SHIP_FIELDS.indexOf(f[0]) >= 0) return;
+        if (f[0] === 'buyer.phone' && phonePolicy !== 'required') return; // optional or not asked (Settings → Checkout text)
+        if (!clean(val(f[1]))) errors.push({ field: f[0], msg: 'This field is required.' });
+      });
+      if (clean(val('f-email')) && !EMAIL.test(clean(val('f-email')))) errors.push({ field: 'buyer.email', msg: 'Enter a valid email address.' });
+      if (!checked('f-ack-pay')) errors.push({ field: 'acks.payInvoicedAmount', msg: 'This confirmation is required.' });
+      if (!checked('f-ack-read')) errors.push({ field: 'acks.readPayPage', msg: 'This confirmation is required.' });
+      var lines = currentLines();
+      if (!lines.length) errors.push({ field: 'lines', msg: 'Add at least one piece before sending.' });
+      lines.forEach(function (l) {
+        if (!Number.isInteger(l.qty) || l.qty < 1 || l.qty > DATA.maxPerPiece) errors.push({ field: 'lines', msg: 'Quantity must be between 1 and ' + DATA.maxPerPiece + '.' });
+      });
+      if (errors.length) return { errors: errors };
+      var buyer = digitalOnly
+        ? { name: clean(val('f-name')), email: clean(val('f-email')), country: clean(val('f-country')) }
+        : {
+          name: clean(val('f-name')), email: clean(val('f-email')), country: clean(val('f-country')), address: clean(val('f-address')),
+          city: clean(val('f-city')), postalCode: clean(val('f-postal')), phone: phonePolicy === 'off' ? '' : clean(val('f-phone')),
+        };
+      var note = clean(val('f-note'));
+      if (note) buyer.note = note;
+      var acks = { payInvoicedAmount: true, readPayPage: true };
+      if (checked('f-ack-optional')) acks.optional = true;
+      var payload = { lines: lines, buyer: buyer, acks: acks, turnstileToken: token(), website: '' };
+      if (appliedCode) payload.discountCode = appliedCode;
+      var rate = selectedRate();
+      if (rate) payload.shippingRate = rate;
+      return { payload: payload };
+    }
+    function showErrors(errors) {
+      var focused = false, missing = [];
+      errors.forEach(function (e) {
+        if (e.field === 'lines') { show(linesError, e.msg); return; }
+        var id = idFor[e.field];
+        if (!id) { show(formError, e.msg); return; }
+        setError(id, e.msg);
+        var label = fields.find(function (f) { return f[0] === e.field; });
+        if (label) missing.push(label[2]);
+        else if (e.field.indexOf('acks.') === 0 && missing.indexOf('the confirmations under “Before you send”') < 0) missing.push('the confirmations under “Before you send”');
+        if (!focused) { var el = document.getElementById(id); if (el) el.focus(); focused = true; }
+      });
+      if (missing.length) show(formError, 'Please fill in all required fields before sending: ' + missing.join(', ') + '.');
+    }
+    function setLoading(on) {
+      form.setAttribute('aria-busy', on ? 'true' : 'false');
+      submit.disabled = on || paymentsClosed;
+      submit.querySelector('[data-label]').hidden = on;
+      submit.querySelector('[data-sending]').hidden = !on;
+    }
+    function lineError(slug, msg) {
+      var line = document.querySelector('#cart-lines [data-line][data-slug="' + CSS.escape(slug) + '"] [data-line-error]');
+      if (line) { show(line, msg); line.closest('[data-line]').scrollIntoView({ block: 'nearest' }); } else show(linesError, msg);
+    }
+
+    form.addEventListener('focusout', function (e) {
+      var t = e.target;
+      if (!t || !t.id || t.name === 'website') return;
+      var built = build();
+      var field = Object.keys(idFor).find(function (k) { return idFor[k] === t.id; });
+      if (!field) return;
+      var m = (built.errors || []).find(function (x) { return x.field === field; });
+      setError(t.id, m ? m.msg : '');
+    });
+
+    form.addEventListener('change', function (e) {
+      if (e.target && e.target.type === 'checkbox' && e.target.checked) setError(e.target.id, '');
+    });
+
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      clearErrors();
+      var built = build();
+      if (built.honeypot) return;
+      if (built.errors) { showErrors(built.errors); return; }
+      if (turnstileMode === 'on' && !built.payload.turnstileToken) { show(document.getElementById('turnstile-error'), 'The check failed. Please retry it.'); return; }
+      if (turnstileMode === 'off') { if (unavailable) unavailable.hidden = false; return; }
+      setLoading(true);
+      fetch('/api/cms/orders', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: checkoutToken(false) ? { 'content-type': 'application/json', accept: 'application/json', 'x-bp-checkout': checkoutToken(false) } : { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify(built.payload),
+      }).then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (body) { return { status: res.status, body: body || {} }; });
+      }).then(function (r) {
+        if (r.status === 201 && r.body.orderId && r.body.receiptToken) {
+          writeLines([]);
+          forgetCheckoutToken();
+          storeCode('');
+          // The server only returns a checkout URL on the BTCPay origin. Anything else
+          // keeps the manual flow: the receipt token stays in the fragment.
+          var pay = r.body.checkoutUrl;
+          if (typeof pay === 'string' && /^https?:\/\//i.test(pay)) {
+            location.assign(pay);
+            return;
+          }
+          location.assign('/shop/order/received?id=' + encodeURIComponent(r.body.orderId) + '#t=' + encodeURIComponent(r.body.receiptToken));
+          return;
+        }
+        if (r.status === 409 && r.body.error === 'discount_unavailable') {
+          setCode(''); show(discountError, 'That discount just ran out, so it was removed. Check the new total and send again.');
+          return;
+        }
+        if (r.status === 409) { lineError(r.body.slug || '', 'That quantity is no longer available.'); return; }
+        if (r.status === 400) {
+          var f = r.body.field || '';
+          if (f === 'discountCode') { setCode(''); show(discountError, r.body.message || 'This code can’t be used on this order.'); return; }
+          if (f === 'shippingRate') { show(document.getElementById('shipping-error'), r.body.message || 'Pick a shipping option.'); refreshTotals(); return; }
+          if (f === 'buyer.country' && r.body.message) { setError('f-country', r.body.message); document.getElementById('f-country').focus(); return; }
+          if (f.indexOf('lines') === 0) lineError(r.body.slug || '', 'This piece is no longer for sale. Remove it from your cart.');
+          else if (idFor[f]) setError(idFor[f], 'Please check this field.');
+          else show(formError, 'The order was not sent. Please check your details.');
+          return;
+        }
+        if (r.status === 403 && r.body.error === 'subscription_needs_account') {
+          show(formError, 'Subscriptions need an account, so we can email each renewal invoice. Sign in or create an account, then check out again.');
+          var signIn = document.createElement('a'); signIn.href = '/account/login?next=/shop/checkout'; signIn.textContent = ' Sign in →'; formError.appendChild(signIn);
+          return;
+        }
+        if (r.status === 400 && r.body.field === 'lines.plan') { lineError(r.body.slug || '', r.body.message || 'That subscription option isn’t available any more.'); return; }
+        if (r.status === 403) { show(document.getElementById('turnstile-error') || formError, 'The check failed. Please retry it.'); if (window.turnstile) window.turnstile.reset(); return; }
+        if (r.status === 429 && r.body.error === 'rate_limited') { show(formError, 'Too many orders from this connection in the last hour. Please try again later, or email us.'); return; }
+        if (r.status === 429) { show(formError, 'You already have orders waiting for an invoice or payment. Pay or cancel one first, or email us.'); return; }
+        if (r.status === 503 && r.body.error === 'payments_not_connected') { var closed = document.getElementById('not-taking-orders'); if (closed) closed.hidden = false; paymentsClosed = true; return; }
+        if (r.status === 503) { if (unavailable) unavailable.hidden = false; return; }
+        show(formError, 'The order was not sent. Please try again.');
+      }).catch(function () {
+        show(formError, 'The order was not sent. Please try again.');
+      }).then(function () { setLoading(false); });
+    });
+
+    // Discount code: checked by the server against the current lines.
+    var appliedCode = '';
+    var codeInput = document.getElementById('discount-code');
+    var discountError = document.getElementById('discount-error');
+    var refreshTotals = function (tryCode) {
+      var lines = currentLines();
+      var dLines = document.getElementById('discount-lines');
+      if (!lines.length) { if (dLines) dLines.hidden = true; showFreeShipping(null); return Promise.resolve(); }
+      var code = tryCode !== undefined ? tryCode : appliedCode;
+      return previewDiscount(lines, code, { country: clean(val('f-country')), shippingRate: selectedRate() }).then(function (r) {
+        if (!r) return;
+        if (code && r.codeError) {
+          show(discountError, r.codeError);
+          if (tryCode === undefined) setCode('');
+          if (r.subtotalCents === undefined) return;
+        } else if (code && r.code) { setCode(r.code); show(discountError, ''); }
+        if (r.subtotalCents === undefined) return;
+        setDigitalOnly(r.digitalOnly);
+        renderShipping(r.shipping);
+        var on = r.discountCents > 0, ship = r.shippingCents !== null && r.shippingCents !== undefined;
+        if (dLines) dLines.hidden = !on && !ship;
+        document.getElementById('subtotal-fiat').textContent = fiat(r.subtotalCents);
+        var dRow = document.getElementById('discount-row');
+        if (dRow) dRow.hidden = !on;
+        if (on) {
+          document.getElementById('discount-label').textContent = discountLabel(r);
+          document.getElementById('discount-fiat').textContent = '−' + fiat(r.discountCents);
+        }
+        var sRow = document.getElementById('shipping-row');
+        if (sRow) sRow.hidden = !ship;
+        if (ship) {
+          var picked = (r.shipping.rates || []).find(function (x) { return x.id === r.shipping.selected; });
+          document.getElementById('shipping-label').textContent = 'Shipping' + (picked ? ' · ' + picked.name : '');
+          document.getElementById('shipping-fiat').textContent = r.shippingCents ? fiat(r.shippingCents) : 'Free';
+        }
+        var sNote = document.getElementById('shipping-note');
+        if (sNote) sNote.textContent = digitalOnly ? 'Nothing to ship: downloads only.' : ship ? 'Shipping is confirmed on the invoice.' : 'Shipping is quoted with the invoice.';
+        var tRow = document.getElementById('tax-row');
+        if (tRow) {
+          tRow.hidden = !r.tax;
+          if (r.tax) {
+            document.getElementById('tax-label').textContent = r.tax.added ? 'VAT (' + r.tax.rate + ')' : 'Includes ' + r.tax.rate + ' VAT';
+            document.getElementById('tax-fiat').textContent = fiat(r.tax.vatCents);
+          }
+        }
+        fillPrice(document.getElementById('cart-total'), ship ? r.grandTotalCents : r.totalCents);
+        showFreeShipping(r);
+      });
+    };
+    function selectedRate() {
+      var el = document.querySelector('#shipping-options input[name="shipping-rate"]:checked');
+      return el ? Number(el.value) : null;
+    }
+    function renderShipping(s) {
+      var box = document.getElementById('shipping-box'), opts = document.getElementById('shipping-options'), err = document.getElementById('shipping-error');
+      if (!box || !opts) return;
+      if (!s) { box.hidden = true; opts.replaceChildren(); show(err, ''); return; }
+      box.hidden = false;
+      show(err, s.error || '');
+      var current = selectedRate();
+      opts.replaceChildren();
+      (s.rates || []).forEach(function (rate) {
+        var label = document.createElement('label'); label.className = 'ship-opt';
+        var input = document.createElement('input'); input.type = 'radio'; input.name = 'shipping-rate'; input.value = String(rate.id);
+        input.checked = rate.id === (s.rates.some(function (x) { return x.id === current; }) ? current : s.selected);
+        var name = document.createElement('span'); name.className = 'ship-name'; name.textContent = rate.name;
+        var price = document.createElement('span'); price.className = 'ship-price'; price.textContent = rate.priceCents ? fiat(rate.priceCents) : 'Free';
+        label.appendChild(input); label.appendChild(name); label.appendChild(price); opts.appendChild(label);
+      });
+    }
+    var countryEl = document.getElementById('f-country');
+    if (countryEl) countryEl.addEventListener('change', function () { setError('f-country', ''); refreshTotals(); });
+    var shipOpts = document.getElementById('shipping-options');
+    if (shipOpts) shipOpts.addEventListener('change', function () { show(document.getElementById('shipping-error'), ''); refreshTotals(); });
+    function setCode(code) {
+      appliedCode = code || '';
+      storeCode(appliedCode);
+      var tag = document.getElementById('discount-tag');
+      if (tag) tag.hidden = !appliedCode;
+      var tagCode = document.getElementById('discount-tag-code');
+      if (tagCode) tagCode.textContent = appliedCode;
+      var entry = document.querySelector('.discount-entry');
+      if (entry) entry.hidden = !!appliedCode;
+      if (codeInput && appliedCode) codeInput.value = '';
+    }
+    var applyCode = function () {
+      var code = clean(codeInput && codeInput.value).toUpperCase();
+      show(discountError, '');
+      if (!code) { show(discountError, 'Enter a discount code.'); return; }
+      if (!/^[A-Z0-9_-]{3,40}$/.test(code)) { show(discountError, 'This code isn’t valid.'); return; }
+      var btn = document.getElementById('discount-apply');
+      if (btn) btn.disabled = true;
+      refreshTotals(code).then(function () { if (btn) btn.disabled = false; });
+    };
+    var applyBtn = document.getElementById('discount-apply');
+    if (applyBtn) applyBtn.addEventListener('click', applyCode);
+    if (codeInput) codeInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); applyCode(); } });
+    var removeBtn = document.getElementById('discount-remove');
+    if (removeBtn) removeBtn.addEventListener('click', function () { setCode(''); show(discountError, ''); refreshTotals(); if (codeInput) codeInput.focus(); });
+
+    renderLines(false);
+    var fromUrl = new URLSearchParams(location.search).get('discount');
+    var startCode = (fromUrl || storedCode() || '').toUpperCase();
+    if (startCode && /^[A-Z0-9_-]{3,40}$/.test(startCode)) refreshTotals(startCode); else refreshTotals();
+    window.addEventListener('bitpify:cart', function () { renderLines(false); refreshTotals(); });
+
+    // Signed-in account: fill empty fields from the saved default address.
+    fetch('/api/cms/me', { credentials: 'same-origin', headers: { accept: 'application/json' } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (me) {
+        if (!me || me.signedIn !== true) return;
+        var a = me.address || {};
+        var fill = function (id, v) {
+          var el = document.getElementById(id);
+          if (!el || el.value || typeof v !== 'string' || !v) return;
+          if (el.tagName === 'SELECT') {
+            var want = v.trim().toLowerCase();
+            var opt = Array.prototype.find.call(el.options, function (o) { return o.value.toLowerCase() === want || (o.dataset.code || '').toLowerCase() === want; });
+            if (opt) { el.value = opt.value; el.dispatchEvent(new Event('change', { bubbles: true })); }
+          } else el.value = v;
+        };
+        fill('f-email', me.email); fill('f-name', a.name || me.name); fill('f-country', a.country); fill('f-address', a.address);
+        fill('f-city', a.city); fill('f-postal', a.postalCode); fill('f-phone', a.phone);
+      })
+      .catch(function () { /* prefill is a convenience */ });
+
+    // Abandoned checkouts: once the email is valid, the cart and contact details are saved for this browser's
+    // token (the page says so under the email field). Sending the order completes it (header x-bp-checkout).
+    var saveDraft = checkout.dataset.abandoned === 'on';
+    var lastSent = '', draftTimer = 0;
+    function sendDraft() {
+      var email = clean(val('f-email')).toLowerCase();
+      var lines = currentLines();
+      if (!saveDraft || !EMAIL.test(email) || !lines.length) return;
+      var body = JSON.stringify({ token: checkoutToken(true), email: email, name: clean(val('f-name')), country: clean(val('f-country')), lines: lines, discountCode: appliedCode || '' });
+      if (body === lastSent) return;
+      lastSent = body;
+      fetch('/api/cms/checkouts', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: body, keepalive: true }).catch(function () { /* best effort */ });
+    }
+    function queueDraft() { clearTimeout(draftTimer); draftTimer = setTimeout(sendDraft, 800); }
+    if (saveDraft) {
+      ['f-email', 'f-name', 'f-country'].forEach(function (id) { var el = document.getElementById(id); if (el) el.addEventListener('change', queueDraft); });
+      window.addEventListener('bitpify:cart', queueDraft);
+      document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') sendDraft(); });
+      // A recovery link prefilled the email: save right away, so the restored checkout stays linked.
+      setTimeout(queueDraft, 1500);
+    }
+  }
+
+  // ── Order received ────────────────────────────────────────────────────
+  if (document.querySelector('[data-page="received"]')) {
+    var id = new URLSearchParams(location.search).get('id') || '';
+    var t = new URLSearchParams(location.hash.slice(1)).get('t') || '';
+    // Drop the token from the address bar and history.
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+    var refEl = document.getElementById('order-ref');
+    if (refEl && id) refEl.textContent = id;
+    var loading = document.getElementById('summary-loading');
+    var fallback = function () { if (loading) loading.hidden = true; var fb = document.getElementById('summary-fallback'); if (fb) fb.hidden = false; };
+    if (!id || !t) fallback();
+    else {
+      fetch('/api/cms/orders/' + encodeURIComponent(id) + '/summary?t=' + encodeURIComponent(t), { headers: { accept: 'application/json' }, credentials: 'same-origin' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (s) {
+          if (!s || !Array.isArray(s.lines)) return fallback();
+          if (loading) loading.hidden = true;
+          var list = document.getElementById('summary-lines');
+          s.lines.forEach(function (l) {
+            var li = document.createElement('li');
+            var name = document.createElement('span'); name.textContent = l.qty + ' × ' + l.name;
+            var price = document.createElement('span'); price.textContent = fiat(l.lineCents);
+            li.appendChild(name); li.appendChild(price); list.appendChild(li);
+          });
+          if (s.discountCents) {
+            var dl = document.createElement('li');
+            var dn = document.createElement('span'); dn.textContent = 'Discount' + (s.discountTitle ? ' (' + s.discountTitle + ')' : '');
+            var dp = document.createElement('span'); dp.textContent = '−' + fiat(s.discountCents);
+            dl.appendChild(dn); dl.appendChild(dp); list.appendChild(dl);
+          }
+          if (s.tax) {
+            var tl = document.createElement('li');
+            var tn = document.createElement('span'); tn.textContent = s.tax.added ? 'VAT (' + s.tax.rate + ')' : 'Includes ' + s.tax.rate + ' VAT';
+            var tp = document.createElement('span'); tp.textContent = fiat(s.tax.vatCents);
+            tl.appendChild(tn); tl.appendChild(tp); list.appendChild(tl);
+          }
+          fillPrice(document.getElementById('summary-total'), s.totalCents);
+          document.getElementById('summary').hidden = false;
+        })
+        .catch(fallback);
+    }
+  }
+})();

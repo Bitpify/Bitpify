@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+/** @jsxImportSource hono/jsx */
+import { Hono } from 'hono';
+import { policyLinks } from './core/content';
+import type { AppEnv, Env, OrderView } from './types';
+import { loadCustomer, loadFlash, sameOrigin } from './lib/auth';
+import { sendCampaignBatch } from './lib/newsletter';
+import { retryAutoInvoices, releaseInvoicesPastGrace } from './lib/autoInvoice';
+import { ORDER_SELECT, refreshFromBtcpay } from './lib/orders';
+import { loadSettings } from './lib/settings';
+import { refreshTracking } from './lib/tracking';
+import { PROVIDERS } from './lib/carriers';
+import { RETENTION_CRON, runRetention } from './lib/retention';
+import { initPii, openOrders, piiFailure } from './lib/pii';
+import { sealBacklog } from './lib/backlog';
+import { backgroundDevMode, isLocalDev, noteDevRequest, runtimeConfigError } from './lib/devmode';
+import { now } from './lib/util';
+import { StoreLayout } from './views/ui';
+import { renderAccountPage } from './views/shell';
+import account from './routes/account';
+import admin from './routes/admin';
+import api, { btcpayWebhook } from './routes/api';
+import shop from './routes/shop';
+import { seedCatalog } from './core/catalog';
+import { IMAGE_ORIGINS } from './core/store';
+import { loadLiveTheme } from './theme/store';
+import { previewOf, setPreviewApp } from './theme/preview';
+
+import { CSP } from './lib/csp';
+import { withSecrets } from './lib/secrets';
+import { stylesheet } from './views/assets';
+import { sendOrderEmails } from './lib/orderEmails';
+import { runSubscriptions } from './lib/subscriptions';
+import { click, resendWebhook, runAutomations } from './lib/email';
+import { sendReviewRequests } from './lib/reviews';
+import { deliverDueWebhooks } from './lib/webhooks';
+import { findRedirect } from './core/redirects';
+import { storefrontLock } from './lib/storefrontLock';
+import { storeSuspended, suspendedStore } from './lib/managed';
+
+// Serves the whole shop host: storefront (/, /shop…), /account*, /admin*,
+// /api/cms/*. Static files in public/ are served before the Worker runs.
+const app = new Hono<AppEnv>();
+
+// Stylesheets (views/assets.ts). Registered first: no settings, session or theme work is needed to serve them.
+// Speculation Rules: when a shopper hovers or starts to tap a storefront link, the browser fetches that page ahead of
+// time (prefetch only: nothing runs until the click). Never for the cart, checkout, account, admin or API.
+const SPECULATION = JSON.stringify({ prefetch: [{ where: { and: [{ href_matches: '/*' }, { not: { href_matches: ['/admin*', '/account*', '/api/*', '/shop/cart*', '/shop/checkout*', '/*\\?*'] } }] }, eagerness: 'moderate' }] });
+app.get('/speculationrules.json', (c) => c.body(SPECULATION, 200, { 'content-type': 'application/speculationrules+json', 'cache-control': 'public, max-age=86400', 'x-content-type-options': 'nosniff' }));
+
+app.get('/css/:file', (c) => {
+  const body = stylesheet(c.req.path);
+  if (body === null) return c.text('Not found', 404, { 'cache-control': 'no-store' });
+  return c.body(body, 200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' });
+});
+
+// No customer-data keys = no service: nothing may read or write customer
+// data in the clear (lib/pii.ts). Example secrets and a missing production
+// config refuse first (lib/devmode.ts), before any of that runs.
+app.use('*', async (c, next) => {
+  const local = isLocalDev(c.env, c.req.url, c.req.header('host'));
+  let blocked: string | null;
+  try {
+    // The check reads the Worker's own config. Saved values are laid over it afterwards: a saved BTCPay value that cannot
+    // be opened reads as "not connected" (checkout stops), and must not take the whole shop, admin included, offline.
+    blocked = await runtimeConfigError(c.env, local);
+  } catch {
+    console.error('configuration check failed');
+    return c.text('Refusing to serve: configuration check failed.', 503);
+  }
+  // Record the host even when this request is refused, so one public request
+  // keeps cron from treating the isolate as local dev afterwards.
+  noteDevRequest(c.env, c.req.url, c.req.header('host'));
+  if (blocked) {
+    console.error(blocked);
+    c.header('cache-control', 'no-store');
+    c.header('x-content-type-options', 'nosniff');
+    return c.text(blocked, 503);
+  }
+  if (!(await initPii(c.env))) {
+    console.error('customer-data keys:', piiFailure());
+    return c.text('Temporarily unavailable.', 503);
+  }
+  // Keys saved in Settings lay over the Worker's variables (lib/secrets.ts).
+  c.env = await withSecrets(c.env);
+  c.set('settings', await loadSettings(c.env.DB));
+  // Once per isolate: the first call copies store.config.ts into D1, later calls await that same promise (core/catalog.ts).
+  await seedCatalog(c.env.DB);
+  // Storefront pages render with the live theme, or with the editor's theme
+  // when the admin's theme editor renders them as a preview (routes/admin/theme.tsx).
+  const preview = previewOf(c.req.raw);
+  c.set('themeEditor', !!preview);
+  if (preview) c.set('theme', preview.theme);
+  else if (!/^\/(admin|api|health)(\/|$)/.test(c.req.path)) c.set('theme', await loadLiveTheme(c.env.DB, c.var.settings));
+  c.set('policies', preview || !/^\/(admin|api|health)(\/|$)/.test(c.req.path) ? await policyLinks(c.env.DB) : []);
+  await next();
+});
+
+// Health check for whoever runs this store (managed hosting): the database answers, and whether the store is suspended.
+// After the configuration check above, so a store that cannot serve reports that too (503). Nothing private in it.
+app.get('/health', async (c) => {
+  const headers = { 'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow', 'x-content-type-options': 'nosniff' };
+  try {
+    await c.env.DB.prepare('SELECT 1').first();
+  } catch {
+    return c.json({ ok: false }, 503, headers);
+  }
+  return c.json({ ok: true, suspended: storeSuspended(c.env), version: c.env.CORE_VERSION ?? null }, 200, headers);
+});
+
+// Server-to-server, HMAC-signed: no cookies, no origin check.
+app.post('/api/cms/btcpay/webhook', btcpayWebhook);
+// Resend's bounce and complaint events: signed, so no same-origin check (lib/email.ts).
+app.post('/api/cms/email/webhook', (c) => resendWebhook(c.env, c.req.raw));
+// Bitpify Email click counter: counts the click on that link, never who clicked.
+app.get('/email/:kind{[ca]}/:owner/:id', async (c) => {
+  const owner = `${c.req.param('kind')}:${c.req.param('owner')}`.slice(0, 80);
+  const to = await click(c.env, owner, Number(c.req.param('id')));
+  return c.redirect(to, 302);
+});
+
+app.use('*', sameOrigin);
+// Online store password (Online store → Preferences). After the webhooks and email links above, which stay open.
+// A suspended store (STORE_SUSPENDED=1) is closed to visitors; the admin, the webhooks above and paid downloads stay open.
+app.use('*', suspendedStore);
+app.use('*', storefrontLock);
+app.use('*', loadFlash);
+app.use('*', loadCustomer);
+// Webhook events queued by a payment notice or an admin action go out right away instead of waiting for the next cron minute.
+app.use('*', async (c, next) => {
+  await next();
+  if (c.req.method === 'POST' && (c.req.path === '/api/cms/btcpay/webhook' || c.req.path.startsWith('/admin/'))) {
+    try { c.executionCtx.waitUntil(deliverDueWebhooks(c.env).catch(() => {})); } catch { /* no ctx in tests */ }
+  }
+});
+app.use('*', async (c, next) => {
+  await next();
+  c.header('x-content-type-options', 'nosniff');
+  if (/^\/(admin|account|api)(\/|$)/.test(c.req.path)) c.header('x-robots-tag', 'noindex, nofollow');
+  else if (c.req.method === 'GET' && (c.res.headers.get('content-type') ?? '').startsWith('text/html')) c.header('speculation-rules', '"/speculationrules.json"');
+  if (!c.res.headers.get('referrer-policy')) c.header('referrer-policy', 'same-origin');
+  c.header('permissions-policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+  if (!c.res.headers.get('content-security-policy')) c.header('content-security-policy', CSP);
+  c.header('strict-transport-security', 'max-age=31536000');
+  c.header('cross-origin-opener-policy', 'same-origin');
+  if (!c.res.headers.get('x-frame-options')) c.header('x-frame-options', 'DENY');
+  if (!c.res.headers.get('cache-control')) c.header('cache-control', 'no-store');
+});
+
+app.route('/api/cms', api);
+app.route('/admin', admin);
+app.route('/', account);
+app.route('/', shop);
+
+app.notFound(async (c) => {
+  if ((c.req.method === 'GET' || c.req.method === 'HEAD') && !c.req.path.startsWith('/admin')) {
+    const hit = await findRedirect(c.env.DB, c.req.path).catch(() => null);
+    if (hit) return c.redirect(hit.to, hit.status);
+  }
+  if (c.req.path.startsWith('/api/')) return c.json({ error: 'not_found' }, 404);
+  if (c.req.path.startsWith('/account')) {
+    return renderAccountPage(c, {
+      title: 'Not found',
+      body: <div class="page-narrow card empty"><b>Page not found</b><a href="/account">Back to your account →</a></div>,
+      status: 404,
+    });
+  }
+  return c.html(
+    <StoreLayout policies={c.var.policies} title="Not found" settings={c.var.settings} customer={c.var.customer ?? null} theme={c.var.theme ?? await loadLiveTheme(c.env.DB, c.var.settings)} editor={c.var.themeEditor}>
+      <div class="section narrow card empty"><b>Page not found</b><a href="/shop">Back to the shop →</a></div>
+    </StoreLayout>,
+    404,
+  );
+});
+
+app.onError((err, c) => {
+  console.error(err);
+  return c.text('Something went wrong. Please try again.', 500);
+});
+
+// ── Cron (every minute) ──────────────────────────────────────────────────
+async function scheduled(ev: ScheduledController, env: Env) {
+  let blocked: string | null;
+  try {
+    blocked = await runtimeConfigError(env, backgroundDevMode(env));
+  } catch {
+    console.error('cron skipped: configuration check failed');
+    return;
+  }
+  if (blocked) { console.error('cron skipped:', blocked); return; }
+  if (!(await initPii(env))) { console.error('cron skipped, customer-data keys:', piiFailure()); return; }
+  env = await withSecrets(env);
+  const s = await loadSettings(env.DB);
+  // Hourly retention has its own trigger (wrangler.toml), so it never shares
+  // a run with the every-minute payment and newsletter work.
+  if (ev.cron === RETENTION_CRON) {
+    const done = await runRetention(env, s);
+    if (Object.values(done).some((n) => n > 0)) console.log('retention', JSON.stringify(done));
+    return;
+  }
+  const minute = new Date(ev.scheduledTime).getUTCMinutes();
+  const t = now();
+
+  const sealed = await sealBacklog(env).catch((e) => { console.error('seal backlog', e); return null; });
+  if (sealed && Object.values(sealed).some((n) => n > 0)) console.log('sealed', JSON.stringify(sealed));
+
+  // A suspended store sends no marketing, no review requests and starts no subscription orders; payments, webhooks and mail for orders already placed go on.
+  const suspended = storeSuspended(env);
+  if (!suspended) await sendCampaignBatch(env, s).catch((e) => console.error('campaign', e));
+  if (!suspended) await runAutomations(env, s, now()).catch((e) => console.error('email automations', e instanceof Error ? e.name : 'Error'));
+  // Review requests (lib/reviews.ts), every 15 minutes: a few days late or early doesn't matter, and it stays out of most runs.
+  if (!suspended && minute % 15 === 7) {
+    const rq = await sendReviewRequests(env, s).catch((e) => { console.error('review requests', e instanceof Error ? e.name : 'Error'); return null; });
+    if (rq && rq.sent + rq.failed > 0) console.log('review requests', JSON.stringify(rq));
+  }
+
+  // Missed-webhook self-heal: each open invoice re-checked at most every 4 min.
+  const { results: open } = await env.DB.prepare(
+    `${ORDER_SELECT} WHERE o.status = 'awaiting_payment' AND m.btcpay_invoice_id IS NOT NULL
+       AND (m.invoice_checked_at IS NULL OR m.invoice_checked_at < ?) AND m.updated_at > ? LIMIT 25`,
+  ).bind(t - 4 * 60_000, t - 3 * 86400_000).all<OrderView>();
+  for (const o of await openOrders(open)) await refreshFromBtcpay(env, s, o, 0);
+
+  // Checkout invoices that BTCPay refused, then stock whose expiry grace has elapsed.
+  await retryAutoInvoices(env, s).catch((e) => console.error('invoice retry', e instanceof Error ? e.name : 'Error'));
+  const released = await releaseInvoicesPastGrace(env, t).catch((e) => {
+    console.error('stock release', e instanceof Error ? e.name : 'Error');
+    return 0;
+  });
+  if (released > 0) console.log('released stock for expired invoices', released);
+  if (!suspended) await runSubscriptions(env, s, t).catch((e) => console.error('subscriptions', e instanceof Error ? e.name : 'Error'));
+  await deliverDueWebhooks(env).catch((e) => console.error('webhooks', e instanceof Error ? e.name : 'Error'));
+  if (minute % 5 === 0) await sendOrderEmails(env, s, t).catch((e) => console.error('order emails', e instanceof Error ? e.name : 'Error'));
+
+  if (minute % 30 === 0) {
+    // Live tracking, one carrier at a time so each keeps its own quota and spacing.
+    for (const p of Object.values(PROVIDERS)) {
+      if (!p.configured(env)) continue;
+      const { results } = await env.DB.prepare(
+        `${ORDER_SELECT} WHERE o.status = 'shipped' AND m.tracking_carrier = ? AND m.tracking_number != ''
+           AND m.delivered_at IS NULL AND (m.tracking_checked_at IS NULL OR m.tracking_checked_at < ?)
+         ORDER BY m.tracking_checked_at IS NOT NULL, m.tracking_checked_at LIMIT ?`,
+      ).bind(p.id, t - Math.max(3 * 3600_000, p.minAgeMs), Math.min(100, p.maxPerRun)).all<OrderView>();
+      if (results.length) await refreshTracking(env, await openOrders(results));
+    }
+  }
+
+  if (minute === 17) {
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM cms_sessions WHERE expires_at < ?').bind(t),
+      env.DB.prepare('DELETE FROM cms_tokens WHERE expires_at < ?').bind(t - 86400_000),
+      env.DB.prepare('DELETE FROM cms_login_attempts WHERE at < ?').bind(t - 86400_000),
+      env.DB.prepare('DELETE FROM cms_webhook_deliveries WHERE received_at < ?').bind(t - 30 * 86400_000),
+    ]);
+  }
+}
+
+setPreviewApp(app);
+
+export default {
+  fetch: app.fetch,
+  scheduled: (ev: ScheduledController, env: Env, ctx: ExecutionContext) => ctx.waitUntil(scheduled(ev, env)),
+};

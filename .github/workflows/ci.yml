@@ -1,0 +1,57 @@
+name: CI
+# Ruleset check names are "CI / <job name>".
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Typecheck, unit and end-to-end tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Typecheck tests
+        run: npm run typecheck:test
+      - name: Unit tests
+        run: npm run test:unit
+      - name: End-to-end tests (local D1, wrangler dev, mock BTCPay)
+        run: npm test
+      - name: Server logs
+        if: failure()
+        run: |
+          echo "::group::wrangler"; tail -n 200 /tmp/wrangler.log || true; echo "::endgroup::"
+          echo "::group::mock BTCPay"; tail -n 100 /tmp/mock.log || true; echo "::endgroup::"
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      # Runtime dependencies only: what ships in the Worker.
+      - run: npm audit --omit=dev --audit-level=high

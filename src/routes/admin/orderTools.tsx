@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+/** @jsxImportSource hono/jsx */
+import { BITPIFY_FAVICON } from '../../views/brand';
+import { Hono } from 'hono';
+import type { Context } from 'hono';
+import { raw } from 'hono/html';
+import type { AppEnv, OrderLine, OrderView } from '../../types';
+import { flash } from '../../lib/auth';
+import { loadProducts, purchaseKeys, resolveKey } from '../../core/catalog';
+import { loadPolicies } from '../../core/content';
+import { renderMarkdown } from '../../core/markdown';
+import { formatRate } from '../../core/vat';
+import { editReservedOrder, readAllStock, recordReturn, RETURN_REASONS, StockError, type ReturnReason } from '../../core/stock';
+import { addOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags';
+import { MAX_TAGS_PER_ORDER, parseOrderTags } from '../../core/orderTags';
+import { canRefund, issueRefund, listRefunds, refundedCents, type RefundRow } from '../../lib/refunds';
+import { refundable } from '../../core/refunds';
+import { addEvent, closeOrder, getLines, getOrder, invoiceTotal, ORDER_SELECT } from '../../lib/orders';
+import { openOrders } from '../../lib/pii';
+import { fmtDate, money, parseMoney, str } from '../../lib/util';
+import { AddressBlock, Banner, Icon, PageHeader, orderAddress } from '../../views/ui';
+import { logAccess, render, who } from './common';
+
+/**
+ * Order tools (Shopify: edit order, returns, packing slips, bulk actions).
+ * Mounted at /admin/orders ahead of the order pages.
+ */
+const r = new Hono<AppEnv>();
+const ID_RE = /^[A-Z]{2,8}-\d{8}-[a-f0-9]{8}$/;
+const MAX_BULK = 100;
+
+const load = (c: Context<AppEnv>) => getOrder(c.env.DB, c.req.param('id')!);
+const back = (c: Context<AppEnv>, id: string) => c.redirect(`/admin/orders/${id}`, 303);
+
+// ── Edit an order request (before the invoice) ──────────────────────────
+r.get('/:id/edit', async (c) => {
+  const o = await load(c);
+  if (!o) return c.notFound();
+  if (o.status !== 'reserved') { flash(c, 'err', 'Only order requests that haven’t been invoiced can be edited.'); return back(c, o.id); }
+  const [lines, products, stock] = await Promise.all([getLines(c.env.DB, o.id), loadProducts(c.env.DB), readAllStock(c.env.DB)]);
+  const inOrder = new Set(lines.map((l) => l.slug));
+  const addable = products.filter((p) => p.status !== 'archived').flatMap((p) => purchaseKeys(p).flatMap((key) => {
+    // A product priced in BTC can't be added while there is no BTC rate.
+    const item = resolveKey(p, key);
+    if (!item) return [];
+    return [{ key, label: `${p.name}${item.title ? ` — ${item.title}` : ''}`, price: item.priceCents, stock: stock[key] ?? 0, draft: p.status === 'draft' }];
+  })).filter((x) => !inOrder.has(x.key));
+  return render(c, `Edit ${o.id}`, 'orders', (
+    <form class="page-narrow" method="post" action={`/admin/orders/${o.id}/edit`}>
+      <PageHeader title="Edit order" back={`/admin/orders/${o.id}`} sub={`${o.id} · before the invoice is sent`} />
+      <div class="card">
+        <h2 class="mb-8">Items</h2>
+        <p class="muted mt-0">Set a quantity to 0 to remove a line. Lines already in the order keep the price the buyer saw; added ones use today's price. Stock is moved when you save.</p>
+        <div class="lines">
+          {lines.map((l) => (
+            <div class="line">
+              <div class="flex-1"><div class="fw-6">{l.name}</div><div class="muted mono">{l.slug}</div></div>
+              <div class="muted">{money(l.unit_price_cents)} ×</div>
+              <input type="number" name={`qty_${l.slug}`} value={String(l.quantity)} min={0} max={100} style="width:80px" aria-label={`Quantity of ${l.name}`} />
+              <span class="subtle" style="min-width:110px;text-align:right">{stock[l.slug] ?? 0} more in stock</span>
+            </div>
+          ))}
+        </div>
+        {addable.length ? (
+          <div class="card-section">
+            <h3 class="mb-8">Add a product</h3>
+            <div class="row">
+              <div class="field" style="flex:3"><label for="e-add">Product</label>
+                <select id="e-add" name="add_key"><option value="">—</option>{addable.map((x) => <option value={x.key} disabled={!x.stock}>{x.label} · {money(x.price)} · {x.stock ? `${x.stock} in stock` : 'sold out'}{x.draft ? ' · draft' : ''}</option>)}</select></div>
+              <div class="field flex-1"><label for="e-qty">Quantity</label><input id="e-qty" type="number" name="add_qty" value="1" min={1} max={100} /></div>
+            </div>
+          </div>
+        ) : null}
+        <div class="card-section">
+          <label class="check"><input type="checkbox" name="notify_note" value="1" /> Add a note to the timeline that the buyer agreed to the change</label>
+        </div>
+      </div>
+      {o.discount_cents ? <p class="hint">The discount ({o.discount_title}, {money(o.discount_cents)}) is kept, capped at the new subtotal.</p> : null}
+      <div class="save-bar"><a class="btn" href={`/admin/orders/${o.id}`}>Cancel</a><button class="btn btn-primary" type="submit">Save changes</button></div>
+    </form>
+  ));
+});
+
+r.post('/:id/edit', async (c) => {
+  const o = await load(c);
+  if (!o) return c.notFound();
+  const b = await c.req.parseBody();
+  const lines = await getLines(c.env.DB, o.id);
+  const next = lines.map((l) => ({ slug: l.slug, quantity: Math.max(0, Math.floor(Number(b[`qty_${l.slug}`] ?? l.quantity)) || 0) })).filter((l) => l.quantity > 0);
+  const add = str(b.add_key, 100);
+  if (add) {
+    const q = Math.floor(Number(b.add_qty) || 0);
+    if (q < 1) { flash(c, 'err', 'Enter a quantity for the product you add.'); return c.redirect(`/admin/orders/${o.id}/edit`, 303); }
+    next.push({ slug: add, quantity: q });
+  }
+  if (!next.length) { flash(c, 'err', 'An order needs at least one item. To drop it, cancel the order instead.'); return c.redirect(`/admin/orders/${o.id}/edit`, 303); }
+  const before = lines.map((l) => `${l.quantity}× ${l.name}`).join(', ');
+  try {
+    const res = await editReservedOrder(c.env.DB, o.id, next);
+    const after = (await getLines(c.env.DB, o.id)).map((l) => `${l.quantity}× ${l.name}`).join(', ');
+    await addEvent(c.env.DB, o.id, 'edit', `Order edited by ${who(c)}: ${before} → ${after}. New total ${money(res.totalCents)}${b.notify_note ? ' (buyer agreed)' : ''}.`, who(c));
+    flash(c, 'ok', 'Order updated; stock moved.');
+    return back(c, o.id);
+  } catch (e) {
+    flash(c, 'err', e instanceof StockError ? (e.code === 'unavailable' ? `Not enough stock${e.slug ? ` for ${e.slug}` : ''}.` : e.message) : 'The edit failed; nothing changed.');
+    return c.redirect(`/admin/orders/${o.id}/edit`, 303);
+  }
+});
+
+// ── Tags ────────────────────────────────────────────────────────────────
+export const loadOrderTags = (c: Context<AppEnv>, id: string) => orderTagsOf(c.env.DB, id);
+
+export const TagsCard = ({ o, tags }: { o: OrderView; tags: string[] }) => (
+  <div class="card">
+    <h2 class="mb-8">Tags</h2>
+    {tags.length ? (
+      <div class="hstack" style="flex-wrap:wrap">
+        {tags.map((t) => (
+          <form class="inline" method="post" action={`/admin/orders/${o.id}/tags/remove`}>
+            <input type="hidden" name="tag" value={t} />
+            <span class="chip"><a href={`/admin/orders?tag=${encodeURIComponent(t)}`} style="color:inherit">{t}</a><button class="chip-x" type="submit" aria-label={`Remove tag ${t}`}>×</button></span>
+          </form>
+        ))}
+      </div>
+    ) : <p class="muted m-0">No tags yet.</p>}
+    {tags.length < MAX_TAGS_PER_ORDER ? (
+      <form method="post" action={`/admin/orders/${o.id}/tags`} class="mt-12">
+        <div class="field"><label for="tag-add">Add tags</label><input id="tag-add" type="text" name="tags" maxlength={200} placeholder="gift, call back" /><span class="hint">Separate with commas. For your own filing; buyers never see them.</span></div>
+        <button class="btn" type="submit">Add</button>
+      </form>
+    ) : <p class="subtle m-0">The limit is {MAX_TAGS_PER_ORDER} tags per order.</p>}
+  </div>
+);
+
+r.post('/:id/tags', async (c) => {
+  const o = await load(c);
+  if (!o) return c.notFound();
+  const tags = parseOrderTags((await c.req.parseBody()).tags);
+  if (!tags.length) { flash(c, 'err', 'Type a tag, like "gift".'); return back(c, o.id); }
+  const n = await addOrderTags(c.env.DB, [o.id], tags);
+  flash(c, n ? 'ok' : 'err', n ? `Added ${n} tag${n === 1 ? '' : 's'}.` : 'Nothing added: those tags are already on this order, or the limit is reached.');
+  return back(c, o.id);
+});
+
+r.post('/:id/tags/remove', async (c) => {
+  const o = await load(c);
+  if (!o) return c.notFound();
+  await removeOrderTags(c.env.DB, [o.id], parseOrderTags((await c.req.parseBody()).tag));
+  return back(c, o.id);
+});
+
+// ── Refunds (BTCPay pull payment) ───────────────────────────────────────
+export const loadRefunds = (c: Context<AppEnv>, id: string) => listRefunds(c.env.DB, id);
+
+/** Refunds card: what was refunded, what is left, and (owner only) a form to refund through BTCPay. */
+export const RefundsCard = ({ o, rows, owner }: { o: OrderView; rows: RefundRow[]; owner: boolean }) => {
+  if (!rows.length && !canRefund(o)) return null;
+  const left = refundable(invoiceTotal(o), refundedCents(rows));
+  return (
+    <div class="card">
+      <div class="card-h"><h2>Refunds</h2>{left > 0 ? <span class="muted">{money(left)} left to refund</span> : <span class="badge b-ok">Refunded in full</span>}</div>
+      {rows.map((x) => (
+        <div class="card-section mt-0">
+          <div class="spread"><b>{money(x.amount_cents)}</b><span class="muted">{fmtDate(x.created_at)}</span></div>
+          <div class="muted">{x.note || 'Refund'}{x.created_by ? ` · by ${x.created_by}` : ''}</div>
+          {x.view_link ? <div class="subtle">Claim link: <a href={x.view_link} rel="noopener noreferrer" target="_blank">open in BTCPay</a>. Approve the payout there once the buyer enters an address.</div> : null}
+        </div>
+      ))}
+      {!rows.length ? <p class="muted m-0">No refunds yet.</p> : null}
+      {owner && canRefund(o) && left > 0 ? (
+        <form method="post" action={`/admin/orders/${o.id}/refund`} class="card-section">
+          <div class="row">
+            <div class="field"><label for="rf-amount">Refund amount</label><input id="rf-amount" type="text" name="amount" inputmode="decimal" value={(left / 100).toFixed(2)} /></div>
+            <div class="field"><label for="rf-note">Note</label><input id="rf-note" type="text" name="note" maxlength={300} placeholder="Optional" /></div>
+          </div>
+          <label class="check"><input type="checkbox" name="email" value="1" checked /> Email the buyer the claim link</label>
+          <button class="btn" type="submit" data-confirm={`Create a refund in BTCPay? The buyer then enters their own address, and you approve the payout in BTCPay.`}>Refund through BTCPay</button>
+        </form>
+      ) : null}
+      {!owner && canRefund(o) && left > 0 ? <p class="subtle m-0">Only the owner can issue refunds.</p> : null}
+    </div>
+  );
+};
+
+r.post('/:id/refund', async (c) => {
+  const o = await load(c);
+  if (!o) return c.notFound();
+  const b = await c.req.parseBody();
+  const res = await issueRefund(c.env, c.var.settings, o, { cents: parseMoney(b.amount), note: str(b.note, 300), by: who(c), emailBuyer: !!b.email });
+  if (!res.ok) flash(c, 'err', res.error);
+  else flash(c, 'ok', `Refund of ${money(res.cents)} created in BTCPay${res.emailed ? ' and the buyer was emailed' : ''}. Approve the payout there once the buyer enters an address.`);
+  return back(c, o.id);
+});
+
+// ── Returns ─────────────────────────────────────────────────────────────
+type ReturnRow = { id: number; lines: string; reason: ReturnReason; note: string; restocked: number; refund_cents: number; author: string; created_at: number };
+export async function loadReturns(c: Context<AppEnv>, id: string): Promise<ReturnRow[]> {
+  return (await c.env.DB.prepare('SELECT * FROM order_returns WHERE order_id = ?1 ORDER BY created_at').bind(id).all<ReturnRow>()).results ?? [];
+}
+
+/** Returns card on the order page. */
+export type ReturnRequestRow = { id: number; reason: string; note: string; status: string; created_at: number };
+export const loadReturnRequests = async (c: Context<AppEnv>, id: string) =>
+  (await c.env.DB.prepare('SELECT id, reason, note, status, created_at FROM return_requests WHERE order_id = ?1 ORDER BY created_at').bind(id).all<ReturnRequestRow>()).results ?? [];
+
+export const ReturnsCard = ({ o, rows, lines, requests = [] }: { o: OrderView; rows: ReturnRow[]; lines: OrderLine[]; requests?: ReturnRequestRow[] }) => {
+  if (!rows.length && !requests.length && o.status !== 'paid' && o.status !== 'shipped') return null;
+  const open = requests.filter((x) => x.status === 'open');
+  const name = new Map(lines.map((l) => [l.slug, l.name]));
+  return (
+    <div class="card">
+      <div class="card-h"><h2>Returns</h2>{o.status === 'paid' || o.status === 'shipped' ? <a class="btn" href={`/admin/orders/${o.id}/return`}>Record a return</a> : null}</div>
+      {open.map((x) => (
+        <Banner tone="info" title="Return requested by the buyer.">
+          {fmtDate(x.created_at)} · 
+          {RETURN_REASONS[x.reason as ReturnReason] ?? x.reason}{x.note ? <> · <q>{x.note}</q></> : null}
+          <form method="post" action={`/admin/orders/${o.id}/return-requests/${x.id}/close`} class="mt-8"><button class="btn" type="submit">Mark as handled</button></form>
+        </Banner>
+      ))}
+      {rows.length ? rows.map((x) => (
+        <div class="card-section mt-0">
+          <div class="spread"><b>{(JSON.parse(x.lines) as { slug: string; quantity: number }[]).map((l) => `${l.quantity}× ${name.get(l.slug) ?? l.slug}`).join(', ')}</b><span class="muted">{fmtDate(x.created_at)}</span></div>
+          <div class="muted">{RETURN_REASONS[x.reason]}{x.note ? ` · ${x.note}` : ''}</div>
+          <div class="hstack" style="margin-top:4px">
+            <span class={`badge ${x.restocked ? 'b-ok' : ''}`}>{x.restocked ? 'Restocked' : 'Not restocked'}</span>
+            <span class="badge">{x.refund_cents ? `Refund ${money(x.refund_cents)}` : 'No refund'}</span>
+            {x.author ? <span class="subtle">by {x.author}</span> : null}
+          </div>
+        </div>
+      )) : <p class="muted m-0">No returns.</p>}
+    </div>
+  );
+};
+
+r.get('/:id/return', async (c) => {
+  const o = await load(c);
+  if (!o) return c.notFound();
+  if (o.status !== 'paid' && o.status !== 'shipped') { flash(c, 'err', 'Returns are recorded on paid or shipped orders.'); return back(c, o.id); }
+  const [lines, rows] = await Promise.all([getLines(c.env.DB, o.id), loadReturns(c, o.id)]);
+  const returned = new Map<string, number>();
+  for (const x of rows) for (const l of JSON.parse(x.lines) as { slug: string; quantity: number }[]) returned.set(l.slug, (returned.get(l.slug) ?? 0) + l.quantity);
+  return render(c, `Return ${o.id}`, 'orders', (
+    <form class="page-narrow" method="post" action={`/admin/orders/${o.id}/return`}>
+      <PageHeader title="Record a return" back={`/admin/orders/${o.id}`} sub={o.id} />
+      <div class="card">
+        <h2 class="mb-8">Items coming back</h2>
+        <div class="lines">
+          {lines.map((l) => {
+            const left = l.quantity - (returned.get(l.slug) ?? 0);
+            return (
+              <div class="line">
+                <div class="flex-1"><div class="fw-6">{l.name}</div><div class="muted">{money(l.unit_price_cents)} each · bought {l.quantity}{returned.get(l.slug) ? `, ${returned.get(l.slug)} already returned` : ''}</div></div>
+                <input type="number" name={`ret_${l.slug}`} value="0" min={0} max={left} disabled={left <= 0} style="width:80px" aria-label={`Returned quantity of ${l.name}`} data-unit={l.unit_price_cents} />
+                <span class="muted">of {Math.max(0, left)}</span>
+              </div>
+            );
+          })}
+        </div>
+        <div class="card-section row">
+          <div class="field"><label for="r-reason">Reason</label><select id="r-reason" name="reason">{Object.entries(RETURN_REASONS).map(([k, v]) => <option value={k}>{v}</option>)}</select></div>
+          <div class="field"><label for="r-refund">Refund amount</label><input id="r-refund" type="text" name="refund" inputmode="decimal" value="0.00" /><span class="hint">This only records it. To send the money, use Refunds on the order page. Max {money(invoiceTotal(o))}.</span></div>
+        </div>
+        <div class="field"><label for="r-note">Note</label><input id="r-note" type="text" name="note" maxlength={1000} placeholder="Optional" /></div>
+        <label class="check"><input type="checkbox" name="restock" value="1" checked /> Put the returned items back in stock</label>
+      </div>
+      <div class="save-bar"><a class="btn" href={`/admin/orders/${o.id}`}>Cancel</a><button class="btn btn-primary" type="submit">Record return</button></div>
+    </form>
+  ));
+});
+
+r.post('/:id/return', async (c) => {
+  const o = await load(c);
+  if (!o) return c.notFound();
+  const b = await c.req.parseBody();
+  const lines = await getLines(c.env.DB, o.id);
+  const refund = parseMoney(b.refund) ?? -1;
+  if (refund < 0 || refund > invoiceTotal(o)) { flash(c, 'err', `Enter a refund between 0 and ${money(invoiceTotal(o))}.`); return c.redirect(`/admin/orders/${o.id}/return`, 303); }
+  try {
+    const res = await recordReturn(c.env.DB, o.id, {
+      lines: lines.map((l) => ({ slug: l.slug, quantity: Math.floor(Number(b[`ret_${l.slug}`] ?? 0)) || 0 })),
+      reason: str(b.reason, 30) as ReturnReason, note: str(b.note, 1000), restock: !!b.restock, refundCents: refund, author: who(c),
+    });
+    await addEvent(c.env.DB, o.id, 'return', `Return recorded: ${res.pieces} item${res.pieces === 1 ? '' : 's'}, ${RETURN_REASONS[str(b.reason, 30) as ReturnReason]}${b.restock ? ', restocked' : ''}${refund ? `, refund ${money(refund)} noted` : ''}.`, who(c));
+    flash(c, 'ok', refund ? `Return recorded. Now send the ${money(refund)} with Refunds on the order page.` : 'Return recorded.');
+    return back(c, o.id);
+  } catch (e) {
+    flash(c, 'err', e instanceof StockError ? e.message : 'The return failed; nothing changed.');
+    return c.redirect(`/admin/orders/${o.id}/return`, 303);
+  }
+});
+
+// ── Packing slips and invoices (printable) ──────────────────────────────
+const PRINT_CSS = `
+*{box-sizing:border-box}body{font:13px/1.5 -apple-system,"Segoe UI",Inter,Helvetica,Arial,sans-serif;color:#111;margin:0;background:#f4f4f5}
+.doc{background:#fff;max-width:780px;margin:24px auto;padding:40px 44px;box-shadow:0 2px 12px rgba(0,0,0,.08);page-break-after:always}
+.doc:last-child{page-break-after:auto}
+h1{font-size:22px;margin:0}.head{display:flex;justify-content:space-between;gap:20px;border-bottom:2px solid #111;padding-bottom:16px;margin-bottom:20px}
+.meta{text-align:right;color:#444}.meta b{color:#111}.cols{display:flex;gap:40px;margin-bottom:22px}.cols>div{flex:1}
+h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#666;margin:0 0 6px}
+table{width:100%;border-collapse:collapse;margin-bottom:16px}th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#666;border-bottom:1px solid #ccc;padding:6px 4px}
+td{padding:8px 4px;border-bottom:1px solid #eee;vertical-align:top}.num{text-align:right;white-space:nowrap}.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.tick{width:16px;height:16px;border:1.5px solid #333;border-radius:3px;display:inline-block}
+.totals{margin-left:auto;width:300px}.totals td{border:0;padding:3px 4px}.totals .grand td{border-top:2px solid #111;font-weight:700;font-size:15px;padding-top:8px}
+.note{background:#f6f6f6;padding:10px 12px;border-radius:6px;white-space:pre-wrap}.foot{margin-top:28px;color:#666;font-size:12px;border-top:1px solid #eee;padding-top:12px}
+.seller p{margin:0}.bar{max-width:780px;margin:16px auto 0;display:flex;gap:8px;justify-content:flex-end}
+.bar button,.bar a{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid #ccc;background:#fff;color:#111;text-decoration:none;cursor:pointer}.bar button{background:#111;color:#fff;border-color:#111}
+@media print{body{background:#fff}.doc{box-shadow:none;margin:0;max-width:none;padding:0}.bar{display:none}@page{margin:16mm}}
+`;
+
+type Doc = 'slip' | 'invoice';
+
+const PrintDoc = ({ o, lines, doc, store, url, contact, seller }: { o: OrderView; lines: OrderLine[]; doc: Doc; store: string; url: string; contact: string; seller: string }) => {
+  const a = orderAddress(o);
+  const pieces = lines.reduce((n, l) => n + l.quantity, 0);
+  return (
+    <section class="doc">
+      <div class="head">
+        <div><h1>{store}</h1><div style="color:#444">{url}<br />{contact}</div></div>
+        <div class="meta"><div style="font-size:18px;font-weight:700;color:#111">{doc === 'slip' ? 'Packing slip' : 'Invoice'}</div>
+          <div>Order <b class="mono">{o.id}</b></div><div>{fmtDate(o.created_ms, false)}</div>
+          {doc === 'invoice' && o.paid_at ? <div>Paid {fmtDate(o.paid_at, false)}</div> : null}</div>
+      </div>
+      <div class="cols">
+        <div><h2>{doc === 'slip' ? 'Ship to' : 'Bill and ship to'}</h2>{o.pii_erased_at ? <p>Shipping details erased</p> : <AddressBlock a={a} />}</div>
+        {doc === 'invoice' && seller ? <div class="seller"><h2>Seller</h2>{raw(seller)}</div> : <div><h2>Shipping</h2><p class="m-0">{o.shipping_rate ?? '—'}{o.tracking_number ? <><br /><span class="mono">{o.tracking_number}</span></> : null}</p></div>}
+      </div>
+      <table>
+        <thead><tr>{doc === 'slip' ? <th style="width:28px"></th> : null}<th>Item</th><th>SKU</th><th class="num">Qty</th>{doc === 'invoice' ? <><th class="num">Price</th><th class="num">Total</th></> : null}</tr></thead>
+        <tbody>{lines.map((l) => (
+          <tr>{doc === 'slip' ? <td><span class="tick" /></td> : null}<td>{l.name}</td><td class="mono">{l.sku || '—'}</td><td class="num">{l.quantity}</td>
+            {doc === 'invoice' ? <><td class="num">{money(l.unit_price_cents)}</td><td class="num">{money(l.line_cents)}</td></> : null}</tr>
+        ))}</tbody>
+      </table>
+      {doc === 'invoice' ? (
+        <table class="totals"><tbody>
+          <tr><td>Subtotal</td><td class="num">{money(o.subtotal_cents ?? o.total_cents)}</td></tr>
+          {o.discount_cents ? <tr><td>Discount{o.discount_title ? ` (${o.discount_title})` : ''}</td><td class="num">−{money(o.discount_cents)}</td></tr> : null}
+          <tr><td>Shipping{o.shipping_rate ? ` (${o.shipping_rate})` : ''}</td><td class="num">{o.shipping_cents != null ? money(o.shipping_cents) : 'not quoted yet'}</td></tr>
+          {o.vat_rate_bps ? (o.vat_mode === 'exclusive'
+            ? <tr><td>VAT ({formatRate(o.vat_rate_bps)}), added at checkout</td><td class="num">{money(o.vat_cents ?? 0)}</td></tr>
+            : <>
+              <tr><td>Net excl. VAT</td><td class="num">{money(invoiceTotal(o) - (o.vat_cents ?? 0))}</td></tr>
+              <tr><td>VAT included ({formatRate(o.vat_rate_bps)})</td><td class="num">{money(o.vat_cents ?? 0)}</td></tr>
+            </>
+          ) : null}
+          <tr class="grand"><td>Total</td><td class="num">{money(invoiceTotal(o))}</td></tr>
+        </tbody></table>
+      ) : <p><b>{pieces}</b> item{pieces === 1 ? '' : 's'} in this parcel.</p>}
+      {doc === 'slip' && o.buyer_note ? <><h2>Buyer note</h2><div class="note">{o.buyer_note}</div></> : null}
+      <div class="foot">{doc === 'invoice'
+        ? <>Paid in bitcoin, on-chain{o.btcpay_invoice_id ? <> · BTCPay invoice <span class="mono">{o.btcpay_invoice_id}</span></> : null}. {o.status === 'paid' || o.status === 'shipped' ? '' : 'Not paid yet. '}Questions: {contact}</>
+        : <>Thank you for your order. Questions: {contact}</>}</div>
+    </section>
+  );
+};
+
+r.get('/print', async (c) => {
+  const doc: Doc = c.req.query('doc') === 'invoice' ? 'invoice' : 'slip';
+  const ids = [...new Set((c.req.query('ids') ?? '').split(',').map((x) => x.trim()).filter((x) => ID_RE.test(x)))].slice(0, MAX_BULK);
+  if (!ids.length) return c.notFound();
+  const { results } = await c.env.DB.prepare(`${ORDER_SELECT} WHERE o.id IN (${ids.map((_, i) => `?${i + 1}`).join(',')}) ORDER BY o.created_at`).bind(...ids).all<OrderView>();
+  if (!results.length) return c.notFound();
+  await openOrders(results);
+  const all = await Promise.all(results.map(async (o) => ({ o, lines: await getLines(c.env.DB, o.id) })));
+  await logAccess(c, doc === 'slip' ? 'Printed packing slips' : 'Printed invoices', results.map((o) => o.id).join(', '));
+  const s = c.var.settings;
+  const contactPolicy = (await loadPolicies(c.env.DB)).find((p) => p.kind === 'contact')?.body.trim() ?? '';
+  const seller = contactPolicy ? renderMarkdown(contactPolicy) : '';
+  const url = new URL(c.env.PUBLIC_URL || c.req.url).host;
+  const title = `${doc === 'slip' ? 'Packing slip' : 'Invoice'}${results.length > 1 ? `s (${results.length})` : ` ${results[0].id}`}`;
+  const html = '<!DOCTYPE html>' + await (
+    <html lang="en">
+      <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><meta name="robots" content="noindex" /><title>{title}</title><link rel="icon" href={BITPIFY_FAVICON} /><style>{raw(PRINT_CSS)}</style></head>
+      <body>
+        <div class="bar"><a href={results.length === 1 ? `/admin/orders/${results[0].id}` : '/admin/orders'}>Back</a><button type="button" data-print>Print</button></div>
+        {all.map(({ o, lines }) => <PrintDoc o={o} lines={lines} doc={doc} store={s.store_name} url={url} contact={s.contact_email} seller={seller} />)}
+        <script src="/js/admin.js" defer></script>
+      </body>
+    </html>
+  ).toString();
+  return c.html(html, 200, { 'cache-control': 'no-store' });
+});
+
+// ── Bulk actions from the order list ────────────────────────────────────
+r.post('/bulk', async (c) => {
+  const b = await c.req.parseBody({ all: true });
+  const raw_ = b.ids;
+  const ids = [...new Set((Array.isArray(raw_) ? raw_ : raw_ ? [raw_] : []).map(String).filter((x) => ID_RE.test(x)))].slice(0, MAX_BULK);
+  const action = str(Array.isArray(b.action) ? b.action[0] : b.action, 20);
+  const backTo = str(Array.isArray(b.back) ? b.back[0] : b.back, 300);
+  const home = /^\/admin\/orders(\?[\w=&%.+-]*)?$/.test(backTo) ? backTo : '/admin/orders';
+  if (!ids.length) { flash(c, 'err', 'Select at least one order.'); return c.redirect(home, 303); }
+  if (action === 'slips' || action === 'invoices') return c.redirect(`/admin/orders/print?doc=${action === 'slips' ? 'slip' : 'invoice'}&ids=${ids.join(',')}`, 303);
+  if (action === 'export') return c.redirect(`/admin/orders/export.csv?ids=${ids.join(',')}`, 303);
+  if (action === 'cancel') {
+    let done = 0, skipped = 0;
+    for (const id of ids) {
+      const o = await getOrder(c.env.DB, id);
+      if (o && (o.status === 'reserved' || o.status === 'awaiting_payment') && await closeOrder(c.env, o, 'cancelled', true, who(c))) done++;
+      else skipped++;
+    }
+    flash(c, done ? 'ok' : 'err', `${done} order${done === 1 ? '' : 's'} cancelled, stock restored.${skipped ? ` ${skipped} skipped (paid, shipped or already closed: open them to cancel one by one).` : ''}`);
+    return c.redirect(home, 303);
+  }
+  if (action === 'tag_add' || action === 'tag_remove') {
+    const tags = parseOrderTags(Array.isArray(b.tag) ? b.tag[0] : b.tag);
+    if (!tags.length) { flash(c, 'err', 'Type a tag first.'); return c.redirect(home, 303); }
+    const n = action === 'tag_add' ? await addOrderTags(c.env.DB, ids, tags) : await removeOrderTags(c.env.DB, ids, tags);
+    flash(c, n ? 'ok' : 'err', n ? `${action === 'tag_add' ? 'Added' : 'Removed'} ${n} tag${n === 1 ? '' : 's'} on the selected orders.` : 'Nothing changed: the orders already had that, or did not have the tag.');
+    return c.redirect(home, 303);
+  }
+  flash(c, 'err', 'Pick an action.');
+  return c.redirect(home, 303);
+});
+
+export default r;

@@ -1,0 +1,25 @@
+# Local test values only (mock BTCPay, mock tracking). These keys are PUBLIC:
+# never use any of them in production. Copy to .dev.vars for `npm test`.
+# Outside local dev the Worker refuses to serve if any configured value matches
+# one of these, or if a required production value is missing. The error names
+# the variable and does not include the value.
+#
+# Local dev opt-in. Access and Turnstile are skipped only when this is 1 AND
+# the request host is localhost, 127.0.0.1 or ::1. Never set DEV in production.
+DEV=1
+PUBLIC_URL=http://localhost:8787
+BTCPAY_URL=http://127.0.0.1:9911
+BTCPAY_STORE_ID=teststore
+BTCPAY_API_KEY=testkey
+BTCPAY_WEBHOOK_SECRET=whsec_test
+ORDER_LINK_SECRET=test_order_link_secret_0123456789abcdef
+PASSWORD_PEPPER=dev-pepper-not-for-production-0123456789
+ADMIN_SETUP_TOKEN=setup_token_0123456789
+ADMIN_CLAIM_SECRET=claim_secret_0123456789abcdef0123456789abcdef
+NP_API_KEY=np_test
+NP_ENDPOINT=http://127.0.0.1:9911/np
+DEV_INSECURE_COOKIES=1
+# Dev-only customer-data keys (scripts/gen-pii-keys.mjs).
+PII_SEAL_PUBLIC_KEY=MQnEGcI8nxRKsddJT95BfXOY6CEISoCSZKkw2iRt1UQ
+PII_SEAL_PRIVATE_KEY={"kty":"OKP","crv":"X25519","x":"MQnEGcI8nxRKsddJT95BfXOY6CEISoCSZKkw2iRt1UQ","d":"KALn3FtqXboaI7b6sjtm6EJjQcNoNWTiZo-Jx-8r3mQ"}
+PII_INDEX_KEY=ZayrSLI_9II1tDXUxPvYC39GSQvRVlexbcA50Tj9fs8

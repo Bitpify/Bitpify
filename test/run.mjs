@@ -1,0 +1,3649 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+// End-to-end checks for the Bitpify Worker against a local D1 and mock BTCPay.
+// npm test   (= ./test/reset.sh && node test/run.mjs)
+import fs from 'node:fs';
+import { execSync } from 'node:child_process';
+import crypto from 'node:crypto';
+
+const W = 'http://127.0.0.1:8787';
+// No keep-alive to wrangler dev: undici can reuse a pooled socket at the
+// moment workerd closes it as idle, and the request dies with "other side
+// closed" (UND_ERR_SOCKET). One connection per request avoids that race.
+const fetchKeepAlive = globalThis.fetch;
+globalThis.fetch = (url, init = {}) => {
+  if (!String(url).startsWith(W)) return fetchKeepAlive(url, init);
+  const headers = new Headers(init.headers);
+  headers.set('connection', 'close');
+  return fetchKeepAlive(url, { ...init, headers });
+};
+const M = 'http://127.0.0.1:9911';
+const ORIGIN = 'http://localhost:8787';
+const LOG = '/tmp/wrangler.log';
+let pass = 0, fail = 0;
+const out = [];
+const ok = (cond, name, extra = '') => { cond ? pass++ : fail++; out.push(`  ${cond ? '✔' : '✘'} ${name}${cond ? '' : ' ' + extra}`); };
+// No inline scripts or handlers anywhere, and a CSP that would block them (src/lib/csp.ts).
+const cspIssues = [];
+function strictCsp(x, p) {
+  if (!(x.headers.get('content-type') || '').startsWith('text/html')) return;
+  const csp = x.headers.get('content-security-policy') || '';
+  const scriptSrc = (csp.match(/(?:^|;\s*)script-src ([^;]*)/) || [])[1] || '';
+  if (!scriptSrc || scriptSrc.includes("'unsafe-inline'")) cspIssues.push(`${p}: script-src ${scriptSrc || 'missing'}`);
+  if (!/script-src-attr 'none'/.test(csp)) cspIssues.push(`${p}: no script-src-attr 'none'`);
+  const inline = x.text.match(/<script\b(?![^>]*\bsrc=)(?![^>]*type="application\/(?:ld\+)?json")[^>]*>/g);
+  if (inline) cspIssues.push(`${p}: inline <script> ${inline[0]}`);
+  const handler = x.text.match(/<[a-z][^>]*\son[a-z]+=["'][^>]*>/i);
+  if (handler) cspIssues.push(`${p}: inline handler ${handler[0].slice(0, 80)}`);
+}
+const cspCheck = (label) => { ok(cspIssues.length === 0, `${label}: strict CSP, no inline scripts or handlers`, cspIssues.join(' | ')); cspIssues.length = 0; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class Browser {
+  jar = new Map();
+  store(res) {
+    for (const c of res.headers.getSetCookie?.() || []) {
+      const [kv] = c.split(';'); const i = kv.indexOf('=');
+      const k = kv.slice(0, i), v = kv.slice(i + 1);
+      if (/max-age=0/i.test(c) || /expires=Thu, 01 Jan 1970/i.test(c) || v === '') this.jar.delete(k); else this.jar.set(k, v);
+    }
+  }
+  async req(method, path, { form, json, origin = ORIGIN, headers = {} } = {}) {
+    const h = { cookie: [...this.jar].map(([k, v]) => `${k}=${v}`).join('; '), ...headers };
+    if (origin) h.origin = origin;
+    let body;
+    if (form) { body = new URLSearchParams(); for (const [k, v] of Object.entries(form)) for (const x of [].concat(v)) body.append(k, x); }
+    if (json) { body = JSON.stringify(json); h['content-type'] = 'application/json'; }
+    const res = await fetch(W + path, { method, headers: h, body, redirect: 'manual' });
+    this.store(res);
+    return { status: res.status, loc: res.headers.get('location'), text: await res.text(), headers: res.headers };
+  }
+  async multipart(path, fd) {
+    const res = await fetch(W + path, { method: 'POST', headers: { cookie: [...this.jar].map(([k, v]) => `${k}=${v}`).join('; '), origin: ORIGIN }, body: fd, redirect: 'manual' });
+    this.store(res);
+    return { status: res.status, loc: res.headers.get('location'), text: await res.text(), headers: res.headers };
+  }
+  get(p, o) { return this.req('GET', p, { origin: null, ...o }); }
+  post(p, form, o) { return this.req('POST', p, { form, ...o }); }
+  async follow(r) { let x = r; for (let i = 0; i < 5 && x.loc?.startsWith('/'); i++) x = await this.get(x.loc); return x; }
+}
+
+const mock = async (path, obj) => (await fetch(M + path, { method: 'POST', headers: { connection: 'close' }, body: JSON.stringify(obj || {}) })).json();
+const invoices = async () => (await fetch(M + '/_invoices', { headers: { connection: 'close' } })).json();
+
+// ── The settle seam ───────────────────────────────────────────────────────
+// npm test drives BTCPay's invoice states by poking the mock on :9911.
+// REGTEST=1 points the same steps at a real BTCPay Server in regtest
+// (test/regtest/): a buyer wallet pays the invoice over bitcoind's RPC and
+// mining the speed policy's confirmations settles it, BTCPay delivers the
+// webhooks itself, and the Worker re-checks the real API every time. Only the
+// steps that simulate what a real server would never do — a forged delivery,
+// a rewritten invoice amount — stay on the mock, where they belong.
+const REGTEST = process.env.REGTEST === '1';
+const devVar = (name) => (fs.readFileSync('.dev.vars', 'utf8').match(new RegExp(`^${name}=(.*)$`, 'm')) || [])[1]?.trim();
+const PAY_BASE = REGTEST ? devVar('BTCPAY_URL') : M;
+const BTCPAY_TOKEN = REGTEST ? devVar('BTCPAY_API_KEY') : 'testkey';
+const BTCPAY_STORE = REGTEST ? devVar('BTCPAY_STORE_ID') : 'teststore';
+const btcpay = async (path, opts = {}) => {
+  const res = await fetch(`${PAY_BASE}/api/v1${path}`, {
+    method: opts.method ?? 'GET',
+    headers: { authorization: `token ${BTCPAY_TOKEN}`, 'content-type': 'application/json', connection: 'close', ...(opts.headers ?? {}) },
+    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`BTCPay ${path} ${res.status}: ${text.slice(0, 300)}`);
+  return text ? JSON.parse(text) : null;
+};
+// The invoice as the suite reads it: the mock's row, or the real API mapped
+// to the same shape. The real server echoes the checkout options it stored.
+const invoice = async (id) => {
+  if (!REGTEST) return (await invoices()).find((i) => i.id === id);
+  const raw = await btcpay(`/invoices/${encodeURIComponent(id)}`);
+  const c = raw.checkout ?? {};
+  return {
+    id: raw.id, storeId: raw.storeId, status: raw.status, additionalStatus: raw.additionalStatus,
+    amount: raw.amount, currency: raw.currency, metadata: raw.metadata, checkoutLink: raw.checkoutLink,
+    checkout: { speedPolicy: c.speedPolicy, expirationMinutes: c.expirationMinutes, redirectURL: c.redirectURL },
+  };
+};
+// JSON-RPC to the regtest bitcoind (test/regtest/docker-compose.yml, :43782).
+const rpcAuth = 'Basic ' + Buffer.from('regtest:regtest').toString('base64');
+const rpc = async (method, params = [], wallet = '') => {
+  const res = await fetch(`http://127.0.0.1:43782${wallet ? '/wallet/' + wallet : ''}`, {
+    method: 'POST', headers: { authorization: rpcAuth, 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 'e2e', method, params }),
+  });
+  const j = await res.json();
+  if (j.error) throw new Error(`rpc ${method}: ${JSON.stringify(j.error)}`);
+  return j.result;
+};
+let buyerAddr = null;
+const buyer = async () => {
+  if (!buyerAddr) {
+    if (!(await rpc('listwallets')).includes('buyer')) await rpc('createwallet', ['buyer']);
+    // setup.mjs pre-funds this wallet; mine only when it is empty, so a fresh
+    // 101-block batch is never indexed right before the first payment.
+    const funded = parseFloat(await rpc('getbalance', [], 'buyer')) > 0;
+    buyerAddr = await rpc('getnewaddress', [], 'buyer');
+    if (!funded) await rpc('generatetoaddress', [101, buyerAddr]); // coinbase matures; the wallet can pay any invoice
+  }
+  return buyerAddr;
+};
+/** The buyer pays the invoice on-chain. fraction < 1 underpays it. */
+const payInvoice = async (id, fraction = 1) => {
+  const pms = await btcpay(`/invoices/${encodeURIComponent(id)}/payment-methods`);
+  const pm = (Array.isArray(pms) ? pms : [pms]).find((x) => /^BTC/.test(x.paymentMethodId)) ?? pms[0];
+  if (!pm?.destination) throw new Error(`invoice ${id} exposes no BTC destination: ${JSON.stringify(pms).slice(0, 300)}`);
+  await buyer();
+  const amount = (parseFloat(pm.due ?? pm.amount) * fraction).toFixed(8);
+  await rpc('sendtoaddress', [pm.destination, amount, 'bitpify e2e', '', false], 'buyer');
+};
+/** Confirmations for the configured speed policy: LowMediumSpeed → 2 blocks. */
+const mine = async (n) => rpc('generatetoaddress', [n, await buyer()]);
+/** The staff moves in BTCPay: void an invoice, or settle a late payment by hand. */
+const markInvoice = (id, status) => btcpay(`/invoices/${encodeURIComponent(id)}/status`, { method: 'POST', body: { status } });
+const webhookOn = async (enabled) => {
+  const id = devVar('WEBHOOK_ID');
+  const wh = await btcpay(`/webhooks/${id}`);
+  await btcpay(`/webhooks/${id}`, { method: 'PUT', body: { enabled, automaticRedelivery: wh.automaticRedelivery, url: wh.url, authorizedEvents: wh.authorizedEvents } });
+};
+const waitFor = async (fn, ms, label, every = 700) => {
+  const t0 = Date.now();
+  while (!(await fn())) {
+    if (Date.now() - t0 > ms) throw new Error(`regtest: timed out waiting for ${label}`);
+    await sleep(every);
+  }
+};
+if (REGTEST) console.log('REGTEST=1: settle steps run against a real BTCPay Server (test/regtest/); forgery checks stay on the mock');
+// The guest order link, as lib/orders.ts computes it (dev ORDER_LINK_SECRET).
+const LINK_SECRET = fs.readFileSync('.dev.vars', 'utf8').match(/^ORDER_LINK_SECRET=(.*)$/m)[1].trim();
+const guestLinkFor = (id) => `/account/order/${id}?t=${crypto.createHmac('sha256', LINK_SECRET).update(`order:${id}`).digest('hex').slice(0, 32)}`;
+// Reads and writes the local D1 file directly with node:sqlite (about 1 s faster per call than spawning
+// `wrangler d1 execute`, and the suite makes hundreds of calls). Falls back to wrangler when node:sqlite is missing.
+let sqliteLib = null;
+try { sqliteLib = await import('node:sqlite'); } catch { /* older Node: use wrangler */ }
+const D1_DIR = '.wrangler/state/v3/d1/miniflare-D1DatabaseObject';
+const d1File = () => {
+  const files = fs.existsSync(D1_DIR) ? fs.readdirSync(D1_DIR).filter((f) => f.endsWith('.sqlite')).map((f) => `${D1_DIR}/${f}`) : [];
+  return files.sort((a, b) => fs.statSync(b).size - fs.statSync(a).size)[0] ?? null;
+};
+const sqlViaWrangler = (q) => JSON.parse(execSync(`npx wrangler d1 execute bitpify-test -c wrangler.test.toml --local --json --command ${JSON.stringify(q).replace(/\$/g, '\\$')}`, {
+  encoding: 'utf8', env: { ...process.env, NO_PROXY: '127.0.0.1,localhost' }, stdio: ['ignore', 'pipe', 'ignore'],
+}))[0].results;
+const sql = (q) => {
+  const file = sqliteLib && d1File();
+  if (!file) return sqlViaWrangler(q);
+  const db = new sqliteLib.DatabaseSync(file);
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    if (/;\s*\S/.test(q)) { db.exec(q); return []; } // several statements: node:sqlite would run only the first
+    return db.prepare(q).all().map((r) => ({ ...r }));
+  } finally { db.close(); }
+};
+const one = (q) => sql(q)[0];
+// Blind index of an email, as lib/pii.ts computes it (dev PII_INDEX_KEY).
+const INDEX_KEY = fs.readFileSync('.dev.vars', 'utf8').match(/^PII_INDEX_KEY=(.*)$/m)[1].trim();
+const idx = (e) => crypto.createHmac('sha256', INDEX_KEY).update(e.trim().toLowerCase()).digest('hex');
+const lastLink = (re) => { const m = [...fs.readFileSync(LOG, 'utf8').matchAll(new RegExp(re, 'g'))]; return m.length ? m[m.length - 1][0] : null; };
+const order = (id) => one(`SELECT o.*, m.flag, m.btcpay_invoice_id, m.shipping_cents, m.invoice_total_cents, m.tracking_number, m.tracking_status, m.delivered_at, m.paid_at FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id WHERE o.id = '${id}'`);
+const qty = (slug) => one(`SELECT qty FROM stock WHERE slug = '${slug}'`).qty;
+const pathOf = (url) => { const u = new URL(url); return u.pathname + u.search; };
+
+/** Simulates a legacy plaintext order row (the cron seals it): same SQL shape as core/stock.ts reserveOrder. */
+function siteCheckout(id, email, lines, country = 'United States') {
+  const total = lines.reduce((a, [, q, p]) => a + q * p, 0);
+  const now = new Date().toISOString();
+  const stmts = [
+    `INSERT INTO orders (id, status, currency, total_cents, buyer_name, buyer_email, buyer_country, buyer_address, buyer_city, buyer_postal_code, buyer_phone, ack_pay_invoiced, ack_read_pay_page, ack_optional, created_at, updated_at, receipt_sha256, receipt_expires_at)
+     VALUES ('${id}', 'reserved', 'EUR', ${total}, 'Mina Adler', '${email}', '${country}', '120 Market Street', 'Austin', '78701', '+15125550148', 1, 1, 1, '${now}', '${now}', '${'a'.repeat(64)}', '${now}')`,
+    ...lines.map(([slug, q, p]) => `INSERT INTO order_lines (order_id, slug, quantity, unit_price_cents, line_cents) VALUES ('${id}', '${slug}', ${q}, ${p}, ${q * p})`),
+    ...lines.map(([slug, q]) => `UPDATE stock SET qty = qty - ${q} WHERE slug = '${slug}' AND qty >= ${q}`),
+  ];
+  sql(stmts.join("; ").replace(/\s+/g, " "));
+}
+
+const admin = new Browser();
+// Products from the example store.config.ts. Prices below are what a storefront stored; the CMS bills what is stored.
+const WHITE = 'silver-bar-1oz', RED = 'gold-chip', BLUE = 'poker-chip-set', GREEN = 'silver-round';
+
+console.log('Health');
+{
+  const hb = new Browser();
+  const h = await hb.get('/health');
+  ok(h.status === 200 && JSON.parse(h.text).ok === true && JSON.parse(h.text).suspended === false, '/health answers with the database up and the store not suspended');
+  ok(h.headers.get('cache-control') === 'no-store' && h.text.length < 120, '/health is short and not cached');
+}
+
+console.log('Owner claim link');
+const CLAIM_SECRET = fs.readFileSync('.dev.vars', 'utf8').match(/^ADMIN_CLAIM_SECRET=(.*)$/m)[1].trim();
+const claimToken = (email, exp, secret = CLAIM_SECRET) => {
+  const p = Buffer.from(JSON.stringify({ e: email, x: exp })).toString('base64url');
+  return `${p}.${crypto.createHmac('sha256', secret).update(`admin-claim:v1:${p}`).digest('hex')}`;
+};
+const claimer = new Browser();
+let cr = await claimer.get('/admin/claim?token=' + claimToken('buyer@example.com', Date.now() - 1000));
+ok(cr.status === 400 && cr.text.includes('not valid'), 'an expired claim link is refused');
+cr = await claimer.get('/admin/claim?token=' + claimToken('buyer@example.com', Date.now() + 3600e3, 'another-secret-another-secret-123456'));
+ok(cr.status === 400, 'a link signed with another secret is refused');
+await claimer.post('/admin/claim', { token: claimToken('buyer@example.com', Date.now() - 1000), password: 'correct horse battery' });
+ok(one('SELECT COUNT(*) n FROM cms_admins').n === 0, 'posting an expired link creates nobody');
+const goodClaim = claimToken('buyer@example.com', Date.now() + 3600e3);
+cr = await claimer.get('/admin/claim?token=' + goodClaim);
+ok(cr.status === 200 && cr.text.includes('buyer@example.com') && cr.text.includes('readonly'), 'a valid link shows the form with the email fixed');
+await claimer.post('/admin/claim', { token: goodClaim, password: 'short' });
+ok(one('SELECT COUNT(*) n FROM cms_admins').n === 0, 'a short password is refused');
+const claimed = await claimer.post('/admin/claim', { token: goodClaim, email: 'evil@x.com', name: 'Buyer', password: 'correct horse battery' });
+ok(claimed.loc === '/admin' && one('SELECT email FROM cms_admins').email === 'buyer@example.com', "a valid link creates the owner with the link's email, not the form's");
+ok((await new Browser().get('/admin/claim?token=' + goodClaim)).loc === '/admin/login', 'the link is dead once an owner exists');
+await new Browser().post('/admin/claim', { token: goodClaim, password: 'correct horse battery' });
+ok(one('SELECT COUNT(*) n FROM cms_admins').n === 1, 'a second claim creates nobody');
+sql("DELETE FROM cms_sessions WHERE kind = 'admin'");
+sql('DELETE FROM cms_admins');
+
+console.log('Admin auth');
+ok((await admin.get('/admin/login')).loc === '/admin/setup', 'no staff yet → setup');
+await admin.post('/admin/setup', { token: 'nope-nope-nope-nope', email: 'owner@example.com', password: 'correct horse battery' });
+ok(one('SELECT COUNT(*) n FROM cms_admins').n === 0, 'wrong setup token rejected');
+let r = await admin.post('/admin/setup', { token: 'setup_token_0123456789', email: 'owner@example.com', password: 'correct horse battery', name: 'Reese' });
+ok(r.loc === '/admin', 'owner created with setup token');
+await new Browser().post('/admin/setup', { token: 'setup_token_0123456789', email: 'evil@x.com', password: 'correct horse battery' });
+ok(one('SELECT COUNT(*) n FROM cms_admins').n === 1, 'setup only works once');
+ok((await new Browser().get('/admin/orders')).loc === '/admin/login', 'admin requires login');
+ok((await admin.post('/admin/settings/general', { store_name: 'x' }, { origin: 'https://evil.example' })).status === 403, 'cross-origin POST blocked');
+r = await admin.get('/admin/settings/webhooks');
+ok(r.status === 200 && r.text.includes('Include the buyer') && !/name="include_buyer"[^>]*checked/.test(r.text), "webhook form offers the buyer's email, unticked by default");
+
+console.log('Site checkout order → admin');
+sql(`INSERT OR REPLACE INTO stock (slug, qty) VALUES ('${WHITE}', 14), ('${RED}', 14), ('${BLUE}', 109), ('${GREEN}', 107)`);
+const startWhite = qty(WHITE);
+const A = 'EXM-20261121-0a0b0c0d';
+siteCheckout(A, 'buyer@example.com', [[WHITE, 2, 4100], [BLUE, 1, 7900]]);
+ok(qty(WHITE) === startWhite - 2, 'site reserve decremented stock');
+r = await admin.get('/admin/orders?tab=requests');
+ok(r.text.includes(A) && r.text.includes('Order request'), 'site order shows under Requests');
+r = await admin.get(`/admin/orders/${A}`);
+ok(r.status === 200 && r.text.includes('Quote shipping') && r.text.includes('value="3.00"'), 'order page offers invoice with the domestic shipping default 3.00');
+ok(r.text.includes('Optional box ticked at checkout') && r.text.includes('Optional confirmation') && !r.text.includes('engraving'), 'a ticked optional checkout box is shown to staff');
+
+console.log('Send BTCPay invoice');
+r = await admin.post(`/admin/orders/${A}/invoice`, { shipping: '3.50', email: '1' });
+let o = order(A);
+ok(o.status === 'awaiting_payment' && o.invoice_sent_at && o.shipping_cents === 350 && o.invoice_total_cents === 8200 + 7900 + 350, 'awaiting_payment, invoice_sent_at set, total incl. shipping', JSON.stringify(o));
+let inv = await invoice(o.btcpay_invoice_id);
+ok(inv.amount === '164.50' && inv.currency === 'EUR', 'invoice amount 164.50 EUR', inv.amount);
+ok(inv.checkout.expirationMinutes === 360 && inv.checkout.speedPolicy === 'LowMediumSpeed', 'configured policy → 360 min, 2 confirmations');
+ok(inv.metadata.orderId === A && !JSON.stringify(inv).match(/Adler|buyer@|512555/), 'no PII sent to BTCPay');
+ok(!!lastLink(`Pay \\(on-chain Bitcoin\\): ${REGTEST ? 'http://127.0.0.1:8080' : 'http://localhost:9911'}/i/\\w+`), 'invoice email sent with pay link');
+const guestLink = pathOf(inv.checkout.redirectURL);
+ok(guestLink.startsWith(`/account/order/${A}?t=`), 'BTCPay returns buyer to the CMS status page');
+ok((await new Browser().get(`/account/order/${A}?t=bad`)).status === 404, 'guest link with wrong token → 404');
+r = await new Browser().get(guestLink);
+ok(r.status === 200 && r.text.includes('Pay invoice') && r.text.includes('fixed for 6 hours'), 'guest status page shows pay button + policy');
+
+console.log('Webhooks');
+if (!REGTEST) {
+  // Only the mock can send a forged or wrongly signed delivery.
+  ok((await mock(`/_webhook/${inv.id}`, { badSig: true }))[0].status === 401, 'bad signature → 401');
+  await mock(`/_webhook/${inv.id}`, { type: 'InvoiceSettled', forgedStatus: 'Settled' });
+  ok(order(A).status === 'awaiting_payment', 'forged Settled ignored (BTCPay says New)');
+}
+if (REGTEST) {
+  // The buyer pays; at 0 confirmations a real BTCPay reports the invoice Processing.
+  // The wait is generous on purpose: setup.mjs pre-mined ~200 funding blocks and
+  // the runner's indexer drains that backlog at roughly a block a second before
+  // it matches the mempool payment. Every later step mines two-block batches,
+  // so this is the only slow wait in the run.
+  await payInvoice(inv.id);
+  await waitFor(() => order(A).flag === 'processing', 300_000, 'the 0-conf InvoiceProcessing webhook');
+} else {
+  await mock(`/_set/${inv.id}`, { status: 'Processing' });
+  await mock(`/_webhook/${inv.id}`, { type: 'InvoiceProcessing' });
+}
+ok(order(A).flag === 'processing', 'Processing → confirming flag');
+if (REGTEST) {
+  await mine(2); // LowMediumSpeed: the second confirmation settles it
+  await waitFor(() => order(A).status === 'paid', 90_000, 'the InvoiceSettled webhook');
+} else {
+  await mock(`/_set/${inv.id}`, { status: 'Settled' });
+}
+if (!REGTEST) {
+  const res6 = await mock(`/_webhook/${inv.id}`, { times: 6 });
+  ok(res6.every((x) => x.status === 200), '6 concurrent Settled webhooks accepted');
+}
+o = order(A);
+ok(o.status === 'paid' && o.paid_at && o.flag === '', 'order paid (site status)');
+ok(one(`SELECT COUNT(*) n FROM cms_order_events WHERE order_id='${A}' AND message LIKE 'Payment confirmed%'`).n === 1, 'paid exactly once');
+ok(qty(WHITE) === startWhite - 2, 'paying does not touch stock again (reserved at checkout)');
+if (!REGTEST) {
+  await mock(`/_set/${inv.id}`, { status: 'Expired' });
+  await mock(`/_webhook/${inv.id}`, {});
+}
+ok(order(A).status === 'paid', 'paid is final');
+
+console.log('Expiry → new invoice → late payment on old invoice');
+const B = 'EXM-20261121-1a1b1c1d';
+siteCheckout(B, 'late@example.com', [[RED, 1, 5300]]);
+await admin.post(`/admin/orders/${B}/invoice`, { shipping: '25.00' });
+const oldInv = order(B).btcpay_invoice_id;
+if (REGTEST) {
+  // Greenfield can only mark an invoice Invalid or Settled, never Expired on
+  // demand, so the regtest run voids it instead — the same unpayable state a
+  // staff member reaches from BTCPay's invoice page.
+  await markInvoice(oldInv, 'Invalid');
+  await waitFor(() => order(B).flag === 'needs_attention', 60_000, 'the InvoiceInvalid webhook');
+} else {
+  await mock(`/_set/${oldInv}`, { status: 'Expired' });
+  await mock(`/_webhook/${oldInv}`, {});
+}
+o = order(B);
+ok(o.status === 'awaiting_payment' && o.flag === (REGTEST ? 'needs_attention' : 'invoice_expired'), 'unpaid invoice → flag only; stock still held');
+r = await admin.get('/admin/orders?tab=attention');
+if (REGTEST) {
+  // The list shows badges (and this tab is called "Needs attention" anyway);
+  // the voided invoice's note is the flash on the order page.
+  const detail = await admin.get(`/admin/orders/${B}`);
+  ok(r.text.includes(B) && detail.text.includes('BTCPay marked the invoice Invalid.'), 'shows under Needs attention');
+} else {
+  ok(r.text.includes(B) && r.text.includes('Invoice expired'), 'shows under Needs attention');
+}
+await admin.post(`/admin/orders/${B}/invoice`, { shipping: '25.00' });
+o = order(B);
+ok(o.btcpay_invoice_id !== oldInv && o.flag === '', 'a new invoice replaces the unpayable one');
+if (REGTEST) {
+  // The buyer pays the voided invoice anyway. BTCPay leaves that money
+  // unaccounted, so a staff member settles the invoice by hand in BTCPay —
+  // the same merchant move the mock's PaidLate poke stands in for.
+  await payInvoice(oldInv);
+  await mine(2);
+  await markInvoice(oldInv, 'Settled');
+  await waitFor(() => order(B).status === 'paid', 90_000, 'the settled old invoice to count');
+} else {
+  await mock(`/_set/${oldInv}`, { status: 'Settled', additionalStatus: 'PaidLate' });
+  await mock(`/_webhook/${oldInv}`, {});
+}
+o = order(B);
+ok(o.status === 'paid' && o.btcpay_invoice_id === oldInv, 'late payment on the OLD invoice still counts');
+
+console.log('Invoices the shop did not issue never count as payment');
+const F = 'EXM-20261121-9a9b9c9d';
+siteCheckout(F, 'foreign@example.com', [[RED, 1, 5300]]);
+await admin.post(`/admin/orders/${F}/invoice`, { shipping: '0' });
+const fInv = order(F).btcpay_invoice_id;
+ok(one(`SELECT amount_cents a, currency c FROM order_invoices WHERE invoice_id = '${fInv}' AND order_id = '${F}'`)?.a === 5300, 'the shop records every invoice it creates, with its amount');
+// Someone creates their own invoice on the same BTCPay store (a pay button, another plugin)
+// with this order's id in the metadata, pays it and BTCPay signs the webhook as usual.
+const foreign = REGTEST
+  ? await btcpay(`/stores/${BTCPAY_STORE}/invoices`, { method: 'POST', body: { amount: '5.00', currency: 'EUR', metadata: { orderId: F } } })
+  : await (await fetch(M + `/api/v1/stores/teststore/invoices`, {
+      method: 'POST', headers: { authorization: 'token testkey', 'content-type': 'application/json', connection: 'close' },
+      body: JSON.stringify({ amount: '0.01', currency: 'EUR', metadata: { orderId: F } }),
+    })).json();
+if (REGTEST) {
+  // 0.01 EUR is below a real server's minimum invoice amount, so the foreign
+  // invoice asks for 5.00; not being the shop's invoice is the point.
+  await payInvoice(foreign.id);
+  await mine(2);
+  await waitFor(() => order(F).flag === 'needs_attention', 90_000, 'the settled foreign invoice to be flagged');
+} else {
+  await mock(`/_set/${foreign.id}`, { status: 'Settled' });
+  r = await mock(`/_webhook/${foreign.id}`, {});
+}
+o = order(F);
+ok(o.status === 'awaiting_payment' && o.flag === 'needs_attention' && o.btcpay_invoice_id === fInv, 'a settled foreign invoice naming the order does not mark it paid; it is flagged', JSON.stringify(o));
+ok(one(`SELECT COUNT(*) n FROM cms_order_events WHERE order_id='${F}' AND message LIKE '%did not issue%'`).n === 1, 'and the order timeline says why');
+// Our own invoice whose amount no longer matches what the shop asked for.
+// A real invoice's amount cannot be rewritten after creation: only the mock
+// can play that attack. The regtest run settles the real invoice instead.
+if (REGTEST) {
+  await payInvoice(fInv);
+  await mine(2);
+  await waitFor(() => order(F).status === 'paid', 90_000, 'the real invoice to settle');
+} else {
+  await mock(`/_set/${fInv}`, { status: 'Settled', amount: '0.01' });
+  await mock(`/_webhook/${fInv}`, {});
+  ok(order(F).status === 'awaiting_payment', 'an issued invoice with a different amount does not count either');
+  await mock(`/_set/${fInv}`, { status: 'Settled', amount: '53.00' });
+  await mock(`/_webhook/${fInv}`, {});
+}
+o = order(F);
+ok(o.status === 'paid' && o.flag === '', 'the real invoice, at the asked amount, marks it paid and clears the flag');
+
+console.log('Underpayment, cancel, payment after cancel');
+const C = 'EXM-20261121-2a2b2c2d';
+siteCheckout(C, 'under@example.com', [[GREEN, 2, 12900]]);
+const greenBefore = qty(GREEN);
+await admin.post(`/admin/orders/${C}/invoice`, { shipping: '0' });
+const cInv = order(C).btcpay_invoice_id;
+if (REGTEST) {
+  // Underpay to the invoice's address, then void it: money in limbo on a
+  // real server is the needs-attention state the mock drives with
+  // Expired + PaidPartial.
+  await payInvoice(cInv, 0.2);
+  await markInvoice(cInv, 'Invalid');
+  await waitFor(() => order(C).flag === 'needs_attention', 60_000, 'the underpaid, voided invoice to be flagged');
+} else {
+  await mock(`/_set/${cInv}`, { status: 'Expired', additionalStatus: 'PaidPartial' });
+  await mock(`/_webhook/${cInv}`, {});
+}
+ok(order(C).flag === 'needs_attention', 'underpayment → needs attention');
+await admin.post(`/admin/orders/${C}/close`, { to: 'cancelled' });
+ok(order(C).status === 'cancelled' && qty(GREEN) === greenBefore + 2, "cancel uses the site's restoreOrder (stock back)");
+await admin.post(`/admin/orders/${C}/close`, { to: 'cancelled' });
+ok(qty(GREEN) === greenBefore + 2, 'restore is idempotent');
+if (REGTEST) {
+  await payInvoice(cInv); // pays what is left on the voided invoice
+  await mine(2);
+  await markInvoice(cInv, 'Settled');
+  await waitFor(() => order(C).flag === 'needs_attention', 90_000, 'payment after cancel to be flagged');
+} else {
+  await mock(`/_set/${cInv}`, { status: 'Settled', additionalStatus: 'PaidLate' });
+  await mock(`/_webhook/${cInv}`, {});
+}
+o = order(C);
+ok(o.status === 'cancelled' && o.flag === 'needs_attention', 'payment after cancel → flagged, status untouched');
+
+console.log('Missed webhook → cron');
+const D = 'EXM-20261121-3a3b3c3d';
+siteCheckout(D, 'cron@example.com', [[BLUE, 1, 7900]]);
+await admin.post(`/admin/orders/${D}/invoice`, { shipping: '3.00' });
+const dInv = order(D).btcpay_invoice_id;
+if (REGTEST) {
+  // Pause the store webhook first, so the invoice settles with no delivery at
+  // all — the exact "BTCPay never called us" case the cron re-check covers.
+  await webhookOn(false);
+  await payInvoice(dInv);
+  await mine(2);
+  await waitFor(async () => (await invoice(dInv)).status === 'Settled', 90_000, 'the invoice to settle on-chain');
+  await webhookOn(true);
+} else {
+  await mock(`/_set/${dInv}`, { status: 'Settled' });
+}
+sql(`UPDATE cms_order_meta SET invoice_checked_at = 0 WHERE order_id = '${D}'`);
+for (let i = 0; i < 5 && order(D).status !== 'paid'; i++) { await fetch(`${W}/__scheduled?cron=*+*+*+*+*`); await sleep(1500); }
+ok(order(D).status === 'paid', 'cron re-check marks it paid');
+
+console.log('Ship');
+await admin.post(`/admin/orders/${A}/ship`, { carrier: 'usps', tracking: '20450123456789', notify: '1' });
+o = order(A);
+ok(o.status === 'shipped' && o.tracking_number === '20450123456789', 'shipped (site status) with a tracking number');
+ok(!!lastLink(`Order ${A} shipped with USPS`), 'shipping email sent');
+await admin.post(`/admin/orders/${B}/ship`, { carrier: 'usps', tracking: '1' });
+const E = 'EXM-20261121-4a4b4c4d';
+siteCheckout(E, 'x@example.com', [[BLUE, 1, 7900]]);
+await admin.post(`/admin/orders/${E}/ship`, { carrier: 'usps', tracking: '1' });
+ok(order(E).status === 'reserved', 'unpaid order cannot be shipped');
+
+console.log('Paid cancel + DM order');
+const blueBefore = qty(BLUE);
+await admin.post(`/admin/orders/${D}/close`, { to: 'cancelled', restock: '1' });
+ok(order(D).status === 'cancelled' && qty(BLUE) === blueBefore + 1, 'paid order cancel with restock');
+r = await admin.post('/admin/orders/new', { [`qty_${RED}`]: '2', name: 'DM Buyer', email: 'dm@example.com', country: 'Poland', next: 'paid' });
+const dm = one(`SELECT o.*, m.source FROM orders o JOIN cms_order_meta m ON m.order_id = o.id WHERE buyer_email_idx = '${idx('dm@example.com')}'`);
+ok(dm && /^EXM-\d{8}-[a-f0-9]{8}$/.test(dm.id) && dm.status === 'paid' && dm.source === 'admin', 'DM order via site reserveOrder, marked paid');
+r = await admin.post('/admin/orders/new', { [`qty_${RED}`]: '150', name: 'Greedy', email: 'g@example.com', country: 'UA' });
+ok((await admin.follow(r)).text.includes('Not enough stock'), 'DM order respects stock guard');
+
+console.log('Stock page');
+r = await admin.get('/admin/stock');
+ok(r.status === 200 && r.text.includes('Poker Chip Set') && r.text.includes(`qty_${GREEN}`), 'stock page lists catalog');
+const g = qty(GREEN);
+await admin.post('/admin/stock', { [`qty_${GREEN}`]: String(g + 5) });
+ok(qty(GREEN) === g + 5, 'stock edit saved');
+
+console.log('Customer accounts');
+const cu = new Browser();
+r = await cu.post('/account/register', { email: 'buyer@example.com', password: 'a-very-long-password', first_name: 'Ivan', last_name: 'Petrenko' });
+const firstReply = (await cu.follow(r)).text;
+ok(r.loc === '/account/login' && !cu.jar.has('bp_sess'), 'register → told to check the inbox, not signed in yet');
+// Signing up again with a registered email gives the very same answer (no enumeration).
+const again = new Browser();
+r = await again.post('/account/register', { email: 'buyer@example.com', password: 'another-long-password', first_name: 'X', last_name: 'Y' });
+const secondReply = (await again.follow(r)).text;
+const flashOf = (t) => (t.match(/class="flash[^"]*"[^>]*>([^<]*)/) || [])[1];
+ok(r.loc === '/account/login' && flashOf(firstReply) && flashOf(firstReply) === flashOf(secondReply), 'a registered email gets the identical reply', `${flashOf(firstReply)} | ${flashOf(secondReply)}`);
+ok(one(`SELECT COUNT(*) n FROM cms_customers WHERE email = '${idx('buyer@example.com')}'`).n === 1, 'no second account is created');
+ok(/You already have an account at Example Mint/.test(fs.readFileSync(LOG, 'utf8')), 'the owner is emailed instead');
+await cu.post('/account/login', { email: 'buyer@example.com', password: 'a-very-long-password' });
+r = await cu.get('/account');
+ok(r.text.includes('Confirm your email to see') && !r.text.includes(A), 'unverified account sees no orders');
+const v = lastLink('http://localhost:8787/account/verify\\?t=[\\w-]+');
+const viaLink = new Browser();
+r = await viaLink.get(pathOf(v));
+ok(r.status === 200 && r.text.includes('Enter your password to confirm') && !viaLink.jar.has('bp_sess'), 'opening the link in another browser asks for the password (mail scanners use nothing up)');
+const vt = new URL(v).searchParams.get('t');
+r = await viaLink.post('/account/verify', { t: vt, password: 'not-the-password' });
+ok(r.loc?.startsWith('/account/verify?t=') && !viaLink.jar.has('bp_sess') && one(`SELECT email_verified_at e FROM cms_customers WHERE email = '${idx('buyer@example.com')}'`).e === null,
+  'pre-hijacking: without the account password the link confirms nothing (someone else may have registered this email)');
+r = await viaLink.post('/account/verify', { t: vt, password: 'a-very-long-password' });
+ok(r.loc === '/account' && viaLink.jar.has('bp_sess'), 'with the password, the confirmation link signs the owner in');
+ok((await new Browser().get(pathOf(v))).loc === '/account', 'the link is single-use');
+r = await cu.get('/account');
+ok(r.text.includes(A), 'after verification, the site checkout order appears (matched by email)');
+r = await cu.get(`/account/orders/${A}`);
+ok(r.status === 200 && r.text.includes('Delivered') && r.text.includes('20450123456789'), 'order detail with tracking');
+ok((await cu.get(`/account/orders/${B}`)).status === 404, "someone else's order → 404");
+ok(JSON.parse((await cu.get('/api/cms/me')).text).address === null, '/me before saving an address');
+await cu.post('/account/addresses', { name: 'Mina Adler', phone: '+15125550148', address: '120 Market Street', city: 'Austin', postal_code: '78701', country: 'United States', is_default: '1' });
+await cu.post('/account/addresses', { name: 'Ivan P', address: 'Bahnhofstrasse 1', city: 'Zürich', postal_code: '8001', country: 'Switzerland' });
+ok(one('SELECT COUNT(*) n FROM cms_addresses WHERE is_default = 1').n === 1, 'one default address');
+const me = JSON.parse((await cu.get('/api/cms/me')).text);
+ok(me.signedIn && me.address.address === '120 Market Street' && me.address.postalCode === '78701', '/api/cms/me returns default address for checkout prefill');
+ok(JSON.parse((await new Browser().get('/api/cms/me')).text).signedIn === false, '/api/cms/me signed out');
+const bad = new Browser();
+for (let i = 0; i < 6; i++) await bad.post('/account/login', { email: 'buyer@example.com', password: 'wrong' });
+ok((await bad.follow(await bad.post('/account/login', { email: 'buyer@example.com', password: 'a-very-long-password' }))).text.includes('Too many attempts'), 'login throttled');
+await cu.post('/account/reset', { email: 'buyer@example.com' });
+const rl = lastLink('http://localhost:8787/account/reset/[\\w-]+');
+const rb = new Browser();
+ok((await rb.post(pathOf(rl), { password: 'brand-new-password-1' })).loc === '/account', 'password reset works');
+ok((await rb.post(pathOf(rl), { password: 'brand-new-password-2' })).loc === '/account/reset', 'reset link single-use');
+ok((await cu.get('/account')).loc?.startsWith('/account/login'), 'reset ends old sessions');
+
+// The test computes codes the way an authenticator app does.
+const b32 = (str) => { let bits = 0, val = 0; const out = []; for (const ch of str.toUpperCase().replace(/[^A-Z2-7]/g, '')) { val = (val << 5) | 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(ch); bits += 5; if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; } } return Buffer.from(out); };
+const codeAt = (secret, step) => { const m = Buffer.alloc(8); m.writeUInt32BE(Math.floor(step / 2 ** 32), 0); m.writeUInt32BE(step >>> 0, 4); const h = crypto.createHmac('sha1', b32(secret)).update(m).digest(); const o = h[19] & 15; return String(((h[o] & 127) << 24 | h[o + 1] << 16 | h[o + 2] << 8 | h[o + 3]) % 1e6).padStart(6, '0'); };
+const nowStep = () => Math.floor(Date.now() / 30000);
+
+console.log('Customer authenticator app');
+{
+  const PW = 'brand-new-password-1';
+  sql('DELETE FROM cms_login_attempts');
+  const me = new Browser();
+  await me.post('/account/login', { email: 'buyer@example.com', password: PW });
+  ok(me.jar.has('bp_sess'), 'the shopper can sign in');
+  const prof = (await me.get('/account/profile')).text;
+  ok(prof.includes('Two-step sign-in') && prof.includes('/account/totp/setup'), 'Profile & security offers two-step sign-in');
+  const setup = (await me.get('/account/totp/setup')).text;
+  const secret = (setup.match(/class="mono" style="letter-spacing[^>]*>([A-Z2-7 ]+)</) || [])[1]?.replace(/ /g, '');
+  ok(secret?.length === 32 && setup.includes('<svg'), 'setup shows a QR code and the key to type in');
+  ok(one("SELECT secret FROM cms_customer_totp").secret.indexOf(secret) === -1, 'the secret is stored sealed');
+  r = await me.post('/account/totp/enable', { code: codeAt(secret, nowStep()) });
+  ok(one("SELECT COUNT(*) n FROM cms_customer_totp WHERE confirmed_at IS NOT NULL").n === 0, 'turning it on needs the password');
+  r = await me.post('/account/totp/enable', { code: '000000', current: PW });
+  ok(one("SELECT COUNT(*) n FROM cms_customer_totp WHERE confirmed_at IS NOT NULL").n === 0, 'a wrong code does not turn it on');
+  const logLen = () => fs.readFileSync(LOG, 'utf8').length;
+  const logFrom = (n) => fs.readFileSync(LOG, 'utf8').slice(n);
+  const before0 = logLen();
+  r = await me.post('/account/totp/enable', { code: codeAt(secret, nowStep()), current: PW });
+  const codes = [...r.text.matchAll(/<li>([a-z2-7]{5}-[a-z2-7]{5})<\/li>/g)].map((x) => x[1]);
+  ok(r.status === 200 && codes.length === 10 && r.headers.get('cache-control') === 'no-store', 'a right code turns it on and shows ten recovery codes once');
+  await sleep(300);
+  ok(/Security change on your/.test(logFrom(before0)) && /Two-step sign-in was turned on/.test(logFrom(before0)), 'the shopper is told, at their own address, that two-step was turned on');
+  ok(!/otpauth:|abcde-fghij/.test(logFrom(before0)) && !codes.some((c) => logFrom(before0).includes(c)), 'the notice carries no code and no link');
+
+  const login = async () => { const b = new Browser(); const x = await b.post('/account/login?next=/account/orders', { email: 'buyer@example.com', password: PW }); return { b, x }; };
+  let { b, x } = await login();
+  ok(x.loc?.startsWith('/account/login/code') && !b.jar.has('bp_sess') && (await b.get('/account')).loc?.startsWith('/account/login'), 'with it on, the right password alone does not sign in');
+  ok((await b.get('/account/login/code')).text.includes('6-digit code'), 'the code step is shown');
+  r = await b.post('/account/login/code', { code: '123456' });
+  ok(!b.jar.has('bp_sess'), 'a wrong code is refused');
+  const good = codeAt(secret, nowStep() + 1);
+  r = await b.post('/account/login/code?next=/account/orders', { code: good });
+  ok(b.jar.has('bp_sess') && r.loc === '/account/orders', 'the right code signs in and keeps the page they wanted');
+  ({ b } = await login());
+  await b.post('/account/login/code', { code: good });
+  ok(!b.jar.has('bp_sess'), 'the same code is refused a second time');
+  ok((await new Browser().get('/account/login/code')).loc === '/account/login', 'the code page is closed without the password step');
+  ({ b } = await login());
+  await b.post('/account/login/code', { code: codes[0] });
+  ok(b.jar.has('bp_sess'), 'a recovery code signs in');
+  ({ b } = await login());
+  await b.post('/account/login/code', { code: codes[0] });
+  ok(!b.jar.has('bp_sess'), '…and works only once');
+
+  // The password reset email and the confirmation link are not the second factor.
+  await me.post('/account/reset', { email: 'buyer@example.com' });
+  const rl2 = lastLink('http://localhost:8787/account/reset/[\\w-]+');
+  const rb2 = new Browser();
+  r = await rb2.post(pathOf(rl2), { password: 'brand-new-password-3' });
+  ok(r.loc === '/account/login' && !rb2.jar.has('bp_sess'), 'resetting the password does not sign in when two-step is on');
+  ({ b, x } = await (async () => { const bb = new Browser(); const xx = await bb.post('/account/login', { email: 'buyer@example.com', password: 'brand-new-password-3' }); return { b: bb, x: xx }; })());
+  ok(x.loc?.startsWith('/account/login/code'), 'the new password still needs the code');
+  sql('DELETE FROM cms_login_attempts');
+  const tok = 'verifytok0123456789abcdefABCDEF0123456789abcd';
+  const crypto2 = await import('node:crypto');
+  sql(`INSERT INTO cms_tokens(token_hash, kind, subject, expires_at) VALUES ('${crypto2.createHash('sha256').update(tok).digest('hex')}', 'verify', (SELECT id FROM cms_customers WHERE email = '${idx('buyer@example.com')}'), ${Date.now() + 3600000})`);
+  const vb = new Browser();
+  r = await vb.post('/account/verify', { t: tok, password: 'brand-new-password-3' });
+  ok(!vb.jar.has('bp_sess'), 'confirming the email with the password does not sign in when two-step is on');
+
+  // New codes and turning it off need the password.
+  const PW2 = 'brand-new-password-3';
+  const sess = new Browser();
+  await sess.post('/account/login', { email: 'buyer@example.com', password: PW2 });
+  await sess.post('/account/login/code', { code: codes[1] });
+  ok(sess.jar.has('bp_sess'), 'a recovery code works after a password reset too');
+  r = await sess.post('/account/totp/recovery', {});
+  ok(!r.text.includes('new recovery codes'), 'new recovery codes need the password');
+  r = await sess.post('/account/totp/recovery', { current: PW2 });
+  const fresh = [...r.text.matchAll(/<li>([a-z2-7]{5}-[a-z2-7]{5})<\/li>/g)].map((m) => m[1]);
+  ok(fresh.length === 10, 'new recovery codes are made with the password');
+  ({ b } = await login());
+  await b.post('/account/login/code', { code: codes[2] });
+  ok(!b.jar.has('bp_sess'), 'the old codes stop working');
+  r = await sess.post('/account/totp/disable', {});
+  ok(one("SELECT COUNT(*) n FROM cms_customer_totp").n === 1, 'turning it off needs the password');
+  r = await sess.post('/account/totp/disable', { current: PW2 });
+  ok(one("SELECT COUNT(*) n FROM cms_customer_totp").n === 0 && one("SELECT COUNT(*) n FROM cms_customer_recovery").n === 0, 'with the password it is off, and the recovery codes are gone');
+  sql('DELETE FROM cms_login_attempts');
+  const plain = new Browser();
+  await plain.post('/account/login', { email: 'buyer@example.com', password: PW2 });
+  ok(plain.jar.has('bp_sess'), 'sign-in is back to the password alone');
+  // Later tests sign in with the password the first reset test set.
+  await plain.post('/account/password', { current: PW2, password: PW });
+  sql('DELETE FROM cms_login_attempts');
+  await rb.post('/account/login', { email: 'buyer@example.com', password: PW }); // `rb` is the session the next tests use
+}
+
+console.log('Shopper: email change, Buy again, order filters');
+{
+  const PW = 'brand-new-password-1';
+  sql('DELETE FROM cms_login_attempts');
+  const ec = new Browser();
+  await ec.post('/account/login', { email: 'buyer@example.com', password: PW });
+  r = await ec.get(`/account/orders/${A}`);
+  ok(r.text.includes('data-buy-again='), 'an order of in-stock products offers Buy again');
+  const pairs = (r.text.match(/data-buy-again="([^"]+)"/) || [])[1] || '';
+  ok(pairs.split(',').every((x) => /^[a-z0-9:-]+~[1-9]\d*$/.test(x)), 'its lines are slug~quantity pairs', pairs);
+  ok((await ec.get('/account?show=open')).text.includes(A) && !(await ec.get('/account?show=done')).text.includes(A), 'a shipped, undelivered order is In progress');
+  sql(`UPDATE cms_order_meta SET delivered_at = 1 WHERE order_id = '${A}'`);
+  ok((await ec.get('/account?show=done')).text.includes(A) && !(await ec.get('/account?show=open')).text.includes(A), 'once delivered it moves to Delivered & closed');
+  sql(`UPDATE cms_order_meta SET delivered_at = NULL WHERE order_id = '${A}'`);
+  ok((await ec.get('/account?page=2')).text.includes('No orders here'), 'a page past the end is empty, not an error');
+  ok((await ec.get('/account?show=bogus')).status === 200, 'an unknown filter falls back to All');
+
+  r = await ec.post('/account/email', { email: 'buyer2@example.com', current: 'wrong-password-1' });
+  ok(one('SELECT COUNT(*) n FROM cms_email_change').n === 0, 'a wrong password starts nothing');
+  r = await ec.post('/account/email', { email: 'not-an-email', current: PW });
+  ok(one('SELECT COUNT(*) n FROM cms_email_change').n === 0, 'an invalid address starts nothing');
+  r = await ec.post('/account/email', { email: 'buyer@example.com', current: PW });
+  ok(one('SELECT COUNT(*) n FROM cms_email_change').n === 0, 'the same address is refused');
+  r = await ec.post('/account/email', { email: 'Buyer2@Example.com', current: PW });
+  const link = lastLink('http://localhost:8787/account/email/confirm\\?t=[\\w-]+');
+  ok(!!link && one('SELECT COUNT(*) n FROM cms_email_change').n === 1, 'the link goes to the new address');
+  ok(/to=buyer2@example\.com subject="Confirm your new/.test(fs.readFileSync(LOG, 'utf8')) && /to=buyer@example\.com subject="Security change/.test(fs.readFileSync(LOG, 'utf8')), 'the new address gets the link and the old one a notice');
+  ok(!one(`SELECT pii p FROM cms_email_change`).p.includes('buyer2'), 'the pending address is sealed at rest');
+  ok(one(`SELECT COUNT(*) n FROM cms_customers WHERE email = '${idx('buyer@example.com')}'`).n === 1, 'nothing changed yet');
+  r = await new Browser().get(pathOf(link));
+  ok(r.loc?.startsWith('/account/login'), 'the link asks a signed-out visitor to sign in first');
+  const other = new Browser();
+  await other.post('/account/register', { email: 'other@example.com', password: 'other-long-password-1' });
+  const ov = lastLink('http://localhost:8787/account/verify\\?t=[\\w-]+');
+  await other.post('/account/verify', { t: new URL(ov).searchParams.get('t'), password: 'other-long-password-1' });
+  r = await other.get(pathOf(link));
+  ok(r.loc === '/account/profile', 'another signed-in account cannot use the link');
+  r = await ec.get(pathOf(link));
+  ok(r.status === 200 && r.text.includes('buyer2@example.com') && r.text.includes('Confirm change'), 'GET only asks; it changes nothing (mail scanners)');
+  ok(one(`SELECT COUNT(*) n FROM cms_customers WHERE email = '${idx('buyer@example.com')}'`).n === 1, '…still the old address');
+  // An address that gets registered in the meantime cannot be taken.
+  const t = new URL(link).searchParams.get('t');
+  r = await ec.post('/account/email/confirm', { t });
+  ok(r.loc === '/account/profile' && one(`SELECT COUNT(*) n FROM cms_customers WHERE email = '${idx('buyer2@example.com')}'`).n === 1, 'confirming changes the sign-in address');
+  ok((await ec.post('/account/email/confirm', { t })).loc === '/account/profile' && one('SELECT COUNT(*) n FROM cms_email_change').n === 0, 'the link is single-use and the pending row is gone');
+  const ob = new Browser();
+  await ob.post('/account/login', { email: 'buyer2@example.com', password: PW });
+  ok(ob.jar.has('bp_sess') && !(await (async () => { const x = new Browser(); await x.post('/account/login', { email: 'buyer@example.com', password: PW }); return x.jar.has('bp_sess'); })()), 'the new address signs in; the old one no longer does');
+  ok((await ob.get('/account')).text.includes(A), 'orders placed under the old address stay in the history');
+  ok(one(`SELECT email_verified_at e FROM cms_customers WHERE email = '${idx('buyer2@example.com')}'`).e !== null, 'the new address counts as verified (its owner opened the link)');
+  // Taken address: same reply as a free one, nothing pending.
+  const rf = await ob.follow(await ob.post('/account/email', { email: 'other@example.com', current: PW }));
+  const rfree = await ob.follow(await ob.post('/account/email', { email: 'free-one@example.com', current: PW }));
+  ok(flashOf(rf.text) && flashOf(rf.text) === flashOf(rfree.text), 'a taken address gets the identical reply as a free one', `${flashOf(rf.text)} | ${flashOf(rfree.text)}`);
+  ok(one(`SELECT COUNT(*) n FROM cms_email_change`).n === 1, '…and only the free one is pending');
+  // Back to the address the later tests use.
+  await ob.post('/account/email', { email: 'buyer@example.com', current: PW });
+  const back = lastLink('http://localhost:8787/account/email/confirm\\?t=[\\w-]+');
+  await ob.post('/account/email/confirm', { t: new URL(back).searchParams.get('t') });
+  sql('DELETE FROM cms_login_attempts');
+  await rb.post('/account/login', { email: 'buyer@example.com', password: PW });
+  ok((await rb.get('/account')).text.includes(A), 'changed back: the account is as before');
+  sql("DELETE FROM cms_email_change");
+}
+
+console.log('Shopper data: download, delete, reset replies');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const lv = new Browser();
+  const LPW = 'leaver-long-password-1';
+  await lv.post('/account/register', { email: 'leaver@example.com', password: LPW, first_name: 'Lea', last_name: 'Ver' });
+  const lvLink = lastLink('http://localhost:8787/account/verify\\?t=[\\w-]+');
+  await lv.post('/account/verify', { t: new URL(lvLink).searchParams.get('t'), password: LPW });
+  await admin.post('/admin/orders/new', { [`qty_${RED}`]: '1', name: 'Lea Ver', email: 'leaver@example.com', country: 'Poland', next: 'paid' });
+  await admin.post('/admin/orders/new', { [`qty_${RED}`]: '1', name: 'Lea Ver', email: 'leaver@example.com', country: 'Poland', next: 'paid' });
+  const lids = [...new Set(sql(`SELECT id FROM orders WHERE buyer_email_idx = '${idx('leaver@example.com')}' ORDER BY created_at`).map?.((x) => x.id) ?? [])];
+  ok(lids.length === 2, 'the shopper has two orders', String(lids.length));
+  await admin.post(`/admin/orders/${lids[0]}/close`, { to: 'cancelled', restock: '1' });
+  r = await lv.post('/account/data', { current: 'not-the-password-1' });
+  ok(!/json/.test(r.headers.get('content-type') || ''), 'the data file needs the password');
+  r = await lv.post('/account/data', { current: LPW });
+  const dump = JSON.parse(r.text);
+  ok(/attachment/.test(r.headers.get('content-disposition') || '') && dump.account.email === 'leaver@example.com' && dump.orders.length === 2 && dump.orders.some((o) => o.shipping_to?.name === 'Lea Ver') && !/password|hash/i.test(Object.keys(dump.account).join(',')), 'the data file holds the account, orders and shipping details, and no credentials');
+  r = await lv.post('/account/delete', { current: 'not-the-password-1' });
+  ok(one(`SELECT COUNT(*) n FROM cms_customers WHERE email = '${idx('leaver@example.com')}'`).n === 1, 'deleting needs the password');
+  await lv.post('/account/delete', { current: LPW });
+  ok(one(`SELECT COUNT(*) n FROM cms_customers WHERE email = '${idx('leaver@example.com')}'`).n === 0, 'the account is deleted');
+  ok(one(`SELECT buyer_name n FROM orders WHERE id = '${lids[0]}'`).n === '[erased]', 'a finished (cancelled) order loses its buyer details at once');
+  ok(one(`SELECT buyer_name n FROM orders WHERE id = '${lids[1]}'`).n !== '[erased]', 'an order still on its way keeps the address until it is delivered');
+  // Reset replies: same answer, same work, for a registered and an unknown address.
+  const b1 = new Browser(), b2 = new Browser();
+  const rk = await b1.follow(await b1.post('/account/reset', { email: 'buyer@example.com' }));
+  const ru = await b2.follow(await b2.post('/account/reset', { email: 'nobody-here@example.com' }));
+  ok(flashOf(rk.text) === flashOf(ru.text) && one("SELECT COUNT(*) n FROM cms_tokens WHERE kind = 'reset_noop'").n >= 1, 'a reset request looks the same for an unknown address, and does the same work');
+}
+
+console.log('Customers admin');
+r = await admin.get('/admin/customers');
+ok(r.text.includes('late@example.com') && r.text.includes('buyer@example.com'), 'guest buyers + accounts listed');
+ok((await admin.get(`/admin/customers/view?k=${idx('buyer@example.com')}`)).text.includes('Active'), 'customer view');
+
+console.log('Newsletter');
+const nl = new Browser();
+await nl.post('/api/cms/newsletter', { email: 'fan@example.com' }, { headers: { referer: 'http://127.0.0.1:8787/account' } });
+ok(one(`SELECT status FROM cms_subscribers WHERE email = '${idx('fan@example.com')}'`).status === 'pending', 'double opt-in');
+const confirmUrl = lastLink('http://localhost:8787/account/newsletter/confirm\\?t=[\\w-]+');
+await nl.get(pathOf(confirmUrl));
+ok(one(`SELECT status FROM cms_subscribers WHERE email = '${idx('fan@example.com')}'`).status === 'pending', 'opening the confirm link alone does not subscribe');
+await nl.post('/account/newsletter/confirm', { t: new URL(confirmUrl).searchParams.get('t') });
+const sub = one(`SELECT * FROM cms_subscribers WHERE email = '${idx('fan@example.com')}'`);
+ok(sub.status === 'subscribed', 'sending the confirm form subscribes');
+await admin.post('/admin/newsletter/campaigns/new', { subject: 'Silver restock', body: 'Hi,\n\n**Silver rounds** are back.' });
+const camp = one('SELECT * FROM cms_campaigns');
+await admin.post(`/admin/newsletter/campaigns/${camp.id}/send`, {});
+for (let i = 0; i < 5 && one('SELECT status FROM cms_campaigns').status !== 'sent'; i++) { await fetch(`${W}/__scheduled?cron=*+*+*+*+*`); await sleep(1500); }
+ok(one('SELECT status FROM cms_campaigns').status === 'sent', 'campaign sent by cron');
+r = await new Browser().req('POST', `/account/newsletter/unsubscribe?u=${encodeURIComponent(sub.unsub_token)}`, { form: { 'List-Unsubscribe': 'One-Click' }, origin: null });
+ok(r.text === 'unsubscribed', 'one-click unsubscribe');
+
+console.log('Customer segments');
+r = await admin.get('/admin/customers/segments');
+ok(r.status === 200 && r.text.includes('No segments yet'), 'segments page starts empty');
+r = await admin.post('/admin/customers/segments/new', { name: 'Bad range', min_orders: '5', max_orders: '1' });
+ok(r.status === 200 && r.text.includes('Minimum orders is above the maximum') && one('SELECT COUNT(*) n FROM customer_segments').n === 0, 'a contradictory segment is refused, not saved');
+r = await admin.post('/admin/customers/segments/new', { name: 'Subscribers', newsletter: 'yes', evil: "1'; DROP TABLE orders; --" });
+const seg = one('SELECT * FROM customer_segments');
+ok(r.loc === `/admin/customers?segment=${seg.id}` && seg.filters === '{"newsletter":"yes"}', 'a segment saves only its known, validated filters', seg.filters);
+r = await admin.post('/admin/customers/segments/new', { name: 'Buyers', min_orders: '1', countries: 'de, xx1' });
+ok(one("SELECT filters f FROM customer_segments WHERE name = 'Buyers'").f === '{"min_orders":1,"countries":["DE"]}', 'countries are normalised');
+r = await admin.get(`/admin/customers?segment=${seg.id}`);
+ok(r.status === 200 && r.text.includes('Subscribers') && r.text.includes('subscribed') && !r.text.includes('late@example.com'), 'a segment lists only its people');
+ok((await admin.get('/admin/customers?segment=nope')).status === 404, 'an unknown segment is a 404');
+r = await admin.get('/admin/customers/segments');
+ok(r.text.includes('Subscribers') && r.text.includes('Buyers'), 'segments are listed with their counts');
+r = await admin.get(`/admin/customers/export.csv?segment=${seg.id}`);
+ok(r.status === 200 && !r.text.includes('late@example.com'), 'a segment exports only its people');
+ok(sql('SELECT subject FROM cms_pii_access').some((x) => x.subject.startsWith(`segment ${seg.id}`)), 'opening or exporting a segment is access-logged');
+sql("UPDATE cms_subscribers SET status = 'subscribed' WHERE email = '" + idx('fan@example.com') + "'");
+sql("INSERT INTO cms_subscribers(email, status, unsub_token, created_at, updated_at) VALUES ('" + 'f'.repeat(64) + "', 'subscribed', 'tok-other', 1, 1)");
+await admin.post('/admin/newsletter/campaigns/new', { subject: 'Only buyers', body: 'Hi', segment_id: one("SELECT id FROM customer_segments WHERE name = 'Buyers'").id });
+const sc = one("SELECT * FROM cms_campaigns WHERE subject = 'Only buyers'");
+ok(sc.segment_id, 'a campaign can target a segment');
+r = await admin.post('/admin/customers/segments/' + sc.segment_id + '/delete', {});
+ok(r.loc === `/admin/customers/segments/${sc.segment_id}` && one('SELECT COUNT(*) n FROM customer_segments').n === 2, 'a segment a draft uses cannot be deleted');
+await admin.post(`/admin/newsletter/campaigns/${sc.id}/send`, {});
+const sent = sql(`SELECT email FROM cms_campaign_sends WHERE campaign_id = '${sc.id}'`);
+ok(sent.length === 0 || sent.every((x) => x.email !== 'f'.repeat(64)), 'a segment campaign never reaches a subscriber outside the segment');
+ok(one(`SELECT segment_name n FROM cms_campaigns WHERE id = '${sc.id}'`).n === 'Buyers', 'the segment name is kept on the campaign');
+await admin.post(`/admin/customers/segments/${seg.id}/delete`, {});
+ok(one('SELECT COUNT(*) n FROM customer_segments').n === 1, 'an unused segment can be deleted');
+const segKeep = one('SELECT id FROM customer_segments').id;
+
+console.log('Encryption at rest');
+await fetch(`${W}/__scheduled?cron=*+*+*+*+*`); await sleep(1500); // seals rows the test wrote in the clear
+const plainOrders = sql("SELECT id FROM orders WHERE buyer_email LIKE '%@%' OR buyer_address IS NOT NULL OR buyer_phone IS NOT NULL OR buyer_city IS NOT NULL");
+ok(plainOrders.length === 0, 'no order keeps a readable email, address, phone or city', JSON.stringify(plainOrders));
+ok(sql("SELECT id FROM orders WHERE buyer_email NOT IN ('[sealed]', '[erased]')").length === 0, "buyer_email holds only '[sealed]' or '[erased]'");
+ok(sql("SELECT id FROM orders WHERE buyer_email = '[sealed]' AND (buyer_pii NOT LIKE 'enc:v1:%' OR length(buyer_email_idx) != 64)").length === 0, 'every sealed order has a blob and a blind index');
+ok(sql("SELECT email FROM cms_customers").every((x) => /^[0-9a-f]{64}$/.test(x.email)), 'account emails are stored as blind indexes');
+ok(sql("SELECT id FROM cms_customers WHERE first_name != '' OR last_name != '' OR phone != '' OR pii NOT LIKE 'enc:v1:%'").length === 0, 'account names and phones are sealed');
+ok(sql("SELECT id FROM cms_addresses WHERE name != '' OR address != '' OR phone != '' OR city != '' OR pii NOT LIKE 'enc:v1:%'").length === 0, 'saved addresses are sealed');
+ok(sql("SELECT email FROM cms_subscribers").every((x) => /^[0-9a-f]{64}$/.test(x.email)), 'newsletter emails are stored as blind indexes');
+ok(sql("SELECT id FROM cms_order_events WHERE message LIKE '%@%'").length === 0, 'order history lines hold no email');
+ok(sql("SELECT key FROM cms_login_attempts WHERE key LIKE '%@%'").length === 0, 'login throttle keys hold no email');
+ok(sql("SELECT key FROM cms_login_attempts WHERE key LIKE '%127.0.0.1%' OR key LIKE '%::1%'").length === 0 && sql("SELECT key FROM cms_login_attempts WHERE key LIKE '%:ip:%'").every((x) => /:ip:[0-9a-f]{32}$/.test(x.key)), 'or IP address (keyed hashes)');
+r = await admin.get(`/admin/orders/${C}`);
+ok(r.status === 200 && r.text.includes('Mina Adler') && r.text.includes('120 Market Street'), 'admin still reads the order (opened in memory)');
+ok((await admin.get(`/admin/customers/view?k=${idx('buyer@example.com')}`)).text.includes('buyer@example.com'), 'customer page opens the account email');
+ok((await admin.get(`/admin/search?q=${encodeURIComponent('late@example.com')}`)).text.includes('EXM-'), 'search by exact email works through the blind index');
+const blobC = one(`SELECT buyer_pii p FROM orders WHERE id = '${C}'`).p;
+sql(`UPDATE orders SET buyer_pii = '${blobC}' WHERE id = '${D}'`);
+const moved = await admin.get(`/admin/orders/${D}`);
+ok(moved.status === 500 && !moved.text.includes('120 Market Street'), "a blob copied onto another order won't open");
+sql(`UPDATE orders SET buyer_pii = NULL, buyer_email = '[erased]', buyer_name = '[erased]' WHERE id = '${D}'`);
+
+const pc = JSON.parse((await new Browser().get('/api/cms/pii-check')).text);
+ok(/^[0-9a-f]{8}$/.test(pc.seal) && pc.index === idx('example-mint-index-check').slice(0, 12), 'key fingerprints: seal key id + index check, no key material');
+
+console.log('Privacy & retention');
+const R = 'EXM-20261121-5a5b5c5d';
+siteCheckout(R, 'guest@example.com', [[GREEN, 1, 12900]]);
+r = await new Browser().get(guestLinkFor(R));
+ok(r.status === 200 && r.text.includes('Austin, United States') && !r.text.includes('120 Market Street') && !r.text.includes('+15125550148')
+  && !r.text.includes('guest@example.com') && r.text.includes('g***@e***.com'), 'guest link: city + country and a masked email only');
+ok((await rb.get(`/account/orders/${A}`)).text.includes('120 Market Street'), 'signed-in owner sees the full address');
+await admin.get(`/admin/orders/${A}`);
+await admin.get('/admin/customers/export.csv');
+const acts = sql('SELECT action, subject FROM cms_pii_access').map((x) => `${x.action} ${x.subject}`);
+ok(acts.includes(`Viewed order ${A}`) && acts.some((a) => a.startsWith('Exported customers CSV')), 'order views and exports are logged');
+ok(!acts.some((a) => a.includes('@')), 'access log holds no customer emails');
+
+ok(one(`SELECT password_hash h FROM cms_customers WHERE email = '${idx('buyer@example.com')}'`).h.startsWith('pbkdf2p$'), 'new passwords are peppered');
+const salt = crypto.randomBytes(16);
+const legacy = `pbkdf2$100000$${salt.toString('hex')}$${crypto.pbkdf2Sync('old-password-123', salt, 100000, 32, 'sha256').toString('hex')}`;
+sql(`UPDATE cms_customers SET password_hash = '${legacy}' WHERE email = '${idx('buyer@example.com')}'; DELETE FROM cms_login_attempts`);
+ok((await new Browser().post('/account/login', { email: 'buyer@example.com', password: 'old-password-123' })).loc === '/account', 'a pre-pepper hash still logs in');
+ok(one(`SELECT password_hash h FROM cms_customers WHERE email = '${idx('buyer@example.com')}'`).h.startsWith('pbkdf2p$'), '…and is re-hashed with the pepper');
+
+const runCron = async () => { await fetch(`${W}/__scheduled?cron=23+*+*+*+*`); await sleep(1500); };
+sql(`UPDATE cms_order_meta SET delivered_at = ${Date.now() - 40 * 86400000} WHERE order_id = '${A}'`);
+sql(`UPDATE orders SET created_at = '${new Date(Date.now() - 5 * 86400000).toISOString()}' WHERE id = '${R}'`);
+const g0 = qty(GREEN);
+await runCron();
+const a = order(A);
+ok(a.buyer_email === '[erased]' && a.buyer_name === '[erased]' && a.buyer_address === null && a.buyer_phone === null, 'delivered 30+ days ago: name, address, phone and email erased');
+ok(a.total_cents > 0 && a.buyer_country === 'United States', 'amounts and country stay');
+ok(!sql(`SELECT message FROM cms_order_events WHERE order_id = '${A}'`).some((x) => x.message.includes('@')), "the order's history is scrubbed of the email");
+ok((await rb.get('/account')).text.includes(A), "the erased order stays in its owner's account history");
+const rr = order(R);
+ok(rr.status === 'expired' && rr.buyer_email === '[erased]' && qty(GREEN) === g0 + 1, 'unpaid requests expire after 48 hours by default; stock returns and the buyer is erased');
+const R2 = 'EXM-20261121-6a6b6c6d';
+siteCheckout(R2, 'hold@example.com', [[GREEN, 1, 12900]]);
+sql(`UPDATE orders SET created_at = '${new Date(Date.now() - 5 * 86400000).toISOString()}' WHERE id = '${R2}'`);
+await admin.post('/admin/settings/privacy', { reserved_expiry_hours: '0' });
+await runCron();
+ok(order(R2).status === 'reserved', 'reservation expiry can be turned off');
+ok(!(await admin.get('/admin/customers')).text.includes('[erased]'), 'erased buyers are not listed as customers');
+
+console.log('Admin passkeys');
+ok((await admin.get('/admin/settings/staff')).text.includes('Your passkeys'), 'staff page offers passkeys');
+const opts = JSON.parse((await admin.req('POST', '/admin/settings/passkeys/options', { json: {} })).text);
+ok(opts.rp?.id === 'localhost' && opts.challenge && opts.authenticatorSelection?.userVerification === 'required', 'registration options: RP = PUBLIC_URL host, user verification required');
+const reeseId = one("SELECT id FROM cms_admins WHERE email = 'owner@example.com'").id;
+sql(`INSERT INTO cms_admin_passkeys(id, admin_id, public_key, counter, transports, name, created_at) VALUES ('test-cred', '${reeseId}', 'AAAA', 0, '', 'Test key', ${Date.now()})`);
+const two = new Browser();
+r = await two.post('/admin/login', { email: 'owner@example.com', password: 'correct horse battery' });
+ok(r.loc === '/admin/login/passkey' && !two.jar.has('bp_admin'), 'with a passkey registered, the right password alone does not sign in');
+ok((await two.get('/admin')).loc === '/admin/login', '…and the admin stays closed');
+ok((await two.get('/admin/login/passkey')).status === 200, 'the passkey step is shown');
+const ao = JSON.parse((await two.req('POST', '/admin/login/passkey/options', { json: {} })).text);
+ok(ao.allowCredentials?.[0]?.id === 'test-cred' && ao.userVerification === 'required', 'sign-in options list only that admin\'s passkeys');
+r = await two.req('POST', '/admin/login/passkey/verify', { json: { response: { id: 'test-cred', rawId: 'test-cred', type: 'public-key', response: { clientDataJSON: 'e30', authenticatorData: 'AA', signature: 'AA' }, clientExtensionResults: {} } } });
+ok(r.status === 400 && !two.jar.has('bp_admin'), 'a forged assertion is refused');
+ok((await new Browser().req('POST', '/admin/login/passkey/options', { json: {} })).status === 401, 'no password step, no passkey challenge');
+sql('UPDATE cms_sessions SET confirmed_at = NULL'); // outside the 10-minute window
+r = await admin.post('/admin/settings/passkeys/test-cred/delete', {});
+ok(one("SELECT COUNT(*) n FROM cms_admin_passkeys WHERE id = 'test-cred'").n === 1, 'removing a passkey needs the password: the session alone is not enough');
+r = await admin.post('/admin/settings/passkeys/test-cred/delete', { current: 'wrong password here' });
+ok(one("SELECT COUNT(*) n FROM cms_admin_passkeys WHERE id = 'test-cred'").n === 1, '…and the right one');
+r = await admin.post('/admin/settings/passkeys/test-cred/delete', { current: 'correct horse battery' });
+ok(one("SELECT COUNT(*) n FROM cms_admin_passkeys WHERE id = 'test-cred'").n === 0, 'with the password, the passkey is removed');
+
+console.log('Admin authenticator app');
+{
+  const PW = 'correct horse battery';
+
+  const card = (await admin.get('/admin/settings/staff')).text;
+  ok(card.includes('Authenticator app') && card.includes('/admin/settings/totp/setup'), 'the staff page offers an authenticator app');
+  const setup = (await admin.get('/admin/settings/totp/setup')).text;
+  const secret = (setup.match(/class="mono qr-key">([A-Z2-7 ]+)</) || [])[1]?.replace(/ /g, '');
+  ok(secret?.length === 32 && setup.includes('<svg') && setup.includes('aria-label="Authenticator app setup code"') && !setup.includes('otpauth://'), 'setup shows a QR code and the key to type in, and no link that carries the secret as text');
+  ok((await admin.get('/admin/settings/totp/setup')).text.includes(secret.replace(/(.{4})/g, '$1 ').trim()), 'reloading the setup page keeps the same secret');
+  ok(one("SELECT secret FROM cms_admin_totp").secret.indexOf(secret) === -1, 'the secret is stored sealed');
+
+  sql('UPDATE cms_sessions SET confirmed_at = NULL');
+  r = await admin.post('/admin/settings/totp/enable', { code: codeAt(secret, nowStep()) });
+  ok(one("SELECT COUNT(*) n FROM cms_admin_totp WHERE confirmed_at IS NOT NULL").n === 0, 'turning it on needs the password');
+  r = await admin.post('/admin/settings/totp/enable', { code: '000000', current: PW });
+  ok(one("SELECT COUNT(*) n FROM cms_admin_totp WHERE confirmed_at IS NOT NULL").n === 0, 'a wrong code does not turn it on');
+  r = await admin.post('/admin/settings/totp/enable', { code: codeAt(secret, nowStep()), current: PW });
+  const codes = [...r.text.matchAll(/<li>([a-z2-7]{5}-[a-z2-7]{5})<\/li>/g)].map((x) => x[1]);
+  ok(r.status === 200 && codes.length === 10 && r.headers.get('cache-control') === 'no-store', 'a right code turns it on and shows ten recovery codes once, uncached');
+  ok(!(await admin.get('/admin/settings/staff')).text.includes(codes[0]) && one("SELECT COUNT(*) n FROM cms_admin_recovery WHERE owner_id = (SELECT id FROM cms_admins WHERE email = 'owner@example.com')").n === 10, 'the codes are not shown again');
+
+  const login = async () => { const b = new Browser(); const x = await b.post('/admin/login', { email: 'owner@example.com', password: PW }); return { b, x }; };
+  let { b: t1, x } = await login();
+  ok(x.loc === '/admin/login/code' && !t1.jar.has('bp_admin') && (await t1.get('/admin')).loc === '/admin/login', 'with it on, the right password alone does not sign in');
+  ok((await t1.get('/admin/login/code')).text.includes('Enter your code'), 'the code step is shown');
+  r = await t1.post('/admin/login/code', { code: '123456' });
+  ok(r.loc === '/admin/login/code' && !t1.jar.has('bp_admin'), 'a wrong code is refused');
+  const good = codeAt(secret, nowStep() + 1); // the next step, so it was not used while turning it on
+  r = await t1.post('/admin/login/code', { code: good });
+  ok(r.loc === '/admin' && t1.jar.has('bp_admin'), 'the right code signs in');
+  ({ b: t1, x } = await login());
+  r = await t1.post('/admin/login/code', { code: good });
+  ok(r.loc === '/admin/login/code' && !t1.jar.has('bp_admin'), 'the same code is refused a second time');
+  ok((await new Browser().get('/admin/login/code')).loc === '/admin/login', 'the code page is closed without the password step');
+  r = await t1.post('/admin/login/code', { code: codes[0] });
+  ok(r.loc === '/admin' && t1.jar.has('bp_admin'), 'a recovery code signs in');
+  ({ b: t1, x } = await login());
+  r = await t1.post('/admin/login/code', { code: codes[0] });
+  ok(!t1.jar.has('bp_admin'), 'and works only once');
+  r = await t1.post('/admin/login/code', { code: codes[1].toUpperCase() });
+  ok(t1.jar.has('bp_admin'), 'recovery codes ignore case');
+
+  sql('UPDATE cms_sessions SET confirmed_at = NULL'); // outside the 10-minute window
+  r = await admin.post('/admin/settings/totp/recovery', {});
+  ok(!r.text.includes('Your new recovery codes'), 'new recovery codes need the password');
+  r = await admin.post('/admin/settings/totp/recovery', { current: PW });
+  const fresh = [...r.text.matchAll(/<li>([a-z2-7]{5}-[a-z2-7]{5})<\/li>/g)].map((m) => m[1]);
+  ok(fresh.length === 10 && fresh[0] !== codes[2], 'new recovery codes are made with the password');
+  ({ b: t1 } = await login());
+  await t1.post('/admin/login/code', { code: codes[2] });
+  ok(!t1.jar.has('bp_admin'), 'the old codes stop working');
+
+  // Too many wrong codes lock the step.
+  ({ b: t1 } = await login());
+  for (let i = 0; i < 7; i++) await t1.post('/admin/login/code', { code: '654321' });
+  r = await t1.post('/admin/login/code', { code: fresh[3] });
+  ok(!t1.jar.has('bp_admin'), 'repeated wrong codes lock the step, even for a right code');
+  sql("DELETE FROM cms_login_attempts");
+
+  // With a passkey too, the passkey page offers the code as a choice.
+  sql(`INSERT INTO cms_admin_passkeys(id, admin_id, public_key, counter, transports, name, created_at) VALUES ('totp-pk', (SELECT id FROM cms_admins WHERE email = 'owner@example.com'), 'AAAA', 0, '', 'K', ${Date.now()})`);
+  ({ b: t1, x } = await login());
+  ok(x.loc === '/admin/login/passkey' && (await t1.get('/admin/login/passkey')).text.includes('/admin/login/code') && (await t1.get('/admin/login/code')).text.includes('/admin/login/passkey'), 'with a passkey and a code, each step links to the other');
+  sql("DELETE FROM cms_admin_passkeys WHERE id = 'totp-pk'");
+
+  sql('UPDATE cms_sessions SET confirmed_at = NULL'); // outside the 10-minute window
+  r = await admin.post('/admin/settings/totp/disable', {});
+  ok(one("SELECT COUNT(*) n FROM cms_admin_totp").n === 1, 'turning it off needs the password');
+  r = await admin.post('/admin/settings/totp/disable', { current: PW });
+  ok(one("SELECT COUNT(*) n FROM cms_admin_totp").n === 0 && one("SELECT COUNT(*) n FROM cms_admin_recovery").n === 0, 'with the password it is off, and the recovery codes are gone');
+  ({ x } = await login());
+  ok(x.loc === '/admin', 'sign-in is back to the password alone');
+  ok(one("SELECT COUNT(*) n FROM cms_pii_access WHERE action LIKE '%authenticator app%'").n === 2, 'turning it on and off is in the access log');
+}
+
+console.log('Integration keys in Settings');
+{
+  const BOT = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw0';
+  const page0 = (await admin.get('/admin/settings/notifications')).text;
+  ok(page0.includes('Telegram alerts') && page0.includes('name="TELEGRAM_BOT_TOKEN"') && page0.includes('type="password"'), 'the owner sees the key inputs, as secret fields');
+  ok(page0.includes('Email</h3>') && page0.includes('Order alerts</h3>') && page0.includes('Parcel tracking</h3>'), 'keys are grouped in three categories: Email, Order alerts, Parcel tracking');
+  ok((page0.match(/name="current"/g) ?? []).length === 2 && page0.includes('Confirm with your password') && page0.includes('confirm-box'), 'one password confirmation covers every key (plus the sender form), in a highlighted box');
+  sql('UPDATE cms_sessions SET confirmed_at = NULL'); // outside the 10-minute window
+  r = await admin.post('/admin/settings/integrations/telegram', { TELEGRAM_BOT_TOKEN: BOT, TELEGRAM_CHAT_ID: '-1007654321098' });
+  ok(one("SELECT COUNT(*) n FROM integration_secrets").n === 0, 'saving needs the password');
+  r = await admin.post('/admin/settings/integrations/telegram', { TELEGRAM_BOT_TOKEN: BOT, TELEGRAM_CHAT_ID: '-1007654321098', current: 'wrong password here' });
+  ok(one("SELECT COUNT(*) n FROM integration_secrets").n === 0, '…and the right one');
+  r = await admin.post('/admin/settings/integrations/telegram', { TELEGRAM_BOT_TOKEN: 'not-a-token', TELEGRAM_CHAT_ID: '-1007654321098', current: 'correct horse battery' });
+  ok(one("SELECT COUNT(*) n FROM integration_secrets").n === 0, 'a malformed key is refused and nothing is stored');
+  r = await admin.post('/admin/settings/integrations/telegram', { TELEGRAM_BOT_TOKEN: BOT, TELEGRAM_CHAT_ID: '-1007654321098', current: 'correct horse battery' });
+  const rows = one("SELECT group_concat(name) names, group_concat(value) vals FROM integration_secrets");
+  ok(rows.names.split(',').sort().join() === 'TELEGRAM_BOT_TOKEN,TELEGRAM_CHAT_ID' && !rows.vals.includes(BOT) && !rows.vals.includes('1007654321098'), 'saved keys are stored encrypted, not in the clear');
+  const page1 = (await admin.get('/admin/settings/notifications')).text;
+  ok(!page1.includes(BOT) && !page1.includes('AAHdqTcv') && !page1.includes('1007654321098') && page1.includes('Saved here'), 'no page shows a saved key back');
+  ok(/fw-6">Telegram alerts<\/span>[\s\S]{0,120}Connected/.test(page1), 'the integration now shows as connected');
+  ok(one("SELECT COUNT(*) n FROM cms_pii_access WHERE action = 'Changed integration keys'").n === 1 && !JSON.stringify(one("SELECT group_concat(subject) s FROM cms_pii_access")).includes(BOT), 'the change is in the access log, without the key');
+  r = await admin.post('/admin/settings/integrations/nope', { current: 'correct horse battery' });
+  ok(r.status === 403, 'an unknown integration is refused');
+  r = await admin.post('/admin/settings/integrations/telegram', { clear_TELEGRAM_BOT_TOKEN: '1', clear_TELEGRAM_CHAT_ID: '1', current: 'correct horse battery' });
+  ok(one("SELECT COUNT(*) n FROM integration_secrets").n === 0 && !/fw-6">Telegram alerts<\/span>[\s\S]{0,120}Connected/.test((await admin.get('/admin/settings/notifications')).text), 'removing the saved values disconnects it again');
+  r = await admin.post('/admin/settings/integrations/email', { RESEND_API_KEY: 're_testkey1234567890', current: 'correct horse battery' });
+  ok(/fw-6">Email \(Resend\)<\/span>[\s\S]{0,120}Connected/.test((await admin.get('/admin/settings/notifications')).text), 'a saved Resend key alone shows Email as connected (the signing secret is optional)');
+  await admin.post('/admin/settings/integrations/email', { clear_RESEND_API_KEY: '1', current: 'correct horse battery' });
+  ok(page0.includes('name="DHL_API_KEY"') && page0.includes('name="UKRPOSHTA_BEARER"') && page0.includes('name="NP_API_KEY"') && page0.includes('InPost needs no key'), 'each parcel carrier has its own key card, and InPost says it needs none');
+  r = await admin.post('/admin/settings/integrations/dhl', { DHL_API_KEY: 'too short', current: 'correct horse battery' });
+  ok(one("SELECT COUNT(*) n FROM integration_secrets").n === 0, 'a malformed DHL key is refused');
+  await admin.post('/admin/settings/integrations/dhl', { DHL_API_KEY: 'AbCdEf0123456789AbCdEf0123456789', current: 'correct horse battery' });
+  ok(one("SELECT group_concat(name) n FROM integration_secrets").n === 'DHL_API_KEY' && !(await admin.get('/admin/settings/notifications')).text.includes('AbCdEf0123456789'), 'a DHL key is saved encrypted and not shown back');
+  await admin.post('/admin/settings/integrations/dhl', { clear_DHL_API_KEY: '1', current: 'correct horse battery' });
+  // The page posts every key at once, with one password.
+  sql('UPDATE cms_sessions SET confirmed_at = NULL'); // outside the 10-minute window
+  r = await admin.post('/admin/settings/integrations', { DHL_API_KEY: 'AbCdEf0123456789AbCdEf0123456789', TELEGRAM_BOT_TOKEN: BOT, TELEGRAM_CHAT_ID: '-1007654321098' });
+  ok(one("SELECT COUNT(*) n FROM integration_secrets").n === 0, 'the combined form needs the password too');
+  r = await admin.post('/admin/settings/integrations', { DHL_API_KEY: 'AbCdEf0123456789AbCdEf0123456789', TELEGRAM_BOT_TOKEN: 'not-a-token', TELEGRAM_CHAT_ID: '-1007654321098', current: 'correct horse battery' });
+  ok(one("SELECT COUNT(*) n FROM integration_secrets").n === 0, 'one bad key in the combined form saves nothing');
+  await admin.post('/admin/settings/integrations', { DHL_API_KEY: 'AbCdEf0123456789AbCdEf0123456789', TELEGRAM_BOT_TOKEN: BOT, TELEGRAM_CHAT_ID: '-1007654321098', current: 'correct horse battery' });
+  ok(one("SELECT group_concat(name) n FROM integration_secrets").n.split(',').sort().join() === 'DHL_API_KEY,TELEGRAM_BOT_TOKEN,TELEGRAM_CHAT_ID', 'the combined form saves keys from several categories at once');
+  await admin.post('/admin/settings/integrations', { clear_DHL_API_KEY: '1', clear_TELEGRAM_BOT_TOKEN: '1', clear_TELEGRAM_CHAT_ID: '1', current: 'correct horse battery' });
+  ok(one("SELECT COUNT(*) n FROM integration_secrets").n === 0, 'and removes them together');
+}
+
+console.log('Products CSV');
+{
+  r = await admin.get('/admin/products/export.csv');
+  ok(r.status === 200 && /text\/csv/.test(r.headers.get('content-type')) && r.text.startsWith('handle,title,status') && r.text.includes('silver-bar-1oz,Silver Bar 1 oz,active,'), 'the export is a CSV with a row per product');
+  ok((await new Browser().get('/admin/products/export.csv')).loc === '/admin/login' && (await new Browser().get('/admin/products/import')).loc === '/admin/login', 'export and import need a staff login');
+  const upload = async (text, name = 'p.csv') => { const fd = new FormData(); fd.append('file', new Blob([text], { type: 'text/csv' }), name); return admin.multipart('/admin/products/import', fd); };
+  const COLS = 'handle,title,status,description,price,quantity,weight_g,option1_name,option1_value\r\n';
+  r = await upload(COLS + 'csv-coin,CSV coin,active,Imported,12.50,7,30,,\r\n' + 'csv-chip,CSV chip,draft,,10.00,3,,Finish,Proof\r\n' + 'csv-chip,,,,11.00,4,,Finish,Matte\r\n');
+  ok(r.status === 200 && r.text.includes('Review the import') && r.text.includes('<b>2</b> product') && r.text.includes('csv-coin') && r.text.includes('name="csv"'), 'a valid file shows a review with counts, and saves nothing yet');
+  ok(!one("SELECT COUNT(*) n FROM products WHERE slug = 'csv-coin'").n, 'nothing is written by the preview');
+  const csvText = r.text.match(/<textarea name="csv"[^>]*>([\s\S]*?)<\/textarea>/)[1].replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  r = await admin.post('/admin/products/import/apply', { csv: csvText });
+  ok(r.loc === '/admin/products', 'applying redirects back to the products');
+  const cc = one("SELECT slug, name, price_cents, status, weight_g FROM products WHERE slug = 'csv-coin'");
+  ok(cc && cc.name === 'CSV coin' && cc.price_cents === 1250 && cc.status === 'active' && cc.weight_g === 30 && one("SELECT qty FROM stock WHERE slug = 'csv-coin'").qty === 7, 'the product is created with its stock');
+  ok(one("SELECT COUNT(*) n FROM product_variants WHERE product_slug = 'csv-chip'").n === 2 && one("SELECT SUM(qty) n FROM stock WHERE slug LIKE 'csv-chip:%'").n === 7, 'its variants and their stock are created');
+  ok((await new Browser().get('/shop/csv-coin')).status === 200 && (await new Browser().get('/shop/csv-chip')).status === 404, 'an active imported product is in the shop; a draft is not');
+  r = await upload(COLS + 'csv-coin,,,,abc,,,,\r\n' + 'Bad Handle,X,,,1.00,,,,\r\n');
+  ok(r.status === 200 && r.text.includes('Nothing was imported') && r.text.includes('not a price') && r.text.includes('not a valid handle') && !r.text.includes('name="csv"'), 'a bad file lists its problems by line and offers no way to apply');
+  r = await upload('not,really\r\n1,2\r\n');
+  ok(r.text.includes('Nothing was imported') && r.text.includes('handle'), 'a file without a handle column is refused');
+  r = await upload(new Uint8Array([0xff, 0xfe, 0x00, 0x62]));
+  ok(r.text.includes('not UTF-8'), 'a file that is not UTF-8 is refused');
+  r = await admin.post('/admin/products/import/apply', { csv: 'handle,title,price\r\nok-new,Ok new,1.00\r\nbad slug,Z,1.00\r\n' });
+  ok(r.loc === '/admin/products/import' && !one("SELECT COUNT(*) n FROM products WHERE slug = 'ok-new'").n, 'apply re-checks the file: a tampered or stale one writes nothing');
+  r = await admin.get('/admin/products/import-template.csv');
+  ok(r.status === 200 && r.text.startsWith('handle,title,status') && r.text.includes('example-chip'), 'a template is offered');
+  ok((await admin.get('/admin/products/import')).text.includes('How the file works'), 'the import page explains the format');
+}
+
+console.log('Products admin');
+r = await admin.get('/admin/products');
+ok(r.status === 200 && r.text.includes('Silver Bar 1 oz') && r.text.includes('Add product'), 'products page lists the seeded catalog');
+const newProduct = { name: 'Test Coin', slug: 'test-coin', price: '12.50', status: 'draft', sort: '9', mintage: '21', weight: '310', description: 'First paragraph.\n\nSecond paragraph.', specs: 'Metal: Copper\nSize: 30 mm' };
+r = await admin.post('/admin/products/new', newProduct);
+ok(r.loc === '/admin/products/test-coin', 'creating a product opens its page');
+let tc = one("SELECT * FROM products WHERE slug = 'test-coin'");
+ok(tc && tc.price_cents === 1250 && tc.status === 'draft' && tc.mintage === 21 && tc.weight_g === 310 && JSON.parse(tc.specs).length === 2, 'price, status, mintage, weight and specs are stored');
+ok((await admin.get('/admin/products/test-coin')).text.includes('name="weight" value="310"'), 'the edit form prefills the weight');
+ok(one("SELECT qty FROM stock WHERE slug = 'test-coin'")?.qty === 0, 'a new product gets a stock row at 0');
+r = await admin.post('/admin/products/new', { ...newProduct, slug: 'checkout' });
+ok(r.status === 200 && r.text.includes('reserved') && !one("SELECT slug FROM products WHERE slug = 'checkout'"), 'storefront route names are refused as URL names');
+r = await admin.post('/admin/products/new', { ...newProduct, name: 'Dup' });
+ok(r.loc === '/admin/products/new' && one("SELECT name FROM products WHERE slug = 'test-coin'").name === 'Test Coin', 'a taken URL name is refused, the existing product is untouched');
+{
+  // Priced in BTC: stored in sats, shown as BTC in the form and the list, whatever the rate.
+  r = await admin.post('/admin/products/new', { ...newProduct, slug: 'btc-coin', name: 'BTC Coin', price: '0.0042', price_unit: 'btc' });
+  const bc = one("SELECT price_cents, price_unit FROM products WHERE slug = 'btc-coin'");
+  ok(r.loc === '/admin/products/btc-coin' && bc?.price_cents === 420000 && bc?.price_unit === 'btc', 'a product priced in BTC stores its price in sats');
+  const bf = await admin.get('/admin/products/btc-coin');
+  ok(bf.text.includes('name="price" value="0.0042"') && /<option value="btc" selected/.test(bf.text), 'the edit form shows the BTC price and BTC selected');
+  ok((await admin.get('/admin/products')).text.includes('0.0042 BTC'), 'the product list shows the BTC price');
+  r = await admin.post('/admin/products/new', { ...newProduct, slug: 'btc-bad', name: 'BTC Bad', price: '0.000000001', price_unit: 'btc' });
+  ok(!one("SELECT slug FROM products WHERE slug = 'btc-bad'"), 'a BTC price with more than 8 decimals is refused');
+  sql("DELETE FROM stock WHERE slug = 'btc-coin'"); sql("DELETE FROM products WHERE slug = 'btc-coin'");
+}
+r = await admin.post('/admin/products/new', { ...newProduct, slug: 'bad-price', price: '12,5x' });
+ok(r.status === 200 && !one("SELECT slug FROM products WHERE slug = 'bad-price'"), 'a bad price is refused');
+ok((await new Browser().get('/shop/test-coin')).status === 404, 'a draft is not in the shop');
+ok(!(await new Browser().get('/shop')).text.includes('Test Coin'), 'a draft is not listed');
+r = await new Browser().post('/admin/products/new', { ...newProduct, slug: 'anon' });
+ok(r.status !== 303 && !one("SELECT slug FROM products WHERE slug = 'anon'"), 'signed-out visitors cannot create products');
+
+const png = fs.readFileSync('public/products/gold-chip.png');
+let fd = new FormData();
+fd.append('photos', new Blob([png], { type: 'image/png' }), 'coin.png');
+fd.append('photos', new Blob([png], { type: 'image/png' }), 'coin-back.png');
+r = await admin.multipart('/admin/products/test-coin/images', fd);
+let imgs = JSON.parse(one("SELECT images FROM products WHERE slug = 'test-coin'").images);
+ok(r.loc === '/admin/products/test-coin' && imgs.length === 2 && imgs.every((x) => /^media:products\/test-coin\/[a-f0-9]{16}\.png$/.test(x)), 'photos upload to R2 as typed references');
+let media = await fetch(`${W}/media/${imgs[0].slice(6)}`);
+const mediaBytes = Buffer.from(await media.arrayBuffer());
+{
+  const sized = await fetch(`${W}/media/${imgs[0].slice(6)}?w=640`, { headers: { accept: 'image/webp' } });
+  ok(sized.status === 200 && Buffer.from(await sized.arrayBuffer()).equals(png), 'images: a resize request without the IMAGES binding serves the original');
+  ok((await fetch(`${W}/media/${imgs[0].slice(6)}?w=abc`)).status === 200, 'images: a bad width is ignored, not an error');
+}
+ok(media.status === 200 && media.headers.get('content-type') === 'image/png' && /sandbox/.test(media.headers.get('content-security-policy') || '') && mediaBytes.equals(png), 'an upload is served back byte for byte, as an image, sandboxed');
+fd = new FormData();
+fd.append('photos', new Blob(['<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'], { type: 'image/png' }), 'evil.png');
+r = await admin.multipart('/admin/products/test-coin/images', fd);
+ok(JSON.parse(one("SELECT images FROM products WHERE slug = 'test-coin'").images).length === 2 && (await admin.follow(r)).text.includes('is not a PNG'), 'an SVG/HTML file renamed .png is refused');
+fd = new FormData();
+fd.append('photos', new Blob([png, Buffer.alloc(33 * 1024 * 1024)], { type: 'image/png' }), 'huge.png');
+r = await admin.multipart('/admin/products/test-coin/images', fd);
+ok(JSON.parse(one("SELECT images FROM products WHERE slug = 'test-coin'").images).length === 2 && (await admin.follow(r)).text.includes('32 MB at a time'), 'an upload over 32 MB is refused before it is read');
+ok((await fetch(`${W}/media/products/test-coin/..%2F..%2Fsecret`)).status === 404 && (await fetch(`${W}/media/x.png`)).status === 404, 'only well-formed media keys are served');
+r = await admin.post('/admin/products/test-coin/images/main', { ref: imgs[1] });
+ok(JSON.parse(one("SELECT images FROM products WHERE slug = 'test-coin'").images)[0] === imgs[1], 'any photo can be made the main one');
+r = await admin.post('/admin/products/test-coin/images/remove', { ref: imgs[0] });
+ok(JSON.parse(one("SELECT images FROM products WHERE slug = 'test-coin'").images).length === 1 && (await fetch(`${W}/media/${imgs[0].slice(6)}`)).status === 404, 'removing a photo deletes it from R2');
+r = await admin.post('/admin/products/test-coin', { ...newProduct, price: '13.00', status: 'active' });
+ok(one("SELECT price_cents, status FROM products WHERE slug = 'test-coin'").price_cents === 1300, 'edits save (price, status)');
+sql("UPDATE stock SET qty = 5 WHERE slug = 'test-coin'");
+
+console.log('Storefront');
+const visitor = new Browser();
+r = await visitor.get('/shop/test-coin');
+ok(r.status === 200 && r.text.includes('€13.00') && r.text.includes('Copper') && r.text.includes('Second paragraph.') && r.text.includes(`/media/products/test-coin/`), 'an active product has its page: price, specs, description, photo');
+ok(/srcset="\/media\/products\/test-coin\/[a-f0-9]{16}\.png\?w=320 320w/.test(r.text) && /alt="Test Coin[^"]*"/.test(r.text), 'images: the product page offers several sizes and the main photo has alt text');
+ok(!r.headers.get('x-robots-tag'), 'shop pages are indexable');
+ok((await admin.get('/admin')).headers.get('x-robots-tag')?.includes('noindex'), 'admin pages are not');
+ok((await visitor.get('/shop')).text.includes('Test Coin') && (await visitor.get('/')).text.includes('Test Coin'), 'it is listed on the shop and home pages');
+ok((await visitor.get('/sitemap.xml')).text.includes('/shop/test-coin'), 'and in the sitemap');
+for (const p of ['/', '/shop', '/shop/silver-bar-1oz', '/shop/cart', '/shop/checkout', '/shop/order/received', '/pay-with-bitcoin', '/robots.txt', '/js/shop.js', '/brand/logo.svg']) {
+  const x = await visitor.get(p);
+  ok(x.status === 200, `GET ${p}`);
+  strictCsp(x, p);
+}
+cspCheck('storefront pages');
+ok((await visitor.get('/shop/no-such-thing')).status === 404, 'unknown product: 404');
+{
+  const pp = await visitor.get(`/shop/${WHITE}`);
+  ok(pp.text.includes('You may also like') && pp.text.includes('href="/shop/silver-round"') && !pp.text.includes(`<a class="p-card" href="/shop/${WHITE}"`), 'product page: related products are offered (similar price here), never the product itself');
+  ok(/<section id="s-product-recommendations" class="t-section t-products related[^"]*"[^>]*>\s*<div class="t-wrap">/.test(pp.text), 'product page: related products are a theme section inside the page-width wrapper');
+}
+r = await visitor.get('/shop/cart');
+ok(r.text.includes('Cart status') && r.text.includes('Why shop with us') && r.text.includes('Checked before shipping') && r.text.includes('<span>Total</span>'), 'cart page: status card, summary, and the configured "Why shop with us" items');
+ok(r.text.includes('id="cart-code"') && r.text.includes('id="cart-code-apply"') && r.text.includes('id="cart-code-tag"'), 'cart page: has a discount code field');
+{
+  const vm = await import('node:vm');
+  let parsed = true; try { new vm.Script((await visitor.get('/js/shop.js')).text); } catch (e) { parsed = String(e); }
+  ok(parsed === true && (await visitor.get('/js/shop.js')).text.includes("'cart-code-apply'"), 'storefront script parses and wires the cart code', String(parsed));
+}
+r = await visitor.get('/shop/checkout');
+ok(r.text.includes('<h1>Checkout</h1>') && !r.text.includes('Send an order request</h1>') && r.text.includes('Check that you are a person') && r.text.includes('Approximate. The invoiced BTC amount') && !r.text.includes('id="f-ack-optional"'), 'checkout page: person check, estimate note, optional ack off unless configured');
+// Checkout checks Origin against the request's own host (core/http.ts), as a browser on 127.0.0.1 would send.
+const checkout = (json, origin = W) => visitor.req('POST', '/api/cms/orders', { json, origin });
+
+const shopOrder = (over = {}) => ({
+  lines: [{ slug: 'test-coin', qty: 2 }],
+  buyer: { name: 'Shop Buyer', email: 'shopper@example.com', country: 'Germany', address: '1 Hauptstrasse', city: 'Berlin', postalCode: '10115', phone: '+49 30 1' },
+  acks: { payInvoicedAmount: true, readPayPage: true },
+  turnstileToken: '', website: '', ...over,
+});
+r = await checkout(shopOrder({ lines: [{ slug: 'test-coin', qty: 2, priceCents: 1 }] }));
+const placed = JSON.parse(r.text);
+const so = placed.orderId ? order(placed.orderId) : null;
+ok(r.status === 201 && so && so.total_cents === 2600 && so.status === 'awaiting_payment' && so.shipping_cents === 2500 && so.btcpay_invoice_id && placed.checkoutUrl && so.buyer_name === '[sealed]' && so.currency === 'EUR', 'checkout: order priced from the products table, buyer sealed, BTCPay invoice opened', r.text);
+ok(qty('test-coin') === 3, 'checkout holds the stock');
+r = await visitor.get(`/api/cms/orders/${placed.orderId}/summary?t=${encodeURIComponent(placed.receiptToken)}`);
+const summ = JSON.parse(r.text);
+ok(r.status === 200 && summ.lines?.[0]?.name === 'Test Coin' && summ.totalCents === 2600 && !r.text.includes('Shop Buyer'), 'the order summary works with the receipt token and shows no buyer data');
+ok((await visitor.get(`/api/cms/orders/${placed.orderId}/summary?t=wrong`)).status === 404, 'and refuses a wrong token');
+ok((await checkout(shopOrder(), 'https://evil.example')).status === 403, 'checkout refuses another origin');
+ok((await checkout(shopOrder({ lines: [{ slug: 'test-coin', qty: 4 }], buyer: { ...shopOrder().buyer, email: 'other@example.com' } }))).status === 409 && qty('test-coin') === 3, 'checkout refuses more than is in stock, holding nothing');
+r = await admin.post('/admin/products/test-coin/delete', {});
+ok(one("SELECT slug FROM products WHERE slug = 'test-coin'") && (await admin.follow(r)).text.includes('can only be archived'), 'a product with orders cannot be deleted');
+await admin.post('/admin/products/test-coin', { ...newProduct, price: '13.00', status: 'archived' });
+ok((await visitor.get('/shop/test-coin')).status === 404, 'an archived product leaves the shop');
+r = await checkout(shopOrder({ buyer: { ...shopOrder().buyer, email: 'late@example.com' } }));
+ok(r.status === 400 && JSON.parse(r.text).field === 'lines.slug', 'and cannot be ordered');
+ok((await admin.get(`/admin/orders/${placed.orderId}`)).text.includes('Test Coin'), 'old orders keep the product name');
+await admin.post('/admin/products/new', { ...newProduct, slug: 'never-sold', name: 'Never Sold' });
+fd = new FormData(); fd.append('photos', new Blob([png], { type: 'image/png' }), 'x.png');
+await admin.multipart('/admin/products/never-sold/images', fd);
+const nsImg = JSON.parse(one("SELECT images FROM products WHERE slug = 'never-sold'").images)[0];
+r = await admin.post('/admin/products/never-sold/delete', {});
+ok(!one("SELECT slug FROM products WHERE slug = 'never-sold'") && !one("SELECT slug FROM stock WHERE slug = 'never-sold'") && (await fetch(`${W}/media/${nsImg.slice(6)}`)).status === 404, 'a never-ordered product deletes with its stock row and photos');
+
+console.log('Variants');
+await admin.post('/admin/products/new', { ...newProduct, name: 'Proof Coin', slug: 'proof-coin', price: '20.00', status: 'active' });
+r = await admin.post('/admin/products/proof-coin/options', { name_0: 'Finish', values_0: 'Proof, Matte, proof', name_1: 'Size', values_1: '1 oz, 2 oz', name_2: '', values_2: '' });
+let pv = sql("SELECT * FROM product_variants WHERE product_slug = 'proof-coin' ORDER BY position");
+ok(pv.length === 4 && pv.map((v) => `${v.option1} / ${v.option2}`).join('|') === 'Proof / 1 oz|Proof / 2 oz|Matte / 1 oz|Matte / 2 oz' && pv.every((v) => v.price_cents === 2000), 'options make one variant per combination, at the product price (duplicate values dropped)');
+ok(sql("SELECT slug FROM stock WHERE slug LIKE 'proof-coin:%'").length === 4, 'each variant gets its own stock row');
+const big = pv[1];
+r = await admin.post('/admin/products/proof-coin/variants', Object.fromEntries(pv.flatMap((v) => [[`price_${v.id}`, v.id === big.id ? '35.00' : '20.00'], [`sku_${v.id}`, v.id === big.id ? 'PC-P2' : ''], [`image_${v.id}`, '']])));
+ok(one(`SELECT price_cents, sku FROM product_variants WHERE id = '${big.id}'`).price_cents === 3500 && one(`SELECT sku FROM product_variants WHERE id = '${big.id}'`).sku === 'PC-P2', 'each variant has its own price and SKU');
+const bigKey = `proof-coin:${big.id}`;
+r = await admin.get('/admin/stock');
+ok(r.text.includes(`qty_${bigKey}`) && r.text.includes('Proof / 2 oz'), 'the Stock page lists variants');
+await admin.post('/admin/stock', { [`qty_${bigKey}`]: '5' });
+ok(qty(bigKey) === 5, 'variant stock is set on the Stock page');
+r = await visitor.get('/shop/proof-coin');
+ok(r.status === 200 && r.text.includes('name="opt0"') && r.text.includes('value="Matte"') && r.text.includes(`data-slug="${bigKey}"`) && r.text.includes('€35.00'), 'the product page opens on the variant in stock, with option pickers');
+ok((await visitor.get(`/shop/proof-coin?variant=${pv[0].id}`)).text.includes(`data-slug="proof-coin:${pv[0].id}"`), '?variant= picks a variant');
+{
+  // With a BTC rate (CI has network) the card leads with BTC and shows €20.00 below; without one, €20.00 only.
+  const t = (await visitor.get('/shop')).text;
+  ok(/From (€20\.00|[\d.,]+ BTC)/.test(t) && t.includes('€20.00'), 'product cards show the lowest price');
+}
+r = await checkout(shopOrder({ lines: [{ slug: bigKey, qty: 2 }], buyer: { ...shopOrder().buyer, email: 'variant@example.com' } }));
+const vOrder = JSON.parse(r.text).orderId;
+ok(r.status === 201 && order(vOrder).total_cents === 7000 && one(`SELECT variant_title FROM order_lines WHERE order_id = '${vOrder}'`).variant_title === 'Proof / 2 oz' && qty(bigKey) === 3, 'checkout orders a variant at its price and holds its stock');
+r = await checkout(shopOrder({ lines: [{ slug: 'proof-coin', qty: 1 }], buyer: { ...shopOrder().buyer, email: 'variant2@example.com' } }));
+ok(r.status === 400 && JSON.parse(r.text).field === 'lines.slug', 'a product with variants can only be ordered through one');
+r = await checkout(shopOrder({ lines: [{ slug: `proof-coin:${pv[0].id}`, qty: 1 }], buyer: { ...shopOrder().buyer, email: 'variant3@example.com' } }));
+ok(r.status === 409 && JSON.parse(r.text).slug === `proof-coin:${pv[0].id}`, 'a sold-out variant is a 409 that names it');
+r = await admin.get(`/admin/orders/${vOrder}`);
+ok(r.text.includes('Proof Coin — Proof / 2 oz'), 'the order page shows the variant');
+r = await visitor.get(`/api/cms/orders/${vOrder}/summary?t=x`);
+await admin.post('/admin/products/proof-coin/options', { name_0: 'Finish', values_0: 'Proof', name_1: 'Size', values_1: '1 oz, 2 oz' });
+ok(sql("SELECT id FROM product_variants WHERE product_slug = 'proof-coin'").length === 2 && one(`SELECT price_cents FROM product_variants WHERE id = '${big.id}'`)?.price_cents === 3500, 'removing a value keeps the other variants as they were');
+ok(sql("SELECT slug FROM stock WHERE slug LIKE 'proof-coin:%'").length === 2, 'removed variants lose their stock rows when no order uses them');
+r = await admin.post('/admin/products/proof-coin/delete', {});
+ok(one("SELECT slug FROM products WHERE slug = 'proof-coin'") && (await admin.follow(r)).text.includes('can only be archived'), 'a product whose variants were ordered cannot be deleted');
+await admin.post('/admin/products/proof-coin/options', {});
+ok(!sql("SELECT id FROM product_variants WHERE product_slug = 'proof-coin'").length && (await visitor.get('/shop/proof-coin')).text.includes('data-slug="proof-coin"'), 'clearing the options sells the product without variants again');
+ok(qty(bigKey) === 0 && one(`SELECT slug FROM stock WHERE slug = '${bigKey}'`), 'a variant with orders keeps its stock row, at 0');
+
+console.log('Digital products');
+if (!REGTEST) {
+  const DG = 'field-guide';
+  r = await admin.post('/admin/products/new', { ...newProduct, name: 'Field Guide', slug: DG, price: '9.00', status: 'active', weight: '250', kind: 'digital' });
+  let dp = one(`SELECT kind, weight_g, download_days, download_limit, license_keys FROM products WHERE slug = '${DG}'`);
+  ok(dp?.kind === 'digital' && dp.weight_g === null && dp.download_days === 30 && dp.download_limit === 5 && dp.license_keys === 0, 'a digital product is created with no weight and the default terms', JSON.stringify(dp));
+  r = await admin.get(`/admin/products/${DG}`);
+  ok(r.text.includes('Digital delivery') && r.text.includes('data-digital-upload') && r.text.includes('name="download_limit"'), 'its page offers files and download terms');
+  await admin.post(`/admin/products/${DG}`, { ...newProduct, name: 'Field Guide', price: '9.00', status: 'active', kind: 'digital', terms_sent: '1', download_days: '7', download_limit: '2', license_keys: '1' });
+  dp = one(`SELECT download_days, download_limit, license_keys FROM products WHERE slug = '${DG}'`);
+  ok(dp.download_days === 7 && dp.download_limit === 2 && dp.license_keys === 1, 'download terms and license keys save');
+  await admin.post('/admin/stock', { [`qty_${DG}`]: '20' });
+  // The admin script sends a file as the raw body; the Worker streams it to R2.
+  const fileBytes = new TextEncoder().encode('%PDF-1.4 field guide '.repeat(200));
+  const up = await fetch(`${W}/admin/products/${DG}/files`, { method: 'POST', body: fileBytes, headers: {
+    cookie: [...admin.jar].map(([k, v]) => `${k}=${v}`).join('; '), origin: ORIGIN, 'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent('Field Guide (2026).pdf'), accept: 'application/json' } });
+  const upJ = await up.json().catch(() => ({}));
+  const pf = one(`SELECT * FROM product_files WHERE product_slug = '${DG}'`);
+  ok(up.status === 200 && upJ.ok && pf?.name === 'Field Guide (2026).pdf' && pf.size === fileBytes.length && pf.r2_key === `digital/${DG}/${pf.id}`, 'a file uploads as a stream, privately', JSON.stringify(upJ));
+  ok((await fetch(`${W}/media/${pf.r2_key}`)).status === 404, 'the file is not served from /media');
+  const cross = await fetch(`${W}/admin/products/${DG}/files`, { method: 'POST', body: 'x', headers: { cookie: [...admin.jar].map(([k, v]) => `${k}=${v}`).join('; '), origin: 'https://evil.example', 'content-type': 'application/octet-stream' } });
+  ok(cross.status === 403, 'a cross-origin upload is refused');
+  fd = new FormData(); fd.append('file', new Blob(['readme text'], { type: 'text/plain' }), 'README.txt');
+  r = await admin.multipart(`/admin/products/${DG}/files`, fd);
+  ok(r.status === 303 && sql(`SELECT id FROM product_files WHERE product_slug = '${DG}'`).length === 2, 'without JavaScript the form uploads too');
+  const readme = one(`SELECT id FROM product_files WHERE product_slug = '${DG}' AND name = 'README.txt'`).id;
+  await admin.post(`/admin/products/${DG}/files/${readme}/delete`, {});
+  ok(sql(`SELECT id FROM product_files WHERE product_slug = '${DG}'`).length === 1, 'a file can be removed');
+  r = await admin.post(`/admin/products/${DG}/keys`, { keys: 'FG-AAAA-0001\nFG-AAAA-0002\n\nFG-AAAA-0001' });
+  ok(one(`SELECT COUNT(*) n FROM license_keys WHERE product_slug = '${DG}'`).n === 2 && !one(`SELECT 1 x FROM license_keys WHERE sealed LIKE '%FG-AAAA%'`), 'license keys are added once each, stored sealed');
+  r = await admin.get(`/admin/products/${DG}`);
+  ok(r.text.includes('<b>2</b> available') && !r.text.includes('FG-AAAA-0001') && r.text.includes('…0001'), 'staff see the pool count and key ends, never a key');
+  r = await visitor.get(`/shop/${DG}`);
+  ok(r.text.includes('Digital download.'), 'the product page says it is a download');
+
+  // A cart of only digital products: no address, no shipping.
+  r = await visitor.req('POST', '/api/cms/discounts/preview', { json: { lines: [{ slug: DG, qty: 2 }], country: 'Germany' }, origin: W });
+  let pv = JSON.parse(r.text);
+  ok(pv.digitalOnly === true && pv.shipping === null && pv.shippingCents === null, 'the totals preview says the cart is digital-only and quotes no shipping', r.text);
+  r = await visitor.req('POST', '/api/cms/discounts/preview', { json: { lines: [{ slug: DG, qty: 1 }, { slug: WHITE, qty: 1 }], country: 'Germany' }, origin: W });
+  pv = JSON.parse(r.text);
+  ok(pv.digitalOnly === false && pv.shipping, 'a mixed cart still gets shipping');
+  r = await visitor.get('/shop/checkout');
+  ok(r.text.includes('id="ship-fields"') && r.text.includes('id="digital-note"'), 'the checkout can hide the address for downloads');
+  const dBuyer = { name: 'Mara Lindqvist', email: 'mara.digital@example.com', country: 'Sweden' };
+  r = await checkout({ ...shopOrder(), lines: [{ slug: DG, qty: 1 }, { slug: WHITE, qty: 1 }], buyer: { ...dBuyer, email: 'mixed.digital@example.com' } });
+  ok(r.status === 400 && JSON.parse(r.text).field === 'buyer.address', 'a mixed cart still needs the address');
+  r = await checkout({ ...shopOrder(), lines: [{ slug: DG, qty: 3 }], buyer: dBuyer });
+  const dId = JSON.parse(r.text).orderId;
+  let dO = dId ? order(dId) : null;
+  ok(r.status === 201 && dO && dO.buyer_address === null && dO.shipping_rate === null && dO.status === 'awaiting_payment' && dO.total_cents === 2700, 'a digital-only order is placed without an address or a shipping rate', r.text);
+  const dInv = dO.btcpay_invoice_id;
+  ok((await invoice(dInv)).amount === '27.00', 'its invoice has no shipping');
+  r = await new Browser().get(guestLinkFor(dId));
+  ok(r.text.includes('Downloads') && r.text.includes('open here and arrive by email once the payment confirms') && !r.text.includes('/download/'), 'before payment the order page has no download links');
+  const tokenFor = (fileId) => crypto.createHmac('sha256', LINK_SECRET).update(`download:${dId}:${fileId}`).digest('hex').slice(0, 32);
+  ok((await fetch(`${W}/download/${dId}/${pf.id}?t=${tokenFor(pf.id)}`)).status === 404, 'an unpaid order cannot download');
+
+  // Paid: downloads open, keys are assigned (two of three: the pool is short), the order is delivered.
+  await mock(`/_set/${dInv}`, { status: 'Settled' });
+  await mock(`/_webhook/${dInv}`, { type: 'InvoiceSettled' });
+  dO = order(dId);
+  const dMeta = one(`SELECT delivery, shipped_at, delivered_at FROM cms_order_meta WHERE order_id = '${dId}'`);
+  ok(dO.status === 'shipped' && dMeta.delivery === 'digital' && dMeta.delivered_at, 'paid, an order with nothing to ship is delivered at once', JSON.stringify(dMeta));
+  const acc = one(`SELECT * FROM order_downloads WHERE order_id = '${dId}'`);
+  ok(acc && acc.max_downloads === 2 && acc.downloads === 0 && Math.abs(acc.expires_at - (dO.paid_at + 7 * 86400000)) < 5000, 'access opens with the product terms', JSON.stringify(acc));
+  ok(one(`SELECT COUNT(*) n FROM license_keys WHERE order_id = '${dId}'`).n === 2, 'one key per unit, as far as the pool goes');
+  const paidMail = fs.readFileSync(LOG, 'utf8').slice(-6000);
+  const dlUrl = lastLink(`http://localhost:8787/download/${dId}/${pf.id}\\?t=[a-f0-9]{32}`);
+  ok(!!dlUrl && /License key: FG-AAAA-000[12]/.test(paidMail) && paidMail.includes('Your downloads are ready.') && paidMail.includes('1 license key(s) will follow'), 'the payment email has the download link, the keys, and says one key follows');
+  r = await new Browser().get(guestLinkFor(dId));
+  ok(r.text.includes('Field Guide (2026).pdf') && r.text.includes('FG-AAAA-000') && r.text.includes('0 of 2 downloads used') && r.text.includes('Downloads ready') && !r.text.includes('Request a return'), 'the order page lists the file and shows the keys');
+  r = await new Browser().get(guestLinkFor(dId));
+  ok(!r.text.includes('FG-AAAA-000') && r.text.includes('shown once on this page'), 'the guest link shows each key once');
+
+  // Downloading: counted, limited, signed.
+  let dl = await fetch(`${W}${pathOf(dlUrl)}`);
+  const got = new Uint8Array(await dl.arrayBuffer());
+  ok(dl.status === 200 && got.length === fileBytes.length && dl.headers.get('content-type') === 'application/octet-stream' && /attachment; filename="Field Guide \(2026\)\.pdf"/.test(dl.headers.get('content-disposition') ?? '') && /no-store/.test(dl.headers.get('cache-control') ?? ''), 'the signed link downloads the file as an attachment', String(dl.status));
+  ok((await fetch(`${W}${pathOf(dlUrl)}`, { method: 'HEAD' })).status === 200 && one(`SELECT downloads FROM order_downloads WHERE order_id = '${dId}'`).downloads === 1, 'HEAD is not counted');
+  ok((await fetch(`${W}/download/${dId}/${pf.id}?t=${'0'.repeat(32)}`)).status === 404 && (await fetch(`${W}/download/${A}/${pf.id}?t=${tokenFor(pf.id)}`)).status === 404, 'a wrong token, or the token of another order, is refused');
+  await fetch(`${W}${pathOf(dlUrl)}`);
+  dl = await fetch(`${W}${pathOf(dlUrl)}`);
+  ok(dl.status === 410 && (await dl.text()).includes('used all its downloads') && one(`SELECT downloads FROM order_downloads WHERE order_id = '${dId}'`).downloads === 2, 'the download limit holds');
+  r = await admin.get(`/admin/orders/${dId}`);
+  ok(r.text.includes('2 of 2 downloads used') && r.text.includes('1 license key waiting') && !r.text.includes('FG-AAAA-0001') && !r.text.includes('Ship this order'), 'staff see use, the owed key and no keys; nothing to ship');
+  // Refilling the pool sends the owed key.
+  r = await admin.post(`/admin/products/${DG}/keys`, { keys: 'FG-AAAA-0003\nFG-AAAA-0004' });
+  ok(one(`SELECT COUNT(*) n FROM license_keys WHERE order_id = '${dId}'`).n === 3 && /License key: FG-AAAA-0003/.test(fs.readFileSync(LOG, 'utf8').slice(-4000)) && (await admin.follow(r)).text.includes('1 waiting order got its keys'), 'new keys go to the waiting order first, by email');
+  await admin.post(`/admin/orders/${dId}/digital/reset`, {});
+  ok((await fetch(`${W}${pathOf(dlUrl)}`)).status === 200, 'staff can reset access');
+  // A refund closes the downloads.
+  r = await admin.post(`/admin/orders/${dId}/refund`, { amount: '9.00', note: 'test' });
+  ok(one(`SELECT revoked_at FROM order_downloads WHERE order_id = '${dId}'`).revoked_at && (await fetch(`${W}${pathOf(dlUrl)}`)).status === 410, 'a refund revokes the link');
+  ok((await new Browser().get(guestLinkFor(dId))).text.includes('Downloads for this order are closed'), 'and the order page says so');
+  ok((await admin.get('/admin/products/export.csv')).text.includes(`${DG},Field Guide`), 'export works with a digital product');
+  ok(fs.readFileSync(LOG, 'utf8').includes('digital delivery') === false, 'no digital delivery errors in the log');
+
+  console.log('Product reviews');
+  // Off by default: nothing on the storefront, no route.
+  r = await visitor.get(`/shop/${DG}`);
+  ok(!r.text.includes('id="reviews"') && !r.text.includes('aggregateRating') && !r.text.includes('class="stars'), 'reviews are off by default: no section, stars or rating');
+  r = await visitor.req('POST', `/shop/${DG}/reviews`, { form: { rating: '5', name: 'X', email: 'x@example.com' } });
+  ok(r.status === 404, 'and the review form is closed');
+  ok((await admin.get('/admin/products/reviews')).text.includes('Product reviews are off.'), 'the queue says reviews are off');
+  r = await admin.post('/admin/settings/reviews', { reviews_enabled: '1', review_request_days: '99' });
+  ok(one("SELECT value FROM cms_settings WHERE key = 'reviews_enabled'") === undefined || one("SELECT value FROM cms_settings WHERE key = 'reviews_enabled'").value !== '1', 'out-of-range request days are refused');
+  await admin.post('/admin/settings/reviews', { reviews_enabled: '1', review_request_days: '7' });
+  ok(one("SELECT value FROM cms_settings WHERE key = 'reviews_enabled'")?.value === '1', 'reviews turn on in Settings → Product reviews');
+  r = await visitor.get(`/shop/${DG}`);
+  ok(r.text.includes('id="reviews"') && r.text.includes('No reviews yet.') && r.text.includes(`action="/shop/${DG}/reviews"`) && !r.text.includes('aggregateRating'), 'the product page has the reviews section and the form, no rating yet');
+
+  await admin.post('/admin/settings/webhooks/new', { url: 'https://hooks.example.com/reviews', current: 'correct horse battery' });
+  // A public review: pending, not verified, nothing shown.
+  const rv = (over = {}) => ({ rating: '4', title: 'Clear and useful', body: 'Well written.\n\nThe storage chapter alone was worth it.', name: 'Mara Lindqvist', email: 'reviewer@example.com', website: '', ...over });
+  r = await visitor.req('POST', `/shop/${DG}/reviews`, { form: rv() });
+  let rvRow = one(`SELECT * FROM product_reviews WHERE product_slug = '${DG}'`);
+  ok(r.status === 303 && /review=sent/.test(r.loc ?? '') && rvRow?.status === 'pending' && rvRow.verified === 0 && rvRow.display_name === 'Mara L.' && !JSON.stringify(rvRow).includes('reviewer@example.com'), 'a public review waits for moderation, unverified, as first name and initial', JSON.stringify(rvRow));
+  {
+    const ev = sql("SELECT payload FROM webhook_deliveries WHERE event = 'review.submitted'");
+    const d = ev.length === 1 ? JSON.parse(ev[0].payload).data.review : null;
+    ok(d && d.id === rvRow.id && d.product === DG && d.rating === 4 && d.verified === false && d.updated === false, 'webhooks: a new review queues review.submitted (id, product, stars)');
+    ok(!/Clear and useful|Well written|Mara|Lindqvist|reviewer@example/.test(ev[0]?.payload ?? 'x'), 'webhooks: and carries no title, text, name or email');
+    sql('DELETE FROM webhook_deliveries'); sql('DELETE FROM webhook_endpoints');
+  }
+  r = await visitor.get(`/shop/${DG}?review=sent`);
+  ok(r.text.includes('Your review will appear once the shop has read it') && !r.text.includes('Clear and useful'), 'the shopper is thanked; nothing is shown before approval');
+  r = await visitor.req('POST', `/shop/${DG}/reviews`, { form: rv({ rating: '1', title: 'Overwrite' }) });
+  ok(r.status === 409 && one(`SELECT rating FROM product_reviews WHERE id = '${rvRow.id}'`).rating === 4, 'the same email cannot review twice or overwrite a review');
+  r = await visitor.req('POST', `/shop/${DG}/reviews`, { form: rv({ email: 'bot@example.com', website: 'http://spam.example' }) });
+  ok(r.status === 303 && one(`SELECT COUNT(*) n FROM product_reviews WHERE product_slug = '${DG}'`).n === 1, 'the honeypot saves nothing');
+  r = await visitor.req('POST', `/shop/${DG}/reviews`, { form: rv({ email: 'six@example.com', rating: '6' }) });
+  ok(r.status === 400 && r.text.includes('Choose a rating from 1 to 5 stars.') && r.text.includes('six@example.com'), 'a bad rating is refused, and what was typed stays');
+  r = await visitor.req('POST', `/shop/${DG}/reviews`, { form: rv({ email: 'not-an-email' }) });
+  ok(r.status === 400, 'the email must be an address');
+
+  // Moderation.
+  r = await admin.get('/admin/products/reviews');
+  ok(r.text.includes('Clear and useful') && r.text.includes('not verified') && r.text.includes('To review <span class="tab-n">1</span>'), 'staff see it in the queue');
+  await admin.post(`/admin/products/reviews/${rvRow.id}/approve`, {});
+  await admin.post(`/admin/products/reviews/${rvRow.id}/reply`, { reply: 'Thank you, Mara!' });
+  r = await visitor.get(`/shop/${DG}`);
+  ok(r.text.includes('Clear and useful') && r.text.includes('Mara L.') && r.text.includes('Reply from') && r.text.includes('Thank you, Mara!') && !r.text.includes('✓ Verified buyer'), 'approved: shown with the reply, no verified badge');
+  const ld = [...r.text.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/g)].map((m) => JSON.parse(m[1])).find((x) => x['@type'] === 'Product');
+  ok(ld?.aggregateRating?.ratingValue === '4.0' && ld.aggregateRating.reviewCount === 1 && ld.review?.[0]?.author?.name === 'Mara L.', 'the product structured data has the rating', JSON.stringify(ld?.aggregateRating));
+  ok(r.text.includes('aria-label="Rated 4.0 out of 5, from 1 review"'), 'stars under the product name');
+  ok((await visitor.get('/shop')).text.includes('class="stars sm"'), 'stars on the product card');
+
+  // A buyer's signed link: verified, can rewrite their review.
+  const rvTok = crypto.createHmac('sha256', LINK_SECRET).update(`review:${dId}:${DG}`).digest('hex').slice(0, 32);
+  ok((await visitor.get(`/reviews/write/${dId}/${DG}?t=${'0'.repeat(32)}`)).status === 404, 'a wrong review link is refused');
+  ok((await visitor.get(`/reviews/write/${A}/${DG}?t=${rvTok}`)).status === 404, 'a link for another order is refused');
+  r = await visitor.get(`/reviews/write/${dId}/${DG}?t=${rvTok}`);
+  ok(r.status === 200 && r.text.includes('Review Field Guide') && r.text.includes('verified-buyer badge') && !r.text.includes('id="rv-email"'), 'the signed link opens the form, with no email field');
+  r = await visitor.req('POST', `/reviews/write/${dId}/${DG}?t=${rvTok}`, { form: { rating: '5', title: 'Exactly what I needed', body: '', name: 'Mara', website: '' } });
+  const vRow = one(`SELECT * FROM product_reviews WHERE order_id = '${dId}'`);
+  ok(r.status === 200 && r.text.includes('Thank you for your review') && vRow?.verified === 1 && vRow.status === 'pending', 'the review is verified, and waits for moderation', JSON.stringify(vRow));
+  await admin.post(`/admin/products/reviews/${vRow.id}/approve`, {});
+  r = await visitor.get(`/shop/${DG}`);
+  ok(r.text.includes('Exactly what I needed') && r.text.includes('✓ Verified buyer') && r.text.includes('aria-label="Rated 4.5 out of 5, from 2 reviews"'), 'verified buyers get the badge; the average counts both');
+  r = await visitor.get(`/reviews/write/${dId}/${DG}?t=${rvTok}`);
+  ok(r.text.includes('Update review') && r.text.includes('Exactly what I needed'), 'opening the link again edits the same review');
+  ok((await new Browser().get(guestLinkFor(dId))).text.includes('Review your items') && (await new Browser().get(guestLinkFor(dId))).text.includes(`/reviews/write/${dId}/${DG}?t=${rvTok}`), 'the delivered order page links to the review form');
+
+  // Hide, then off again.
+  await admin.post(`/admin/products/reviews/${rvRow.id}/reject`, {});
+  r = await visitor.get(`/shop/${DG}`);
+  ok(!r.text.includes('Clear and useful') && r.text.includes('from 1 review"'), 'a hidden review stops showing and counting');
+  await admin.post('/admin/settings/reviews', { review_request_days: '7' });
+  r = await visitor.get(`/shop/${DG}`);
+  ok(!r.text.includes('id="reviews"') && !r.text.includes('aggregateRating') && !r.text.includes('class="stars') && (await visitor.get(`/reviews/write/${dId}/${DG}?t=${rvTok}`)).status === 404, 'turned off: no section, stars, structured data or review links');
+  ok(!(await new Browser().get(guestLinkFor(dId))).text.includes('Review your items'), 'and no review links on the order page');
+}
+
+console.log('Collections');
+const grid = (html) => html.slice(html.indexOf('<main'), html.indexOf('id="shop-data"') > 0 ? html.indexOf('id="shop-data"') : html.indexOf('</main>'));
+const prodForm = (slug) => { const p = one(`SELECT * FROM products WHERE slug = '${slug}'`); return { name: p.name, price: (p.price_cents / 100).toFixed(2), status: p.status, sort: String(p.sort_key), mintage: p.mintage ? String(p.mintage) : '', description: p.description, specs: JSON.parse(p.specs).map((x) => `${x.label}: ${x.value}`).join('\n') }; };
+await admin.post(`/admin/products/${WHITE}`, { ...prodForm(WHITE), tags: 'Silver, Bars, silver', ptype: 'Bar' });
+await admin.post(`/admin/products/${GREEN}`, { ...prodForm(GREEN), tags: 'silver, rounds', ptype: 'Round' });
+ok(one(`SELECT tags FROM products WHERE slug = '${WHITE}'`).tags === '["silver","bars"]' && one(`SELECT product_type FROM products WHERE slug = '${GREEN}'`).product_type === 'Round', 'products take tags (lowercased, de-duplicated) and a type');
+r = await admin.post('/admin/collections/new', { title: 'Staff picks', handle: '', description: 'Chosen by hand.', kind: 'manual', match: 'all', sort: 'manual', status: 'active', sort_key: '1' });
+ok(r.loc === '/admin/collections/staff-picks', 'a manual collection is created, its URL name from the title');
+await admin.post('/admin/collections/staff-picks/products', { action: 'add', slug: RED });
+await admin.post('/admin/collections/staff-picks/products', { action: 'add', slug: WHITE });
+await admin.post('/admin/collections/staff-picks/products', { action: 'up', slug: WHITE });
+ok(sql("SELECT product_slug FROM collection_products WHERE handle = 'staff-picks' ORDER BY position").map((x) => x.product_slug).join() === `${WHITE},${RED}`, 'products are added and reordered by hand');
+// The product form (Shopify-style): vendor, collections, photos and Markdown on one save.
+{
+  const pf = await admin.get('/admin/products/new');
+  ok(pf.text.includes('name="vendor"') && pf.text.includes('data-dropzone') && pf.text.includes('data-md-for="p-desc"') && pf.text.includes('data-serp') && pf.text.includes('value="staff-picks"'), 'product form: vendor, drop zone, formatting toolbar, search preview and collections are on the Add page');
+  const fd = new FormData();
+  for (const [k, v] of Object.entries({ name: 'Form Coin', slug: '', price: '12.00', status: 'active', sort: '5', description: 'A **bold** claim.\n\n- one\n- two', vendor: 'Example Mint', ptype: 'Coin', tags: 'form', collections_sent: '1' })) fd.append(k, v);
+  fd.append('collections', 'staff-picks');
+  fd.append('photos', new Blob([png], { type: 'image/png' }), 'form.png');
+  const created = await admin.multipart('/admin/products/new', fd);
+  ok(created.loc === '/admin/products/form-coin', 'product form: the URL handle comes from the title', String(created.loc));
+  const row = one("SELECT vendor, images FROM products WHERE slug = 'form-coin'");
+  ok(row.vendor === 'Example Mint' && JSON.parse(row.images).length === 1, 'product form: vendor and a photo are saved with the product');
+  ok(sql("SELECT handle FROM collection_products WHERE product_slug = 'form-coin'").map((x) => x.handle).join() === 'staff-picks', 'product form: the chosen collection is saved');
+  const shopPage = await visitor.get('/shop/form-coin');
+  ok(shopPage.text.includes('<strong>bold</strong>') && shopPage.text.includes('<li>one</li>') && shopPage.text.includes('Example Mint'), 'product page: the description renders its Markdown and the vendor shows');
+  const ep = await admin.get('/admin/products/form-coin');
+  ok(ep.text.includes('value="Example Mint"') && /value="staff-picks"[^>]*checked/.test(ep.text), 'product form: the edit page shows the vendor and the ticked collection');
+  const fd2 = new FormData();
+  for (const [k, v] of Object.entries({ name: 'Form Coin', price: '12.00', status: 'active', sort: '5', description: 'Plain.', vendor: '', ptype: 'Coin', tags: 'form', collections_sent: '1' })) fd2.append(k, v);
+  await admin.multipart('/admin/products/form-coin', fd2);
+  ok(sql("SELECT handle FROM collection_products WHERE product_slug = 'form-coin'").length === 0 && one("SELECT vendor FROM products WHERE slug = 'form-coin'").vendor === '', 'product form: unticking a collection and clearing the vendor saves');
+  ok(JSON.parse(one("SELECT images FROM products WHERE slug = 'form-coin'").images).length === 1, 'product form: saving without new files keeps the photos');
+  // Pricing and identifiers: compare-at price, cost per item (admin only) and barcode.
+  const fd3 = new FormData();
+  for (const [k, v] of Object.entries({ name: 'Form Coin', price: '80.00', compare_at: '100.00', cost: '60.00', barcode: '4006-381 333931', status: 'active', sort: '5', description: 'Plain.', vendor: '', ptype: 'Coin', tags: 'form', collections_sent: '1' })) fd3.append(k, v);
+  await admin.multipart('/admin/products/form-coin', fd3);
+  const pr = one("SELECT compare_at_cents, cost_cents, barcode FROM products WHERE slug = 'form-coin'");
+  ok(pr.compare_at_cents === 10000 && pr.cost_cents === 6000 && pr.barcode === '4006381333931', 'pricing: compare-at, cost and a cleaned barcode are saved');
+  const sale = await visitor.get('/shop/form-coin');
+  ok(sale.text.includes('price-was') && sale.text.includes('Save 20%') && sale.text.includes('"gtin":"4006381333931"'), 'pricing: the product page shows the struck-through price, the saving and the GTIN');
+  ok(!sale.text.includes('60.00') || !/cost/i.test(sale.text), 'pricing: the cost per item never reaches the storefront');
+  const ap = await admin.get('/admin/products/form-coin');
+  ok(ap.text.includes('data-margin-out') && ap.text.includes('value="60.00"'), 'pricing: the admin page shows cost and the margin readout');
+  const bad = new FormData();
+  for (const [k, v] of Object.entries({ name: 'Form Coin', price: '80.00', compare_at: '70.00', status: 'active', sort: '5', description: 'Plain.', ptype: 'Coin', tags: 'form', collections_sent: '1' })) bad.append(k, v);
+  const badRes = await admin.multipart('/admin/products/form-coin', bad);
+  ok(one("SELECT compare_at_cents FROM products WHERE slug = 'form-coin'").compare_at_cents === 10000 && !String(badRes.loc ?? '').includes('saved'), 'pricing: a compare-at price below the price is refused');
+}
+r = await admin.post('/admin/collections/new', { title: 'Silver', kind: 'automated', match: 'all', sort: 'price-asc', status: 'active', rule_field_0: 'tag', rule_op_0: 'equals', rule_value_0: 'Silver', rule_field_1: 'price', rule_op_1: 'lt', rule_value_1: '100' });
+ok(r.loc === '/admin/collections/silver', 'an automated collection is created with conditions');
+r = await admin.post('/admin/collections/new', { title: 'Bad', kind: 'automated', match: 'all', sort: 'title', status: 'active', rule_field_0: 'price', rule_op_0: 'contains', rule_value_0: 'x' });
+ok(r.status === 200 && r.text.includes('doesn’t fit') && !one("SELECT handle FROM collections WHERE handle = 'bad'"), 'a condition that does not fit is refused');
+r = await visitor.get('/collections/silver');
+r.text = grid(r.text);
+ok(r.status === 200 && r.text.includes('Silver Round') && r.text.includes('Silver Bar 1 oz') && !r.text.includes('Gold Chip') && r.text.indexOf('Silver Round') < r.text.indexOf('Silver Bar 1 oz'), 'an automated collection shows the matching products, sorted by price');
+r = await visitor.get('/collections/staff-picks?sort=title');
+r.text = grid(r.text);
+ok(r.text.indexOf('Gold Chip') < r.text.indexOf('Silver Bar 1 oz') && r.text.includes('Chosen by hand.'), 'shoppers can re-sort a collection');
+sql(`UPDATE stock SET qty = 0 WHERE slug = '${RED}'`);
+r = await visitor.get('/collections/staff-picks?available=1');
+r.text = grid(r.text);
+ok(!r.text.includes('Gold Chip') && r.text.includes('Silver Bar 1 oz'), '"In stock only" hides sold-out products');
+sql(`UPDATE stock SET qty = 14 WHERE slug = '${RED}'`);
+r = await visitor.get('/collections');
+r.text = grid(r.text);
+ok(r.text.includes('/collections/staff-picks') && r.text.includes('/collections/silver') && r.text.indexOf('>Silver<') < r.text.indexOf('Staff picks'), 'the collections page lists active collections by position');
+ok((await visitor.get('/collections/all')).loc === '/shop' && (await visitor.get('/collections/nope')).status === 404, '/collections/all is the shop; unknown collections are 404');
+await admin.post('/admin/collections/staff-picks', { title: 'Staff picks', description: 'Chosen by hand.', kind: 'manual', match: 'all', sort: 'manual', status: 'draft', sort_key: '1' });
+ok((await visitor.get('/collections/staff-picks')).status === 404 && !(await visitor.get('/collections')).text.includes('staff-picks'), 'a draft collection is hidden');
+ok((await visitor.get('/sitemap.xml')).text.includes('/collections/silver') && !(await visitor.get('/sitemap.xml')).text.includes('staff-picks'), 'active collections are in the sitemap');
+r = await admin.get('/admin/collections');
+ok(r.status === 200 && r.text.includes('Automated · 2 conditions') && r.text.includes('Staff picks'), 'the admin lists collections');
+const ced = JSON.parse((await admin.get('/admin/theme/editor')).text.match(/id="editor-data">([\s\S]*?)<\/script>/)[1]);
+ok(ced.collections.some((x) => x.handle === 'silver') && ced.links.some((l) => l.url === '/collections/silver'), 'the theme editor offers collections and link suggestions');
+const ct = structuredClone(ced.theme);
+ct.groups.home = [{ id: 'fp', type: 'featured-products', settings: { heading: 'Silver', collection: 'silver' } }, { id: 'cl', type: 'collection-list', settings: { heading: 'Browse' } }];
+r = await admin.req('POST', '/admin/theme/frame?page=home', { json: ct });
+const fpHtml = r.text.slice(r.text.indexOf('data-t-section="fp"'), r.text.indexOf('data-t-section="cl"'));
+ok(fpHtml.includes('Silver Round') && !fpHtml.includes('Gold Chip') && fpHtml.includes('href="/collections/silver"') && r.text.slice(r.text.indexOf('data-t-section="cl"')).includes('/collections/silver'), 'featured products can show a collection, and the collection list section links to them');
+await admin.post('/admin/collections/silver/delete', {});
+ok(!one("SELECT handle FROM collections WHERE handle = 'silver'") && one(`SELECT slug FROM products WHERE slug = '${GREEN}'`), 'deleting a collection keeps its products');
+
+console.log('Discounts');
+sql(`UPDATE stock SET qty = 50 WHERE slug IN ('${WHITE}', '${GREEN}', '${RED}')`);
+const priceOf = (slug) => one(`SELECT price_cents FROM products WHERE slug = '${slug}'`).price_cents;
+const gP = priceOf(GREEN), wP = priceOf(WHITE), rP = priceOf(RED);
+const preview = (lines, code) => visitor.req('POST', '/api/cms/discounts/preview', { json: { lines, code }, origin: W }).then((x) => ({ status: x.status, ...JSON.parse(x.text) }));
+const dForm = (over = {}) => ({ method: 'code', code: '', title: '', value_kind: 'percent', value: '10', min_kind: 'none', min_value: '', usage_limit: '', starts_at: '', ends_at: '', active: '1', ...over });
+r = await admin.get('/admin/discounts/new');
+ok(r.status === 200 && r.text.includes('Amount off products') && r.text.includes('Buy X get Y') && r.text.includes('Free shipping'), 'creating a discount starts with the four Shopify types');
+{
+  const { JSDOM: SBDOM, VirtualConsole: SBVC } = await import('jsdom');
+  const pg = await admin.get('/admin/discounts/new?type=products');
+  const pd = new SBDOM(pg.text, { url: `${W}/admin/discounts/new`, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: new SBVC() });
+  const pw = pd.window, p$ = pw.document;
+  pw.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+  pw.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
+  pw.eval(fs.readFileSync(new URL('../public/js/admin.js', import.meta.url), 'utf8'));
+  const sel = p$.querySelector('select[data-picker="products"]');
+  const nOpts = sel ? sel.options.length : 0;
+  ok(sel && sel.hidden && p$.querySelector('.picker [data-picker-open]') && nOpts > 1, 'picker: the product list is a Browse button, the <select> stays hidden but is still the field that is submitted');
+  p$.querySelector('select[data-picker="products"] + .picker [data-picker-open]').click();
+  const dlg = p$.querySelector('dialog.picker-dialog');
+  ok(dlg && dlg.hasAttribute('open') && dlg.querySelectorAll('.picker-row').length === nOpts && dlg.querySelector('.picker-search'), 'picker: Browse opens a dialog with a search box and one checkbox row per product');
+  const first = dlg.querySelector('.picker-row span').textContent;
+  const q = dlg.querySelector('.picker-search'); q.value = first.slice(0, 3).toUpperCase(); q.dispatchEvent(new pw.Event('input', { bubbles: true }));
+  ok([...dlg.querySelectorAll('.picker-row')].filter((r) => !r.hidden).every((r) => r.textContent.toLowerCase().includes(first.slice(0, 3).toLowerCase())), 'picker: search filters the list, ignoring case');
+  q.value = 'zzzz-no-such-product'; q.dispatchEvent(new pw.Event('input', { bubbles: true }));
+  ok(!dlg.querySelector('.picker-none').hidden, 'picker: an empty search says so');
+  q.value = ''; q.dispatchEvent(new pw.Event('input', { bubbles: true }));
+  dlg.querySelector('.picker-row input').click();
+  ok(dlg.querySelector('[data-pk-ok]').textContent === 'Select (1)', 'picker: the Select button counts what is ticked');
+  let changed = 0; sel.form.addEventListener('change', () => { changed++; });
+  dlg.querySelector('[data-pk-ok]').click();
+  ok(!p$.querySelector('dialog.picker-dialog') && sel.selectedOptions.length === 1 && p$.querySelectorAll('.picker-chips .chip').length === 1 && changed >= 1, 'picker: Select applies the choice to the field, shows a chip and tells the save bar');
+  ok(p$.querySelector('input[name="target_kind"][value="products"]')?.checked !== false, 'picker: choosing products also picks "Specific products"');
+  p$.querySelector('.chip-x').click();
+  ok(sel.selectedOptions.length === 0 && !p$.querySelector('.picker-chips .chip'), 'picker: the chip\'s × removes the item');
+  p$.querySelector('select[data-picker="products"] + .picker [data-picker-open]').click();
+  p$.querySelector('dialog.picker-dialog .picker-row input').click();
+  p$.querySelector('dialog.picker-dialog [data-pk-cancel]').click();
+  ok(sel.selectedOptions.length === 0, 'picker: Cancel leaves the field alone');
+}
+r = await admin.post('/admin/discounts/new?type=order', dForm({ code: ' save 10 ', usage_limit: '2', once_per_customer: '1' }));
+const save10 = one("SELECT * FROM discounts WHERE code = 'SAVE10'");
+ok(r.loc === `/admin/discounts/${save10?.id}` && save10.type === 'order' && save10.value === 10 && save10.usage_limit === 2 && save10.once_per_customer === 1 && save10.title === 'SAVE10', 'a code discount is saved (code upper-cased, spaces dropped, title from the code)', JSON.stringify(save10));
+ok((await admin.post('/admin/discounts/new?type=order', dForm({ code: 'SAVE10' }))).text.includes('already in use'), 'codes are unique');
+ok((await admin.post('/admin/discounts/new?type=order', dForm({ code: 'BIG', value: '150' }))).text.includes('from 1 to 100') && !one("SELECT id FROM discounts WHERE code = 'BIG'"), 'a percentage over 100 is refused');
+ok((await admin.post('/admin/discounts/new?type=order', dForm({ method: 'automatic' }))).text.includes('Give the automatic discount a title'), 'an automatic discount needs a title');
+ok((await admin.post('/admin/discounts/new?type=products', dForm({ code: 'PICK', target_kind: 'products' }))).text.includes('Pick at least one product'), 'specific products need a pick');
+r = await admin.post('/admin/discounts/new?type=order', dForm({ code: '' }));
+ok(/^[A-HJ-NP-Z2-9]{10}$/.test(one('SELECT code FROM discounts ORDER BY id DESC LIMIT 1').code), 'an empty code is generated');
+await admin.post(`/admin/discounts/${one('SELECT id FROM discounts ORDER BY id DESC LIMIT 1').id}/delete`, {});
+
+let pr = await preview([{ slug: GREEN, qty: 2 }], 'save10');
+ok(pr.status === 200 && pr.code === 'SAVE10' && pr.subtotalCents === 2 * gP && pr.discountCents === Math.floor(2 * gP / 10) && pr.totalCents === 2 * gP - pr.discountCents && pr.title === 'SAVE10', 'the checkout preview prices a code on the server', JSON.stringify(pr));
+pr = await preview([{ slug: GREEN, qty: 2 }], 'NOPE-NOPE');
+ok(pr.codeError === 'This code isn’t valid.' && pr.discountCents === 0, 'an unknown code is reported');
+ok((await preview([{ slug: GREEN, qty: 2, priceCents: 1 }], null)).subtotalCents === 2 * gP, 'prices sent by the browser are ignored');
+
+const dEmail = (n) => ({ ...shopOrder().buyer, email: `disc${n}@example.com` });
+r = await checkout(shopOrder({ lines: [{ slug: GREEN, qty: 2 }], buyer: dEmail(1), discountCode: 'save10' }));
+const d1 = JSON.parse(r.text).orderId;
+let d1o = d1 ? order(d1) : null;
+ok(r.status === 201 && d1o.subtotal_cents === 2 * gP && d1o.discount_cents === Math.floor(2 * gP / 10) && d1o.total_cents === 2 * gP - d1o.discount_cents && d1o.discount_title === 'SAVE10', 'checkout applies the code: subtotal, discount and total are stored', r.text);
+ok(one(`SELECT COUNT(*) n FROM discount_redemptions WHERE order_id = '${d1}'`).n === 1, 'and records the use');
+r = await checkout(shopOrder({ lines: [{ slug: WHITE, qty: 1 }], buyer: dEmail(1), discountCode: 'SAVE10' }));
+ok(r.status === 400 && JSON.parse(r.text).field === 'discountCode' && JSON.parse(r.text).message === 'You’ve already used this discount.', 'one use per customer (by email)', r.text);
+ok((await checkout(shopOrder({ lines: [{ slug: GREEN, qty: 1 }], buyer: dEmail(2), discountCode: 'SAVE10' }))).status === 201, 'a second customer can use it');
+r = await checkout(shopOrder({ lines: [{ slug: GREEN, qty: 1 }], buyer: dEmail(3), discountCode: 'SAVE10' }));
+ok(r.status === 400 && JSON.parse(r.text).message === 'This discount has been used up.', 'the total usage limit holds', r.text);
+await admin.post(`/admin/orders/${d1}/close`, { to: 'cancelled' });
+ok((await checkout(shopOrder({ lines: [{ slug: GREEN, qty: 1 }], buyer: dEmail(3), discountCode: 'SAVE10' }))).status === 201, 'a cancelled order gives its use back');
+ok((await checkout(shopOrder({ lines: [{ slug: GREEN, qty: 1 }], buyer: dEmail(4), discountCode: 'BAD CODE!' }))).status === 400, 'a malformed code is refused at checkout');
+
+r = await admin.post('/admin/discounts/new?type=bxgy', dForm({ method: 'automatic', title: 'Buy 2 get 1 free', buy_qty: '2', buy_kind: 'all', get_qty: '1', get_value: '100', max_uses: '1', target_kind: 'products', target_products: GREEN }));
+const bx = one("SELECT * FROM discounts WHERE title = 'Buy 2 get 1 free'");
+ok(bx && bx.method === 'automatic' && bx.code === null && JSON.parse(bx.targets).ids[0] === GREEN, 'an automatic buy X get Y discount is saved', r.text.slice(0, 300));
+pr = await preview([{ slug: WHITE, qty: 2 }, { slug: GREEN, qty: 1 }], null);
+ok(pr.discountCents === gP && pr.title === 'Buy 2 get 1 free', 'automatic discounts apply with no code (the cheapest qualifying item is free)', JSON.stringify(pr));
+ok((await preview([{ slug: WHITE, qty: 3 }], null)).discountCents === 0, 'only the "get" products are discounted');
+r = await admin.post('/admin/discounts/new?type=order', dForm({ code: 'HALF', value: '50' }));
+pr = await preview([{ slug: WHITE, qty: 2 }, { slug: GREEN, qty: 1 }], 'HALF');
+ok(pr.discountCents === Math.floor((2 * wP + gP) / 2) && pr.title === 'HALF', 'one amount discount per order: the bigger one wins');
+
+await admin.post('/admin/discounts/new?type=shipping', dForm({ method: 'automatic', title: 'Free shipping over 300', min_kind: 'amount', min_value: '300' }));
+ok(!(await preview([{ slug: GREEN, qty: 1 }], null)).freeShipping, 'free shipping waits for its minimum');
+pr = await preview([{ slug: RED, qty: 2 }], null);
+ok(pr.freeShipping === true && pr.shippingTitle === 'Free shipping over 300' && pr.discountCents === 0, 'free shipping once the minimum is met');
+r = await checkout(shopOrder({ lines: [{ slug: RED, qty: 2 }, { slug: WHITE, qty: 2 }, { slug: GREEN, qty: 1 }], buyer: dEmail(5) }));
+const { orderId: d5, receiptToken: d5t } = JSON.parse(r.text);
+const d5o = order(d5);
+ok(r.status === 201 && d5o.free_shipping === 1 && d5o.discount_cents === gP && d5o.total_cents === 2 * rP + 2 * wP && d5o.status === 'awaiting_payment' && d5o.shipping_cents === 0, 'an order gets the automatic amount discount and free shipping together, and checkout invoices it', JSON.stringify(d5o));
+r = await admin.get(`/admin/orders/${d5}`);
+ok(r.text.includes('Buy 2 get 1 free') && r.text.includes('€0.00'), 'the order page shows the discount and free shipping on the invoice');
+await admin.post(`/admin/orders/${d5}/invoice`, { shipping: '0' });
+inv = await invoice(order(d5).btcpay_invoice_id);
+ok(inv.amount === (d5o.total_cents / 100).toFixed(2), 'the BTCPay invoice charges the discounted total', inv.amount);
+const d5s = JSON.parse((await visitor.get(`/api/cms/orders/${d5}/summary?t=${encodeURIComponent(d5t)}`)).text);
+ok(d5s.discountCents === gP && d5s.discountTitle === 'Buy 2 get 1 free' && d5s.totalCents === d5o.total_cents, 'the order-received summary shows the discount');
+
+await admin.post(`/admin/discounts/${bx.id}/toggle`, {});
+ok((await preview([{ slug: WHITE, qty: 2 }, { slug: GREEN, qty: 1 }], null)).discountCents === 0, 'a disabled discount stops applying');
+await admin.post(`/admin/discounts/${save10.id}`, dForm({ code: 'SAVE10', usage_limit: '', starts_at: '2099-01-01T00:00' }));
+pr = await preview([{ slug: GREEN, qty: 1 }], 'SAVE10');
+ok(pr.codeError === 'This code isn’t valid.' && pr.discountCents === 0, 'a scheduled code does not work yet (and does not reveal that it exists)', JSON.stringify(pr));
+r = await admin.get('/admin/discounts');
+ok(r.status === 200 && r.text.includes('SAVE10') && r.text.includes('Scheduled') && r.text.includes('Disabled') && r.text.includes('Buy 2, get 1 free'), 'the admin lists discounts with status and summary');
+r = await admin.get(`/admin/discounts/${save10.id}`);
+ok(r.status === 200 && r.text.includes('Recent orders') && r.text.includes(d1) && r.text.includes('(cancelled)'), 'a discount page shows its uses');
+r = await visitor.get('/shop/checkout');
+ok(r.text.includes('id="discount-code"') && r.text.includes('id="discount-apply"'), 'the checkout has a discount code field');
+// Guessing codes is throttled per IP.
+let last;
+for (let i = 0; i < 21; i++) last = await preview([{ slug: GREEN, qty: 1 }], `GUESS${i}X`);
+ok(last.status === 429, 'guessing codes is throttled', String(last.status));
+sql("DELETE FROM cms_login_attempts WHERE key LIKE 'discount:%'");
+
+console.log('Pages, blog and policies');
+r = await admin.post('/admin/pages/new', { title: 'About us', handle: '', status: 'published', seo_title: '', seo_description: '',
+  body: '# Who we are\n\nWe mint **silver**.\nIn small runs.\n\n<script>alert(1)</script>\n\n- [Shop](/shop)\n- [bad](javascript:alert)\n\n![x](https://tracker.example/p.gif)' });
+ok(r.loc === '/admin/pages/about-us', 'a page is created, its URL name from the title');
+r = await visitor.get('/pages/about-us');
+ok(r.status === 200 && r.text.includes('<h2 id="who-we-are">Who we are</h2>') && r.text.includes('We mint <strong>silver</strong>.<br>In small runs.') && r.text.includes('<a href="/shop">Shop</a>'), 'the page renders its Markdown');
+ok(r.text.includes('&lt;script&gt;alert(1)&lt;/script&gt;') && !r.text.includes('javascript:alert') && !r.text.includes('tracker.example'), 'raw HTML is escaped; unsafe links and outside images are dropped');
+ok((await admin.post('/admin/pages/new', { title: 'About us', status: 'published', body: '' })).text.includes('already exists'), 'page URLs are unique');
+r = await admin.req('POST', '/admin/content/preview', { json: { body: 'Hi **there**' } });
+ok(JSON.parse(r.text).html === '<p>Hi <strong>there</strong></p>', 'the editor preview uses the same renderer');
+ok((await visitor.req('POST', '/admin/content/preview', { json: { body: 'x' } })).status !== 200, 'and needs a staff login');
+await admin.post('/admin/pages/about-us', { title: 'About us', status: 'hidden', body: 'Hidden now.', seo_title: '', seo_description: '' });
+ok((await visitor.get('/pages/about-us')).status === 404, 'a hidden page is not found');
+await admin.post('/admin/pages/about-us', { title: 'About us', status: 'published', body: 'We mint silver.', seo_title: 'About Example Mint', seo_description: 'A small mint.' });
+r = await visitor.get('/pages/about-us');
+ok(r.text.includes('<title>About Example Mint') && r.text.includes('content="A small mint."'), 'pages have their own search listing');
+
+r = await admin.post('/admin/blog/new', { title: 'First release!', blog: 'news', body: 'The **first** run.', excerpt: '', author: 'Reese', tags: 'Release, Silver, release', status: 'published', published_at: '', seo_title: '', seo_description: '' });
+const postId = r.loc?.match(/\/admin\/blog\/posts\/(\d+)$/)?.[1];
+const firstPost = one(`SELECT * FROM articles WHERE id = ${postId}`);
+ok(postId && firstPost.handle === 'first-release' && firstPost.tags === '["release","silver"]' && firstPost.published_at > 0, 'a blog post is created (tags lowercased, de-duplicated; published now)', JSON.stringify(firstPost));
+await admin.post('/admin/blog/new', { title: 'Coming soon', blog: 'news', body: 'Soon.', tags: 'gold', status: 'published', published_at: '2099-01-01T00:00' });
+await admin.post('/admin/blog/new', { title: 'Draft notes', blog: 'news', body: 'Secret.', tags: '', status: 'hidden', published_at: '' });
+r = await visitor.get('/blogs/news');
+ok(r.status === 200 && r.text.includes('First release!') && r.text.includes('The first run.') && !r.text.includes('Coming soon') && !r.text.includes('Draft notes'), 'the blog lists live posts only, with excerpts');
+ok((await visitor.get('/blogs/news/coming-soon')).status === 404 && (await visitor.get('/blogs/news/draft-notes')).status === 404, 'scheduled and hidden posts are not found');
+r = await visitor.get('/blogs/news/first-release');
+ok(r.status === 200 && r.text.includes('<strong>first</strong>') && r.text.includes('Reese') && r.text.includes('href="/blogs/news?tag=silver"'), 'a post page shows its body, author and tags');
+ok((await visitor.get('/blogs/news?tag=silver')).text.includes('First release!') && !(await visitor.get('/blogs/news?tag=gold')).text.includes('Coming soon'), 'posts filter by tag');
+r = await visitor.get('/blogs/news/feed.atom');
+ok(r.headers.get('content-type').startsWith('application/atom+xml') && r.text.includes('<title>First release!</title>') && !r.text.includes('Coming soon') && r.text.includes('&lt;strong&gt;first&lt;/strong&gt;'), 'the blog has an Atom feed of live posts');
+ok((await visitor.get('/blogs/nope')).status === 404, 'unknown blogs are not found');
+await admin.post('/admin/blog/blogs/new', { title: 'Guides', handle: '' });
+ok(one("SELECT title FROM blogs WHERE handle = 'guides'")?.title === 'Guides', 'more blogs can be added');
+await admin.post('/admin/blog/blogs/news/delete', {});
+ok(one("SELECT handle FROM blogs WHERE handle = 'news'"), 'a blog with posts cannot be deleted');
+
+r = await admin.get('/admin/settings/policies');
+ok(r.status === 200 && r.text.includes('Use this template') && r.text.includes('30 days after delivery') && r.text.includes('shop@example.com'), 'policy templates are filled with the shop\'s retention and contact');
+await admin.post('/admin/settings/policies', { policy_refund: '# Returns\n\nWithin 14 days.', policy_privacy: 'We keep little.', policy_terms: '', policy_shipping: '', policy_contact: '' });
+r = await visitor.get('/policies/refund-policy');
+ok(r.status === 200 && r.text.includes('<h2 id="returns">Returns</h2>') && r.text.includes('Last updated'), 'a policy with text has its page');
+ok((await visitor.get('/policies/terms-of-service')).status === 404 && (await visitor.get('/policies/whatever')).status === 404, 'empty or unknown policies are not found');
+r = await visitor.get('/shop/checkout');
+ok(r.text.includes('class="policy-links"') && r.text.includes('href="/policies/refund-policy"') && r.text.includes('href="/policies/privacy-policy"') && !r.text.includes('/policies/terms-of-service'), 'the checkout links the policies that have text');
+ok((await visitor.get('/')).text.includes('class="t-policies"'), 'so does the store footer');
+r = await visitor.get('/sitemap.xml');
+ok(r.text.includes('/pages/about-us') && r.text.includes('/blogs/news/first-release') && r.text.includes('/policies/refund-policy') && !r.text.includes('coming-soon'), 'pages, posts and policies are in the sitemap');
+const ced2 = JSON.parse((await admin.get('/admin/theme/editor')).text.match(/id="editor-data">([\s\S]*?)<\/script>/)[1]);
+ok(ced2.blogs.some((b) => b.handle === 'news') && ced2.links.some((l) => l.url === '/pages/about-us') && ced2.links.some((l) => l.url === '/policies/refund-policy'), 'the theme editor offers blogs, pages and policies');
+const bt = structuredClone(ced2.theme);
+bt.groups.home = [{ id: 'bp', type: 'blog-posts', settings: { heading: 'Journal', blog: 'news' } }];
+r = await admin.req('POST', '/admin/theme/frame?page=home', { json: bt });
+ok(r.text.includes('Journal') && r.text.includes('href="/blogs/news/first-release"') && !r.text.includes('Coming soon'), 'the blog posts section shows live posts on the home page');
+
+console.log('Store search');
+r = await visitor.get('/search');
+ok(r.status === 200 && r.text.includes('role="search"') && r.text.includes('name="robots" content="noindex'), 'the search page has a form and is kept out of search engines');
+ok((await visitor.get('/')).text.includes('href="/search" aria-label="Search"'), 'the header has a search icon');
+r = await visitor.get('/search?q=Silver');
+ok(r.status === 200 && r.text.includes(`href="/shop/${WHITE}"`) && r.text.includes('href="/pages/about-us"') && r.text.includes('href="/blogs/news/first-release"'), 'one query finds products, pages and posts');
+ok(!r.text.includes(`href="/shop/${RED}"`), '…and only what matches');
+r = await visitor.get('/search?q=' + encodeURIComponent('test coin'));
+ok(!r.text.includes('/shop/test-coin') && r.text.includes('No results'), 'archived products are not found');
+r = await visitor.get('/search?q=soon');
+ok(!r.text.includes('coming-soon') && !r.text.includes('draft-notes'), 'scheduled and hidden posts are not found');
+r = await visitor.get('/search?q=' + encodeURIComponent('<script>alert(1)</script>'));
+ok(r.status === 200 && !r.text.includes('<script>alert(1)') && r.text.includes('&lt;script&gt;'), 'the query is escaped where it is shown');
+r = await visitor.get('/api/cms/search?q=silver&limit=1');
+let sj = JSON.parse(r.text);
+ok(r.status === 200 && sj.products.length === 1 && sj.products[0].url.startsWith('/shop/') && typeof sj.products[0].available === 'boolean' && sj.pages.some((x) => x.url === '/pages/about-us'), 'search is also JSON, for a storefront hosted elsewhere');
+ok(!JSON.stringify(sj).includes('test-coin') && JSON.parse((await visitor.get('/api/cms/search?q=%20')).text).products.length === 0, 'with the same rules, and an empty query finds nothing');
+ok((await visitor.get('/robots.txt')).text.includes('Disallow: /search'), 'robots.txt keeps search results out of indexes');
+r = await admin.get('/admin/search?q=' + encodeURIComponent('test coin'));
+ok(r.text.includes('href="/admin/products/test-coin"') && r.text.includes('Archived'), 'admin search finds products by name, archived ones included');
+
+console.log('Shipping zones');
+r = await admin.get('/admin/settings/shipping');
+ok(r.status === 200 && r.text.includes('United States') && r.text.includes('Rest of the world') && r.text.includes('Standard international'), 'the old two amounts became two zones');
+const z0 = sql('SELECT id, name, countries FROM shipping_zones ORDER BY id');
+ok(z0.length === 2 && z0[0].countries === '["US"]' && z0[1].countries === '["*"]', 'domestic country and the rest of the world', JSON.stringify(z0));
+const zRate = (i, name, price, min = '', max = '', id = '', wmin = '', wmax = '') => ({ [`rate_id_${i}`]: id, [`rate_name_${i}`]: name, [`rate_price_${i}`]: price, [`rate_min_${i}`]: min, [`rate_max_${i}`]: max, [`rate_wmin_${i}`]: wmin, [`rate_wmax_${i}`]: wmax });
+r = await admin.post('/admin/settings/shipping/new', { name: 'Europe', scope: 'list', countries: ['DE', 'PL', 'US'], ...zRate(0, 'Insured', '25'), ...zRate(1, '', '') });
+ok(r.text.includes('United States is already in another zone'), 'a country is in one zone only');
+r = await admin.post('/admin/settings/shipping/new', { name: 'Europe', scope: 'rest', ...zRate(0, 'Insured', '25') });
+ok(r.text.includes('Another zone already covers the rest of the world'), 'one rest-of-the-world zone');
+r = await admin.post('/admin/settings/shipping/new', { name: 'Europe', scope: 'list', countries: ['DE', 'PL'], ...zRate(0, 'Insured', 'abc') });
+ok(r.text.includes('enter a price like 12.50'), 'rate prices are checked');
+r = await admin.post('/admin/settings/shipping/new', { name: 'Europe', scope: 'list', countries: ['DE', 'PL', 'XX'], ...zRate(0, 'Insured', '25'), ...zRate(1, 'Free over 500', '0', '500'), ...zRate(2, 'Express', '45', '', '999.99'), ...zRate(3, 'Heavy over 500 g', '45', '', '', '', '500') });
+const eu = one("SELECT * FROM shipping_zones WHERE name = 'Europe'");
+const euRates = sql(`SELECT id, name, price_cents, min_subtotal_cents, max_subtotal_cents, min_weight_g, max_weight_g FROM shipping_rates WHERE zone_id = ${eu?.id} ORDER BY position`);
+ok(r.loc === '/admin/settings/shipping' && eu.countries === '["DE","PL"]' && euRates.length === 4 && euRates[1].min_subtotal_cents === 50000 && euRates[2].max_subtotal_cents === 99999 && euRates[3].min_weight_g === 500, 'a zone is saved with its countries (unknown codes dropped) and rates, weight brackets included', JSON.stringify(euRates));
+r = await admin.get(`/admin/settings/shipping/${eu.id}`);
+ok(r.text.includes('value="Free over 500"') && r.text.includes('name="rate_wmin_3" value="500"'), 'a zone can be edited, weight bracket in its row');
+
+const sPrev = (lines, country, shippingRate) => visitor.req('POST', '/api/cms/discounts/preview', { json: { lines, country, shippingRate }, origin: W }).then((x) => JSON.parse(x.text));
+let sp = await sPrev([{ slug: GREEN, qty: 1 }], 'Germany');
+ok(sp.shipping.rates.map((x) => x.name).join() === 'Insured,Express' && sp.shippingCents === 2500 && sp.grandTotalCents === gP + 2500, 'the checkout gets the zone’s rates, cheapest first, and a total with shipping', JSON.stringify(sp));
+sp = await sPrev([{ slug: GREEN, qty: 1 }], 'Germany', euRates[2].id);
+ok(sp.shipping.selected === euRates[2].id && sp.shippingCents === 4500, 'the buyer can pick another rate');
+sp = await sPrev([{ slug: RED, qty: 3 }], 'DE');
+ok(sp.shipping.rates[0].name === 'Free over 500' && sp.shippingCents === 0, 'a rate limited to bigger orders shows when the order qualifies');
+sp = await sPrev([{ slug: GREEN, qty: 1 }], 'Japan');
+ok(sp.shipping.rates[0].name === 'Standard international', 'other countries use the rest of the world');
+// Weight brackets: give an active product a weight through the admin form.
+await admin.post(`/admin/products/${WHITE}`, { ...prodForm(WHITE), weight: '310' });
+sp = await sPrev([{ slug: WHITE, qty: 2 }], 'Germany');
+ok(sp.shipping.rates.map((x) => x.name).join() === 'Insured,Express,Heavy over 500 g', 'a weighed cart (310 g × 2) gains the heavy rate', JSON.stringify(sp.shipping));
+sp = await sPrev([{ slug: WHITE, qty: 1 }], 'Germany');
+ok(!sp.shipping.rates.some((x) => x.name === 'Heavy over 500 g'), 'a light cart (310 g) does not see it');
+sp = await sPrev([{ slug: GREEN, qty: 1 }], 'Germany');
+ok(!sp.shipping.rates.some((x) => x.name === 'Heavy over 500 g'), 'an unweighed product counts as 0 g');
+const heavy = (await sPrev([{ slug: WHITE, qty: 2 }], 'Germany')).shipping.rates.find((x) => x.name === 'Heavy over 500 g');
+r = await checkout(shopOrder({ lines: [{ slug: WHITE, qty: 2 }], buyer: { ...shopOrder().buyer, email: 'heavy@example.com' }, shippingRate: heavy.id }));
+const heavyOrder = order(JSON.parse(r.text).orderId);
+ok(r.status === 201 && heavyOrder.shipping_rate === 'Heavy over 500 g' && heavyOrder.shipping_cents === 4500, 'the buyer can pick the heavy rate at checkout', JSON.stringify({ rate: heavyOrder.shipping_rate, cents: heavyOrder.shipping_cents }));
+await admin.post('/admin/discounts/new?type=shipping', dForm({ code: 'SHIPFREE' }));
+sp = await visitor.req('POST', '/api/cms/discounts/preview', { json: { lines: [{ slug: GREEN, qty: 1 }], country: 'Germany', code: 'SHIPFREE' }, origin: W }).then((x) => JSON.parse(x.text));
+ok(sp.freeShipping && sp.shippingCents === 0 && sp.shipping.rates.every((x) => x.priceCents === 0), 'a free-shipping code makes the rates free');
+
+r = await checkout(shopOrder({ lines: [{ slug: GREEN, qty: 1 }], buyer: dEmail(20), shippingRate: euRates[2].id }));
+const s1 = order(JSON.parse(r.text).orderId);
+ok(r.status === 201 && s1.shipping_rate === 'Express' && s1.shipping_quote_cents === 4500 && s1.shipping_cents === 4500 && s1.status === 'awaiting_payment', 'the order keeps the rate the buyer picked and invoices it', r.text);
+r = await admin.get(`/admin/orders/${s1.id}`);
+ok(r.text.includes('Shipping (Express)') && r.text.includes('€45.00'), 'the invoice uses the rate the buyer picked');
+r = await checkout(shopOrder({ lines: [{ slug: GREEN, qty: 1 }], buyer: dEmail(21), shippingRate: euRates[1].id }));
+ok(r.status === 400 && JSON.parse(r.text).field === 'shippingRate', 'a rate the order doesn’t qualify for is refused', r.text);
+r = await checkout(shopOrder({ lines: [{ slug: GREEN, qty: 1 }], buyer: { ...dEmail(22), country: 'Narnia' } }));
+ok(r.status === 201 && order(JSON.parse(r.text).orderId).shipping_rate === 'Standard international', 'with no rate picked, the cheapest is used');
+
+await admin.post(`/admin/settings/shipping/${z0[1].id}/delete`, {});
+r = await checkout(shopOrder({ lines: [{ slug: GREEN, qty: 1 }], buyer: { ...dEmail(23), country: 'Japan' } }));
+ok(r.status === 400 && JSON.parse(r.text).field === 'buyer.country' && JSON.parse(r.text).message === 'We don’t ship to Japan yet.', 'without a rest-of-the-world zone, other countries can’t check out', r.text);
+r = await visitor.get('/shop/checkout');
+ok(r.text.includes('<select id="f-country"') && r.text.includes('data-code="PL"') && r.text.includes('data-code="US"') && !r.text.includes('data-code="JP"'), 'the checkout lists only the countries you ship to');
+// Leave a rest-of-the-world zone for later sections.
+await admin.post('/admin/settings/shipping/new', { name: 'Rest of the world', scope: 'rest', ...zRate(0, 'Standard international', '25') });
+sql("DELETE FROM discounts WHERE code = 'SHIPFREE'");
+
+console.log('Taxes');
+r = await admin.get('/admin/settings');
+ok(r.text.includes('Taxes and duties') && r.text.includes('VAT rates by country'), 'Settings lists Taxes and duties');
+r = await admin.get('/admin/settings/taxes');
+ok(r.status === 200 && r.text.includes('Prices include VAT') && r.text.includes('Add VAT at checkout') && r.text.includes('checked'), 'the Taxes page offers the three modes');
+r = await admin.post('/admin/settings/taxes/mode', { mode: 'inclusive' });
+r = await admin.get('/admin/settings/taxes');
+ok(r.text.includes('No VAT rates yet'), 'the Taxes page starts with no rates');
+await admin.post('/admin/settings/taxes/new', { country: 'DE', rate: '19' });
+r = await admin.get('/admin/settings/taxes');
+ok(r.text.includes('Germany') && r.text.includes('value="19"'), 'a 19% VAT rate for Germany is saved');
+r = await admin.follow(await admin.post('/admin/settings/taxes/new', { country: 'DE', rate: '23' }));
+ok(r.text.includes('already has a 19% rate'), 'adding a country twice says so instead of quietly "saving"');
+r = await admin.get('/admin/settings/taxes');
+ok((r.text.split('value="DE"').length - 1) === 1 && r.text.includes('value="19"'), 'the first row is the one that stays');
+r = await admin.follow(await admin.post('/admin/settings/taxes', { country: 'DE', rate: '5,5', remove: '1' }));
+ok(r.text.includes('removed'), 'the rate can be removed');
+await admin.post('/admin/settings/taxes/new', { country: 'DE', rate: '19' });
+
+// Inclusive mode: the preview shows the VAT its total contains.
+const taxGp = priceOf(GREEN); // checkout prices from the catalog
+const goodsVat = taxGp - Math.round((taxGp * 10000) / 11900);
+const shipVat = 2500 - Math.round((2500 * 10000) / 11900); // Insured shipping, Europe zone
+const eur = (c) => new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' }).format(c / 100);
+pr = await sPrev([{ slug: GREEN, qty: 1 }], 'Germany');
+ok(pr.tax && pr.tax.rate === '19%' && !pr.tax.added && pr.tax.vatCents === goodsVat + shipVat, 'the checkout preview shows the VAT its total includes', JSON.stringify(pr.tax));
+ok(pr.grandTotalCents === taxGp + 2500, 'inclusive VAT changes no total', JSON.stringify(pr));
+pr = await sPrev([{ slug: GREEN, qty: 1 }], 'United States');
+ok(pr.tax === null, 'a country without a rate shows no VAT line');
+// Checkout: the order keeps the rate, the VAT and the mode it was priced with.
+r = await checkout(shopOrder({ lines: [{ slug: GREEN, qty: 1 }], buyer: { ...shopOrder().buyer, email: 'vat@example.com' }, shippingRate: euRates[0].id }));
+const vatOrder = JSON.parse(r.text).orderId;
+const vatReceipt = JSON.parse(r.text).receiptToken;
+let vo = order(vatOrder);
+ok(r.status === 201 && vo.vat_rate_bps === 1900 && vo.vat_mode === 'inclusive' && vo.vat_cents === goodsVat + shipVat, 'checkout stamps the rate, the VAT and the mode (goods + picked shipping)', JSON.stringify({ bps: vo.vat_rate_bps, mode: vo.vat_mode, vat: vo.vat_cents }));
+r = await visitor.get(`/api/cms/orders/${vatOrder}/summary?t=${encodeURIComponent(vatReceipt)}`);
+ok(JSON.parse(r.text).tax?.rate === '19%' && JSON.parse(r.text).tax?.added === false && JSON.parse(r.text).tax?.vatCents === goodsVat + shipVat, 'the order summary carries the VAT');
+r = await new Browser().get(guestLinkFor(vatOrder));
+ok(r.text.includes('VAT included (19%)') && r.text.includes(eur(goodsVat + shipVat)), 'the buyer’s order page shows the VAT inside the total');
+// A staff invoice restamps it with the shipping actually invoiced (this order is priced by hand at €129.00).
+const VATREQ = 'EXM-20261123-ca7e1701';
+const synVat = 12900 - Math.round((12900 * 10000) / 11900);
+siteCheckout(VATREQ, 'vatstaff@example.com', [[GREEN, 1, 12900]], 'Germany');
+await admin.post(`/admin/orders/${VATREQ}/invoice`, { shipping: '3.00' });
+const restamped = one(`SELECT vat_rate_bps b, vat_cents v FROM orders WHERE id = '${VATREQ}'`);
+ok(restamped.b === 1900 && restamped.v === synVat + (300 - Math.round((300 * 10000) / 11900)), 'the invoice restamps the VAT with its own shipping', JSON.stringify(restamped));
+r = await admin.get(`/admin/orders/print?doc=invoice&ids=${VATREQ}`);
+ok(r.text.includes('VAT included (19%)') && r.text.includes('Net excl. VAT'), 'the printed invoice shows net and VAT lines');
+// Staff-created orders are stamped from their lines.
+r = await admin.post('/admin/orders/new', { [`qty_${GREEN}`]: '1', name: 'VAT DM', email: 'vatdm@example.com', country: 'Germany', next: 'request' });
+const vatDm = (r.loc || '').split('/').pop();
+ok(one(`SELECT vat_rate_bps b, vat_cents v FROM orders WHERE id = '${vatDm}'`).v === goodsVat, 'a staff order from a rated country carries the goods VAT');
+
+// Exclusive mode: prices are pre-tax, the invoice adds the buyer's rate on top.
+await admin.post('/admin/settings/taxes/mode', { mode: 'exclusive' });
+const addedGoods = Math.round((taxGp * 1900) / 10000);
+const addedShip = Math.round((2500 * 1900) / 10000);
+pr = await sPrev([{ slug: GREEN, qty: 1 }], 'Germany');
+ok(pr.tax && pr.tax.added && pr.tax.vatCents === addedGoods + addedShip && pr.grandTotalCents === taxGp + 2500 + addedGoods + addedShip, 'exclusive mode adds the VAT to the grand total at preview', JSON.stringify(pr.tax));
+r = await checkout(shopOrder({ lines: [{ slug: GREEN, qty: 1 }], buyer: { ...shopOrder().buyer, email: 'vatx@example.com' }, shippingRate: euRates[0].id }));
+const vatX = JSON.parse(r.text).orderId;
+const xo = order(vatX);
+ok(r.status === 201 && xo.vat_mode === 'exclusive' && xo.vat_cents === addedGoods + addedShip && one(`SELECT m.invoice_total_cents it FROM cms_order_meta m WHERE m.order_id = '${vatX}'`).it === taxGp + 2500 + addedGoods + addedShip, 'exclusive checkout invoices goods + shipping + added VAT', JSON.stringify(xo.vat_cents));
+r = await new Browser().get(guestLinkFor(vatX));
+ok(r.text.includes('VAT (19%)') && r.text.includes(eur(addedGoods + addedShip)), 'the buyer’s page shows the VAT as an added line');
+r = await admin.get(`/admin/orders/print?doc=invoice&ids=${vatX}`);
+ok(r.text.includes('VAT (19%), added at checkout'), 'the printed invoice shows the added VAT line');
+
+// Off: not VAT registered — rates are kept but never used.
+await admin.post('/admin/settings/taxes/mode', { mode: 'off' });
+pr = await sPrev([{ slug: GREEN, qty: 1 }], 'Germany');
+ok(pr.tax === null, 'with collection off, no VAT is previewed');
+r = await checkout(shopOrder({ lines: [{ slug: GREEN, qty: 1 }], buyer: { ...shopOrder().buyer, email: 'vatoff@example.com' }, shippingRate: euRates[0].id }));
+const offOrder = JSON.parse(r.text).orderId;
+ok(order(offOrder).vat_rate_bps === 0, 'with collection off, a checkout carries no VAT');
+await admin.post('/admin/settings/taxes/mode', { mode: 'inclusive' });
+ok(order(vatOrder).vat_rate_bps === 1900, 'switching modes never rewrites orders already priced');
+
+console.log('Analytics');
+const UA = { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36' };
+const MUA = { 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' };
+const beacon = (json, headers = UA, origin = W) => visitor.req('POST', '/api/cms/v', { json, origin, headers });
+sql('DELETE FROM analytics_hits');
+r = await beacon({ k: 'view', p: '/shop?token=secret', r: 'https://news.example/post/1', u: 'Twitter' });
+let hits = sql('SELECT * FROM analytics_hits');
+ok(r.status === 204 && hits.length === 1 && hits[0].path === '/shop' && hits[0].referrer === 'news.example' && hits[0].source === 'twitter' && /^[0-9a-f]{16}$/.test(hits[0].visitor) && hits[0].device === 'desktop', 'a page view is counted (no query string, referrer host only)', JSON.stringify(hits));
+ok(!JSON.stringify(sql('SELECT * FROM analytics_hits')).includes('127.0.0.1') && !JSON.stringify(sql('SELECT * FROM analytics_salts')).includes('127.0.0.1'), 'no IP address is stored');
+await beacon({ k: 'view', p: '/' }, UA, 'https://evil.example');
+await beacon({ k: 'view', p: '/' }, { 'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' });
+await beacon({ k: 'view', p: '/admin/orders' });
+ok((await beacon('not json')).status === 204 && sql('SELECT COUNT(*) n FROM analytics_hits')[0].n === 1, 'cross-site beacons, bots, admin paths and junk are dropped (still 204)');
+await beacon({ k: 'view', p: `/shop/${GREEN}`, s: GREEN });
+await beacon({ k: 'cart', p: `/shop/${GREEN}`, s: GREEN });
+await beacon({ k: 'checkout', p: '/shop/checkout' });
+await beacon({ k: 'view', p: `/shop/${GREEN}`, s: GREEN }, MUA);
+hits = sql('SELECT DISTINCT visitor FROM analytics_hits');
+ok(hits.length === 2, 'a visitor is one hash per day (two browsers, two visitors)');
+r = await admin.get('/admin/analytics?range=7d');
+ok(r.status === 200 && r.text.includes('Visitors') && r.text.includes('news.example') && r.text.includes('twitter') && r.text.includes('Reached checkout') && r.text.includes('Mobile'), 'the dashboard shows visitors, referrers, campaigns, funnel and devices');
+ok(/Added to cart<\/span><div class="funnel-bar"><div style="width:50.0%"><\/div><\/div><b class="num">1<\/b>/.test(r.text), 'the funnel counts visitors per step', r.text.match(/Added to cart[\s\S]{0,160}/)?.[0]);
+ok(r.text.includes('Sales') && r.text.includes('role="img"'), 'with visitor and sales charts');
+for (const x of ['today', '30d', '90d', '12m']) ok((await admin.get(`/admin/analytics?range=${x}`)).status === 200, `range ${x} renders`);
+ok((await visitor.get('/admin/analytics')).status !== 200, 'analytics needs a staff login');
+ok((await visitor.get('/')).text.includes('/js/shop.js'), 'the storefront loads the beacon script');
+
+const money2 = (c) => new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' }).format(c / 100);
+console.log('Order tools');
+sql(`UPDATE stock SET qty = 40 WHERE slug IN ('${WHITE}', '${GREEN}', '${RED}')`);
+// A staff order request stays reserved (checkout now opens the BTCPay invoice itself).
+r = await admin.post('/admin/orders/new', {
+  [`qty_${GREEN}`]: '2', name: 'Shop Buyer', email: 'tools40@example.com', country: 'Germany',
+  address: '1 Hauptstrasse', city: 'Berlin', postal: '10115', phone: '+49 30 1', next: 'request',
+});
+const ot = (r.loc || '').split('/').pop();
+r = await admin.get(`/admin/orders/${ot}`);
+ok(r.text.includes(`href="/admin/orders/${ot}/edit"`) && r.text.includes('Packing slip'), 'an order request has Edit and print buttons');
+r = await admin.get(`/admin/orders/${ot}/edit`);
+ok(r.status === 200 && r.text.includes(`name="qty_${GREEN}"`) && r.text.includes('Add a product'), 'the edit page lists the lines and products to add');
+r = await admin.post(`/admin/orders/${ot}/edit`, { [`qty_${GREEN}`]: '1', add_key: WHITE, add_qty: '2' });
+let ol = sql(`SELECT slug, quantity FROM order_lines WHERE order_id = '${ot}' ORDER BY slug`);
+let os = order(ot);
+ok(r.loc === `/admin/orders/${ot}` && ol.length === 2 && os.total_cents === gP + 2 * wP && one(`SELECT qty FROM stock WHERE slug = '${GREEN}'`).qty === 39 && one(`SELECT qty FROM stock WHERE slug = '${WHITE}'`).qty === 38, 'editing moves stock and recomputes the total', JSON.stringify({ ol, total: os.total_cents }));
+ok((await admin.get(`/admin/orders/${ot}`)).text.includes('Order edited by'), 'the edit is on the timeline');
+r = await admin.post(`/admin/orders/${ot}/edit`, { [`qty_${GREEN}`]: '1', [`qty_${WHITE}`]: '90' });
+ok(r.loc === `/admin/orders/${ot}/edit` && order(ot).total_cents === gP + 2 * wP, 'more than the stock is refused and nothing changes');
+ok((await admin.post(`/admin/orders/${ot}/edit`, { [`qty_${GREEN}`]: '0', [`qty_${WHITE}`]: '0' })).loc === `/admin/orders/${ot}/edit`, 'an order keeps at least one line');
+
+r = await admin.get(`/admin/orders/print?doc=slip&ids=${ot}`);
+ok(r.status === 200 && r.text.includes('Packing slip') && r.text.includes('Shop Buyer') && r.text.includes('Hauptstrasse') && !r.text.includes(money2(wP)), 'the packing slip shows the address and pieces, no prices');
+r = await admin.get(`/admin/orders/print?doc=invoice&ids=${ot}`);
+ok(r.status === 200 && r.text.includes('Invoice') && r.text.includes('Subtotal') && r.text.includes(money2(wP)), 'the invoice document shows prices and totals');
+ok((await visitor.get(`/admin/orders/print?doc=slip&ids=${ot}`)).status !== 200, 'printing needs a staff login');
+ok(one("SELECT COUNT(*) AS n FROM cms_pii_access WHERE action LIKE 'Printed%'")?.n >= 2, 'printing customer details is logged');
+
+await admin.post(`/admin/orders/${ot}/mark-paid`, {});
+ok(order(ot).status === 'paid' && (await admin.get(`/admin/orders/${ot}/edit`)).loc === `/admin/orders/${ot}`, 'a paid order can no longer be edited');
+r = await admin.get(`/admin/orders/${ot}/return`);
+ok(r.status === 200 && r.text.includes(`name="ret_${WHITE}"`), 'a paid order can record a return');
+r = await admin.post(`/admin/orders/${ot}/return`, { [`ret_${WHITE}`]: '1', [`ret_${GREEN}`]: '0', reason: 'damaged', refund: (wP / 100).toFixed(2), note: 'dented corner', restock: '1' });
+const ret = one(`SELECT * FROM order_returns WHERE order_id = '${ot}'`);
+ok(r.loc === `/admin/orders/${ot}` && ret?.reason === 'damaged' && ret.refund_cents === wP && ret.restocked === 1 && one(`SELECT qty FROM stock WHERE slug = '${WHITE}'`).qty === 39, 'the return is recorded and restocked', JSON.stringify(ret));
+r = await admin.get(`/admin/orders/${ot}`);
+ok(r.text.includes('Arrived damaged') && r.text.includes('Restocked') && r.text.includes('Return recorded'), 'returns show on the order page and timeline');
+await admin.post(`/admin/orders/${ot}/return`, { [`ret_${WHITE}`]: '2', reason: 'other', refund: '0' });
+ok(sql(`SELECT id FROM order_returns WHERE order_id = '${ot}'`).length === 1, 'returning more than was left is refused');
+ok((await admin.post(`/admin/orders/${ot}/return`, { [`ret_${WHITE}`]: '1', reason: 'other', refund: '99999' })).loc === `/admin/orders/${ot}/return`, 'a refund above the order total is refused');
+
+// Order tags: per order, in the list, filtered and in bulk.
+{
+  const tid = ot;
+  await admin.post(`/admin/orders/${tid}/tags`, { tags: 'Gift, call back, gift' });
+  ok(JSON.stringify(sql(`SELECT tag FROM order_tags WHERE order_id = '${tid}' ORDER BY tag`).map((x) => x.tag)) === '["call back","gift"]', 'tags: added, lowercased and de-duplicated');
+  let pg = await admin.get(`/admin/orders/${tid}`);
+  ok(pg.text.includes('aria-label="Remove tag gift"') && pg.text.includes('Add tags'), 'tags: the order page lists them with remove buttons');
+  let lst = await admin.get('/admin/orders?tag=gift');
+  ok(lst.text.includes(tid) && lst.text.includes('class="chip"') && lst.text.includes('name="tag"'), 'tags: the list shows chips and filters by tag');
+  lst = await admin.get('/admin/orders?tag=no-such-tag');
+  ok(!lst.text.includes(`href="/admin/orders/${tid}"`), 'tags: filtering by another tag hides the order');
+  await admin.post('/admin/orders/bulk', { ids: [tid], action: 'tag_add', tag: 'vip', back: '/admin/orders' });
+  ok(sql(`SELECT tag FROM order_tags WHERE order_id = '${tid}' AND tag = 'vip'`).length === 1, 'tags: bulk add');
+  await admin.post('/admin/orders/bulk', { ids: [tid], action: 'tag_remove', tag: 'vip', back: '/admin/orders' });
+  ok(sql(`SELECT tag FROM order_tags WHERE order_id = '${tid}' AND tag = 'vip'`).length === 0, 'tags: bulk remove');
+  await admin.post(`/admin/orders/${tid}/tags/remove`, { tag: 'gift' });
+  ok(sql(`SELECT tag FROM order_tags WHERE order_id = '${tid}' AND tag = 'gift'`).length === 0, 'tags: remove one');
+  await admin.post(`/admin/orders/${tid}/tags`, { tags: Array.from({ length: 10 }, (_, i) => `a${i}`).join(',') });
+  await admin.post(`/admin/orders/${tid}/tags`, { tags: Array.from({ length: 10 }, (_, i) => `b${i}`).join(',') });
+  await admin.post(`/admin/orders/${tid}/tags`, { tags: 'over-the-limit' });
+  ok(sql(`SELECT tag FROM order_tags WHERE order_id = '${tid}'`).length === 20, 'tags: an order holds at most 20');
+  sql(`DELETE FROM order_tags WHERE order_id = '${tid}'`);
+  ok((await visitor.post(`/admin/orders/${tid}/tags`, { tags: 'x' })).status !== 200, 'tags: needs a staff login');
+}
+
+// Email templates: reword the order emails.
+{
+  let pg = await admin.get('/admin/settings/emails');
+  ok(pg.status === 200 && pg.text.includes('Payment confirmed') && pg.text.includes('name="paid_subject"') && pg.text.includes('Default'), 'email templates: the page lists the order emails');
+  ok((await admin.get('/admin/settings')).text.includes('Email templates'), 'email templates: linked from Settings');
+  await admin.post('/admin/settings/emails', { paid_subject: 'Got it {order}', paid_body: 'Thank you {nope}' });
+  ok(!one("SELECT value FROM cms_settings WHERE key = 'email_templates'")?.value, 'email templates: an unknown placeholder is refused and nothing is saved');
+  await admin.post('/admin/settings/emails', { paid_subject: 'Got it {order}', paid_body: 'Thank you, we have it.' });
+  const saved = JSON.parse(one("SELECT value FROM cms_settings WHERE key = 'email_templates'")?.value || '{}');
+  ok(saved.paid?.subject === 'Got it {order}' && !saved.refund, 'email templates: a saved template is stored, untouched ones stay default');
+  pg = await admin.get('/admin/settings/emails');
+  ok(pg.text.includes('Customised') && pg.text.includes('Got it BP-1234'), 'email templates: shows Customised and a preview');
+  await admin.post('/admin/settings/emails', {});
+  ok(!one("SELECT value FROM cms_settings WHERE key = 'email_templates'")?.value, 'email templates: emptying every box restores the defaults');
+}
+
+// Refunds from the admin: BTCPay pull payment, owner only.
+{
+  sql(`UPDATE cms_order_meta SET btcpay_invoice_id = 'REFUND-INV' WHERE order_id = '${ot}'`);
+  let pg = await admin.get(`/admin/orders/${ot}`);
+  ok(pg.text.includes('Refund through BTCPay') && pg.text.includes('left to refund'), 'refunds: the owner sees the Refunds card on a paid BTCPay order');
+  r = await admin.post(`/admin/orders/${ot}/refund`, { amount: '0.00' });
+  ok(sql(`SELECT id FROM order_refunds WHERE order_id = '${ot}'`).length === 0, 'refunds: a zero amount is refused');
+  r = await admin.post(`/admin/orders/${ot}/refund`, { amount: '999999.00' });
+  ok(sql(`SELECT id FROM order_refunds WHERE order_id = '${ot}'`).length === 0, 'refunds: more than is left is refused');
+  r = await admin.post(`/admin/orders/${ot}/refund`, { amount: '1.50', note: 'goodwill' });
+  const rf = sql(`SELECT * FROM order_refunds WHERE order_id = '${ot}'`);
+  ok(rf.length === 1 && rf[0].amount_cents === 150 && rf[0].view_link.includes('/pull-payments/PP') && rf[0].note === 'goodwill', 'refunds: a refund is created in BTCPay and recorded', JSON.stringify(rf));
+  // Only this order's refunds: earlier sections (digital products) refund other invoices on the same mock.
+  const sent = (await (await fetch(`${M}/_refunds`)).json()).filter((x) => x.invoice === 'REFUND-INV');
+  ok(sent.length === 1 && sent[0].customAmount === '1.50', 'refunds: BTCPay got the invoice id and exact amount', JSON.stringify(sent));
+  pg = await admin.get(`/admin/orders/${ot}`);
+  ok(pg.text.includes('Claim link') && pg.text.includes('goodwill'), 'refunds: the order page lists it with the claim link');
+  ok(sql(`SELECT id FROM cms_order_events WHERE order_id = '${ot}' AND kind = 'refund'`).length === 1, 'refunds: the timeline records it');
+  // Payment issues: an overpaid order shows in Orders → Payment issues, and refunding asks BTCPay for only the extra.
+  sql(`UPDATE cms_order_meta SET issue = 'overpaid', issue_invoice = 'REFUND-INV', issue_at = ${Date.now()}, issue_resolved_at = NULL, issue_resolution = '' WHERE order_id = '${ot}'`);
+  pg = await admin.get('/admin/orders/issues');
+  ok(pg.status === 200 && pg.text.includes(ot) && pg.text.includes('Overpaid'), 'payment issues: the open list shows the order and its reason');
+  ok((await admin.get('/admin')).text.includes('payment issues to resolve'), 'payment issues: Home shows a task chip');
+  pg = await admin.get(`/admin/orders/issues/${ot}`);
+  ok(pg.text.includes('Refund the overpaid amount') && pg.text.includes('Mark as resolved') && !pg.text.includes('Accept and mark paid'), 'payment issues: an overpaid order offers a refund of the extra and resolving, not accepting');
+  await admin.post(`/admin/orders/issues/${ot}/resolve`, { note: '' });
+  ok(!one(`SELECT issue_resolved_at FROM cms_order_meta WHERE order_id = '${ot}'`)?.issue_resolved_at, 'payment issues: resolving without a note is refused');
+  const before = (await (await fetch(`${M}/_refunds`)).json()).length;
+  await admin.post(`/admin/orders/issues/${ot}/refund`, { note: 'extra back' });
+  const after = await (await fetch(`${M}/_refunds`)).json();
+  ok(after.length === before + 1 && after.at(-1).refundVariant === 'OverpaidAmount' && after.at(-1).invoice === 'REFUND-INV' && after.at(-1).customAmount === undefined, 'payment issues: BTCPay is asked for only the overpaid amount', JSON.stringify(after.at(-1)));
+  const meta = one(`SELECT issue_resolved_at, issue_payout_link, issue_resolution FROM cms_order_meta WHERE order_id = '${ot}'`);
+  ok(meta.issue_resolved_at && meta.issue_payout_link.includes('/pull-payments/PP') && meta.issue_resolution.includes('overpaid amount'), 'payment issues: the refund resolves the issue and keeps the claim link', JSON.stringify(meta));
+  await admin.post(`/admin/orders/issues/${ot}/refund`, {});
+  ok((await (await fetch(`${M}/_refunds`)).json()).length === before + 1, 'payment issues: a second press makes no second refund');
+  pg = await admin.get('/admin/orders/issues?status=resolved');
+  ok(pg.text.includes(ot) && !(await admin.get('/admin/orders/issues')).text.includes(`>${ot}<`), 'payment issues: it moves to Resolved');
+  ok((await visitor.post(`/admin/orders/${ot}/refund`, { amount: '1.00' })).status !== 200, 'refunds: needs a staff login');
+}
+
+// Partial fulfilment: ship the order in two parcels.
+{
+  const order2 = [GREEN, WHITE].sort(); const gi = order2.indexOf(GREEN), wi = order2.indexOf(WHITE);
+  let pg = await admin.get(`/admin/orders/${ot}`);
+  ok(pg.text.includes('Items in this parcel') && pg.text.includes('name="qty_0"') && pg.text.includes('left to ship'), 'partial: a multi-item order lets you pick the items in a parcel');
+  const refused = await admin.post(`/admin/orders/${ot}/ship`, { carrier: 'usps', tracking: 'TOOMANY', [`qty_${gi}`]: '1', [`qty_${wi}`]: '9' });
+  ok(sql(`SELECT id FROM order_shipments WHERE order_id = '${ot}'`).length === 0 && order(ot).status === 'paid', 'partial: more than what is left is refused', String(refused.status));
+  await admin.post(`/admin/orders/${ot}/ship`, { carrier: 'usps', tracking: 'NOTHING', [`qty_${gi}`]: '0', [`qty_${wi}`]: '0' });
+  ok(sql(`SELECT id FROM order_shipments WHERE order_id = '${ot}'`).length === 0, 'partial: an empty parcel is refused');
+  await admin.post(`/admin/orders/${ot}/ship`, { carrier: 'usps', tracking: 'PART1', notify: '1', [`qty_${gi}`]: '1', [`qty_${wi}`]: '0' });
+  ok(order(ot).status === 'paid' && sql(`SELECT id FROM order_shipments WHERE order_id = '${ot}'`).length === 1, 'partial: a first parcel keeps the order paid and to ship');
+  pg = await admin.get(`/admin/orders/${ot}`);
+  ok(pg.text.includes('Shipments') && pg.text.includes('PART1') && pg.text.includes('Ship the rest') && pg.text.includes('Part shipped'), 'partial: the page lists the parcel and offers to ship the rest');
+  ok(!pg.text.includes(`name="qty_${gi}"`) && pg.text.includes(`name="qty_${wi}"`), 'partial: a line that is fully shipped drops out of the next parcel');
+  const lst = await admin.get(`/admin/orders?q=${ot}`);
+  ok(lst.text.includes('Partly shipped') && !/badge[^>]*>Unfulfilled/.test(lst.text), 'partial: the order list says Partly shipped, not Unfulfilled', lst.text.slice(0, 0));
+  await admin.post(`/admin/orders/${ot}/ship`, { carrier: 'usps', tracking: 'PART2' });
+  ok(order(ot).status === 'shipped' && order(ot).tracking_number === 'PART2' && sql(`SELECT id FROM order_shipments WHERE order_id = '${ot}'`).length === 2, 'partial: the last parcel completes the order (the rest ships when no quantities are given)');
+  ok(one(`SELECT SUM(quantity) AS n FROM order_shipment_items i JOIN order_shipments s ON s.id = i.shipment_id WHERE s.order_id = '${ot}'`).n === 3, 'partial: the parcels add up to everything that was ordered');
+  { const bp = await new Browser().get(guestLinkFor(ot)); ok(bp.text.includes('Shipments (2)') && bp.text.includes('PART1') && bp.text.includes('PART2'), 'partial: the buyer sees the tracking of every parcel'); }
+  await admin.post(`/admin/orders/${ot}/unship`, {});
+  ok(order(ot).status === 'paid' && sql(`SELECT id FROM order_shipments WHERE order_id = '${ot}'`).length === 0, 'partial: removing shipments puts the order back to unfulfilled');
+}
+
+r = await checkout(shopOrder({ lines: [{ slug: RED, qty: 1 }], buyer: dEmail(41) }));
+const b1 = JSON.parse(r.text).orderId;
+r = await checkout(shopOrder({ lines: [{ slug: RED, qty: 1 }], buyer: dEmail(42) }));
+const b2 = JSON.parse(r.text).orderId;
+r = await admin.get('/admin/orders?tab=unpaid');
+ok(r.text.includes('id="bulk-form"') && r.text.includes(`value="${b1}" form="bulk-form"`), 'the order list has selection checkboxes and bulk actions');
+r = await admin.post('/admin/orders/bulk', { ids: [b1, b2], action: 'slips' });
+ok(r.loc === `/admin/orders/print?doc=slip&ids=${b1},${b2}`, 'bulk: print packing slips');
+r = await admin.get(r.loc);
+ok((r.text.match(/class="doc"/g) || []).length === 2, 'one page per order');
+strictCsp(r, 'print'); cspCheck('print page');
+r = await admin.post('/admin/orders/bulk', { ids: [b1], action: 'export' });
+r = await admin.get(r.loc);
+ok(r.text.split('\n').length === 2 && r.text.includes(b1), 'bulk: export only the selected orders');
+const redBefore = one(`SELECT qty FROM stock WHERE slug = '${RED}'`).qty;
+r = await admin.post('/admin/orders/bulk', { ids: [b1, b2, ot], action: 'cancel', back: '/admin/orders?tab=requests' });
+ok(r.loc === '/admin/orders?tab=requests' && order(b1).status === 'cancelled' && order(b2).status === 'cancelled' && order(ot).status === 'paid' && one(`SELECT qty FROM stock WHERE slug = '${RED}'`).qty === redBefore + 2, 'bulk: cancel unpaid orders (paid ones are skipped), stock restored');
+ok((await admin.post('/admin/orders/bulk', { ids: ['../../etc'], action: 'cancel', back: 'https://evil.example' })).loc === '/admin/orders', 'bulk ignores bad ids and outside redirects');
+
+console.log('Theme editor');
+r = await visitor.get('/');
+ok(r.text.includes('id="theme-css"') && r.text.includes('class="t-header') && r.text.includes('scheme-scheme-1') && !r.text.includes('data-t-section="'), 'the storefront renders from the default theme, without editor markup');
+ok((await fetch(`${W}/fonts/inter/latin.woff2`)).headers.get('content-type')?.includes('font/woff2'), 'library fonts are served from the shop itself');
+r = await admin.get('/admin/theme');
+ok(r.status === 200 && r.text.includes('Customize') && r.text.includes('Using the default theme'), 'Online store → Themes');
+r = await admin.get('/admin/theme/editor');
+const ed = JSON.parse(r.text.match(/<script type="application\/json" id="editor-data">([\s\S]*?)<\/script>/)[1]);
+ok(r.status === 200 && ed.schema.sections['image-banner'] && ed.theme.groups.home.length === 3 && ed.owner === true, 'the editor gets the draft theme and the schemas');
+ok((await visitor.get('/admin/theme/editor')).loc === '/admin/login' && (await visitor.req('POST', '/admin/theme/draft', { json: ed.theme })).loc === '/admin/login', 'the editor needs a staff session');
+r = await admin.get('/admin/theme/frame?page=home');
+ok(r.status === 200 && /frame-ancestors 'self'/.test(r.headers.get('content-security-policy')) && r.headers.get('x-frame-options') === 'SAMEORIGIN' && r.text.includes('data-t-section="hero"') && r.text.includes('/js/theme-inspector.js'), 'the preview can be framed by the admin only, with editor markup');
+ok(/frame-ancestors 'none'/.test((await visitor.get('/')).headers.get('content-security-policy')), 'the live store still refuses framing');
+ok((await visitor.get('/', { headers: { 'x-theme-preview': '1' } })).text.includes('data-t-section="') === false, 'no header switches the live site into preview');
+const t1 = structuredClone(ed.theme);
+t1.groups.home[0].blocks[1].settings.text = '<img src=x onerror=alert(1)> Fresh drop';
+t1.groups.header[1].settings.menu.push({ label: 'Evil', url: 'javascript:alert(1)' }, { label: 'Blog', url: '/blog' });
+t1.groups.home.push({ id: 'faq', type: 'collapsible-content', settings: { heading: 'FAQ' }, blocks: [{ id: 'q1', type: 'row', settings: { question: 'Lightning?', answer: 'On-chain only.' } }] });
+t1.settings.custom_css = 'body{outline:1px solid red}</style><script>alert(1)</script>';
+t1.settings.page_scheme = 'scheme-4';
+r = await admin.req('POST', '/admin/theme/frame?page=home', { json: t1 });
+ok(r.text.includes('&lt;img src=x onerror=alert(1)&gt; Fresh drop') && !r.text.includes('<img src=x') && !r.text.includes('javascript:') && r.text.includes('href="/blog"') && !r.text.includes('</style><script>alert(1)'), 'the preview renders unsaved changes, escaped and filtered');
+ok(!(await visitor.get('/')).text.includes('Fresh drop'), '…without touching the live store');
+r = await admin.req('POST', '/admin/theme/draft', { json: t1 });
+let saved = JSON.parse(r.text).theme;
+ok(r.status === 200 && saved.settings.custom_css === 'body{outline:1px solid red}/style>script>alert(1)/script>' && saved.groups.header[1].settings.menu.every((l) => !l.url.startsWith('javascript')), 'the owner saves the draft; values are normalized');
+ok(!(await visitor.get('/')).text.includes('Fresh drop') && (await admin.get('/admin/theme')).text.includes('Unpublished changes'), 'a saved draft is not live yet');
+r = await admin.post('/admin/theme/publish', {});
+r = await visitor.get('/');
+ok(r.text.includes('Fresh drop') && r.text.includes('Lightning?') && r.text.includes('class="shop scheme-scheme-4"') && r.text.includes('body{outline:1px solid red}'), 'publishing makes it live');
+ok(one('SELECT COUNT(*) n FROM theme_history').n === 1 && !one("SELECT slot FROM theme WHERE slot = 'draft'"), 'publish records the version and clears the draft');
+// Staff can edit the theme but not its custom CSS.
+await admin.post('/admin/settings/staff/add', { email: 'staff@example.com', password: 'staff password 123', name: 'Sam', perm: ['theme'] });
+const staff = new Browser();
+await staff.post('/admin/login', { email: 'staff@example.com', password: 'staff password 123' });
+// A new staff member must choose their own password before anything else opens.
+{
+  ok(one("SELECT must_change_password m FROM cms_admins WHERE email = 'staff@example.com'").m === 1, 'a staff member added by the owner starts with a temporary password');
+  const blocked = await staff.get('/admin/theme/editor');
+  ok(blocked.status === 303 && blocked.loc === '/admin/settings/staff', 'until they change it, other admin pages send them to the password page');
+  ok((await staff.req('POST', '/admin/theme/draft', { json: {} })).status === 303, '…including writes');
+  const pg = await staff.get('/admin/settings/staff');
+  ok(pg.status === 200 && pg.text.includes('Choose your own password'), 'the password page opens and says why');
+  r = await staff.post('/admin/settings/staff/password', { current: 'staff password 123', password: 'short' });
+  ok(one("SELECT must_change_password m FROM cms_admins WHERE email = 'staff@example.com'").m === 1, 'a too-short new password does not clear it');
+  r = await staff.post('/admin/settings/staff/password', { current: 'staff password 123', password: 'my own new password 9' });
+  ok(r.status === 303, 'the change-password form works (it used to 404: the staff-id route took "password" for an id)');
+  ok(one("SELECT must_change_password m FROM cms_admins WHERE email = 'staff@example.com'").m === 0, 'choosing their own password clears it');
+  ok((await staff.get('/admin/theme/editor')).status === 200, 'and the admin opens');
+  ok((await new Browser().post('/admin/login', { email: 'staff@example.com', password: 'staff password 123' })).loc === '/admin/login', 'the temporary password no longer works');
+}
+const t2 = structuredClone(saved);
+t2.settings.custom_css = 'body{display:none}';
+t2.groups.home[0].blocks[1].settings.text = 'Staff edit';
+r = await staff.req('POST', '/admin/theme/draft', { json: t2 });
+saved = JSON.parse(r.text).theme;
+ok(r.status === 200 && saved.groups.home[0].blocks[1].settings.text === 'Staff edit' && saved.settings.custom_css.startsWith('body{outline'), 'staff can save the draft, but custom CSS stays the owner\'s');
+ok(JSON.parse((await staff.get('/admin/theme/editor')).text.match(/id="editor-data">([\s\S]*?)<\/script>/)[1]).owner === false, 'the editor tells staff the CSS field is locked');
+await admin.post('/admin/theme/publish', {});
+const hist = JSON.parse((await admin.get('/admin/theme/history')).text).history;
+r = await admin.req('POST', `/admin/theme/restore/${hist[1].id}`, { headers: { accept: 'application/json' } });
+ok(r.status === 200 && JSON.parse(r.text).theme.groups.home[0].blocks[1].settings.text.includes('Fresh drop') && (await visitor.get('/')).text.includes('Staff edit'), 'an older version restores into the draft; the live store keeps the current one');
+await admin.post('/admin/theme/discard', {});
+ok(!one("SELECT slot FROM theme WHERE slot = 'draft'"), 'the draft can be discarded');
+// Uploads: raster images and WOFF2 fonts only.
+fd = new FormData(); fd.append('kind', 'image'); fd.append('file', new Blob([png], { type: 'image/png' }), 'hero.png');
+r = await admin.multipart('/admin/theme/assets', fd);
+const heroRef = JSON.parse(r.text).ref;
+ok(r.status === 200 && /^media:theme\/[a-f0-9]{16}\.png$/.test(heroRef) && JSON.parse((await admin.get('/admin/theme/assets')).text).images.includes(heroRef), 'theme images upload to R2 and are listed');
+fd = new FormData(); fd.append('kind', 'image'); fd.append('file', new Blob(['<svg xmlns="http://www.w3.org/2000/svg"/>'], { type: 'image/png' }), 'x.png');
+ok((await admin.multipart('/admin/theme/assets', fd)).status === 400, 'an SVG is refused');
+const woff2 = Buffer.concat([Buffer.from('wOF2'), Buffer.alloc(60)]);
+fd = new FormData(); fd.append('kind', 'font'); fd.append('file', new Blob([woff2]), 'Brand Sans.woff2');
+r = await admin.multipart('/admin/theme/assets', fd);
+const font = JSON.parse(r.text).font;
+ok(r.status === 200 && /^custom-[a-f0-9]{16}$/.test(font.id) && font.name === 'Brand Sans' && (await fetch(`${W}/media/${font.ref.slice(6)}`)).headers.get('content-type') === 'font/woff2', 'WOFF2 fonts upload and are served as fonts');
+fd = new FormData(); fd.append('kind', 'font'); fd.append('file', new Blob(['not a font, really not']), 'x.woff2');
+ok((await admin.multipart('/admin/theme/assets', fd)).status === 400, 'a file that isn\'t WOFF2 is refused');
+const t3 = structuredClone(saved);
+t3.fonts = [font]; t3.settings.heading_font = font.id; t3.settings.logo = heroRef;
+await admin.req('POST', '/admin/theme/draft', { json: t3 });
+await admin.post('/admin/theme/publish', {});
+r = await visitor.get('/');
+ok(r.text.includes(`src:url(/media/${font.ref.slice(6)})`) && r.text.includes(`<img src="/media/${heroRef.slice(6)}"`), 'an uploaded font and logo are used on the live store');
+ok((await visitor.get('/shop/silver-bar-1oz')).text.includes('class="t-footer'), 'every storefront page uses the theme header and footer');
+// Templates: the product, product grid and page layouts are sections too.
+const t4 = structuredClone(t3);
+t4.groups.product[0].settings = { gallery_position: 'right', show_breadcrumb: false, show_description: true, show_specs: true };
+t4.groups.product.push({ id: 'pr1', type: 'rich-text', settings: {}, blocks: [{ id: 'pr1b', type: 'heading', settings: { text: 'About this piece', size: 'medium' } }] },
+  { id: 'pr2', type: 'featured-products', settings: { heading: 'More to collect', count: 2 } });
+t4.groups.collection[0].settings = { columns: '3', show_description: true, show_image: true, show_filters: true };
+t4.groups.page[0].settings = { width: 'wide', alignment: 'left', show_title: true };
+t4.pageTemplates = [{ id: 'landing', name: 'Landing' }];
+t4.groups['page-landing'] = [{ id: 'lm', type: 'page-content', settings: { alignment: 'center', show_title: false } },
+  { id: 'lr', type: 'rich-text', settings: {}, blocks: [{ id: 'lb', type: 'heading', settings: { text: 'Join the drop', size: 'large' } }] }];
+r = await admin.req('POST', '/admin/theme/draft', { json: t4 });
+ok(r.status === 200 && JSON.parse(r.text).theme.groups['page-landing'].length === 2, 'the draft keeps a custom page template');
+await admin.post('/admin/theme/publish', {});
+r = await visitor.get('/shop/silver-bar-1oz');
+ok(r.status === 200 && r.text.includes('product-grid gallery-right') && !r.text.includes('class="crumbs"') && r.text.includes('About this piece') && r.text.includes('More to collect') && r.text.includes('class="t-main"') && r.text.includes('data-add-to-cart'), 'the product page follows its template: layout settings, extra sections, buying still works');
+ok((r.text.match(/<h1[ >]/g) ?? []).length === 1, 'the product page has exactly one h1');
+ok(r.text.indexOf('class="t-mainsec"') < r.text.indexOf('About this piece') && r.text.indexOf('About this piece') < r.text.indexOf('More to collect'), 'sections sit after the product, in order');
+r = await visitor.get('/shop');
+ok(r.status === 200 && r.text.includes('p-grid cols-3') && r.text.includes('class="t-main"'), 'the product grid follows its columns setting');
+r = await visitor.get('/pages/about-us');
+ok(r.status === 200 && r.text.includes('content-page wide') && !r.text.includes('Join the drop'), 'a page without a template uses the default page template');
+r = await admin.post('/admin/pages/about-us', { title: 'About us', status: 'published', body: 'We mint silver.', seo_title: '', seo_description: '', template: 'landing' });
+ok(one("SELECT template FROM pages WHERE handle = 'about-us'").template === 'landing', 'a page picks a custom template');
+r = await visitor.get('/pages/about-us');
+ok(r.status === 200 && r.text.includes('Join the drop') && r.text.includes('al-center') && r.text.includes('We mint silver.') && !r.text.includes('content-page wide'), 'the page renders with its custom template');
+ok(/<h1 class="sr-only">About us<\/h1>/.test(r.text), 'a hidden page title stays in the page for screen readers');
+
+// ── Cart drawer ──
+r = await visitor.get('/shop/silver-bar-1oz');
+ok(!r.text.includes('data-cart-drawer') && r.text.includes('data-cart-link'), 'by default the cart is a page: no drawer markup, and the header link is ready for one');
+t4.settings.cart_type = 'drawer';
+await admin.req('POST', '/admin/theme/draft', { json: t4 });
+await admin.post('/admin/theme/publish', {});
+r = await visitor.get('/shop/silver-bar-1oz');
+ok(r.text.includes('data-cart-drawer') && r.text.includes('role="dialog"') && r.text.includes('id="drawer-line-template"'), 'with "Drawer" the storefront pages carry the cart drawer');
+ok(!(await visitor.get('/shop/cart')).text.includes('data-cart-drawer') && !(await visitor.get('/shop/checkout')).text.includes('data-cart-drawer'), 'the cart and checkout pages do not');
+r = await visitor.get(`/api/cms/cart-lines?keys=${WHITE},test-coin,../x,nope`);
+const cl = JSON.parse(r.text);
+ok(r.status === 200 && cl.products[WHITE] && !cl.products['test-coin'] && !r.text.includes('nope'), 'cart-lines returns active products only and ignores bad or draft keys', r.text.slice(0, 200));
+ok(JSON.parse((await visitor.get('/api/cms/cart-lines?keys=')).text).products && Object.keys(JSON.parse((await visitor.get('/api/cms/cart-lines')).text).products).length === 0, 'no keys, no products');
+{
+  const lim = new Browser(); let last = 200;
+  for (let i = 0; i < 70 && last === 200; i++) last = (await lim.get(`/api/cms/cart-lines?keys=${WHITE}`)).status;
+  ok(last === 429, 'cart-lines is rate limited per IP');
+}
+const { JSDOM: DrawerDOM, VirtualConsole: DrawerVC } = await import('jsdom');
+// The drawer's own script, run against the real page (cart drawer is on from the theme test above).
+{
+  const { readFileSync } = await import('node:fs');
+  const page = await visitor.get('/shop/silver-bar-1oz');
+  const dom = new DrawerDOM(page.text, { url: `${W}/shop/silver-bar-1oz`, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: new DrawerVC() });
+  const w = dom.window;
+  w.fetch = async (u) => { const x = await visitor.get(String(u).replace(W, '')); return { ok: x.status === 200, json: async () => JSON.parse(x.text) }; };
+  w.localStorage.setItem('bitpifyCart', JSON.stringify({ lines: [{ slug: GREEN, quantity: 2 }] }));
+  w.eval(readFileSync(new URL('../public/js/shop.js', import.meta.url), 'utf8'));
+  const d = w.document, drawer = d.querySelector('[data-cart-drawer]');
+  const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+  ok(drawer && drawer.hidden, 'drawer: closed on load');
+  d.querySelector('[data-cart-link]').dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+  await wait(400);
+  ok(!drawer.hidden && drawer.classList.contains('open') && d.documentElement.classList.contains('cd-lock'), 'drawer: the header cart link opens it instead of navigating');
+  ok(d.querySelectorAll('[data-drawer-lines] [data-line]').length === 1 && d.querySelector('[data-line-qty-input]').value === '2', 'drawer: shows a cart line for a product this page does not list (fetched from cart-lines)', drawer.innerHTML.slice(0, 300));
+  d.querySelector('[data-line-step="1"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await wait(100);
+  ok(JSON.parse(w.localStorage.getItem('bitpifyCart')).lines[0].quantity === 3 || d.querySelector('[data-line-qty-input]').value === '2', 'drawer: the stepper changes the cart (or stops at stock)');
+  d.querySelector('[data-line-remove]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await wait(100);
+  ok(!d.querySelector('[data-drawer-empty]').hidden && d.querySelector('[data-drawer-foot]').hidden, 'drawer: removing the last line shows the empty state');
+  d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await wait(400);
+  ok(drawer.hidden && !d.documentElement.classList.contains('cd-lock'), 'drawer: Escape closes it and unlocks the page');
+  w.close();
+}
+
+// ── Slideshow and video sections ──
+{
+  const t5 = JSON.parse(JSON.stringify(t4));
+  t5.groups.home = [
+    { id: 'ssx', type: 'slideshow', settings: { height: 'small', autoplay: true, interval: 3, show_arrows: true, show_dots: true, alt: '' }, blocks: [
+      { id: 'sl1', type: 'slide', settings: { heading: 'Spring drop', text: 'Fresh bars.', button_label: 'Shop', button_link: '/shop', alt: '' } },
+      { id: 'sl2', type: 'slide', settings: { heading: 'Restock', text: '', button_label: '', button_link: '', alt: '' } },
+      { id: 'sl3', type: 'slide', settings: { heading: 'Gift cards', text: '', button_label: '', button_link: '', alt: '' } } ] },
+    { id: 'vdy', type: 'video', settings: { heading: 'How we mint', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'Minting a bar', ratio: '16-9' } },
+    { id: 'vdf', type: 'video', settings: { heading: '', url: 'https://cdn.example.com/mint.mp4', title: 'Mint clip' } },
+    { id: 'vdn', type: 'video', settings: { heading: 'Broken', url: 'https://evil.example/page.html' } },
+    ...t5.groups.home,
+  ];
+  r = await admin.req('POST', '/admin/theme/draft', { json: t5 });
+  await admin.post('/admin/theme/publish', {});
+  r = await visitor.get('/');
+  ok(r.status === 200 && r.text.includes('data-slideshow') && r.text.includes('aria-roledescription="carousel"') && (r.text.match(/data-ss-slide/g) ?? []).length === 3 && r.text.includes('data-autoplay="3"') && r.text.includes('data-ss-pause'), 'the slideshow renders its slides, controls and autoplay interval');
+  ok((r.text.match(/<h1[ >]/g) ?? []).length === 1 && /<h1[^>]*>Spring drop</.test(r.text), 'a first-section slideshow carries the page h1 on its first slide only');
+  ok(r.text.includes('data-video="youtube"') && r.text.includes('data-video-id="dQw4w9WgXcQ"') && !/<iframe/i.test(r.text) && !r.text.includes('youtube-nocookie.com/embed'), 'a YouTube video is a play button: no iframe and no request to YouTube until pressed');
+  ok(r.text.includes('<video') && r.text.includes('src="https://cdn.example.com/mint.mp4"') && r.text.includes('preload="none"'), 'a direct file is a native video that does not preload');
+  ok(!r.text.includes('evil.example') && !r.text.includes('Broken</h2>'), 'an unsupported link renders nothing on the live page');
+  ok(/frame-src[^;]*youtube-nocookie\.com[^;]*player\.vimeo\.com/.test(r.headers.get('content-security-policy') ?? '') && /media-src 'self' https:/.test(r.headers.get('content-security-policy') ?? '') && !/script-src[^;]*youtube/.test(r.headers.get('content-security-policy') ?? ''), 'CSP allows the two embed hosts and https media, and no scripts from them');
+  const { JSDOM: SSDOM, VirtualConsole: SSVC } = await import('jsdom');
+  const { readFileSync: rf } = await import('node:fs');
+  const dom = new SSDOM(r.text, { url: `${W}/`, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: new SSVC() });
+  const w = dom.window, d = w.document;
+  w.HTMLElement.prototype.scrollTo = function (o) { this.scrollLeft = o.left; this.dispatchEvent(new w.Event('scroll')); };
+  const track = d.querySelector('[data-ss-track]');
+  Object.defineProperty(track, 'clientWidth', { value: 100, configurable: true });
+  w.eval(rf(new URL('../public/js/shop.js', import.meta.url), 'utf8'));
+  const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+  const on = () => [...d.querySelectorAll('[data-ss-dot]')].findIndex((x) => x.getAttribute('aria-current') === 'true');
+  await wait(50);
+  ok(on() === 0, 'slideshow: the first dot is current');
+  d.querySelector('[data-ss-next]').click(); await wait(60);
+  ok(track.scrollLeft === 100 && on() === 1, 'slideshow: next moves one slide');
+  d.querySelector('[data-ss-prev]').click(); d.querySelector('[data-ss-prev]').click(); await wait(60);
+  ok(track.scrollLeft === 200 && on() === 2, 'slideshow: previous wraps to the last slide');
+  d.querySelector('[data-ss-dot="1"]').click(); await wait(60);
+  ok(on() === 1, 'slideshow: a dot jumps to its slide');
+  const pause = d.querySelector('[data-ss-pause]'); pause.click();
+  ok(pause.getAttribute('aria-pressed') === 'true' && pause.getAttribute('aria-label') === 'Play slideshow', 'slideshow: the pause button pauses and says so');
+  d.querySelector('[data-video-play]').click();
+  const fr = d.querySelector('[data-video] iframe');
+  ok(fr && fr.src === 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0' && fr.title === 'Minting a bar' && !d.querySelector('[data-video-play]'), 'video: pressing play swaps in the privacy-enhanced player');
+  w.close();
+  {
+    const adom = new SSDOM(r.text, { url: `${W}/`, runScripts: 'outside-only', virtualConsole: new SSVC() });
+    adom.window.eval(rf('node_modules/axe-core/axe.min.js', 'utf8'));
+    const scan = await adom.window.axe.run(adom.window.document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }, resultTypes: ['violations'] });
+    ok(scan.violations.length === 0, 'axe: a home page with a slideshow and videos', scan.violations.map((v) => `${v.id}: ${v.nodes.slice(0, 2).map((n) => n.target.join(' ')).join(' | ')}`).join(' ;; '));
+    adom.window.close();
+  }
+  const ed5 = await admin.req('POST', '/admin/theme/frame?page=home', { json: t5 });
+  ok(ed5.status === 200 && ed5.text.includes('Broken') && ed5.text.includes('Add a video link'), 'the editor preview shows a hint for an unsupported video link');
+}
+await admin.post('/admin/pages/about-us', { title: 'About us', status: 'published', body: 'We mint silver.', seo_title: '', seo_description: '', template: 'nope' });
+ok(one("SELECT template FROM pages WHERE handle = 'about-us'").template === '', 'a template that does not exist is never stored');
+await admin.post('/admin/pages/about-us', { title: 'About us', status: 'published', body: 'We mint silver.', seo_title: '', seo_description: '', template: 'landing' });
+r = await admin.req('POST', '/admin/theme/frame?page=page-landing', { json: t4 });
+ok(r.status === 200 && r.text.includes('Join the drop') && r.text.includes('data-t-section="lr"') && r.text.includes('data-t-section="lm"'), 'the editor previews a custom template and can select its sections');
+r = await admin.req('POST', '/admin/theme/frame?page=page', { json: t4 });
+ok(r.status === 200 && !r.text.includes('Join the drop') && r.text.includes('content-page wide'), 'the editor previews the default page template even when the page has another');
+ok((await visitor.get('/pages/about-us?template=default')).text.includes('Join the drop'), 'visitors cannot switch templates with ?template=');
+r = await admin.get('/admin/theme/preview-items?page=product');
+const pitems = JSON.parse(r.text).items;
+ok(r.status === 200 && pitems.length >= 2 && pitems.some((x) => x.value === 'silver-bar-1oz'), 'the preview offers every active product to pick from');
+ok(JSON.parse((await admin.get('/admin/theme/preview-items?page=home')).text).items.length === 0 && JSON.parse((await admin.get('/admin/theme/preview-items?page=nope')).text).items.length === 0, 'templates with no example list offer nothing');
+{
+  const other = pitems.find((x) => x.value !== pitems[0].value);
+  const first = await admin.req('POST', '/admin/theme/frame?page=product', { json: ed.theme });
+  const picked = await admin.req('POST', `/admin/theme/frame?page=product&item=${encodeURIComponent(other.value)}`, { json: ed.theme });
+  ok(first.status === 200 && picked.status === 200 && picked.text.includes(other.label) && first.text.includes(pitems[0].label), 'the preview shows the picked product, the first by default');
+  ok((await admin.req('POST', '/admin/theme/frame?page=product&item=../../admin', { json: ed.theme })).text.includes(pitems[0].label), 'an unknown example falls back to the first (never an arbitrary path)');
+  const at = structuredClone(ed.theme);
+  const ban = at.groups.home.find((x) => x.type === 'image-banner');
+  ban.settings.image = '/favicon.png'; ban.settings.image_alt = 'A stack of silver bars';
+  const iwt = { id: 'iwtalt', type: 'image-with-text', settings: { image: '/favicon.png', image_alt: 'Our mint floor' }, blocks: [] };
+  at.groups.home.push(iwt);
+  r = await admin.req('POST', '/admin/theme/frame?page=home', { json: at });
+  ok(r.text.includes('alt="A stack of silver bars"') && r.text.includes('alt="Our mint floor"'), 'banner and image-with-text images carry the alt text from their settings');
+}
+const t5 = structuredClone(t4);
+t5.pageTemplates = []; delete t5.groups['page-landing'];
+await admin.req('POST', '/admin/theme/draft', { json: t5 });
+await admin.post('/admin/theme/publish', {});
+ok(!(await visitor.get('/pages/about-us')).text.includes('Join the drop') && (await visitor.get('/pages/about-us')).status === 200, 'a deleted template sends its pages back to the default one');
+const ed5 = JSON.parse((await admin.get('/admin/theme/editor')).text.match(/id="editor-data">([\s\S]*?)<\/script>/)[1]);
+ok(ed5.schema.sections['product-main'].movable && ed5.schema.sections['page-content'].fixed && ed5.pages.some((x) => x[0] === 'page'), 'the editor is told about the template sections and offers the page preview');
+await admin.req('POST', '/admin/theme/draft', { json: t3 });
+await admin.post('/admin/theme/publish', {});
+r = await admin.get('/admin/no-such-page');
+ok(r.status === 404 && r.text.includes('Page not found') && r.text.includes('class="t-header'), 'a 404 under /admin still renders with the theme');
+
+console.log('Pages render');
+for (const p of ['/admin', '/admin/theme', '/admin/theme/editor', '/admin/collections', '/admin/collections/new', '/admin/pages', '/admin/pages/new', '/admin/pages/about-us', '/admin/blog', '/admin/blog/new', '/admin/blog/blogs', '/admin/blog/posts/1', '/admin/settings/policies', '/blogs/news', '/admin/discounts', '/admin/redirects', '/admin/discounts/new?type=products', '/admin/discounts/new?type=bxgy', '/admin/discounts/new?type=shipping', '/admin/collections/staff-picks', '/admin/products', '/admin/products/new', '/admin/products/silver-bar-1oz', '/admin/orders', '/admin/orders?tab=to_ship', '/admin/orders/new', `/admin/orders/${A}`, `/admin/orders/${A}/address`, `/admin/orders/${C}`,
+  '/admin/stock', '/admin/subscriptions', '/admin/customers', '/admin/customers/segments', '/admin/customers/segments/new', `/admin/customers/segments/${segKeep}`, '/admin/newsletter', '/admin/newsletter?tab=automations', '/admin/newsletter/campaigns/new', '/admin/newsletter/automations/welcome', '/admin/newsletter/automations/winback', '/admin/newsletter?tab=subscribers', `/admin/newsletter/campaigns/${camp.id}`,
+  '/admin/settings', '/admin/settings/privacy', '/admin/settings/general', '/admin/settings/shipping', '/admin/settings/shipping/new', '/admin/settings/taxes', '/admin/analytics', '/admin/settings/checkout', '/admin/settings/notifications', '/admin/settings/staff',
+  '/admin/search?q=Ivan', '/admin/orders/export.csv', '/admin/customers/export.csv']) {
+  const x = await admin.get(p);
+  ok(x.status === 200, `GET ${p}`, String(x.status));
+  strictCsp(x, p);
+}
+cspCheck('admin pages');
+
+console.log('Search over collections and discounts, saved order views');
+r = await admin.get('/admin/search?q=staff%20pick');
+ok(r.text.includes('Collections') && r.text.includes('Staff picks') && r.text.includes('/admin/collections/staff-picks'), 'admin search finds a collection by title');
+r = await admin.get('/admin/search?q=SAVE1');
+ok(r.text.includes('Discounts') && r.text.includes('SAVE10') && r.text.includes(`/admin/discounts/${save10.id}`), 'admin search finds a discount by code');
+ok(!(await admin.get('/admin/search?q=%25')).text.includes('SAVE10'), 'a % in the search is literal, not a wildcard');
+r = await admin.post('/admin/orders/views', { name: 'Ship me', tab: 'to_ship', tag: '' });
+const vw = one("SELECT * FROM order_views WHERE name = 'Ship me'");
+ok(vw && vw.tab === 'to_ship', 'a view is saved from the current filter');
+ok((await admin.get('/admin/orders')).text.includes('★ Ship me') && (await admin.get('/admin/orders?tab=to_ship')).text.includes('Delete view'), 'it shows as a tab and can be deleted');
+await admin.post('/admin/orders/views', { name: 'Bogus', tab: 'nope', tag: '' });
+ok(one("SELECT tab t FROM order_views WHERE name = 'Bogus'").t === 'all', 'an unknown tab falls back to All');
+ok((await admin.post('/admin/orders/views', { name: '  ', tab: 'all' })) && one('SELECT COUNT(*) n FROM order_views').n === 2, 'a blank name saves nothing');
+await admin.post(`/admin/orders/views/${vw.id}/delete`, {});
+ok(one('SELECT COUNT(*) n FROM order_views').n === 1, 'deleting removes it');
+ok(one("SELECT COUNT(*) n FROM cms_activity WHERE what LIKE 'Saved order view%'").n >= 1, 'saving a view is in the activity log');
+
+console.log('Staff permissions');
+const samId = one("SELECT id FROM cms_admins WHERE email = 'staff@example.com'").id;
+ok(one(`SELECT permissions p FROM cms_admins WHERE id = '${samId}'`).p === 'theme', 'a new staff member gets exactly the areas the owner ticked');
+r = await admin.post(`/admin/settings/staff/${samId}`, { perm: [] });
+ok(one(`SELECT permissions p FROM cms_admins WHERE id = '${samId}'`).p === '', 'the owner can take every area away');
+const everyone = new Set(['/admin', '/admin/settings', '/admin/settings/staff', '/admin/search?q=Ivan']);
+const adminPages = ['/admin', '/admin/orders/drafts', '/admin/orders/abandoned', '/admin/theme/preferences', '/admin/theme', '/admin/theme/editor', '/admin/collections', '/admin/pages', '/admin/pages/new', '/admin/blog', '/admin/blog/posts/1', '/admin/settings/policies',
+  '/admin/discounts', '/admin/redirects', '/admin/products', '/admin/products/import', '/admin/products/silver-bar-1oz', '/admin/orders', '/admin/orders/new', `/admin/orders/${A}`, `/admin/orders/${A}/edit`, `/admin/orders/print?doc=slip&ids=${A}`,
+  '/admin/stock', '/admin/customers', '/admin/customers/segments', '/admin/customers/segments/new', `/admin/customers/segments/${segKeep}`, '/admin/newsletter', '/admin/newsletter?tab=automations', '/admin/newsletter/campaigns/new', '/admin/newsletter/automations/welcome', '/admin/newsletter/automations/winback', `/admin/newsletter/campaigns/${camp.id}`, '/admin/settings', '/admin/settings/privacy', '/admin/settings/taxes', '/admin/settings/general', '/admin/settings/shipping',
+  '/admin/analytics', '/admin/settings/checkout', '/admin/settings/notifications', '/admin/settings/staff', `/admin/settings/staff/${samId}`, '/admin/search?q=Ivan',
+  '/admin/orders/export.csv', '/admin/customers/export.csv', '/admin/newsletter/export.csv', '/admin/no-such-page'];
+let leaks = [];
+for (const p of adminPages) { const x = await staff.get(p); if ((x.status === 200) !== everyone.has(p)) leaks.push(`${p} ${x.status}`); }
+ok(leaks.length === 0, 'with no areas, staff open only Home, search, the settings index and their own sign-in settings; everything else is 403', leaks.join(', '));
+r = await staff.get('/admin');
+ok(r.text.includes('Welcome') && !r.text.includes('Recent orders') && !r.text.includes(A) && !r.text.includes('href="/admin/orders"') && !r.text.includes('href="/admin/settings/general"'), 'their home and menu show nothing they cannot open');
+r = await staff.get(`/admin/search?q=${encodeURIComponent('buyer@example.com')}`);
+ok(r.status === 200 && !r.text.includes(A) && !r.text.includes('Petrenko'), 'search shows them no orders or accounts');
+r = await staff.req('POST', '/admin/settings/general', { form: { store_name: 'Hijacked' } });
+ok(r.status === 403 && one("SELECT value v FROM cms_settings WHERE key = 'store_name'")?.v !== 'Hijacked', 'a POST to an area they lack is refused before the handler runs');
+r = await staff.req('POST', `/admin/settings/staff/${samId}`, { form: { perm: ['orders', 'customers', 'export', 'settings'] } });
+ok(r.status === 403 && one(`SELECT permissions p FROM cms_admins WHERE id = '${samId}'`).p === '', 'staff cannot change their own access');
+ok((await staff.req('POST', '/admin/settings/staff/add', { form: { email: 'mallory@example.com', password: 'mallory password 1' } })).status === 403, '…or add staff');
+r = await staff.req('POST', '/admin/settings/integrations/telegram', { form: { TELEGRAM_BOT_TOKEN: '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw0', TELEGRAM_CHAT_ID: '5555555', current: 'x' } });
+ok(r.status === 403 && !(await staff.get('/admin/settings/notifications')).text.includes('name="TELEGRAM_BOT_TOKEN"'), 'staff can neither save keys nor see the forms');
+
+await admin.post(`/admin/settings/staff/${samId}`, { perm: ['orders'] });
+ok((await staff.get('/admin/orders')).status === 200 && (await staff.get(`/admin/orders/${A}`)).status === 200, 'with Orders, they open orders');
+ok((await staff.get('/admin/orders/export.csv')).status === 403 && !(await staff.get('/admin/orders')).text.includes('/admin/orders/export.csv'), '…but exporting needs Export too, and the button is hidden');
+ok((await staff.get('/admin/customers')).status === 403, '…and customers are a separate area');
+r = await staff.get('/admin');
+ok(r.text.includes('Recent orders') && r.text.includes('href="/admin/orders"') && !r.text.includes('href="/admin/customers"') && !r.text.includes('Low stock'), 'their home and menu follow the areas they have');
+await admin.post(`/admin/settings/staff/${samId}`, { perm: ['orders', 'customers', 'export', 'bogus'] });
+ok(one(`SELECT permissions p FROM cms_admins WHERE id = '${samId}'`).p === 'orders,customers,export', 'unknown areas are dropped');
+ok((await staff.get('/admin/orders/export.csv')).status === 200 && (await staff.get('/admin/customers/export.csv')).status === 200, 'with Export, both exports open');
+r = await staff.post(`/admin/orders/${A}/mark-paid`, {});
+ok(r.status === 403, 'marking an order paid by hand is the owner\'s, even with Orders');
+r = await staff.post(`/admin/orders/${A}/erase`, {});
+ok(r.status === 403, 'so is erasing an order\'s personal data');
+r = await staff.post('/admin/customers/delete', { k: idx('buyer@example.com') });
+ok(r.status === 403 && one(`SELECT COUNT(*) n FROM cms_customers WHERE email = '${idx('buyer@example.com')}'`).n === 1, 'and deleting a customer account');
+ok(one("SELECT COUNT(*) n FROM cms_pii_access WHERE action = 'Changed staff access'").n === 3, 'every access change is in the data access log');
+r = await admin.get('/admin/settings/staff');
+ok(r.text.includes('Orders, Customers, Export customer data') && r.text.includes('Edit access'), 'the staff list shows what each person can open');
+// View-only levels, the cost permission and the activity log.
+await admin.post(`/admin/settings/staff/${samId}`, { perm: ['orders:view', 'products:view', 'orders', 'settings:view'] });
+ok(one(`SELECT permissions p FROM cms_admins WHERE id = '${samId}'`).p === 'products:view,orders,settings:view', 'a view-only grant is dropped when the full area is also given');
+ok((await staff.get('/admin/products')).status === 200 && (await staff.get('/admin/products/form-coin')).status === 200, 'view-only: the pages open');
+r = await staff.req('POST', '/admin/products/form-coin', { form: { name: 'Hijacked Coin', price: '1.00', status: 'active' } });
+ok(r.status === 403 && one("SELECT name n FROM products WHERE slug = 'form-coin'").n === 'Form Coin', 'view-only: saving is refused');
+ok((await staff.get('/admin/discounts')).status === 403, 'view-only on one area gives nothing on another');
+ok((await staff.get('/admin/settings/general')).status === 200 && (await staff.req('POST', '/admin/settings/general', { form: { store_name: 'Hijacked' } })).status === 403, 'view-only settings: the page opens, the save is refused');
+r = await staff.get('/admin/products/form-coin');
+ok(!r.text.includes('value="60.00"') && !r.text.includes('data-margin-out'), 'without Cost per item, the cost and margin row is not shown');
+await admin.post(`/admin/settings/staff/${samId}`, { perm: ['products', 'export'] });
+r = await staff.get('/admin/products/form-coin');
+ok(!r.text.includes('value="60.00"'), 'full Products access still does not show the cost');
+ok(!(await staff.get('/admin/products/export.csv')).text.includes('60.00'), 'the product export leaves the cost blank');
+await staff.req('POST', '/admin/products/form-coin', { form: { name: 'Form Coin', price: '80.00', compare_at: '100.00', cost: '1.00', barcode: '4006-381 333931', status: 'active', sort: '5', description: 'Plain.', vendor: '', ptype: 'Coin', tags: 'form', collections_sent: '1' } });
+ok(one("SELECT cost_cents c FROM products WHERE slug = 'form-coin'").c === 6000, 'a save without the permission keeps the stored cost');
+await admin.post(`/admin/settings/staff/${samId}`, { perm: ['products', 'cost', 'export'] });
+r = await staff.get('/admin/products/form-coin');
+ok(r.text.includes('value="60.00"') && (await staff.get('/admin/products/export.csv')).text.includes('60.00'), 'with Cost per item, the cost shows and exports');
+ok(one("SELECT COUNT(*) n FROM cms_activity WHERE admin = 'staff@example.com' AND what LIKE '%form-coin%'").n >= 1, 'a staff edit is written to the activity log with who and what');
+r = await staff.get('/admin/settings/activity');
+ok(r.status === 403, 'the activity log is the owner\'s');
+r = await admin.get('/admin/settings/activity');
+ok(r.status === 200 && r.text.includes('staff@example.com') && r.text.includes('form-coin'), 'the owner reads it');
+r = await admin.get('/admin/settings/activity?who=nobody%40example.com');
+ok(r.text.includes('Nothing matches.'), 'the staff filter narrows it');
+r = await admin.get('/admin/settings/activity?q=form-coin');
+ok(r.text.includes('form-coin') && !(await admin.get('/admin/settings/activity?q=zzzqqq')).text.includes('form-coin'), 'and so does the search');
+r = await admin.get('/admin/settings/privacy?who=owner%40example.com&q=staff');
+ok(r.status === 200 && r.text.includes('Changed staff access'), 'the data access log filters by person and text');
+ok((await admin.get('/admin/settings/privacy?q=%25_')).status === 200, 'LIKE wildcards in the search are escaped');
+// Admin sign-in alerts, the sessions list, idle timeout and the two-step policy.
+console.log('Admin sessions and sign-in security');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const OWNER_PW = 'correct horse battery';
+  const d1 = new Browser();
+  await d1.post('/admin/login', { email: 'owner@example.com', password: OWNER_PW });
+  ok(d1.jar.has('bp_admin'), 'the owner signs in');
+  ok(one("SELECT COUNT(*) n FROM cms_pii_access WHERE action = 'Signed in' AND admin = 'owner@example.com'").n >= 1, 'a sign-in is in the data access log');
+  const before = fs.readFileSync(LOG, 'utf8').length;
+  const d2 = new Browser();
+  await d2.post('/admin/login', { email: 'owner@example.com', password: OWNER_PW });
+  ok(/to=owner@example\.com subject="Security change[\s\S]*signed in to the admin of your account from a new browser/.test(fs.readFileSync(LOG, 'utf8').slice(before)), 'a sign-in from a browser not seen before emails the person');
+  const mid = fs.readFileSync(LOG, 'utf8').length;
+  await d2.post('/admin/logout', {});
+  await d2.post('/admin/login', { email: 'owner@example.com', password: OWNER_PW });
+  ok(!/from a new browser/.test(fs.readFileSync(LOG, 'utf8').slice(mid)), 'the same browser signing in again does not');
+  await d1.post('/admin/login', { email: 'owner@example.com', password: 'wrong-password-123' });
+  ok(one("SELECT COUNT(*) n FROM cms_pii_access WHERE action LIKE 'Failed sign-in%'").n >= 1, 'a wrong password for a real account is logged');
+  r = await d1.get('/admin/settings/staff');
+  ok(r.text.includes('signed in</h2>') && r.text.includes('This browser') && r.text.includes('Sign out everywhere else'), 'Staff shows where the person is signed in');
+  const other = one("SELECT rowid id FROM cms_sessions WHERE kind = 'admin' AND subject_id = (SELECT id FROM cms_admins WHERE email = 'owner@example.com') ORDER BY created_at DESC LIMIT 1");
+  const staffRow = one(`SELECT rowid id FROM cms_sessions WHERE kind = 'admin' AND subject_id = '${samId}' LIMIT 1`);
+  if (staffRow) { await d1.post(`/admin/settings/sessions/${staffRow.id}/revoke`, {}); ok(one(`SELECT COUNT(*) n FROM cms_sessions WHERE rowid = ${staffRow.id}`).n === 1, 'one person cannot sign out another person\'s session'); }
+  r = await d1.post('/admin/settings/sessions/revoke-others', {});
+  ok(!(await d2.get('/admin')).status || (await d2.get('/admin')).loc === '/admin/login', 'Sign out everywhere else ends the other browsers');
+  ok((await d1.get('/admin')).status === 200, '…and keeps this one');
+  // Idle timeout
+  sql(`UPDATE cms_sessions SET last_seen = ${Date.now() - 3 * 3600_000} WHERE rowid = (SELECT rowid FROM cms_sessions WHERE kind = 'admin' AND subject_id = (SELECT id FROM cms_admins WHERE email = 'owner@example.com') ORDER BY created_at DESC LIMIT 1)`);
+  ok((await d1.get('/admin')).loc === '/admin/login', 'after 2 hours without use the admin session ends');
+  await d1.post('/admin/login', { email: 'owner@example.com', password: OWNER_PW });
+  // Two-step policy
+  ok((await staff.get('/admin/settings/staff')).status === 200, 'staff sign-in settings open');
+  await d1.post(`/admin/settings/staff/${samId}`, { perm: ['orders'] });
+  ok((await staff.get('/admin/orders')).status === 200, 'before the policy, staff open their areas');
+  r = await staff.post('/admin/settings/staff/policy', { require: '1' });
+  ok(r.status === 403 && !one("SELECT value v FROM cms_settings WHERE key = 'require_staff_2fa'"), 'only the owner can set the policy');
+  await d1.post('/admin/settings/staff/policy', { require: '1' });
+  ok(one("SELECT value v FROM cms_settings WHERE key = 'require_staff_2fa'").v === '1', 'the owner turns the policy on');
+  r = await staff.get('/admin/orders');
+  ok(r.loc === '/admin/settings/staff', 'staff without a passkey or authenticator are sent to set one up');
+  ok((await staff.get('/admin/settings/staff')).status === 200, '…and can open that page');
+  await d1.post('/admin/settings/staff/policy', {});
+  { const x = await staff.get('/admin/orders'); ok(x.status === 200, 'turning it off restores access', `${x.status} ${x.loc} ${JSON.stringify(one("SELECT value v FROM cms_settings WHERE key = 'require_staff_2fa'"))}`); }
+  sql("DELETE FROM cms_settings WHERE key = 'require_staff_2fa'");
+  // Signing out everywhere else ended the shared `admin` session too; later tests use it.
+  sql('DELETE FROM cms_login_attempts');
+  await admin.post('/admin/login', { email: 'owner@example.com', password: OWNER_PW });
+}
+
+console.log('Settings: store details and order limits');
+{
+  r = await admin.get('/admin/settings/general');
+  ok(r.text.includes('name="store_description"') && r.text.includes('name="time_zone"') && r.text.includes('list="time-zones"'), 'Store details has the search description and time zone');
+  ok((await admin.get('/admin/settings')).text.includes('/admin/settings/limits'), 'the Settings index lists Order limits');
+  const keep = { name: one("SELECT value v FROM cms_settings WHERE key = 'store_name'")?.v, email: one("SELECT value v FROM cms_settings WHERE key = 'contact_email'")?.v };
+  const gen = (o = {}) => ({ store_name: keep.name ?? 'Example', contact_email: keep.email ?? 'hello@example.com', store_description: '', time_zone: 'UTC', low_stock_threshold: '5', ...o });
+  await admin.post('/admin/settings/general', gen({ time_zone: 'Mars/Olympus' }));
+  ok(!one("SELECT 1 x FROM cms_settings WHERE key = 'time_zone' AND value = 'Mars/Olympus'"), 'an unknown time zone is refused');
+  await admin.post('/admin/settings/general', gen({ store_description: 'Hand-checked silver, shipped from Kyiv.', time_zone: 'Pacific/Kiritimati' }));
+  ok((await visitor.get('/')).text.includes('<meta name="description" content="Hand-checked silver, shipped from Kyiv."'), 'the saved search description reaches the storefront');
+  ok((await admin.get('/admin/discounts/new?type=order')).text.includes('Times are in Pacific/Kiritimati'), 'the saved time zone reaches the admin');
+  ok(!!one("SELECT 1 x FROM cms_activity WHERE what LIKE 'Store details changed:%time_zone%'"), 'the change is in the activity log');
+  await admin.post('/admin/settings/general', gen({ store_description: '', time_zone: 'UTC' }));
+  ok(!(await visitor.get('/')).text.includes('Hand-checked silver'), 'clearing the description restores the file default');
+  // Order limits
+  r = await admin.get('/admin/settings/limits'); ok(r.status === 200 && r.text.includes('name="max_per_piece"'), 'Order limits opens');
+  await admin.post('/admin/settings/limits', { max_per_piece: '0', max_open_orders: '2', orders_per_ip_hour: '10' });
+  ok(!one("SELECT 1 x FROM cms_settings WHERE key = 'max_per_piece'"), 'a limit of 0 (off) is refused');
+  await admin.post('/admin/settings/limits', { max_per_piece: '1', max_open_orders: '2', orders_per_ip_hour: '10' });
+  ok((await visitor.get('/shop')).text.includes('"maxPerPiece":1'), 'the storefront cart uses the saved per-item limit');
+  r = await checkout(shopOrder({ lines: [{ slug: 'test-coin', qty: 2 }] }));
+  ok(r.status === 400 && r.text.includes('lines.qty'), 'checkout enforces the saved per-item limit');
+  ok(!!one("SELECT 1 x FROM cms_activity WHERE what LIKE 'Order limits changed:%max_per_piece%'"), 'the limit change is in the activity log');
+  ok((await staff.post('/admin/settings/limits', { max_per_piece: '5', max_open_orders: '2', orders_per_ip_hour: '10' })).status === 403, 'staff without the settings area cannot change limits');
+  sql("DELETE FROM cms_settings WHERE key IN ('max_per_piece','max_open_orders','orders_per_ip_hour','time_zone','store_description')");
+  ok((await visitor.get('/shop')).text.includes('"maxPerPiece":10'), 'deleting the saved values restores the store.config.ts defaults');
+}
+
+console.log('Settings: payment terms, email sender, checkout text');
+{
+  r = await admin.get('/admin/settings/checkout');
+  ok(r.text.includes('name="pay_confirmations"') && r.text.includes('Save payment terms'), 'Payments has the payment-terms form for the owner');
+  ok((await admin.get('/admin/settings')).text.includes('/admin/settings/checkout-text'), 'the Settings index lists Checkout text');
+  const terms = (o = {}) => ({ pay_signed_off: '1', pay_confirmations: '3', pay_invoice_hours: '12', pay_overpay: '5.00', pay_auto_invoice: '1', pay_expiry_stock: 'release', pay_grace_minutes: '60', pay_reminder_hours: '3', ...o });
+  await admin.post('/admin/settings/checkout', terms({ pay_confirmations: '99' }));
+  ok(!one("SELECT 1 x FROM cms_settings WHERE key = 'pay_confirmations'"), 'confirmations outside the range are refused');
+  await admin.post('/admin/settings/checkout', terms({ pay_reminder_hours: '12' }));
+  ok(!one("SELECT 1 x FROM cms_settings WHERE key = 'pay_confirmations'"), 'a reminder after the invoice expires is refused');
+  await admin.post('/admin/settings/checkout', terms({ pay_overpay: 'abc' }));
+  ok(!one("SELECT 1 x FROM cms_settings WHERE key = 'pay_confirmations'"), 'a non-amount overpayment threshold is refused');
+  ok((await staff.post('/admin/settings/checkout', terms())).status === 403, 'only the owner can change payment terms');
+  await admin.post('/admin/settings/checkout', terms());
+  ok(one("SELECT value v FROM cms_settings WHERE key = 'pay_confirmations'").v === '3', 'valid terms are saved');
+  ok((await visitor.get('/pay-with-bitcoin')).text.includes('payment has 3 confirmations'), 'the storefront explains the saved confirmations');
+  ok(!!one("SELECT 1 x FROM cms_activity WHERE what LIKE 'Payment terms changed:%pay_confirmations%'"), 'the change is in the activity log');
+  sql("DELETE FROM cms_settings WHERE key LIKE 'pay\\_%' ESCAPE '\\'");
+  ok(!(await visitor.get('/pay-with-bitcoin')).text.includes('payment has 3 confirmations') && (await visitor.get('/pay-with-bitcoin')).text.includes('payment has 2 confirmations'), 'deleting the saved terms restores the file values');
+  // Sender
+  r = await admin.get('/admin/settings/notifications'); ok(r.text.includes('name="mail_from"'), 'Notifications has the sender address');
+  await admin.post('/admin/settings/notifications/sender', { mail_from: 'Shop <orders@example.com>', current: 'wrong password' });
+  ok(!one("SELECT 1 x FROM cms_settings WHERE key = 'mail_from'"), 'the sender needs the current password');
+  await admin.post('/admin/settings/notifications/sender', { mail_from: 'a@example.com, b@example.com', current: 'correct horse battery' });
+  ok(!one("SELECT 1 x FROM cms_settings WHERE key = 'mail_from'"), 'a second recipient in the sender is refused');
+  await admin.post('/admin/settings/notifications/sender', { mail_from: 'Shop <orders@example.com>', current: 'correct horse battery' });
+  ok(one("SELECT value v FROM cms_settings WHERE key = 'mail_from'")?.v === 'Shop <orders@example.com>', 'a valid sender is saved');
+  ok((await admin.get('/admin/settings/notifications')).text.includes('Shop &lt;orders@example.com&gt;'), 'and shown');
+  ok((await staff.post('/admin/settings/notifications/sender', { mail_from: 'x@example.com', current: 'x' })).status === 403, 'only the owner can change the sender');
+  sql("DELETE FROM cms_settings WHERE key = 'mail_from'");
+  // Checkout text
+  r = await admin.get('/admin/settings/checkout-text'); ok(r.status === 200 && r.text.includes('name="checkout_ack"'), 'Checkout text opens');
+  await admin.post('/admin/settings/checkout-text', { checkout_ack: 'I understand pre-orders ship in March', title_0: 'Ships from Kyiv', text_0: 'Tracked and insured.', label_1: 'x', href_1: 'javascript:alert(1)', title_1: 'Bad', text_1: 'link' });
+  ok(!one("SELECT 1 x FROM cms_settings WHERE key = 'reassurance'"), 'a javascript: link is refused');
+  await admin.post('/admin/settings/checkout-text', { checkout_ack: 'I understand pre-orders ship in March', title_0: 'Ships from Kyiv', text_0: 'Tracked and insured.', label_1: 'How paying works', href_1: '/pay-with-bitcoin', title_1: 'Bitcoin', text_1: 'On-chain only.' });
+  ok((await visitor.get('/shop/checkout')).text.includes('I understand pre-orders ship in March'), 'the saved checkbox label shows at checkout');
+  r = await visitor.get('/shop/cart');
+  ok(r.text.includes('Ships from Kyiv') && r.text.includes('How paying works') && !r.text.includes('Private by design'), 'the saved points replace the built-in ones');
+  sql("DELETE FROM cms_settings WHERE key IN ('checkout_ack','reassurance')");
+  ok((await visitor.get('/shop/cart')).text.includes('Private by design'), 'clearing them restores the built-in points');
+  // Phone number at checkout: required (default), optional, or not asked.
+  {
+    let x;
+    const phoneOrder = (email, phone) => { const o = shopOrder({ lines: [{ slug: WHITE, qty: 1 }] }); o.buyer.email = email; if (phone === undefined) delete o.buyer.phone; else o.buyer.phone = phone; return o; };
+    const setPhone = (v) => admin.post('/admin/settings/checkout-text', { checkout_ack: '', abandoned_checkouts: '1', phone_policy: v });
+    const addrCount = () => one(`SELECT COUNT(*) n FROM cms_addresses`).n;
+    const pc = new Browser();
+    await pc.post('/account/register', { email: 'phone.cust@example.com', password: 'a-very-long-password', first_name: 'Pia', last_name: 'Cust' });
+    await pc.post('/account/login', { email: 'phone.cust@example.com', password: 'a-very-long-password' });
+    ok(pc.jar.has('bp_sess'), 'phone: a signed-in shopper for the address form');
+    const newAddr = (phone) => pc.post('/account/addresses', { name: 'Mina Adler', phone, address: '121 Market Street', city: 'Austin', postal_code: '78701', country: 'United States' });
+    r = await visitor.get('/shop/checkout');
+    ok(r.text.includes('data-phone="required"') && r.text.includes('id="f-phone"') && !r.text.includes('Phone (optional)'), 'phone: required by default, as before');
+    x = await checkout(phoneOrder('phone.a@example.com'));
+    ok(x.status === 400 && JSON.parse(x.text).field === 'buyer.phone', 'phone: required, an order without one is refused', x.text);
+    const before = addrCount();
+    await newAddr('');
+    ok(addrCount() === before, 'phone: required, a saved address without one is refused');
+    ok((await admin.get('/admin/settings/checkout-text')).text.includes('name="phone_policy"'), 'phone: the setting is on Checkout text');
+    await setPhone('optional');
+    r = await visitor.get('/shop/checkout');
+    ok(r.text.includes('data-phone="optional"') && r.text.includes('Phone (optional)') && /id="f-phone"[^>]*>/.test(r.text) && !/id="f-phone"[^>]*required/.test(r.text), 'phone: optional, the field says so and is not required');
+    x = await checkout(phoneOrder('phone.b@example.com'));
+    ok(x.status === 201, 'phone: optional, an order without one is accepted', x.text);
+    x = await checkout(phoneOrder('phone.c@example.com', '+49 30 7'));
+    ok(x.status === 201, 'phone: optional, one that is given is kept');
+    await newAddr('');
+    ok(addrCount() === before + 1, 'phone: optional, a saved address without one is accepted');
+    await setPhone('off');
+    r = await visitor.get('/shop/checkout');
+    ok(r.text.includes('data-phone="off"') && !r.text.includes('id="f-phone"'), 'phone: not asked, the field is gone');
+    x = await checkout(phoneOrder('phone.d@example.com', '+49 30 8'));
+    const offId = JSON.parse(x.text).orderId;
+    ok(x.status === 201 && !(await admin.get(`/admin/orders/${offId}`)).text.includes('+49 30 8'), 'phone: not asked, one sent anyway is not kept', x.text);
+    await newAddr('+1 512 555 0199');
+    ok(addrCount() === before + 2 && !(await pc.get('/account/addresses')).text.includes('555 0199'), 'phone: not asked, a saved address keeps none');
+    await setPhone('bogus');
+    ok(one("SELECT value v FROM cms_settings WHERE key = 'phone_policy'")?.v === 'required', 'phone: an unknown value saves as required');
+    r = await checkout(phoneOrder('phone.e@example.com'));
+    ok(r.status === 400, 'phone: and is enforced as required');
+    sql("DELETE FROM cms_settings WHERE key = 'phone_policy'");
+  }
+}
+
+console.log('Source link in the footer');
+{
+  const home = await visitor.get('/');
+  ok(home.status === 200 && /class="powered-by" href="https:\/\/github\.com\/Bitpify\/Bitpify"/.test(home.text), 'the storefront footer links "Powered by Bitpify" to the official source by default');
+}
+
+console.log('Transaction id on a paid order');
+if (!REGTEST) {
+  const TX = 'c0ffee'.repeat(10) + 'abcd'; // 64 hex characters
+  const EXPL = 'https://explorer.example.com/tx/{txid}';
+  const txr = await checkout(shopOrder({ lines: [{ slug: WHITE, qty: 1 }], buyer: { ...shopOrder().buyer, email: 'txid.buyer@example.com' } }));
+  const txo = JSON.parse(txr.text);
+  ok(txr.status === 201, 'checkout for the transaction-id test', txr.status + ' ' + txr.text.slice(0, 200));
+  const txInv = order(txo.orderId)?.btcpay_invoice_id;
+  // The mock reports one on-chain payment (id "<txid>-<output>") and always a Lightning payment with a 64-hex id.
+  await mock(`/_set/${txInv}`, { status: 'Settled', payments: [{ id: `${TX}-1`, status: 'Settled' }, { id: 'f'.repeat(64) + '-0', status: 'Invalid' }, { id: 'not-a-txid', status: 'Settled' }] });
+  await mock(`/_webhook/${txInv}`, { type: 'InvoiceSettled' });
+  ok(order(txo.orderId).status === 'paid', 'the order is paid');
+  ok(one(`SELECT payment_txids t FROM cms_order_meta WHERE order_id = '${txo.orderId}'`).t === TX, 'only the on-chain, valid transaction id is kept (not Lightning, invalid or malformed ones)');
+  const guest = lastLink(`http://localhost:8787/account/order/${txo.orderId}\\?t=[\\w-]+`);
+  ok(!!guest, 'the paid email carries the order link');
+  ok(!lastLink(`explorer\\.example\\.com/tx/${TX}`), 'with no explorer link set, the paid email says nothing about the transaction');
+  r = await new Browser().get(guest.replace('http://localhost:8787', ''));
+  ok(r.status === 200 && !r.text.includes(TX.slice(0, 12)) && !r.text.includes('Your payment'), 'and the buyer page shows nothing either');
+  r = await admin.get(`/admin/orders/${txo.orderId}`);
+  ok(r.text.includes(TX), 'the admin order page shows the transaction id');
+  // Settings: owner-only, https with {txid}.
+  r = await admin.get('/admin/settings/checkout'); ok(r.text.includes('name="txid_explorer"'), 'Settings → Payments has the transaction link card');
+  ok((await staff.post('/admin/settings/checkout/txid', { txid_explorer: EXPL })).status === 403, 'only the owner can set it');
+  for (const bad of ['http://explorer.example.com/tx/{txid}', 'https://explorer.example.com/tx/', 'javascript:alert({txid})']) {
+    await admin.post('/admin/settings/checkout/txid', { txid_explorer: bad });
+    ok(!one("SELECT 1 x FROM cms_settings WHERE key = 'txid_explorer' AND value <> ''"), `refused: ${bad}`);
+  }
+  await admin.post('/admin/settings/checkout/txid', { txid_explorer: EXPL });
+  ok(one("SELECT value v FROM cms_settings WHERE key = 'txid_explorer'")?.v === EXPL, 'a valid explorer link is saved');
+  r = await new Browser().get(guest.replace('http://localhost:8787', ''));
+  ok(r.text.includes(`href="https://explorer.example.com/tx/${TX}"`) && r.text.includes('Your payment'), 'the buyer page now links the transaction');
+  r = await admin.get(`/admin/orders/${txo.orderId}`);
+  ok(r.text.includes(`href="https://explorer.example.com/tx/${TX}"`), 'and so does the admin page');
+  // A second order paid with the link on: the email carries it.
+  const tx2r = await checkout(shopOrder({ lines: [{ slug: WHITE, qty: 1 }], buyer: { ...shopOrder().buyer, email: 'txid.buyer2@example.com' } }));
+  const tx2 = JSON.parse(tx2r.text);
+  const tx2Inv = order(tx2.orderId)?.btcpay_invoice_id;
+  await mock(`/_set/${tx2Inv}`, { status: 'Settled', payments: [{ id: `${'1'.repeat(64)}-0`, status: 'Settled' }] });
+  await mock(`/_webhook/${tx2Inv}`, { type: 'InvoiceSettled' });
+  ok(!!lastLink(`Transaction: https://explorer\\.example\\.com/tx/${'1'.repeat(64)}`), 'with the link set, the paid email has the transaction link');
+  // Erasing the buyer's data clears the transaction id too.
+  await admin.post(`/admin/orders/${txo.orderId}/erase`, {});
+  ok(one(`SELECT payment_txids t FROM cms_order_meta WHERE order_id = '${txo.orderId}'`).t === '', 'erasing the buyer data clears the transaction id');
+  sql("DELETE FROM cms_settings WHERE key = 'txid_explorer'");
+}
+
+console.log('Password confirmation window');
+{
+  sql('UPDATE cms_sessions SET confirmed_at = NULL');
+  sql("DELETE FROM cms_settings WHERE key = 'mail_from'");
+  await admin.post('/admin/settings/notifications/sender', { mail_from: 'One <one@example.com>' });
+  ok(!one("SELECT 1 x FROM cms_settings WHERE key = 'mail_from'"), 'without a recent confirmation an empty password is refused');
+  await admin.post('/admin/settings/notifications/sender', { mail_from: 'One <one@example.com>', current: 'correct horse battery' });
+  ok(one("SELECT value v FROM cms_settings WHERE key = 'mail_from'")?.v === 'One <one@example.com>', 'a typed password confirms');
+  r = await admin.get('/admin/settings/notifications');
+  ok(r.text.includes('you can leave it empty') && r.text.includes('data-confirm-box'), 'for a few minutes the form says the password can stay empty');
+  await admin.post('/admin/settings/notifications/sender', { mail_from: 'Two <two@example.com>' });
+  ok(one("SELECT value v FROM cms_settings WHERE key = 'mail_from'")?.v === 'Two <two@example.com>', 'within 10 minutes an empty password is accepted');
+  await admin.post('/admin/settings/notifications/sender', { mail_from: 'Three <three@example.com>', current: 'wrong password' });
+  ok(one("SELECT value v FROM cms_settings WHERE key = 'mail_from'")?.v === 'Two <two@example.com>', 'a typed wrong password is still refused inside the window');
+  await admin.post('/admin/settings/staff/password', { password: 'another long password 1' });
+  ok(!!one("SELECT 1 x FROM cms_admins WHERE email = 'owner@example.com'") && (await new Browser().post('/admin/login', { email: 'owner@example.com', password: 'correct horse battery' })).loc !== '/admin/login', 'changing the password always asks for the current one');
+  sql("UPDATE cms_sessions SET confirmed_at = " + (Date.now() - 11 * 60_000));
+  await admin.post('/admin/settings/notifications/sender', { mail_from: 'Four <four@example.com>' });
+  ok(one("SELECT value v FROM cms_settings WHERE key = 'mail_from'")?.v === 'Two <two@example.com>', 'after 10 minutes the password is asked again');
+  const other = new Browser(); await other.post('/admin/login', { email: 'owner@example.com', password: 'correct horse battery' });
+  sql('DELETE FROM cms_login_attempts');
+  sql("DELETE FROM cms_settings WHERE key = 'mail_from'");
+  r = await admin.get('/admin/settings/taxes');
+  ok(r.text.includes('Tax calculations') && r.text.includes('class="choice-list"') && r.text.includes('Add a country'), 'Taxes and duties uses the settings layout');
+  r = await admin.get('/admin/stock');
+  ok(r.text.includes('<h1') && r.text.includes('Inventory') && r.text.includes('>Committed<') && !r.text.includes('Edition size'), 'the inventory page uses Shopify\'s words');
+}
+
+console.log('Settings: BTCPay connection');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const PW = 'correct horse battery';
+  const bp = (o = {}) => ({ current: PW, action: 'test', ...o });
+  const go = async (b, o) => { const x = await b.post('/admin/settings/checkout/btcpay', bp(o)); return (await b.follow(x)).text; };
+  const savedNames = () => sql("SELECT name FROM integration_secrets WHERE name LIKE 'BTCPAY\\_%' ESCAPE '\\'").map((x) => x.name);
+  r = await admin.get('/admin/settings/checkout');
+  ok(r.text.includes('Change the connection') && r.text.includes('name="BTCPAY_API_KEY"') && r.text.includes('Test and save'), 'the owner sees the BTCPay form');
+  ok(!r.text.includes('testkey') && !r.text.includes('whsec_test'), 'the API key and webhook secret are never shown');
+  ok((await staff.post('/admin/settings/checkout/btcpay', bp({ BTCPAY_API_KEY: 'testkey' }))).status === 403, 'staff cannot change the connection');
+  let t = await go(admin, { BTCPAY_API_KEY: 'testkey', current: 'wrong password' });
+  ok(t.includes('Current password is wrong') && !savedNames().length, 'the password is required');
+  t = await go(admin, { BTCPAY_URL: 'https://169.254.169.254' });
+  ok(t.includes('public host name') && !savedNames().length, 'an IP address as server is refused');
+  t = await go(admin, { BTCPAY_URL: 'https://pay.example.com/path?x=1' });
+  ok(t.includes('without a path') && !savedNames().length, 'a server address with a path or query is refused');
+  t = await go(admin, { BTCPAY_URL: 'https://user:pw@pay.example.com' });
+  ok(t.includes('user name and password') && !savedNames().length, 'credentials in the server address are refused');
+  t = await go(admin, { BTCPAY_API_KEY: 'readonlykey' });
+  ok(t.includes('is missing') && t.includes('cancreateinvoice') && !savedNames().length, 'a key without the invoice permissions fails the test');
+  t = await go(admin, { BTCPAY_API_KEY: 'nopekey' });
+  ok(t.includes('did not accept this API key'), 'a key the server rejects fails the test');
+  t = await go(admin, { BTCPAY_STORE_ID: 'otherstore' });
+  ok(t.includes('no store with this id'), 'a store id the server does not know fails the test');
+  t = await go(admin, { BTCPAY_API_KEY: 'broadkey' });
+  ok(t.includes('accepted the connection') && t.includes('more than Bitpify needs'), 'a key with extra permissions passes but is flagged');
+  ok(t.includes('webhook pointing at this shop'), 'the test reports the webhook');
+  t = await go(admin, { action: 'save', BTCPAY_WEBHOOK_SECRET: 'whsec_other_secret_1' });
+  ok(t.includes('Saved and tested') && savedNames().join() === 'BTCPAY_WEBHOOK_SECRET', 'a tested change is saved (only what changed)');
+  ok(sql("SELECT value v FROM integration_secrets WHERE name = 'BTCPAY_WEBHOOK_SECRET'")[0].v !== 'whsec_other_secret_1', 'it is stored encrypted');
+  ok((await admin.get('/admin/settings/checkout')).text.includes('Saved here'), 'the page says the connection is saved here');
+  ok(!!one("SELECT 1 x FROM cms_activity WHERE what LIKE 'BTCPay connection changed: webhook secret replaced%'") && !!one("SELECT 1 x FROM cms_pii_access WHERE action = 'Changed the BTCPay connection'"), 'the change is in both logs');
+  const logTxt = fs.readFileSync(LOG, 'utf8');
+  ok(/subject="Security change[\s\S]{0,400}BTCPay connection of your shop was changed/.test(logTxt.slice(-20000)), 'every owner is emailed');
+  ok(!logTxt.includes('whsec_other_secret_1') && !one("SELECT 1 x FROM cms_activity WHERE what LIKE '%whsec_other%'") && !one("SELECT 1 x FROM cms_pii_access WHERE subject LIKE '%whsec_other%'"), 'the new secret appears in no log');
+  t = await go(admin, { action: 'save' });
+  ok(t.includes('Nothing to change'), 'saving with no change says so');
+  // Reset
+  await admin.post('/admin/settings/checkout/btcpay/reset', { current: 'wrong password' });
+  ok(savedNames().length === 1, 'resetting needs the password');
+  { const n = one("SELECT COUNT(*) n FROM orders o JOIN cms_order_meta m ON m.order_id = o.id WHERE o.status = 'awaiting_payment' AND m.btcpay_invoice_id IS NOT NULL").n;
+    await admin.post('/admin/settings/checkout/btcpay/reset', { current: PW });
+    ok(!n || savedNames().length === 1, 'resetting with unpaid invoices open needs the confirmation box'); }
+  // Authenticator step-up: with an authenticator app, saving or resetting needs a fresh code (a planted row stands for the app).
+  const ownerId = one("SELECT id FROM cms_admins WHERE email = 'owner@example.com'").id;
+  sql(`INSERT INTO cms_admin_totp(owner_id, secret, confirmed_at, last_step) VALUES ('${ownerId}','x',1,0)`);
+  t = await go(admin, { action: 'save', BTCPAY_WEBHOOK_SECRET: 'whsec_other_secret_2' });
+  ok(t.includes('6-digit code') && savedNames().length === 1 && !t.includes('Saved and tested'), 'saving needs an authenticator code when the owner has the app');
+  t = await go(admin, { action: 'save', BTCPAY_WEBHOOK_SECRET: 'whsec_other_secret_2', code: '123456' });
+  ok(t.includes('6-digit code') && savedNames().length === 1, 'a wrong code is refused');
+  await admin.post('/admin/settings/checkout/btcpay/reset', { current: PW, ack: '1' });
+  ok(savedNames().length === 1, 'resetting needs the code too');
+  t = await go(admin, { action: 'test', BTCPAY_API_KEY: 'broadkey' });
+  ok(t.includes('accepted the connection'), '"Test only" needs no code');
+  sql(`DELETE FROM cms_admin_totp WHERE owner_id = '${ownerId}'`);
+  t = await go(admin, { BTCPAY_URL: 'https://localhost.' });
+  ok(t.includes('dot at the end') && true, 'a trailing dot in the server name is refused');
+  await admin.post('/admin/settings/checkout/btcpay/reset', { current: PW, ack: '1' });
+  ok(!savedNames().length && !(await admin.get('/admin/settings/checkout')).text.includes('Saved here'), 'resetting deletes the saved values');
+  // Throttle
+  sql('DELETE FROM cms_login_attempts');
+  let last = '';
+  for (let i = 0; i < 8; i++) last = await go(admin, { BTCPAY_API_KEY: 'readonlykey' });
+  ok(last.includes('Too many tests'), 'tests are throttled');
+  sql('DELETE FROM cms_login_attempts');
+  ok((await visitor.get('/shop')).status === 200, 'the shop still works with the Worker configuration');
+  // The saved API key never goes to a new server: a new address needs the key typed again (even for "Test only").
+  t = await go(admin, { BTCPAY_URL: 'http://localhost:9911' });
+  ok(t.includes('needs its API key') , 'a new server address cannot be tested with the saved API key');
+  t = await go(admin, { action: 'save', BTCPAY_URL: 'http://localhost:9911', BTCPAY_API_KEY: 'testkey' });
+  ok(t.includes('webhook secret entered too') && !savedNames().length, 'saving a new server address needs the webhook secret too');
+  sql('DELETE FROM cms_login_attempts');
+  // Invoices are bound to the connection that created them.
+  const plr = await checkout(shopOrder({ lines: [{ slug: WHITE, qty: 1 }], buyer: { ...shopOrder().buyer, email: 'bound@example.com' } }));
+  const pl = JSON.parse(plr.text);
+  ok(plr.status === 201, 'checkout for the binding test', plr.status + ' ' + plr.text.slice(0, 200));
+  const inv = order(pl.orderId)?.btcpay_invoice_id;
+  ok(!!inv && one(`SELECT connection c FROM order_invoices WHERE invoice_id = '${inv}'`)?.c === 'http://127.0.0.1:9911|teststore', 'a new invoice records the connection that created it');
+  sql(`UPDATE order_invoices SET connection = 'https://old-btcpay.example.com|oldstore' WHERE invoice_id = '${inv}'`);
+  await mock(`/_set/${inv}`, { status: 'Settled' });
+  await mock(`/_webhook/${inv}`, { type: 'InvoiceSettled' });
+  const bo = order(pl.orderId) ?? {};
+  ok(bo.status === 'awaiting_payment' && bo.flag === 'needs_attention', 'a status from another connection never marks the order paid; it is flagged instead', `${bo.status} ${bo.flag}`);
+  sql(`UPDATE order_invoices SET connection = 'http://127.0.0.1:9911|teststore' WHERE invoice_id = '${inv}'`);
+  // Not connected yet (a new shop, or a saved value that can't be opened, as planted here): the shop and admin still
+  // run, checkout is closed before any stock is held, and the admin says what to do.
+  const refreshSecrets = () => admin.post('/admin/settings/integrations/telegram', { clear_TELEGRAM_BOT_TOKEN: '1', current: PW });
+  sql("INSERT INTO integration_secrets(name, value, updated_at) VALUES ('BTCPAY_URL', 'not.sealed', 0)");
+  await refreshSecrets();
+  try {
+    ok((await visitor.get('/shop')).status === 200, 'the shop opens without a BTCPay connection');
+    const home = (await admin.get('/admin')).text;
+    ok(home.includes('Payments are not connected') && home.includes('href="/admin/settings/checkout"'), 'the admin home says payments are not connected and links to the connection');
+    const co = (await visitor.get('/shop/checkout')).text;
+    ok(co.includes('data-payments="off"') && /id="not-taking-orders"[^>]*>This shop isn’t taking orders yet/.test(co) && /<button id="submit"[^>]*disabled/.test(co), 'checkout says the shop is not taking orders yet, and the button is off');
+    const before = one('SELECT COUNT(*) n FROM orders').n;
+    const closed = await checkout(shopOrder({ lines: [{ slug: WHITE, qty: 1 }], buyer: { ...shopOrder().buyer, email: 'closed@example.com' } }));
+    ok(closed.status === 503 && JSON.parse(closed.text).error === 'payments_not_connected' && one('SELECT COUNT(*) n FROM orders').n === before, 'an order sent anyway is refused and nothing is reserved', closed.status + ' ' + closed.text.slice(0, 120));
+  } finally {
+    sql("DELETE FROM integration_secrets WHERE name = 'BTCPAY_URL'");
+    await refreshSecrets();
+  }
+  ok(!(await admin.get('/admin')).text.includes('Payments are not connected') && !(await visitor.get('/shop/checkout')).text.includes('data-payments="off"'), 'connected again, the banner and the closed notice are gone');
+}
+
+console.log('Storefront performance and best practices');
+{
+  const home = await visitor.get('/');
+  const css = (home.text.match(/<link rel="stylesheet" href="(\/css\/store\.[a-z0-9]+\.css)"/) || [])[1];
+  ok(!!css && !home.text.includes('.p-card{'), 'storefront styles come from a cacheable file, not inlined in every page');
+  const cr = await fetch(W + css);
+  ok(cr.status === 200 && (cr.headers.get('content-type') || '').startsWith('text/css') && /immutable/.test(cr.headers.get('cache-control') || '') && (await cr.text()).includes('.p-card'), 'the stylesheet is served with a one-year immutable cache');
+  ok((await fetch(W + '/css/store.old0000.css')).status === 404, 'an old fingerprint is a 404, never stale styles under a new name');
+  const adm = (await admin.get('/admin')).text;
+  ok(/<link rel="stylesheet" href="\/css\/admin\.[a-z0-9]+\.css"/.test(adm), 'the admin stylesheet is a cached file too');
+  ok(home.text.includes('id="theme-css"'), 'the per-shop theme variables stay inline');
+  ok(/<link rel="preload" as="font" type="font\/woff2" href="\/fonts\/[a-z0-9-]+\/latin\.woff2" crossorigin="anonymous"/.test(home.text) || !/\/fonts\//.test(home.text), 'the theme font is preloaded');
+  ok(home.headers.get('speculation-rules') === '"/speculationrules.json"', 'storefront pages offer speculation rules');
+  const sp = await fetch(W + '/speculationrules.json');
+  const rules = await sp.json();
+  ok(sp.headers.get('content-type') === 'application/speculationrules+json' && rules.prefetch && !rules.prerender && JSON.stringify(rules).includes('/shop/checkout*'), 'the rules only prefetch, and never the cart, checkout, account or admin');
+  ok(!(await admin.get('/admin')).headers.get('speculation-rules'), 'no speculation rules in the admin');
+  ok(home.text.includes('id="main" tabindex="-1"'), 'the skip link target can take focus');
+  ok(!(await visitor.get('/search')).text.includes('autofocus'), 'the search page does not steal focus');
+  const shop = await visitor.get('/shop');
+  const cards = shop.text.split('<a class="p-card"').slice(1).map((h) => (h.split('</a>')[0].match(/loading="(eager|lazy)"/) || [, 'none'])[1]);
+  ok(cards.length > 0 && cards.slice(0, 4).every((x) => x !== 'lazy') && cards.slice(4).every((x) => x !== 'eager'), 'the first four cards load at once, the rest lazily', cards.join());
+  ok((await (await fetch(W + css)).text()).includes(':focus-visible') && (await (await fetch(W + css)).text()).includes('pointer:coarse'), 'focus is always visible and touch targets are 44px on touch screens');
+}
+
+console.log('Shopper: sign in with an emailed code, return requests');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const PWc = 'coder-long-password-1';
+  const reg = new Browser();
+  await reg.post('/account/register', { email: 'coder@example.com', password: PWc, first_name: 'Co', last_name: 'Der' });
+  await reg.post('/account/verify', { t: new URL(lastLink('http://localhost:8787/account/verify\\?t=[\\w-]+')).searchParams.get('t'), password: PWc });
+  const lastCode = () => { const m = [...fs.readFileSync(LOG, 'utf8').matchAll(/sign-in code: (\d{3}) (\d{3})/g)]; return m.length ? m[m.length - 1][1] + m[m.length - 1][2] : null; };
+  ok((await new Browser().get('/account/login')).text.includes('/account/login/email'), 'the sign-in page offers an emailed code');
+  const before = lastCode();
+  const k = new Browser(), u = new Browser();
+  const rk = await k.post('/account/login/email', { email: 'coder@example.com' });
+  const ru = await u.post('/account/login/email', { email: 'nobody-at-all@example.com' });
+  ok(rk.loc === ru.loc && rk.loc.startsWith('/account/login/email/code'), 'a known and an unknown address get the same reply');
+  const code = lastCode();
+  ok(!!code && code !== before, 'a known address gets a 6-digit code by email');
+  ok((await u.post('/account/login/email/code', { code: code })).loc.startsWith('/account/login/email/code') && !u.jar.has('bp_sess'), 'the code only works in the browser that asked for it');
+  ok((await new Browser().get('/account/login/email/code')).loc?.startsWith('/account/login/email'), 'without the request cookie the code page sends you back');
+  await k.post('/account/login/email/code', { code: code === '000000' ? '111111' : '000000' });
+  ok(!k.jar.has('bp_sess'), 'a wrong code is refused');
+  r = await k.post('/account/login/email/code', { code: code.slice(0, 3) + ' ' + code.slice(3) });
+  ok(k.jar.has('bp_sess') && (await k.get('/account')).status === 200, 'the right code signs in (spaces allowed)');
+  const k2 = new Browser(); k2.jar.set(...[...k.jar].find(([n]) => n.includes('login_code')) ?? ['x', 'y']);
+  ok(!(await k2.post('/account/login/email/code', { code })).loc?.endsWith('/account') && !k2.jar.has('bp_sess'), 'a code works once');
+  // Six wrong tries burn the code.
+  sql('DELETE FROM cms_login_attempts');
+  const b6 = new Browser(); await b6.post('/account/login/email', { email: 'coder@example.com' });
+  const c6 = lastCode();
+  for (let i = 0; i < 7; i++) await b6.post('/account/login/email/code', { code: c6 === '999999' ? '888888' : '999999' });
+  await b6.post('/account/login/email/code', { code: c6 });
+  ok(!b6.jar.has('bp_sess'), 'after too many wrong tries even the right code no longer works');
+  sql("UPDATE cms_tokens SET expires_at = 1 WHERE kind = 'cust_email_code'");
+  sql('DELETE FROM cms_login_attempts');
+  // Return requests
+  await admin.post('/admin/orders/new', { [`qty_${RED}`]: '1', name: 'Co Der', email: 'coder@example.com', country: 'Poland', next: 'paid' });
+  const oid = one(`SELECT id FROM orders WHERE buyer_email_idx = '${idx('coder@example.com')}' ORDER BY created_at DESC LIMIT 1`).id;
+  ok(!(await k.get(`/account/orders/${oid}`)).text.includes('Request a return'), 'no return before the order ships');
+  ok((await k.post(`/account/orders/${oid}/return`, { reason: 'damaged' })).status === 303 && !one(`SELECT 1 x FROM return_requests WHERE order_id = '${oid}'`), 'and the request is refused');
+  await admin.post(`/admin/orders/${oid}/ship`, { carrier: 'usps', tracking: 'RET1' });
+  ok((await k.get(`/account/orders/${oid}`)).text.includes('Request a return'), 'a shipped order offers a return request');
+  await k.post(`/account/orders/${oid}/return`, { reason: 'nonsense' });
+  ok(!one(`SELECT 1 x FROM return_requests WHERE order_id = '${oid}'`), 'an unknown reason is refused');
+  await k.post(`/account/orders/${oid}/return`, { reason: 'damaged', note: 'Corner bent' });
+  await k.post(`/account/orders/${oid}/return`, { reason: 'other' });
+  ok(one(`SELECT COUNT(*) n FROM return_requests WHERE order_id = '${oid}'`).n === 1, 'one open request per order');
+  ok((await k.get(`/account/orders/${oid}`)).text.includes('Return requested'), 'the shopper sees the request');
+  ok((await new Browser().post(`/account/orders/${oid}/return`, { reason: 'damaged' })).loc?.startsWith('/account/login'), 'only the signed-in owner can ask');
+  const ap = (await admin.get(`/admin/orders/${oid}`)).text;
+  ok(ap.includes('Return requested by the buyer') && ap.includes('Corner bent'), 'staff see the request on the order');
+  ok((await admin.get('/admin')).text.includes('return requests'), 'and on Home');
+  const rid = one(`SELECT id FROM return_requests WHERE order_id = '${oid}'`).id;
+  await admin.post(`/admin/orders/${oid}/return-requests/${rid}/close`, {});
+  ok(one(`SELECT status s FROM return_requests WHERE id = ${rid}`).s === 'closed', 'staff mark it as handled');
+}
+
+console.log('Admin feedback: toasts, banner tones, field errors, layout');
+{
+  const keep = { name: one("SELECT value v FROM cms_settings WHERE key = 'store_name'")?.v ?? 'Example', email: one("SELECT value v FROM cms_settings WHERE key = 'contact_email'")?.v ?? 'hello@example.com' };
+  const gen = (o = {}) => ({ store_name: keep.name, contact_email: keep.email, store_description: '', time_zone: 'UTC', low_stock_threshold: '5', ...o });
+  let x = await admin.follow(await admin.post('/admin/settings/general', gen()));
+  ok(x.text.includes('class="toast-pop"') && x.text.includes('>Saved.<') && !x.text.includes('banner-ok'), 'a short success is a toast, not a banner');
+  x = await admin.follow(await admin.post('/admin/settings/general', gen({ contact_email: 'not-an-email' })));
+  ok(/class="toast banner banner-err"[^>]*data-field="contact_email"/.test(x.text), 'a field error names its field (shown under it by the admin script)');
+  x = await admin.get('/admin/settings/general');
+  ok(x.text.includes('class="set-sec"') && x.text.includes('class="set-about"'), 'settings pages use the annotated two-column layout');
+  ok(fs.readFileSync(new URL('../src/routes/admin/index.tsx', import.meta.url), 'utf8').includes('<Banner tone="warn" title="Email is not set up.">') && fs.readFileSync(new URL('../src/routes/admin/shipping.tsx', import.meta.url), 'utf8').includes('<Banner tone="warn"'), 'system notices (email not set up, no shipping zones) are warnings, not errors');
+  ok((await admin.get('/admin/orders?tab=attention&q=zzzz-nothing')).text.includes('Create order') , 'an empty list offers its primary action');
+  const js = fs.readFileSync(new URL('../public/js/admin.js', import.meta.url), 'utf8');
+  ok(js.includes('[data-toast-pop]') && js.includes("'.banner[data-field]'") && js.includes('[data-notice]'), 'the admin script handles toasts, field errors and dismissible notices');
+  // Flash cookie: only same-site next steps and known field names survive.
+  const fb = new Browser(); fb.jar.set('bp_flash', encodeURIComponent(JSON.stringify({ kind: 'info', msg: 'Hello there, this is a long message', cta: { label: 'Go', href: '//evil.example' }, field: 'a b' })));
+  const fr = await fb.get('/account/login');
+  ok(!fr.text.includes('evil.example'), 'a cross-site next-step link in the message cookie is dropped');
+}
+
+console.log('Subscriptions');
+{
+  const tick = async () => { await fetch(`${W}/__scheduled?cron=*+*+*+*+*`); await sleep(1500); };
+  sql('DELETE FROM cms_login_attempts');
+  sql('UPDATE discounts SET active = 0'); // codes and automatic discounts are tested above
+  const SUB = WHITE;
+  sql(`UPDATE stock SET qty = 40 WHERE slug = '${SUB}'`);
+  const price = one(`SELECT price_cents p FROM products WHERE slug = '${SUB}'`).p;
+  // Staff add plans on the product page.
+  let x = await admin.post(`/admin/products/${SUB}/plans`, { interval: 'month', interval_count: '1', discount_pct: '10' });
+  ok(x.status === 303 && one(`SELECT COUNT(*) n FROM subscription_plans WHERE product_slug = '${SUB}' AND active = 1`).n === 1, 'staff add a "subscribe and save" plan to a product');
+  await admin.post(`/admin/products/${SUB}/plans`, { interval: 'month', interval_count: '1', discount_pct: '5' });
+  ok(one(`SELECT COUNT(*) n FROM subscription_plans WHERE product_slug = '${SUB}' AND active = 1`).n === 1, 'the same schedule twice is refused');
+  x = await admin.follow(await admin.post(`/admin/products/${SUB}/plans`, { interval: 'week', interval_count: '0' }));
+  ok(/banner-err"[^>]*data-field="interval_count"/.test(x.text), 'a bad plan names the field to fix');
+  await admin.post(`/admin/products/${SUB}/plans`, { interval: 'week', interval_count: '2', discount_pct: '' });
+  const plan = one(`SELECT id FROM subscription_plans WHERE product_slug = '${SUB}' AND interval = 'month'`).id;
+  const plan2 = one(`SELECT id FROM subscription_plans WHERE product_slug = '${SUB}' AND interval = 'week'`).id;
+  x = await admin.get(`/admin/products/${SUB}`);
+  ok(x.text.includes('Purchase options') && x.text.includes('Every month, save 10%') && x.text.includes('Every 2 weeks'), 'the product page lists its plans');
+  // Storefront
+  x = await new Browser().get(`/shop/${SUB}`);
+  ok(x.text.includes('name="purchase"') && x.text.includes('data-plan-label="Every month, save 10%"') && x.text.includes('Subscribing needs an account'), 'the product page offers one-time or subscribe, and says subscribing needs an account');
+  const pv = JSON.parse((await new Browser().req('POST', '/api/cms/discounts/preview', { json: { lines: [{ slug: SUB, qty: 2, plan }] } })).text);
+  ok(pv.subscriptionCents === Math.floor(price * 2 * 10 / 100) && pv.discountCents === pv.subscriptionCents, 'the cart preview prices the subscription saving', JSON.stringify(pv));
+  const subLine = (o = {}) => shopOrder({ lines: [{ slug: SUB, qty: 2, plan }], buyer: { name: 'Sub Scriber', email: 'subscriber@example.com', country: 'Germany', address: '2 Ring', city: 'Berlin', postalCode: '10115', phone: '+49 30 2' }, ...o });
+  x = await new Browser().req('POST', '/api/cms/orders', { json: subLine(), origin: W });
+  ok(x.status === 403 && x.text.includes('subscription_needs_account'), 'a guest cannot subscribe');
+  const PWs = 'subscriber-long-password-1';
+  const sb = new Browser();
+  await sb.post('/account/register', { email: 'subscriber@example.com', password: PWs, first_name: 'Sub', last_name: 'Scriber' });
+  await sb.post('/account/verify', { t: new URL(lastLink('http://localhost:8787/account/verify\\?t=[\\w-]+')).searchParams.get('t'), password: PWs });
+  x = await sb.req('POST', '/api/cms/orders', { json: subLine({ lines: [{ slug: RED, qty: 1, plan }] }), origin: W });
+  ok(x.status === 400 && x.text.includes('lines.plan'), "a plan can't be used on another product");
+  x = await sb.req('POST', '/api/cms/orders', { json: subLine(), origin: W });
+  const first = JSON.parse(x.text).orderId;
+  const fo = first ? order(first) : null;
+  ok(x.status === 201 && fo && fo.discount_cents === Math.floor(price * 2 * 10 / 100) && fo.discount_title === 'Subscribe and save', 'a signed-in shopper subscribes at checkout; the order carries the saving', x.text);
+  let sub = one(`SELECT * FROM subscriptions WHERE origin_order_id = '${first}'`);
+  ok(sub && sub.status === 'pending' && sub.pii && !sub.pii.includes('2 Ring') && sub.discount_pct === 10 && sub.quantity === 2, 'the subscription waits for the first payment; its address is sealed');
+  ok((await sb.get('/account/subscriptions')).text.includes('Waiting for the first payment'), 'the shopper sees it in their account');
+  await admin.post('/admin/settings/webhooks/new', { url: 'https://hooks.example.com/subs', current: 'correct horse battery' });
+  await admin.post(`/admin/orders/${first}/mark-paid`, {});
+  sub = one(`SELECT * FROM subscriptions WHERE id = '${sub.id}'`);
+  const month = 28 * 86400_000;
+  ok(sub.status === 'active' && sub.next_at > Date.now() + month, 'paying the first order starts it; the next renewal is a month out');
+  // Plans are copied: removing the plan doesn't touch the subscription.
+  await admin.post(`/admin/products/${SUB}/plans/${plan}/archive`, {});
+  ok(one(`SELECT active a FROM subscription_plans WHERE id = ${plan}`).a === 0 && !(await new Browser().get(`/shop/${SUB}`)).text.includes('save 10%'), 'a removed plan leaves the shop');
+  // Skip: the due date passes without an order.
+  await sb.post(`/account/subscriptions/${sub.id}/skip`, {});
+  sql(`UPDATE subscriptions SET next_at = ${Date.now() - 1000} WHERE id = '${sub.id}'`);
+  await tick();
+  sub = one(`SELECT * FROM subscriptions WHERE id = '${sub.id}'`);
+  ok(sub.cycles === 0 && sub.skip_next === 0 && sub.next_at > Date.now() + month - 86400_000, 'a skipped delivery makes no order and moves the date on');
+  // Renewal: a new order, invoiced and emailed.
+  sql(`UPDATE subscriptions SET next_at = ${Date.now() - 1000} WHERE id = '${sub.id}'`);
+  await tick(); await tick();
+  sub = one(`SELECT * FROM subscriptions WHERE id = '${sub.id}'`);
+  const ro = sub.last_order_id !== first ? order(sub.last_order_id) : null;
+  ok(sub.cycles === 1 && ro && ro.status === 'awaiting_payment' && ro.btcpay_invoice_id && ro.discount_cents === Math.floor(price * 2 * 10 / 100), 'when due, a renewal order is made at the subscribed price and invoiced', JSON.stringify(ro));
+  ok(one(`SELECT COUNT(*) n FROM subscription_orders WHERE subscription_id = '${sub.id}'`).n === 2, 'each order is recorded once per cycle');
+  ok(one(`SELECT customer_id c FROM cms_order_meta WHERE order_id = '${ro.id}'`)?.c === sub.customer_id, "the renewal is in the shopper's order history");
+  ok((await sb.get('/account/subscriptions')).text.includes('Pay renewal'), 'the shopper can pay the open renewal from their account');
+  x = await sb.post(`/account/subscriptions/${sub.id}/pay`, {});
+  ok(x.status === 303 && /^https?:\/\//.test(x.loc || ''), 'Pay renewal opens the invoice', x.loc);
+  // Unpaid past the grace: the order expires and the subscription pauses.
+  sql(`UPDATE subscriptions SET last_order_at = ${Date.now() - 4 * 86400_000} WHERE id = '${sub.id}'`);
+  await tick();
+  ok(one(`SELECT reminded r FROM subscriptions WHERE id = '${sub.id}'`).r === 1, 'one reminder after 3 days');
+  sql(`UPDATE subscriptions SET last_order_at = ${Date.now() - 8 * 86400_000} WHERE id = '${sub.id}'`);
+  await tick();
+  sub = one(`SELECT * FROM subscriptions WHERE id = '${sub.id}'`);
+  ok(sub.status === 'paused' && sub.pause_reason === 'unpaid' && order(ro.id).status === 'expired', 'after 7 days unpaid, the renewal expires (stock back) and the subscription pauses');
+  ok((await sb.get('/account/subscriptions')).text.includes('Paused: a renewal wasn’t paid'), 'the shopper sees why');
+  // Resume: renews straight away (its date is past).
+  await sb.post(`/account/subscriptions/${sub.id}/resume`, {});
+  await tick();
+  sub = one(`SELECT * FROM subscriptions WHERE id = '${sub.id}'`);
+  ok(sub.status === 'active' && sub.cycles === 2 && order(sub.last_order_id).status === 'awaiting_payment', 'resuming makes the missed renewal');
+  await admin.post(`/admin/orders/${sub.last_order_id}/mark-paid`, {});
+  // Ownership and staff
+  const stranger = new Browser();
+  sql('DELETE FROM cms_login_attempts');
+  await stranger.post('/account/register', { email: 'stranger@example.com', password: 'stranger-long-password-1', first_name: 'S', last_name: 'T' });
+  await stranger.post('/account/verify', { t: new URL(lastLink('http://localhost:8787/account/verify\\?t=[\\w-]+')).searchParams.get('t'), password: 'stranger-long-password-1' });
+  const sx = await stranger.post(`/account/subscriptions/${sub.id}/cancel`, {});
+  ok(stranger.jar.has('bp_sess') && sx.status === 404 && one(`SELECT status s FROM subscriptions WHERE id = '${sub.id}'`).s === 'active', "another shopper can't touch it", `${sx.status} ${sx.loc}`);
+  x = await admin.get('/admin/subscriptions');
+  ok(x.text.includes(sub.id) && x.text.includes('Every month'), 'staff see subscriptions');
+  x = await admin.get(`/admin/subscriptions/${sub.id}`);
+  ok(x.text.includes('2 Ring') && x.text.includes('Renewal 2') && x.text.includes('First order'), 'the detail page shows the delivery address and every order');
+  ok(one(`SELECT COUNT(*) n FROM cms_pii_access WHERE action = 'Viewed subscription' AND subject = '${sub.id}'`).n >= 1, 'viewing the address is logged');
+  await admin.post(`/admin/subscriptions/${sub.id}/pause`, {});
+  ok(one(`SELECT status s, pause_reason r FROM subscriptions WHERE id = '${sub.id}'`).r === 'staff', 'staff can pause it');
+  await sb.post(`/account/subscriptions/${sub.id}/resume`, {});
+  ok(one(`SELECT status s FROM subscriptions WHERE id = '${sub.id}'`).s === 'paused', "the shopper can't resume what the shop paused");
+  await sb.post(`/account/subscriptions/${sub.id}/cancel`, {});
+  sub = one(`SELECT * FROM subscriptions WHERE id = '${sub.id}'`);
+  ok(sub.status === 'cancelled' && sub.pii === null && sub.next_at === null, 'cancelling ends it and erases its address');
+  {
+    const ev = (name) => sql(`SELECT payload FROM webhook_deliveries WHERE event = '${name}'`).map((d) => JSON.parse(d.payload));
+    const started = ev('subscription.started'), ended = ev('subscription.cancelled');
+    ok(started.some((e) => e.data.subscription.id === sub.id && e.data.subscription.status === 'active' && e.data.subscription.origin_order === first), 'webhooks: paying the first order queues subscription.started');
+    ok(ended.some((e) => e.data.subscription.id === sub.id && e.data.subscription.status === 'cancelled'), 'webhooks: cancelling queues subscription.cancelled');
+    ok(!sql("SELECT payload FROM webhook_deliveries WHERE event LIKE 'subscription.%'").some((d) => /Ring|@example|Hauptstrasse|sub\.buyer/i.test(d.payload)), 'webhooks: subscription events carry no address or email');
+    sql('DELETE FROM webhook_deliveries'); sql('DELETE FROM webhook_endpoints');
+  }
+  // A second subscription ends with the account.
+  x = await sb.req('POST', '/api/cms/orders', { json: subLine({ lines: [{ slug: SUB, qty: 1, plan: plan2 }] }), origin: W });
+  const s2 = one(`SELECT id FROM subscriptions WHERE origin_order_id = '${JSON.parse(x.text).orderId}'`);
+  ok(!!s2, 'a two-weekly plan works too');
+  await sb.post('/account/delete', { current: PWs });
+  ok(one(`SELECT status s, pii FROM subscriptions WHERE id = '${s2.id}'`).s === 'cancelled' && one(`SELECT pii FROM subscriptions WHERE id = '${s2.id}'`).pii === null, 'deleting the account cancels its subscriptions and erases their address');
+  // An unpaid first order: the pending subscription never starts.
+  sql('DELETE FROM cms_login_attempts');
+}
+
+console.log('Bitpify Email');
+{
+  const tick = async () => { await fetch(`${W}/__scheduled?cron=*+*+*+*+*`); await sleep(1500); };
+  sql('DELETE FROM cms_login_attempts');
+  const log = () => fs.readFileSync(LOG, 'utf8');
+  const subscribeConfirmed = async (email) => {
+    const b = new Browser();
+    await b.post('/api/cms/newsletter', { email }, { headers: { referer: 'http://127.0.0.1:8787/account' } });
+    const u = lastLink('http://localhost:8787/account/newsletter/confirm\\?t=[\\w-]+');
+    await b.post('/account/newsletter/confirm', { t: new URL(u).searchParams.get('t') });
+  };
+  // Templates
+  let x = await admin.get('/admin/newsletter/campaigns/new');
+  ok(x.text.includes('New drop') && x.text.includes('Discount offer') && x.text.includes('Use template'), 'a new campaign starts from a template');
+  x = await admin.post('/admin/newsletter/campaigns/new', { template: 'drop' });
+  const cid = x.loc.split('/').pop();
+  let cp = one(`SELECT * FROM cms_campaigns WHERE id = '${cid}'`);
+  ok(cp && cp.subject === 'Just dropped' && JSON.parse(cp.blocks).map((b) => b.t).join() === 'heading,text,product,button', 'the template fills subject, preview text and blocks');
+  // Editor: fields, add, move, remove
+  const form = (blocks, extra = {}) => {
+    const f = { subject: 'Silver is back', preheader: 'Only 40 bars', segment_id: '', utm: '1', ...extra };
+    blocks.forEach((b, i) => { for (const [k, v] of Object.entries(b)) f[`b${i}.${k}`] = v; });
+    return f;
+  };
+  const base3 = [{ t: 'heading', text: 'Back in stock' }, { t: 'text', text: 'Hi **all**\n\n[See it](/shop) [x](javascript:alert(1))' }, { t: 'product', slug: WHITE }];
+  await admin.post(`/admin/newsletter/campaigns/${cid}`, form(base3, { op: 'add:button' }));
+  cp = one(`SELECT * FROM cms_campaigns WHERE id = '${cid}'`);
+  ok(cp.subject === 'Silver is back' && cp.preheader === 'Only 40 bars' && JSON.parse(cp.blocks).length === 4 && JSON.parse(cp.blocks)[3].t === 'button', 'saving keeps the fields and adds a block');
+  await admin.post(`/admin/newsletter/campaigns/${cid}`, form([...base3, { t: 'button', label: 'Shop silver', href: '/shop' }], { op: 'up:3' }));
+  ok(JSON.parse(one(`SELECT blocks FROM cms_campaigns WHERE id = '${cid}'`).blocks).map((b) => b.t).join() === 'heading,text,button,product', 'blocks move');
+  await admin.post(`/admin/newsletter/campaigns/${cid}`, form([...base3, { t: 'divider' }], { op: 'remove:3' }));
+  ok(JSON.parse(one(`SELECT blocks FROM cms_campaigns WHERE id = '${cid}'`).blocks).length === 3, 'and are removed');
+  x = await admin.get(`/admin/newsletter/campaigns/${cid}`);
+  const wName = one(`SELECT name FROM products WHERE slug = '${WHITE}'`).name;
+  const canvas = x.text.slice(x.text.indexOf('class="email-canvas"'), x.text.indexOf('id="test-email"'));
+  ok(canvas.includes(wName) && canvas.includes('See it') && !canvas.includes('javascript:') && x.text.includes('Only 40 bars'), 'the preview shows the product and preview text, without unsafe links');
+  // Test send
+  await admin.post(`/admin/newsletter/campaigns/${cid}/test`, { email: 'owner@example.com' });
+  ok(/\[mail:dev\] to=owner@example\.com subject="\[TEST\] Silver is back"/.test(log()), 'a test goes to the given address');
+  // Scheduling
+  await admin.post(`/admin/newsletter/campaigns/${cid}/schedule`, { when: '2020-01-01T10:00' });
+  ok(one(`SELECT scheduled_at s FROM cms_campaigns WHERE id = '${cid}'`).s === null, 'a time in the past is refused');
+  const later = new Date(Date.now() + 2 * 86400_000);
+  const pad = (n) => String(n).padStart(2, '0');
+  await admin.post(`/admin/newsletter/campaigns/${cid}/schedule`, { when: `${later.getUTCFullYear()}-${pad(later.getUTCMonth() + 1)}-${pad(later.getUTCDate())}T10:00` });
+  ok(one(`SELECT scheduled_at s FROM cms_campaigns WHERE id = '${cid}'`).s > Date.now(), 'a campaign can be scheduled');
+  ok((await admin.get('/admin/newsletter')).text.includes('Scheduled'), 'the list shows it as scheduled');
+  await tick();
+  ok(one(`SELECT status s FROM cms_campaigns WHERE id = '${cid}'`).s === 'draft', 'it waits for its time');
+  sql(`UPDATE cms_campaigns SET scheduled_at = ${Date.now() - 1000} WHERE id = '${cid}'`);
+  for (let i = 0; i < 4 && one(`SELECT status s FROM cms_campaigns WHERE id = '${cid}'`).s !== 'sent'; i++) await tick();
+  cp = one(`SELECT * FROM cms_campaigns WHERE id = '${cid}'`);
+  ok(cp.status === 'sent' && cp.scheduled_at === null && cp.total > 0, 'at its time the cron sends it', JSON.stringify({ s: cp.status, t: cp.total }));
+  ok(cp.rendered_html.includes(`/email/c/${cid}/`) && !cp.rendered_html.includes('href="http://localhost:8787/shop"'), 'every link in the sent email goes through the click counter');
+  const links = sql(`SELECT * FROM cms_email_links WHERE owner = 'c:${cid}' ORDER BY id`);
+  ok(links.length === 2 && links.every((l) => l.url.includes('utm_source=bitpify') && l.url.includes('utm_campaign=silver-is-back')), 'shop links carry UTM tags', JSON.stringify(links));
+  // Clicks
+  const shopLinkId = links.find((l) => l.url.includes('/shop?')).id;
+  let ck = await fetch(`${W}/email/c/${cid}/${shopLinkId}`, { redirect: 'manual' });
+  ok(ck.status === 302 && ck.headers.get('location').includes('/shop?utm_source=bitpify'), 'a click redirects to the page');
+  await fetch(`${W}/email/c/${cid}/${shopLinkId}`, { redirect: 'manual' });
+  ok(one(`SELECT clicks FROM cms_email_links WHERE owner = 'c:${cid}' AND id = ${shopLinkId}`).clicks === 2, 'and is counted');
+  ck = await fetch(`${W}/email/c/${cid}/999`, { redirect: 'manual' });
+  ok(ck.status === 302 && ck.headers.get('location') === '/', 'an unknown link goes to the home page (no open redirect)');
+  x = await admin.get(`/admin/newsletter/campaigns/${cid}`);
+  ok(x.text.includes('Clicks by link') && x.text.includes('See it') && x.text.includes('record who clicked'), 'the report shows clicks per link, and says nobody is tracked');
+  x = await admin.post(`/admin/newsletter/campaigns/${cid}/duplicate`, {});
+  ok(one(`SELECT COUNT(*) n FROM cms_campaigns WHERE subject = 'Silver is back' AND status = 'draft'`).n === 1, 'a sent campaign can be duplicated into a new draft');
+  // Automations
+  x = await admin.get('/admin/newsletter?tab=automations');
+  ok(x.text.includes('Welcome new subscribers') && x.text.includes('Win back past customers'), 'two automations are offered, off by default');
+  await subscribeConfirmed('before-welcome@example.com');
+  await admin.post('/admin/newsletter/automations/welcome', { subject: 'Welcome to the club', preheader: 'Hi', 'b0.t': 'text', 'b0.text': 'Glad you are here.', op: 'save' });
+  await admin.post('/admin/newsletter/automations/welcome/toggle', {});
+  ok(one("SELECT enabled e FROM cms_email_automations WHERE key = 'welcome'").e === 1, 'the welcome email can be turned on');
+  await subscribeConfirmed('welcome-me@example.com');
+  await tick();
+  const wl = log();
+  ok(/to=welcome-me@example\.com subject="Welcome to the club"/.test(wl) && !/to=before-welcome@example\.com subject="Welcome to the club"/.test(wl), 'new subscribers get it; earlier ones do not');
+  await tick();
+  ok((log().match(/to=welcome-me@example\.com subject="Welcome to the club"/g) ?? []).length === 1, 'nobody gets it twice');
+  x = await admin.post('/admin/newsletter/automations/winback', { subject: 'Miss you', days: '5', op: 'save' });
+  ok(one("SELECT days d FROM cms_email_automations WHERE key = 'winback'").d === 90, 'win-back days must be 14 to 730');
+  ok((await admin.post('/admin/newsletter/automations/nope', { subject: 'x' })).status === 404, 'only the two automations exist');
+  // Bounce protection (Resend webhook)
+  ok((await fetch(`${W}/api/cms/email/webhook`, { method: 'POST', body: '{}' })).status === 404, 'without a signing secret the webhook is off');
+  const key = crypto.randomBytes(24);
+  await admin.post('/admin/settings/integrations/email', { RESEND_WEBHOOK_SECRET: `whsec_${key.toString('base64')}`, current: 'correct horse battery' });
+  ok(one("SELECT COUNT(*) n FROM integration_secrets WHERE name = 'RESEND_WEBHOOK_SECRET'").n === 1, 'the signing secret is saved in Settings');
+  const hook = async (ev, sign = true, ts = Math.floor(Date.now() / 1000)) => {
+    const body = JSON.stringify(ev);
+    const sig = crypto.createHmac('sha256', key).update(`msg_${ts}.${ts}.${body}`).digest('base64');
+    return fetch(`${W}/api/cms/email/webhook`, { method: 'POST', body, headers: { 'svix-id': `msg_${ts}`, 'svix-timestamp': String(ts), 'svix-signature': `v1,${sign ? sig : 'AAAA' + sig.slice(4)}` } });
+  };
+  let h = await hook({ type: 'email.bounced', data: { to: ['welcome-me@example.com'], bounce: { type: 'Permanent' } } }, false);
+  ok(h.status === 401 && one(`SELECT status s FROM cms_subscribers WHERE email = '${idx('welcome-me@example.com')}'`).s === 'subscribed', 'a forged event is refused');
+  h = await hook({ type: 'email.bounced', data: { to: ['welcome-me@example.com'], bounce: { type: 'Permanent' } } }, true, Math.floor(Date.now() / 1000) - 3600);
+  ok(h.status === 401, 'an old (replayed) event is refused');
+  h = await hook({ type: 'email.bounced', data: { to: ['Fan <welcome-me@example.com>'], bounce: { type: 'Permanent' } } });
+  let row = one(`SELECT status s, suppressed x FROM cms_subscribers WHERE email = '${idx('welcome-me@example.com')}'`);
+  ok(h.status === 204 && row.s === 'unsubscribed' && row.x === 'bounce', 'a hard bounce unsubscribes the address');
+  await hook({ type: 'email.bounced', data: { to: ['before-welcome@example.com'], bounce: { type: 'Transient' } } });
+  ok(one(`SELECT status s FROM cms_subscribers WHERE email = '${idx('before-welcome@example.com')}'`).s === 'subscribed', 'a temporary bounce does not');
+  await hook({ type: 'email.complained', data: { to: ['before-welcome@example.com'] } });
+  ok(one(`SELECT suppressed x FROM cms_subscribers WHERE email = '${idx('before-welcome@example.com')}'`).x === 'complaint', 'a spam complaint unsubscribes too');
+  ok((await admin.get('/admin/newsletter?tab=subscribers')).text.includes('Marked as spam'), 'staff see why');
+  sql("DELETE FROM cms_tokens WHERE kind = 'nl_confirm'"); // one confirmation email per address per day
+  await subscribeConfirmed('welcome-me@example.com');
+  ok(one(`SELECT status s, suppressed x FROM cms_subscribers WHERE email = '${idx('welcome-me@example.com')}'`).x === null, 'confirming again clears it');
+  await admin.post('/admin/settings/integrations/email', { clear_RESEND_WEBHOOK_SECRET: '1', current: 'correct horse battery' });
+  await admin.post('/admin/newsletter/automations/welcome/toggle', {});
+}
+
+console.log('Settings layout and kept input');
+{
+  for (const [path, title] of [['/admin/settings/checkout', 'BTCPay connection'], ['/admin/settings/notifications', 'Email sender'], ['/admin/settings/staff', 'Your passkeys'], ['/admin/settings/privacy', 'Unpaid order requests'], ['/admin/settings/taxes', 'VAT rates'], ['/admin/settings/emails', 'Invoice'], ['/admin/settings/policies', 'Refund policy']]) {
+    const x = await admin.get(path);
+    ok(x.status === 200 && /class="set-sec"[^>]*>\s*<div class="set-about"><h2[^>]*>/.test(x.text) && x.text.includes(`>${title}</h2>`), `annotated layout: ${path}`);
+  }
+  const staffId = one("SELECT id FROM cms_admins WHERE role = 'staff' LIMIT 1")?.id;
+  if (staffId) ok((await admin.get(`/admin/settings/staff/${staffId}`)).text.includes('class="set-sec"'), "a staff member's access page is annotated too");
+  const js = (await new Browser().get(`/js/admin.js`)).text;
+  ok(js.includes("'bp-typed'") && /password\|hidden\|file/.test(js) && js.includes('.banner-err'), 'admin forms keep typed values after an error, never passwords or hidden fields');
+}
+
+console.log('Admin password recovery (no Cloudflare)');
+{
+  sql('DELETE FROM cms_login_attempts');
+  ok((await new Browser().get('/admin/login')).text.includes('/admin/login/forgot'), 'the admin login links to "Forgot your password?"');
+  const f0 = await new Browser().get('/admin/login/forgot'); ok(f0.status === 200, 'the forgot page opens'); strictCsp(f0, '/admin/login/forgot');
+  // A throwaway staff member who has a passkey, an authenticator app and a session.
+  await admin.post('/admin/settings/staff/add', { email: 'recover@example.com', name: 'Rec', password: 'first password 123', perm: ['orders'] });
+  const rid = one("SELECT id FROM cms_admins WHERE email = 'recover@example.com'").id;
+  sql(`INSERT INTO cms_admin_passkeys(id, admin_id, public_key, counter, transports, name, created_at) VALUES ('pk-rec','${rid}','x',0,'','Phone',1)`);
+  sql(`INSERT INTO cms_admin_totp(owner_id, secret, confirmed_at, last_step) VALUES ('${rid}','x',1,0)`);
+  const rb = new Browser();
+  await rb.post('/admin/login', { email: 'recover@example.com', password: 'first password 123' });
+  // Same reply and same work for a staff address and an unknown one.
+  const k1 = new Browser(), k2 = new Browser();
+  const fk = await k1.follow(await k1.post('/admin/login/forgot', { email: 'recover@example.com' }));
+  const fu = await k2.follow(await k2.post('/admin/login/forgot', { email: 'nobody-here@example.com' }));
+  ok(flashOf(fk.text) === flashOf(fu.text) && one("SELECT COUNT(*) n FROM cms_tokens WHERE kind = 'admin_reset_noop'").n >= 1, 'the forgot-password reply and work are the same for an unknown address');
+  const link = lastLink('http://localhost:8787/admin/login/reset/[\\w-]+');
+  ok(!!link && /subject="Reset your/.test(fs.readFileSync(LOG, 'utf8').split('\n').filter((l) => l.includes('to=recover@example.com')).pop() || ''), 'a known staff address gets the reset email');
+  const rp = pathOf(link);
+  ok((await new Browser().get(rp)).status === 200, 'the link opens the new-password form');
+  let x = await new Browser().post(rp, { password: 'short' });
+  ok(x.loc === rp, 'a short password is refused');
+  x = await new Browser().post(rp, { password: 'a brand new passphrase 77' });
+  ok(x.loc === '/admin/login', 'a valid new password is saved');
+  ok(one(`SELECT COUNT(*) n FROM cms_admin_passkeys WHERE admin_id = '${rid}'`).n === 0, 'a reset removes the passkeys…');
+  ok(one(`SELECT COUNT(*) n FROM cms_admin_totp WHERE owner_id = '${rid}'`).n === 1, '…but keeps the authenticator app (the inbox is not a second factor)');
+  ok(one(`SELECT COUNT(*) n FROM cms_sessions WHERE kind = 'admin' AND subject_id = '${rid}'`).n === 0, '…and signs the account out everywhere');
+  ok((await rb.get('/admin')).loc === '/admin/login', 'the old browser is signed out');
+  ok((await new Browser().post(rp, { password: 'another passphrase 88' })).loc === '/admin/login/forgot', 'the link works once');
+  const old = new Browser(); await old.post('/admin/login', { email: 'recover@example.com', password: 'first password 123' });
+  ok(!old.jar.has('bp_admin') && !(await old.get('/admin/login/code')).text.includes('Enter your code'), 'the old password no longer works');
+  const nw = new Browser(); r = await nw.post('/admin/login', { email: 'recover@example.com', password: 'a brand new passphrase 77' });
+  ok(r.loc === '/admin/login/code', 'the new password still asks for a code');
+  ok(!!one("SELECT 1 x FROM cms_pii_access WHERE action = 'Password reset by email link'"), 'the reset is in the access log');
+  ok((await new Browser().get('/admin/login/reset/not-a-real-token')).loc === '/admin/login/forgot', 'a made-up link is refused');
+  // Expired link
+  await new Browser().post('/admin/login/forgot', { email: 'recover@example.com' });
+  const l2 = lastLink('http://localhost:8787/admin/login/reset/[\\w-]+');
+  sql("UPDATE cms_tokens SET expires_at = 1 WHERE kind = 'admin_reset'");
+  ok((await new Browser().get(pathOf(l2))).loc === '/admin/login/forgot', 'an expired link is refused');
+  // Throttle: 5 per 15 minutes per address.
+  sql('DELETE FROM cms_login_attempts');
+  for (let i = 0; i < 9; i++) await new Browser().post('/admin/login/forgot', { email: 'recover@example.com' });
+  ok(one("SELECT COUNT(*) n FROM cms_tokens WHERE kind = 'admin_reset' AND expires_at > " + Date.now()).n === 6, 'asking again and again is throttled');
+  // Owner: send a link / reset two-step for staff
+  sql('DELETE FROM cms_login_attempts');
+  const mark = fs.readFileSync(LOG, 'utf8').length;
+  const deny = staff;
+  ok((await deny.post(`/admin/settings/staff/${rid}/reset-link`, {})).status === 403, 'only the owner can send a staff reset link');
+  ok((await deny.post(`/admin/settings/staff/${rid}/reset-2fa`, {})).status === 403, 'only the owner can reset someone\'s two-step');
+  await admin.post(`/admin/settings/staff/${rid}/reset-link`, {});
+  ok(/to=recover@example\.com subject="Choose a new password[\s\S]*\/admin\/login\/reset\//.test(fs.readFileSync(LOG, 'utf8').slice(mark)), 'the owner can email a staff member a reset link');
+  await admin.post(`/admin/settings/staff/${rid}/reset-2fa`, {});
+  ok(one(`SELECT COUNT(*) n FROM cms_admin_totp WHERE owner_id = '${rid}'`).n === 0, 'the owner can clear a locked-out staff member\'s two-step');
+  ok(!!one("SELECT 1 x FROM cms_activity WHERE what LIKE 'Reset two-step%'") || !!one("SELECT 1 x FROM cms_pii_access WHERE action LIKE 'Reset two-step%'"), 'it is logged');
+  ok((await admin.post('/admin/settings/staff/not-an-id/reset-link', {})).status === 404, 'an unknown staff id is a 404');
+  sql(`DELETE FROM cms_admins WHERE id = '${rid}'`);
+  sql("DELETE FROM cms_tokens WHERE kind LIKE 'admin_reset%'");
+}
+
+await admin.post(`/admin/settings/staff/${samId}`, { perm: ['theme'] });
+for (const p of ['/account/login', '/account/register', '/account/reset']) { const x = await new Browser().get(p); ok(x.status === 200, `GET ${p}`); strictCsp(x, p); }
+for (const p of ['/account', '/account/subscriptions', '/account/addresses', '/account/profile', '/account/newsletter']) { const x = await rb.get(p); ok(x.status === 200, `GET ${p} (signed in)`); strictCsp(x, p); }
+for (const p of ['/admin/login', '/blogs/news', '/policies/refund-policy', '/pages/about-us']) strictCsp(await (p.startsWith('/admin') ? new Browser() : visitor).get(p), p);
+cspCheck('account, sign-in and content pages');
+
+console.log('Accessibility (axe-core over every page: WCAG 2.0/2.1/2.2 A and AA)');
+// jsdom runs the DOM rules (labels, landmarks, aria, structure). Contrast and
+// focus visuals need a real browser; those are the manual part of the pass.
+const axeSource = fs.readFileSync('node_modules/axe-core/axe.min.js', 'utf8');
+const { JSDOM, VirtualConsole } = await import('jsdom');
+const silence = () => new VirtualConsole();
+console.log('Admin save bar');
+{
+  const { JSDOM: SBDOM, VirtualConsole: SBVC } = await import('jsdom');
+  const page = await admin.get('/admin/collections/new');
+  const dom = new SBDOM(page.text, { url: `${W}/admin/collections/new`, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: new SBVC() });
+  const w = dom.window, d = w.document;
+  w.eval(fs.readFileSync(new URL('../public/js/admin.js', import.meta.url), 'utf8'));
+  const bar = d.querySelector('.ctx-save');
+  ok(d.documentElement.classList.contains('has-savebar') && bar && bar.hidden, 'save bar: present but hidden until something changes');
+  ok(!!d.querySelector('form .save-bar button[type=submit]'), 'save bar: the normal Save button stays in the page (no-JS fallback)');
+  const field = d.querySelector('form input[type=text]');
+  const form = field.closest('form');
+  const typeInto = (v) => { field.value = v; field.dispatchEvent(new w.Event('input', { bubbles: true })); };
+  const original = field.value;
+  typeInto('x');
+  ok(!bar.hidden && bar.textContent.includes('Unsaved changes') && bar.querySelector('[data-ctx-save]').textContent === d.querySelector('.save-bar button[type=submit]').textContent, 'save bar: a change shows "Unsaved changes" with the form\'s own button label');
+  ok(bar.getAttribute('role') === 'region' && bar.getAttribute('aria-label') === 'Unsaved changes', 'save bar: labelled');
+  typeInto(original);
+  ok(bar.hidden, 'save bar: it goes away again when the values return to what was saved');
+  typeInto('y');
+  ok(!bar.hidden, 'save bar: and comes back on the next change');
+  bar.querySelector('[data-ctx-discard]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  ok(field.value === original && bar.hidden, 'save bar: Discard resets the form and hides the bar');
+  const link = d.querySelector('a[href^="/admin/"]:not([target])');
+  let ev = new w.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+  link.dispatchEvent(ev);
+  ok(!ev.defaultPrevented, 'save bar: links open normally while nothing is unsaved');
+  typeInto('z');
+  ev = new w.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+  link.dispatchEvent(ev);
+  ok(ev.defaultPrevented && bar.classList.contains('shake'), 'save bar: with unsaved changes a link to another page does not open and the bar shakes');
+  d.querySelectorAll('form [required]').forEach((el) => { if (!el.value) el.value = 'x'; });
+  let submitted = 0, wasBusy = false;
+  form.addEventListener('submit', (e) => { submitted++; wasBusy = bar.classList.contains('busy') && bar.querySelector('[data-ctx-save]').disabled && bar.getAttribute('aria-busy') === 'true'; e.preventDefault(); });
+  bar.querySelector('[data-ctx-save]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  ok(submitted === 1 && wasBusy, 'save bar: Save submits the form and shows a loading state');
+  ok(!bar.classList.contains('busy'), 'save bar: a cancelled submit (for example a declined confirmation) leaves the bar usable');
+  // Confirmation modal and loading bar, on a small page of their own.
+  {
+    const html = `<!doctype html><html><body>
+      <form id="del" method="post" action="/x/delete" data-confirm="Delete this page? This can't be undone."><button class="btn btn-danger" type="submit">Delete page</button></form>
+      <form id="pub" method="post" action="/x/publish" data-confirm="Publish the draft? Your live store changes right away."><button class="btn" type="submit">Publish draft</button></form>
+      <a id="go" href="/admin/orders">Orders</a><a id="csv" href="/admin/customers/export.csv">Export</a></body></html>`;
+    const cd = new SBDOM(html, { url: `${W}/admin/x`, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: new SBVC() });
+    const cw = cd.window, c$ = cd.window.document;
+    cw.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+    cw.HTMLDialogElement.prototype.close = function (v) { if (v !== undefined) this.returnValue = v; this.removeAttribute('open'); this.dispatchEvent(new cw.Event('close')); };
+    let nativeConfirms = 0; cw.confirm = () => { nativeConfirms++; return true; };
+    cw.eval(fs.readFileSync(new URL('../public/js/admin.js', import.meta.url), 'utf8'));
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const sent = []; for (const f of c$.querySelectorAll('form')) f.addEventListener('submit', (e) => { sent.push(f.id); e.preventDefault(); });
+    c$.querySelector('#del button').dispatchEvent(new cw.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await wait(30);
+    const dlg = c$.querySelector('dialog.modal');
+    ok(dlg && dlg.hasAttribute('open') && sent.length === 0 && nativeConfirms === 0, 'modal: a data-confirm form opens a dialog instead of the browser\'s confirm box, and nothing is sent yet');
+    ok(dlg.querySelector('h2').textContent === 'Delete this page?' && dlg.querySelector('#modal-b').textContent === "This can't be undone." && !dlg.querySelector('#modal-b').hidden, 'modal: the question is the heading and the rest is the explanation');
+    ok(dlg.querySelector('[data-modal-ok]').textContent === 'Delete page' && dlg.querySelector('[data-modal-ok]').classList.contains('btn-danger'), 'modal: the confirm button has the pressed button\'s label and a destructive action looks destructive');
+    ok(dlg.getAttribute('aria-labelledby') === 'modal-h' && dlg.querySelector('[data-modal-cancel]').textContent === 'Cancel', 'modal: labelled, with a Cancel button');
+    dlg.close('cancel'); await wait(30);
+    ok(sent.length === 0, 'modal: Cancel sends nothing');
+    c$.querySelector('#del button').dispatchEvent(new cw.MouseEvent('click', { bubbles: true, cancelable: true })); await wait(30);
+    dlg.close('ok'); await wait(30);
+    ok(sent.join() === 'del', 'modal: confirming submits the form once');
+    c$.querySelector('#pub button').dispatchEvent(new cw.MouseEvent('click', { bubbles: true, cancelable: true })); await wait(30);
+    ok(dlg.querySelector('[data-modal-ok]').textContent === 'Publish draft' && dlg.querySelector('[data-modal-ok]').classList.contains('btn-primary'), 'modal: a non-destructive action gets the primary style and its own verb');
+    dlg.close('cancel'); await wait(30);
+    // Loading bar
+    const bar2 = () => c$.querySelector('.top-load');
+    ok(!bar2() || bar2().hidden, 'loading bar: not shown at rest');
+    c$.querySelector('#go').addEventListener('click', (e) => e.preventDefault());
+    c$.querySelector('#go').dispatchEvent(new cw.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })); await wait(30);
+    ok(!bar2() || bar2().hidden, 'loading bar: a click that was cancelled does not start it');
+    c$.querySelector('#csv').dispatchEvent(new cw.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })); await wait(30);
+    ok(!bar2() || bar2().hidden, 'loading bar: downloads do not start it');
+    const plain = new cw.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+    c$.querySelector('#go').replaceWith(c$.querySelector('#go').cloneNode(true));
+    c$.querySelector('#go').dispatchEvent(plain); await wait(30);
+    ok(bar2() && !bar2().hidden && bar2().getAttribute('role') === 'progressbar' && bar2().getAttribute('aria-label') === 'Loading', 'loading bar: following a link shows a labelled progress bar');
+    cw.dispatchEvent(new cw.Event('pageshow')); await wait(10);
+    ok(bar2().hidden, 'loading bar: it hides again when the page is shown from history');
+  }
+
+  // Banners: admin messages sit under the page header (like Shopify's), stay until dismissed, and carry an icon.
+  {
+    const mk = async (kind) => {
+      const d = new SBDOM(`<!doctype html><body><main class="adm-main"><div class="banner-region"><div class="toast banner banner-${kind}" role="${kind === 'err' ? 'alert' : 'status'}" data-toast="${kind}"><span class="toast-msg">Saved.</span><button type="button" class="toast-x" data-toast-close aria-label="Dismiss message">×</button></div></div><div class="page"><div class="page-h"><h1>Product</h1></div><div class="card">x</div></div></main></body>`, { runScripts: 'outside-only' });
+      const timers = []; d.window.setTimeout = (f, ms) => { timers.push([f, ms]); return timers.length; }; d.window.clearTimeout = () => {};
+      d.window.eval(fs.readFileSync(new URL('../public/js/admin.js', import.meta.url), 'utf8'));
+      return { d, timers };
+    };
+    const okT = await mk('ok');
+    const doc = okT.d.window.document;
+    ok(doc.querySelector('.page-h').nextElementSibling?.classList.contains('banner-region'), 'banner: it moves right under the page header');
+    ok(!okT.timers.some((t) => t && t[1] === 5000), 'banner: a success message stays until it is dismissed');
+    doc.querySelector('[data-toast-close]').dispatchEvent(new okT.d.window.MouseEvent('click', { bubbles: true }));
+    ok(doc.querySelector('.toast').classList.contains('is-leaving'), 'banner: the close button dismisses it');
+    const erT = await mk('err');
+    erT.d.window.document.dispatchEvent(new erT.d.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    ok(erT.d.window.document.querySelector('.toast').classList.contains('is-leaving'), 'banner: Escape dismisses it');
+    const bad = await admin.post('/admin/orders/new', { email: 'nobody@example.com' });
+    const page = await admin.get(bad.loc || '/admin/orders/new');
+    ok(/class="toast banner banner-err" role="alert"/.test(page.text) && page.text.includes('class="banner-icon"'), 'banner: a failed admin action shows as a red banner with an icon');
+    const good = await admin.get('/admin/products');
+    ok(good.text.includes('aria-label="Product status"') && good.text.includes('?status=draft') && good.text.includes('class="tab-n"'), 'products: All, Active, Draft and Archived tabs with counts');
+    ok((await admin.get('/admin/products?status=archived')).text.includes('aria-current="page">Archived'), 'products: a status tab filters the list');
+    const home = await admin.get('/admin?range=7d&metric=orders');
+    ok(home.text.includes('class="dash-metric on"') && home.text.includes('Paid orders') && home.text.includes('<svg viewBox="0 0 640 170"') && home.text.includes('aria-current="page">Last 7 days'), 'home: metrics with a date range and a chart of the chosen metric');
+    ok(home.text.includes('class="dash-task') , 'home: task chips (orders to fulfill and the like)');
+    ok(/data-unsaved="Unsaved product"/.test((await admin.get('/admin/products/new')).text), 'save bar: the product form names what is unsaved');
+    ok(fs.readFileSync(new URL('../public/js/admin.js', import.meta.url), 'utf8').includes("top.appendChild(bar)"), 'save bar: it takes the place of the search field in the top bar');
+    { const js = fs.readFileSync(new URL('../public/js/admin.js', import.meta.url), 'utf8'), css = (await (await fetch(W + (good.text.match(/\/css\/admin\.[a-z0-9]+\.css/) || [''])[0])).text());
+      ok(js.includes('top.appendChild(note)') && css.includes('.pw-notice.in-top{'), 'password notice: it also sits in the top bar, in place of the search field');
+      ok(/@keyframes ctx-shake-top\{0%,100%\{transform:translate\(-50%,-50%\)\}/.test(css) && css.includes('.ctx-save.in-top.shake{animation:ctx-shake-top'), 'save bar: it shakes in place, keeping its centred position'); }
+  }
+
+  // Redirects
+{
+  const list0 = await admin.get('/admin/redirects');
+  ok(list0.status === 200 && list0.text.includes('No redirects yet'), 'redirects: the page opens and starts empty');
+  ok((await visitor.get('/shop/renamed-bar')).status === 404, 'redirects: an unknown URL is a 404');
+  let rr = await admin.post('/admin/redirects/new', { from: '/shop/renamed-bar/', to: '/shop/silver-bar-1oz', status: '301' });
+  ok(rr.status === 303, 'redirects: adding one works');
+  let hit = await visitor.get('/shop/renamed-bar');
+  ok(hit.status === 301 && hit.loc === '/shop/silver-bar-1oz', 'redirects: the old URL now answers 301 to the new one', `${hit.status} ${hit.loc}`);
+  hit = await visitor.get('/shop/renamed-bar/');
+  ok(hit.status === 301, 'redirects: a trailing slash matches too');
+  await admin.post('/admin/redirects/new', { from: '/shop/renamed-bar', to: 'https://example.com/elsewhere', status: '302' });
+  hit = await visitor.get('/shop/renamed-bar');
+  ok(hit.status === 302 && hit.loc === 'https://example.com/elsewhere', 'redirects: adding the same old URL again replaces it');
+  const before = one("SELECT COUNT(*) AS n FROM redirects").n;
+  await admin.post('/admin/redirects/new', { from: '/shop/silver-bar-1oz', to: '/shop/gold-chip', status: '301' });
+  hit = await visitor.get('/shop/silver-bar-1oz');
+  ok(hit.status === 200, 'redirects: a page that exists is never shadowed');
+  await admin.post('/admin/redirects/new', { from: '/loop-a', to: '/loop-b' });
+  await admin.post('/admin/redirects/new', { from: '/loop-b', to: '/loop-a' });
+  ok(!one("SELECT 1 AS x FROM redirects WHERE from_path = '/loop-b'"), 'redirects: a circle is refused');
+  for (const bad of [{ from: '/admin/x', to: '/y' }, { from: 'nope', to: '/y' }, { from: '/q', to: '//evil.example' }]) await admin.post('/admin/redirects/new', bad);
+  ok(one("SELECT COUNT(*) AS n FROM redirects").n === before + 2, 'redirects: reserved paths and unsafe targets are refused');
+  ok((await visitor.post('/admin/redirects/new', { from: '/x1', to: '/y1' }, { origin: W })).status !== 303 || !one("SELECT 1 AS x FROM redirects WHERE from_path = '/x1'"), 'redirects: visitors cannot add redirects');
+  await admin.post('/admin/redirects/delete', { from: '/shop/renamed-bar' });
+  ok((await visitor.get('/shop/renamed-bar')).status === 404, 'redirects: deleting one brings the 404 back');
+  await admin.post('/admin/redirects/delete', { from: '/shop/silver-bar-1oz' });
+  await admin.post('/admin/redirects/delete', { from: '/loop-a' });
+}
+
+  // SEO: canonical, Open Graph, JSON-LD and the product's search listing.
+{
+  const ld = (t) => [...t.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+  const slug = 'silver-bar-1oz';
+  let sr = await admin.post(`/admin/products/${slug}`, { name: 'Silver bar 1 oz', price: '39.00', status: 'active', sort: '0', description: 'Pure silver.', seo_title: 'Buy a 1 oz silver bar', seo_description: 'Hand-poured .999 silver, shipped insured.' });
+  ok(sr.status === 303 || sr.status === 302, 'seo: saving a product with search listing text works');
+  ok(one("SELECT seo_title FROM products WHERE slug = 'silver-bar-1oz'")?.seo_title === 'Buy a 1 oz silver bar', 'seo: the title is stored');
+  const prodPage = await visitor.get(`/shop/${slug}`);
+  ok(prodPage.text.includes(`<link rel="canonical" href="${W}/shop/${slug}"`) || /<link rel="canonical" href="[^"]+\/shop\/silver-bar-1oz"/.test(prodPage.text), 'seo: a product page has a canonical link without query');
+  ok(prodPage.text.includes('<title>Buy a 1 oz silver bar'), 'seo: the merchant\'s page title is used');
+  ok(prodPage.text.includes('content="Hand-poured .999 silver, shipped insured."'), 'seo: the merchant\'s meta description is used');
+  ok(/property="og:type" content="product"/.test(prodPage.text) && /property="og:url"/.test(prodPage.text), 'seo: Open Graph type and url on a product');
+  const pl = ld(prodPage.text);
+  const prodLd = pl.find((x) => x['@type'] === 'Product');
+  ok(prodLd && prodLd.name && prodLd.offers && (prodLd.offers.price || prodLd.offers.lowPrice) && /schema\.org\/(In|Out)Stock/.test(prodLd.offers.availability), 'seo: a product page carries Product JSON-LD with an offer');
+  ok(pl.some((x) => x['@type'] === 'BreadcrumbList' && x.itemListElement.length === 3), 'seo: and a breadcrumb trail');
+  const homePage = await visitor.get('/');
+  ok(ld(homePage.text).some((x) => x['@type'] === 'Organization') && ld(homePage.text).some((x) => x['@type'] === 'WebSite'), 'seo: the home page has Organization and WebSite data');
+  const sorted = await visitor.get('/shop?sort=price-asc');
+  ok(!/rel="canonical"/.test(sorted.text) && /name="robots" content="noindex"/.test(sorted.text), 'seo: a sorted listing is noindex and has no canonical');
+  const cartPg = await visitor.get('/shop/cart');
+  ok(ld(cartPg.text).length === 0, 'seo: no structured data on the cart');
+}
+
+// Pagination of the shop and collection lists.
+{
+  const vals = Array.from({ length: 30 }, (_, i) => `('pgtest-${String(i).padStart(2, '0')}', 'Paging test ${i}', 1000, 'x', 'active', ${900 + i}, NULL, NULL, '[]', '[]', 1, 1, '["pgtag"]', 'PgType')`).join(',');
+  sql(`INSERT INTO products (slug, name, price_cents, description, status, sort_key, mintage, weight_g, specs, images, created_at, updated_at, tags, product_type) VALUES ${vals}`);
+  const cards = (t) => (t.match(/class="p-card"/g) || []).length;
+  const p1 = await visitor.get('/shop');
+  const p2 = await visitor.get('/shop?page=2');
+  ok(cards(p1.text) === 24, 'paging: the first page holds 24 products', String(cards(p1.text)));
+  ok(cards(p2.text) >= 1 && cards(p2.text) < 24 && p2.text !== p1.text, 'paging: page 2 holds the rest');
+  ok(/<nav class="pagination" aria-label="Pagination">/.test(p1.text) && p1.text.includes('aria-current="page"') && p1.text.includes('href="/shop?page=2"'), 'paging: numbered links, current page marked');
+  ok(/<link rel="canonical" href="[^"]*\/shop\?page=2"/.test(p2.text) && /<link rel="canonical" href="[^"?]*\/shop"/.test(p1.text), 'paging: each page is its own canonical URL, page 1 without a query');
+  ok(p2.text.includes('Page 2') && !/name="robots" content="noindex"/.test(p2.text), 'paging: page 2 is titled and indexable');
+  ok(cards((await visitor.get('/shop?page=999')).text) === cards(p2.text) && cards((await visitor.get('/shop?page=abc')).text) === 24, 'paging: a page past the end shows the last one, a bad one the first');
+  const sorted = await visitor.get('/shop?sort=price-asc');
+  ok(sorted.text.includes('href="/shop?sort=price-asc&amp;page=2"') && /name="robots" content="noindex"/.test(sorted.text), 'paging: page links keep the sort, sorted lists stay noindex');
+  sql(`INSERT INTO collections (handle, title, description, kind, match, sort, status, sort_key, seo_title, seo_description, image, rules, created_at, updated_at) VALUES ('pgtest', 'Paging', '', 'automated', 'all', 'title', 'active', 0, '', '', NULL, '[{"field":"tag","op":"equals","value":"pgtag"}]', 1, 1)`);
+  const c1 = await visitor.get('/collections/pgtest');
+  ok(cards(c1.text) === 24 && c1.text.includes('href="/collections/pgtest?page=2"') && cards((await visitor.get('/collections/pgtest?page=2')).text) === 6, 'paging: collections page too (30 products, 24 + 6)');
+  sql("DELETE FROM collections WHERE handle = 'pgtest'");
+  sql("DELETE FROM products WHERE slug LIKE 'pgtest-%'");
+}
+
+const imp = await admin.get('/admin/products/import');
+  const idom = new SBDOM(imp.text, { url: `${W}/admin/products/import`, runScripts: 'outside-only', virtualConsole: new SBVC() });
+  idom.window.eval(fs.readFileSync(new URL('../public/js/admin.js', import.meta.url), 'utf8'));
+  ok(!idom.window.document.documentElement.classList.contains('has-savebar'), 'save bar: the CSV import steps opt out');
+}
+
+const AXE_RULES = { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }, resultTypes: ['violations'] };
+async function axeScan(browser, path) {
+  const res = await browser.get(path);
+  if (res.status !== 200) return `skipped: HTTP ${res.status}`;
+  const dom = new JSDOM(res.text, { url: `${W}${path}`, runScripts: 'outside-only', virtualConsole: silence() });
+  dom.window.eval(axeSource);
+  const scan = await dom.window.axe.run(dom.window.document, AXE_RULES);
+  dom.window.close();
+  return scan.violations.length
+    ? scan.violations.map((v) => `${v.id} (${v.nodes.length}): ${v.nodes.slice(0, 3).map((n) => (n.target || []).join(' ')).join(' | ')}`).join(' ;; ')
+    : '';
+}
+for (const p of ['/', '/shop', '/shop/silver-bar-1oz', '/shop/cart', '/shop/checkout', '/pay-with-bitcoin', '/account/login', '/account/register', '/account/reset']) {
+  let v = await axeScan(visitor, p); ok(!v, `axe: ${p}`, v);
+}
+for (const p of ['/account', '/account/subscriptions', '/account/addresses', '/account/profile', '/account/newsletter']) {
+  let v = await axeScan(rb, p); ok(!v, `axe: ${p} (signed in)`, v);
+}
+// Customer import: a CSV becomes accounts with no usable password.
+{
+  const cupload = async (text) => { const fd = new FormData(); fd.append('file', new Blob([text], { type: 'text/csv' }), 'c.csv'); return admin.multipart('/admin/customers/import', fd); };
+  ok((await admin.get('/admin/customers/import')).text.includes('Import customers') && (await admin.get('/admin/customers')).text.includes('/admin/customers/import'), 'customer import: the page exists and is linked');
+  ok((await visitor.get('/admin/customers/import')).status !== 200, 'customer import: needs a staff login');
+  let pv = await cupload('email,first_name,last_name,phone\r\nimp1@example.com,Ivy,Import,+1 555 0100\r\nbad-address,X,Y,\r\n');
+  ok(pv.text.includes('Fix these first') && !pv.text.includes('Create '), 'customer import: a bad row blocks the import and says which line');
+  pv = await cupload('email,first_name,last_name,phone\r\nimp1@example.com,Ivy,Import,+1 555 0100\r\nimp2@example.com,Ian,Import,\r\nimp1@example.com,Dup,,\r\n');
+  ok(pv.text.includes('2 new accounts') && pv.text.includes('repeated in the file') && !pv.text.replace(/<textarea[\s\S]*?<\/textarea>/, '').includes('imp1@example.com'), 'customer import: the preview counts people and does not print full emails');
+  ok(!sql(`SELECT id FROM cms_customers WHERE email = '${idx('imp1@example.com')}'`).length, 'customer import: the preview saves nothing');
+  const icsv = pv.text.match(/<textarea name="csv"[^>]*>([\s\S]*?)<\/textarea>/)[1].replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  await admin.post('/admin/customers/import/apply', { csv: icsv });
+  const made = sql(`SELECT id, password_hash, email_verified_at FROM cms_customers WHERE email IN ('${idx('imp1@example.com')}','${idx('imp2@example.com')}')`);
+  ok(made.length === 2 && made.every((x) => x.password_hash === '!imported' && x.email_verified_at === null), 'customer import: accounts exist with no usable password and an unconfirmed email');
+  // Only the readable columns: random ciphertext can contain any three letters by chance.
+  ok(sql("SELECT * FROM cms_customers WHERE password_hash = '!imported'").every((x) => Object.entries(x).every(([k, v]) => k === 'pii' || !String(v ?? '').includes('Ivy'))), 'customer import: names are stored sealed');
+  const guess = new Browser();
+  const lr = await guess.post('/account/login', { email: 'imp1@example.com', password: 'anything-long-enough-1' });
+  ok(!guess.jar.has('bp_sess'), 'customer import: the account cannot be signed into without setting a password', String(lr.loc));
+  await admin.post('/admin/customers/import/apply', { csv: icsv });
+  ok(sql("SELECT id FROM cms_customers WHERE password_hash = '!imported'").length === 2, 'customer import: applying again creates nobody twice');
+  ok(sql("SELECT email FROM cms_subscribers").every((x) => !String(x.email).includes('imp')), 'customer import: nobody is subscribed to the newsletter');
+  ok(one("SELECT COUNT(*) AS n FROM cms_pii_access WHERE action = 'Imported customers'")?.n >= 1, 'customer import: it is written to the access log');
+// Pre-orders: a product note turns on Pre-order wording, the order keeps the note.
+{
+}
+  await admin.post('/admin/products/new', { name: 'Pre Coin', slug: 'pre-coin', price: '10.00', status: 'active', sort: '99', mintage: '50', description: 'Soon.', preorder: 'Ships in March 2027' });
+  sql("UPDATE stock SET qty = 5 WHERE slug = 'pre-coin'");
+  ok(one("SELECT preorder_note FROM products WHERE slug = 'pre-coin'")?.preorder_note === 'Ships in March 2027', 'preorder: the note is saved with the product');
+  ok((await admin.get('/admin/products/pre-coin')).text.includes('value="Ships in March 2027"'), 'preorder: the edit form shows it');
+  const pg = await visitor.get('/shop/pre-coin');
+  ok(pg.text.includes('data-buy-label="Pre-order"') && pg.text.includes('>Pre-order</button>') && pg.text.includes('Ships in March 2027') && pg.text.includes('schema.org/PreOrder'), 'preorder: the product page says Pre-order, shows the note and tells search engines');
+  ok((await visitor.get('/shop')).text.includes('class="p-pre">Pre-order'), 'preorder: the shop grid marks it');
+  ok(pg.text.includes('"preorder":"Ships in March 2027"'), 'preorder: the cart data carries the note');
+  const po = await checkout(shopOrder({ lines: [{ slug: 'pre-coin', qty: 1 }, { slug: WHITE, qty: 1 }] }));
+  const poId = JSON.parse(po.text).orderId;
+  ok(po.status === 201 && one(`SELECT preorder_note FROM cms_order_meta WHERE order_id = '${poId}'`)?.preorder_note === 'Ships in March 2027', 'preorder: the order keeps the note', po.text.slice(0, 120));
+  ok((await new Browser().get(guestLinkFor(poId))).text.includes('Ships in March 2027'), 'preorder: the buyer sees the note on the order page');
+  const opg = await admin.get(`/admin/orders/${poId}`);
+  ok(opg.text.includes('Pre-order') && opg.text.includes('Ships in March 2027'), 'preorder: staff see it on the order');
+  ok((await admin.get(`/admin/orders?q=${poId}`)).text.includes('Pre-order'), 'preorder: and in the order list');
+  const plain = await visitor.get(`/shop/${WHITE}`);
+  ok(!plain.text.includes('data-buy-label="Pre-order"') && plain.text.includes('data-buy-label="Buy now"'), 'preorder: other products are unchanged');
+}
+
+// Webhooks: owner adds an endpoint, order events are queued, no personal data.
+{
+  let pg = await admin.get('/admin/settings/webhooks');
+  ok(pg.status === 200 && pg.text.includes('Add a webhook') && (await admin.get('/admin/settings')).text.includes('Webhooks'), 'webhooks: the owner sees the page and the Settings link');
+  ok((await visitor.get('/admin/settings/webhooks')).status !== 200, 'webhooks: needs a staff login');
+  pg = await admin.post('/admin/settings/webhooks/new', { url: 'https://hooks.example.com/bitpify', current: 'wrong password here' });
+  ok(!pg.text.includes('whsec_') && sql('SELECT id FROM webhook_endpoints').length === 0, 'webhooks: a wrong password adds nothing');
+  pg = await admin.post('/admin/settings/webhooks/new', { url: 'http://hooks.example.com/x', current: 'correct horse battery' });
+  ok(sql('SELECT id FROM webhook_endpoints').length === 0, 'webhooks: a non-https address is refused');
+  pg = await admin.post('/admin/settings/webhooks/new', { url: 'https://hooks.example.com/bitpify', current: 'correct horse battery' });
+  const sec = /whsec_[0-9a-f]{64}/.exec(pg.text)?.[0];
+  ok(pg.status === 200 && !!sec && sql('SELECT id FROM webhook_endpoints').length === 1, 'webhooks: an endpoint is added and its secret shown once');
+  ok(!(await admin.get('/admin/settings/webhooks')).text.includes('whsec_') && !JSON.stringify(sql('SELECT secret FROM webhook_endpoints')).includes(sec), 'webhooks: the secret is not shown again nor stored in clear');
+  const wh = await checkout(shopOrder({ lines: [{ slug: WHITE, qty: 1 }], buyer: { name: 'Shop Buyer', email: 'hooks@example.com', country: 'Germany', address: '1 Hauptstrasse', city: 'Berlin', postalCode: '10115', phone: '+49 30 1' } }));
+  const wid = JSON.parse(wh.text).orderId;
+  const dl = sql(`SELECT event, payload FROM webhook_deliveries`);
+  ok(wh.status === 201 && dl.some((d) => d.event === 'order.created') && !dl.some((d) => /Shop Buyer|shopper@example|Hauptstrasse|Berlin/.test(d.payload)), 'webhooks: a new order queues order.created without buyer details', wh.status + ' ' + wh.text.slice(0, 200) + ' ' + JSON.stringify(dl.map((d) => d.event)));
+  await admin.post(`/admin/settings/webhooks/${sql('SELECT id FROM webhook_endpoints')[0].id}/delete`, {});
+  ok(sql('SELECT id FROM webhook_endpoints').length === 0 && sql('SELECT id FROM webhook_deliveries').length === 0, 'webhooks: removing an endpoint removes its queue');
+}
+
+for (const p of [
+  '/admin', '/admin/orders', `/admin/orders/${C}`, '/admin/orders/new', '/admin/products', '/admin/products/silver-bar-1oz',
+  '/admin/customers', '/admin/customers/segments', '/admin/customers/segments/new', `/admin/customers/segments/${segKeep}`, '/admin/newsletter', '/admin/newsletter?tab=automations', '/admin/newsletter/campaigns/new', '/admin/newsletter/automations/welcome', '/admin/newsletter/automations/winback', '/admin/discounts', '/admin/stock', '/admin/settings/shipping', '/admin/settings/taxes', '/admin/analytics',
+  '/admin/pages', '/admin/collections', '/admin/blog', '/admin/theme', '/admin/settings', '/admin/settings/staff', '/admin/settings/privacy', '/admin/settings/webhooks',
+  `/admin/newsletter/campaigns/${one("SELECT id FROM cms_campaigns WHERE status = 'draft' ORDER BY created_at DESC LIMIT 1").id}`, `/admin/newsletter/campaigns/${one("SELECT id FROM cms_campaigns WHERE status = 'sent' AND blocks IS NOT NULL ORDER BY created_at DESC LIMIT 1").id}`,
+]) {
+  let v = await axeScan(admin, p); ok(!v, `axe: ${p}`, v);
+}
+
+console.log('Theme library and site sections');
+{
+  const before = one('SELECT id FROM theme_history ORDER BY id DESC LIMIT 1')?.id;
+  let x = await admin.get('/admin/theme');
+  ok(x.text.includes('Theme library') && x.text.includes('>Launch<') && x.text.includes('Load into draft'), 'the theme library offers the built-in themes');
+  ok((await admin.post('/admin/theme/presets/nope', {})).status === 404, 'an unknown theme is refused');
+  sql("INSERT INTO pages (handle, title, body, status, created_at, updated_at) VALUES ('about', 'Our own about page', 'Mine', 'published', 1, 1) ON CONFLICT(handle) DO UPDATE SET title = 'Our own about page', template = ''");
+  x = await admin.post('/admin/theme/presets/launch', { pages: '1' });
+  ok(x.status === 303 && one("SELECT slot FROM theme WHERE slot = 'draft'"), 'loading a theme fills the draft, not the live theme');
+  ok(one("SELECT title FROM pages WHERE handle = 'about'").title === 'Our own about page', 'an existing page with the same address is left alone');
+  sql("DELETE FROM pages WHERE handle = 'about'");
+  await admin.post('/admin/theme/presets/launch', { pages: '1' });
+  ok(one("SELECT template FROM pages WHERE handle = 'about'")?.template === 'about', 'a missing page is created with its template');
+  sql("UPDATE pages SET title = 'Edited by hand', body = 'Old words' WHERE handle = 'about'");
+  x = await admin.post('/admin/theme/presets/launch', { pages: '1' });
+  ok(one("SELECT title FROM pages WHERE handle = 'about'").title === 'Edited by hand', 'without "replace", an existing page keeps its text');
+  x = await admin.post('/admin/theme/presets/launch', { pages: '1', replace_pages: '1' });
+  const replacedPage = one("SELECT title, body, template FROM pages WHERE handle = 'about'");
+  ok(x.status === 303 && replacedPage.title !== 'Edited by hand' && replacedPage.body !== 'Old words' && replacedPage.template === 'about', 'with "replace", the theme\'s pages get the theme\'s text back');
+  ok(String(one("SELECT what FROM cms_activity ORDER BY at DESC, rowid DESC LIMIT 1")?.what || '').includes('1 page was replaced'), 'replacing pages is in the activity log');
+  // Add the other site sections to the draft, as the editor would.
+  const draft = JSON.parse(one("SELECT json FROM theme WHERE slot = 'draft'").json);
+  draft.groups.home.push(
+    { id: 'logos', type: 'logo-list', settings: { heading: 'As seen in' }, blocks: [{ id: 'lg1', type: 'logo', settings: { name: 'Example Weekly' } }] },
+    { id: 'plans', type: 'pricing', settings: { heading: 'Plans' }, blocks: [{ id: 'pl1', type: 'plan', settings: { name: 'Basic', price: 'Free', features: 'One\nTwo', button_label: 'Go', button_link: '/', highlight: true, badge: 'Popular' } }] },
+    { id: 'cmp', type: 'comparison', settings: { heading: 'Compare', column_1: 'Us', column_2: 'Them' }, blocks: [{ id: 'r1', type: 'row', settings: { feature: 'Bitcoin', value_1: 'yes', value_2: 'no' } }] },
+    { id: 'snippet', type: 'code', settings: { heading: 'Try it', code: 'npm run demo' } },
+    { id: 'show', type: 'showcase', settings: { heading: 'Every order at a glance', text: 'Badges for payment and fulfillment.', label: 'See orders', link: '/', depth: 'strong' },
+      blocks: [{ id: 'ch1', type: 'chip', settings: { label: 'Paid', note: 'Example order', tone: 'ok' } }, { id: 'ch2', type: 'chip', settings: { label: 'Confirming', tone: 'info' } }] },
+    { id: 'figs', type: 'stats', settings: { count_up: true }, blocks: [{ id: 'f1', type: 'stat', settings: { value: '30 days', label: 'Kept' } }, { id: 'f2', type: 'stat', settings: { value: 'Soon', label: 'Later' } }] },
+    { id: 'grid', type: 'feature-grid', settings: { heading: 'Always included', layout: 'bento' }, blocks: [1, 2, 3].map((k) => ({ id: `fc${k}`, type: 'card', settings: { title: `Feature ${k}`, text: 'Included.' } })) },
+    { id: 'steps2', type: 'timeline', settings: { heading: 'Set it up' }, blocks: [{ id: 'ts1', type: 'step', settings: { title: 'Clone', code: 'npm ci' } }, { id: 'ts2', type: 'step', settings: { title: 'Deploy', text: 'One command.' } }] },
+    { id: 'iwt2', type: 'image-with-text', settings: { motion: 'zoom', chip_label: 'Paid', chip_note: 'Example', chip_tone: 'ok' }, blocks: [{ id: 'iw1', type: 'heading', settings: { text: 'Zooming picture' } }] },
+    { id: 'logos2', type: 'logo-list', settings: { heading: 'Built on', scroll: true }, blocks: [{ id: 'lm1', type: 'logo', settings: { name: 'Example One', link: 'https://example.com/' } }, { id: 'lm2', type: 'logo', settings: { name: 'Example Two' } }] },
+  );
+  x = await admin.req('POST', '/admin/theme/draft', { json: draft });
+  ok(x.status === 200, 'the draft with every site section saves', x.text.slice(0, 200));
+  await admin.post('/admin/theme/publish', {});
+  const v = new Browser();
+  x = await v.get('/');
+  ok(/<h1 class="t-hero-h">[^<]+ is <span class="t-accent">almost here<\/span><\/h1>/.test(x.text), 'the hero is the page heading, with the highlighted words');
+  ok(!x.text.includes('data-cart-link') && !x.text.includes('aria-label="Sign in"') && x.text.includes('class="btn btn-primary t-header-cta"'), 'the header can hide the cart and account icons and show a button');
+  ok(x.text.includes('class="t-plan hi"') && x.text.includes('class="t-compare-scroll"') && x.text.includes('data-copy-code') && x.text.includes('class="t-logos-row"'), 'pricing, comparison, code and logo sections render');
+  ok(/<td class="yes"><span aria-hidden="true">✓<\/span><span class="sr-only">Yes<\/span><\/td>/.test(x.text), 'comparison marks are read as Yes and No');
+  ok(x.text.includes('name="tag" value="waitlist"'), 'the waitlist form tags its sign-ups');
+  ok(x.text.includes('class="t-section t-show lay-right depth-strong') && x.text.includes('data-parallax="strong"') && x.text.includes('class="t-chip tone-info"') && x.text.includes('<b>Confirming</b>'), 'the layered showcase renders its depth and chips');
+  ok(x.text.includes('class="t-section t-fgrid lay-bento card-light') && x.text.includes('data-stagger') && x.text.includes('<h3 class="t-fcard-title">Feature 3</h3>'), 'the feature grid renders its cards');
+  ok(x.text.includes('data-timeline') && x.text.includes('<h3 class="t-tl-title">Deploy</h3>') && /t-tl-step[^>]*>.*<code>npm ci<\/code>/s.test(x.text), 'the timeline renders its steps and code');
+  ok(x.text.includes('t-iwt img-left al-left fx-zoom') && x.text.includes('class="t-iwt-media" data-scroll') && x.text.includes('class="t-chip tone-ok t-iwt-chip"'), 'image with text carries its motion and chip');
+  ok(x.text.includes('<dd data-count="30">30 days</dd>') && x.text.includes('<dd>Soon</dd>'), 'count-up marks only figures that start with a number, and keeps the full figure in the page');
+  ok(/class="t-logos-row t-marquee-track">.*<li aria-hidden="true"><a href="https:\/\/example.com\/" rel="noopener" tabindex="-1">/.test(x.text), 'the scrolling logo row repeats its logos hidden and out of the tab order');
+  x = await v.get('/pages/about');
+  ok(x.status === 200 && x.text.includes('class="t-stats-row"'), 'the About page uses its template');
+  sql('DELETE FROM cms_login_attempts');
+  await v.post('/api/cms/newsletter', { email: 'waitlist-fan@example.com', tag: 'waitlist' }, { headers: { referer: `${W}/` } });
+  ok(one(`SELECT source FROM cms_subscribers WHERE email = '${idx('waitlist-fan@example.com')}'`)?.source === 'form:waitlist', 'a waitlist sign-up is stored with its tag');
+  await v.post('/api/cms/newsletter', { email: 'bad-tag@example.com', tag: '<script>' }, { headers: { referer: `${W}/` } });
+  ok(one(`SELECT source FROM cms_subscribers WHERE email = '${idx('bad-tag@example.com')}'`)?.source === 'form', 'an invalid tag is ignored');
+  for (const p of ['/', '/pages/about']) { const a = await axeScan(v, p); ok(!a, `axe: ${p} (Launch theme with every site section)`, a); }
+  // Put the storefront back as it was for anything after this.
+  if (before) { await admin.post(`/admin/theme/restore/${before}`, {}); await admin.post('/admin/theme/publish', {}); }
+  else { await admin.post('/admin/theme/presets/shop', {}); await admin.post('/admin/theme/publish', {}); }
+  ok((await new Browser().get('/')).text.includes('data-cart-link'), 'restoring the previous version brings the shop back');
+}
+
+console.log('Orders menu, drafts and abandoned checkouts');
+{
+  sql('DELETE FROM cms_login_attempts');
+  let x = await admin.get('/admin');
+  ok(!x.text.includes('href="/admin/orders/drafts"') && !x.text.includes('href="/admin/orders/abandoned"') && !x.text.includes('href="/admin/blog"'), 'menu sub-items are hidden while their section is closed');
+  const ox = await admin.get('/admin/orders');
+  ok(ox.text.includes('href="/admin/orders/drafts" class="nav-sub"') && ox.text.includes('href="/admin/orders/abandoned" class="nav-sub"'), 'Orders has Drafts and Abandoned checkouts under it, shown once Orders is open');
+  const dx = await admin.get('/admin/orders/drafts');
+  ok(dx.text.includes('href="/admin/orders/drafts" class="nav-sub on"') && dx.text.includes('href="/admin/orders/abandoned" class="nav-sub"'), 'the Orders sub-items stay shown on Drafts');
+  ok(/href="\/admin\/subscriptions" class=""><svg/.test(x.text) && x.text.indexOf('href="/admin/subscriptions"') > x.text.indexOf('href="/admin/products"'), 'Subscriptions is its own menu item, below Products');
+  // Drafts: orders staff created, not invoiced yet.
+  await admin.post('/admin/orders/new', { [`qty_${WHITE}`]: '1', name: 'Draft Buyer', email: 'draft-buyer@example.com', country: 'Germany', next: 'request' });
+  const draftId = one("SELECT o.id FROM orders o JOIN cms_order_meta m ON m.order_id = o.id WHERE m.source = 'admin' AND o.status = 'reserved' ORDER BY o.created_at DESC LIMIT 1")?.id;
+  x = await admin.get('/admin/orders/drafts');
+  ok(x.status === 200 && !!draftId && x.text.includes(draftId) && !x.text.includes('shopper@example.com'), 'Drafts lists orders staff created that are not invoiced yet, and no shop orders');
+
+  // Abandoned checkouts (on by default; an earlier test saved the Checkout text form without the box).
+  await admin.post('/admin/settings/checkout-text', { checkout_ack: '', abandoned_checkouts: '1' });
+  // Abandoned checkouts: the checkout page says the cart is saved with the email.
+  x = await visitor.get('/shop/checkout');
+  ok(x.text.includes('data-abandoned="on"') && x.text.includes('We save your cart with this email for 30 days'), 'checkout says the cart is saved with the email');
+  const v = new Browser();
+  const tok = 'tok' + crypto.randomBytes(24).toString('base64url');
+  const save = (b, over = {}) => b.req('POST', '/api/cms/checkouts', { json: { token: tok, email: 'Cart.Leaver@example.com', name: 'Cart Leaver', country: 'Germany', lines: [{ slug: WHITE, qty: 2, priceCents: 1 }], ...over } });
+  x = await save(v, { email: 'not-an-email' });
+  ok(x.status === 204 && !one('SELECT COUNT(*) n FROM checkouts').n, 'nothing is saved without a valid email');
+  x = await save(v, { token: 'short' });
+  ok(x.status === 204 && !one('SELECT COUNT(*) n FROM checkouts').n, 'nothing is saved without a proper token');
+  x = await save(v);
+  const ck = one('SELECT * FROM checkouts');
+  const price = one(`SELECT price_cents p FROM products WHERE slug = '${WHITE}'`)?.p;
+  ok(x.status === 204 && ck && ck.subtotal_cents === price * 2 && ck.item_count === 2 && !String(ck.pii).includes('example.com') && ck.email_idx === idx('cart.leaver@example.com') && ck.token_hash !== tok, 'the checkout is saved: priced from the catalog, email sealed, only the token hash stored');
+  await save(v, { lines: [{ slug: WHITE, qty: 3 }] });
+  ok(one('SELECT COUNT(*) n FROM checkouts').n === 1 && one('SELECT item_count n FROM checkouts').n === 3, 'a change updates the same checkout');
+  x = await admin.get('/admin/orders/abandoned');
+  ok(!x.text.includes('Cart Leaver'), 'a checkout is not abandoned before an hour has passed');
+  sql(`UPDATE checkouts SET updated_at = updated_at - 2 * 3600 * 1000`);
+  x = await admin.get('/admin/orders/abandoned');
+  ok(x.text.includes('Cart Leaver') && x.text.includes('cart.leaver@example.com') && x.text.includes('Not sent') && x.text.includes('Not recovered'), 'after an hour it is listed with the shopper, email and recovery status');
+  x = await admin.get(`/admin/orders/abandoned/${ck.id}`);
+  ok(x.status === 200 && x.text.includes('Send a cart recovery email') && x.text.includes('× 3'), 'the checkout page shows the cart and the recovery button');
+  for (const p of ['/admin/orders/issues', '/admin/orders/issues?status=resolved', `/admin/orders/issues/${ot}`, '/admin/orders/abandoned', `/admin/orders/abandoned/${ck.id}`, '/admin/orders/drafts', '/admin/theme/preferences', '/admin/subscriptions']) { const a = await axeScan(admin, p); ok(!a, `axe: ${p}`, a); }
+  x = await admin.follow(await admin.post(`/admin/orders/abandoned/${ck.id}/email`, {}));
+  const link = lastLink('http://localhost:8787/shop/recover/[\\w-]+');
+  ok(x.text.includes('Recovery email sent') && !!link && /subject="You left something in your cart"/.test(fs.readFileSync(LOG, 'utf8').slice(-20000)), 'staff email a recovery link', link);
+  ok(!!one("SELECT 1 x FROM cms_pii_access WHERE action = 'Emailed a cart recovery link'"), 'sending it is in the access log');
+  x = await admin.follow(await admin.post(`/admin/orders/abandoned/${ck.id}/email`, {}));
+  ok(x.text.includes('less than 10 minutes ago'), 'a second email right away is refused');
+  // The shopper opens the link on another device: the cart comes back, and that browser takes over the checkout.
+  const phone = new Browser();
+  x = await phone.get(pathOf(link));
+  const rec = JSON.parse((x.text.match(/data-recover="([^"]*)"/) || [])[1]?.replace(/&quot;/g, '"').replace(/&amp;/g, '&') || '{}');
+  ok(x.status === 200 && rec.lines?.[0]?.slug === WHITE && rec.lines[0].quantity === 3 && rec.email === 'cart.leaver@example.com' && /^[\w-]{32,64}$/.test(rec.token || ''), 'the recovery link restores the cart and the email');
+  ok(one(`SELECT token_hash h FROM checkouts WHERE id = '${ck.id}'`).h !== ck.token_hash, 'the browser that opened it gets a new checkout token');
+  const placed = await phone.req('POST', '/api/cms/orders', { json: shopOrder({ lines: [{ slug: WHITE, qty: 1 }], buyer: { ...shopOrder().buyer, email: 'cart.leaver@example.com' } }), origin: W, headers: { 'x-bp-checkout': rec.token } });
+  const done = one(`SELECT * FROM checkouts WHERE id = '${ck.id}'`);
+  ok(placed.status === 201 && done.completed_at && done.recovered === 1 && done.pii === null && done.order_id === JSON.parse(placed.text).orderId, 'the order completes the checkout as recovered and erases its email', placed.status + ' ' + placed.text.slice(0, 120));
+  x = await admin.get('/admin/orders/abandoned?status=recovered');
+  ok(x.text.includes('Recovered') && x.text.includes(`Order ${done.order_id}`), 'it is listed under Recovered, with its order');
+  x = await phone.get(pathOf(link));
+  ok(x.text.includes('This link has expired'), 'the link stops working once the order is sent');
+  // Turned off: nothing is saved, and checkout says nothing about it.
+  await admin.post('/admin/settings/checkout-text', { checkout_ack: '' });
+  ok(!(await visitor.get('/shop/checkout')).text.includes('We save your cart'), 'turned off, checkout no longer mentions it');
+  await save(new Browser(), { token: 'tok' + crypto.randomBytes(24).toString('base64url'), email: 'off@example.com' });
+  ok(!one(`SELECT 1 x FROM checkouts WHERE email_idx = '${idx('off@example.com')}'`), 'turned off, nothing is saved');
+  ok((await admin.get('/admin/orders/abandoned')).text.includes('Checkouts aren'), 'the list says checkouts are not being saved');
+  await admin.post('/admin/settings/checkout-text', { checkout_ack: '', abandoned_checkouts: '1' });
+  // Retention: an open checkout goes 30 days after its last change.
+  await save(new Browser(), { token: 'tok' + crypto.randomBytes(24).toString('base64url'), email: 'old-cart@example.com' });
+  sql(`UPDATE checkouts SET updated_at = updated_at - 31 * 86400 * 1000 WHERE email_idx = '${idx('old-cart@example.com')}'`);
+  await fetch(`${W}/__scheduled?cron=23+*+*+*+*`); await sleep(1500);
+  ok(!one(`SELECT 1 x FROM checkouts WHERE email_idx = '${idx('old-cart@example.com')}'`) && !!one(`SELECT 1 x FROM checkouts WHERE id = '${ck.id}'`), 'retention deletes an open checkout after 30 days and keeps the recovered one');
+  // The automatic recovery email (Email → Automations → Abandoned checkout).
+  const tickMin = async () => { await fetch(`${W}/__scheduled?cron=*+*+*+*+*`); await sleep(1500); };
+  x = await admin.get('/admin/newsletter?tab=automations');
+  ok(x.text.includes('Abandoned checkout') && one("SELECT enabled e FROM cms_email_automations WHERE key = 'abandoned'")?.e === 0, 'Email offers an abandoned-checkout automation, off by default');
+  const autoForm = (hours) => ({ subject: 'Your cart misses you', preheader: 'Come back', 'b0.t': 'text', 'b0.text': 'We kept it for you.', hours, audience: 'everyone', op: 'save' });
+  await admin.post('/admin/newsletter/automations/abandoned', autoForm('0'));
+  ok(one("SELECT hours h FROM cms_email_automations WHERE key = 'abandoned'").h === 10, 'the delay must be 1 to 72 hours');
+  await admin.post('/admin/newsletter/automations/abandoned', autoForm('1'));
+  ok(one("SELECT hours h, subject s FROM cms_email_automations WHERE key = 'abandoned'").h === 1, 'the delay and content are saved');
+  // A checkout left before the automation was on is never emailed.
+  const early = new Browser();
+  await save(early, { token: 'tok' + crypto.randomBytes(24).toString('base64url'), email: 'before-auto@example.com' });
+  sql(`UPDATE checkouts SET updated_at = updated_at - 5 * 3600 * 1000, created_at = created_at - 5 * 3600 * 1000 WHERE email_idx = '${idx('before-auto@example.com')}'`);
+  await admin.post('/admin/newsletter/automations/abandoned/toggle', {});
+  ok(one("SELECT enabled e FROM cms_email_automations WHERE key = 'abandoned'").e === 1, 'it can be turned on');
+  // Pretend it was turned on two hours ago, so a checkout can be an hour old without waiting.
+  sql("UPDATE cms_email_automations SET enabled_at = enabled_at - 2 * 3600 * 1000 WHERE key = 'abandoned'");
+  ok((await visitor.get('/shop/checkout')).text.includes('may send you one reminder'), 'checkout then says one reminder may be sent');
+  ok((await admin.get('/admin/orders/abandoned')).text.includes('Automatic recovery email: <b>on</b>'), 'Abandoned checkouts says the automatic email is on');
+  // One left after: emailed once, an hour later.
+  await save(new Browser(), { token: 'tok' + crypto.randomBytes(24).toString('base64url'), email: 'auto-cart@example.com', name: 'Auto Cart' });
+  await tickMin();
+  ok(!/to=auto-cart@example\.com subject="Your cart misses you"/.test(fs.readFileSync(LOG, 'utf8')), 'nothing is sent before the delay');
+  sql(`UPDATE checkouts SET updated_at = updated_at - 61 * 60 * 1000, created_at = created_at - 61 * 60 * 1000 WHERE email_idx = '${idx('auto-cart@example.com')}'`);
+  // The shopper who already ordered since gets nothing, even with another checkout left.
+  await save(new Browser(), { token: 'tok' + crypto.randomBytes(24).toString('base64url'), email: 'cart.leaver@example.com' });
+  sql(`UPDATE checkouts SET updated_at = updated_at - 61 * 60 * 1000, created_at = created_at - 90 * 60 * 1000 WHERE email_idx = '${idx('cart.leaver@example.com')}' AND completed_at IS NULL`);
+  await tickMin();
+  let ml = fs.readFileSync(LOG, 'utf8');
+  ok(/to=auto-cart@example\.com subject="Your cart misses you"\n[\s\S]{0,400}We kept it for you\.[\s\S]{0,400}http:\/\/localhost:8787\/shop\/recover\/[\w-]+/.test(ml), 'after the delay the shopper gets the email with their cart and a recovery link');
+  ok(!/to=before-auto@example\.com subject="Your cart misses you"/.test(ml), 'a checkout left before it was turned on is not emailed');
+  ok(!/to=cart\.leaver@example\.com subject="Your cart misses you"/.test(ml), 'someone who ordered since is not emailed');
+  await tickMin();
+  ml = fs.readFileSync(LOG, 'utf8');
+  ok((ml.match(/to=auto-cart@example\.com subject="Your cart misses you"/g) ?? []).length === 1 && one("SELECT sent_count n FROM cms_email_automations WHERE key = 'abandoned'").n === 1, 'it is sent once');
+  const autoRow = one(`SELECT * FROM checkouts WHERE email_idx = '${idx('auto-cart@example.com')}'`);
+  ok(autoRow.recovery_sent_at && autoRow.recovery_count === 1, 'the checkout shows the email as sent');
+  x = await admin.post('/admin/newsletter/automations/abandoned/test', { email: 'owner-test@example.com' });
+  ok(/to=owner-test@example\.com subject="\[TEST\] Your cart misses you"/.test(fs.readFileSync(LOG, 'utf8')), 'a test send shows a sample cart');
+  await admin.post('/admin/newsletter/automations/abandoned/toggle', {});
+  sql('DELETE FROM cms_login_attempts');
+}
+
+console.log('Online store password');
+{
+  sql('DELETE FROM cms_login_attempts');
+  let x = await admin.get('/admin/theme/preferences');
+  ok(x.status === 200 && x.text.includes('Restrict access to visitors with the password') && x.text.includes('href="/admin/theme/preferences"'), 'Online store → Preferences has password protection, linked from the menu');
+  x = await admin.follow(await admin.post('/admin/theme/preferences', { storefront_lock: '1', storefront_password: '' }));
+  ok(x.text.includes('Enter a password') && !one("SELECT value v FROM cms_settings WHERE key = 'storefront_lock'")?.v, 'turning it on needs a password');
+  x = await admin.follow(await admin.post('/admin/theme/preferences', { storefront_lock: '1', storefront_password: 'open sesame', storefront_message: 'Doors open in spring.' }));
+  ok(x.text.includes('Your store is password protected') && x.text.includes('value="open sesame"'), 'the owner turns it on and sees the password');
+  ok(!!one("SELECT 1 x FROM cms_activity WHERE what LIKE 'Online store: password protection turned on%'") && !one("SELECT 1 x FROM cms_activity WHERE what LIKE '%open sesame%'"), 'the change is logged without the password');
+  const v = new Browser();
+  x = await v.get('/shop?sort=new');
+  ok(x.status === 302 && x.loc === '/password?next=%2Fshop%3Fsort%3Dnew' && x.headers.get('cache-control') === 'no-store', 'a visitor is sent to the password page, keeping where they were going');
+  x = await v.get('/');
+  ok(x.status === 302 && x.loc === '/password', 'the home page too');
+  x = await v.get('/password');
+  ok(x.status === 200 && x.text.includes('Doors open in spring.') && x.text.includes('name="tag" value="password-page"') && /<meta name="robots" content="noindex"/.test(x.text) && !x.text.includes('open sesame'), 'the password page shows the message and a sign-up, is not indexed, and never shows the password');
+  ok(!x.text.includes('data-cart-link'), 'the password page has no header or cart');
+  ok((await v.get('/robots.txt')).text.includes('Disallow: /'), 'robots.txt asks crawlers to stay out');
+  x = await v.req('POST', '/api/cms/orders', { json: {} });
+  ok(x.status === 401 && JSON.parse(x.text).error === 'storefront_locked', 'the checkout API is locked too');
+  ok((await v.get('/account/login')).loc?.startsWith('/password?next='), 'customer accounts are behind the password too');
+  ok(!(await v.get('/admin/login')).loc?.startsWith('/password'), 'the admin stays reachable');
+  await v.post('/api/cms/newsletter', { email: 'early-bird@example.com', tag: 'password-page' }, { headers: { referer: `${W}/password` } });
+  ok(one(`SELECT source FROM cms_subscribers WHERE email = '${idx('early-bird@example.com')}'`)?.source === 'form:password-page', 'a sign-up on the password page is tagged password-page');
+  x = await v.post('/password', { password: 'open says me', next: '/shop' });
+  ok(x.status === 401 && x.text.includes('isn’t right') && !v.jar.has('bp_storepass'), 'a wrong password is refused');
+  x = await v.post('/password', { password: 'open sesame', next: '//evil.example.com' });
+  ok(x.status === 303 && x.loc === '/' && v.jar.has('bp_storepass'), 'the right password lets the visitor in, and never redirects off the store');
+  ok((await v.get('/shop')).status === 200 && (await v.get('/password')).status === 302, 'the visitor can now browse; the password page sends them on');
+  const staffView = new Browser(); staffView.jar = new Map(admin.jar);
+  x = await staffView.get('/admin/theme/view-store');
+  ok(x.loc === '/' && (await staffView.get('/shop')).status === 200, 'staff open the store from the admin without the password');
+  const home = (await admin.get('/admin')).text;
+  ok(home.includes('Your online store is password protected'), 'the admin home says the store is password protected');
+  // Throttle: ten tries per 15 minutes per IP.
+  const g = new Browser();
+  let last;
+  for (let i = 0; i < 11; i++) last = await g.post('/password', { password: `guess-${i}` });
+  ok(last.status === 429 && last.text.includes('Too many tries'), 'guessing is throttled');
+  sql('DELETE FROM cms_login_attempts');
+  // A new password signs everyone out of the preview.
+  await admin.post('/admin/theme/preferences', { storefront_lock: '1', storefront_password: 'new sesame', storefront_message: 'Doors open in spring.' });
+  ok((await v.get('/shop')).status === 302, 'changing the password asks visitors for the new one');
+  const pw = await v.get('/password');
+  const a = await axeScan(v, '/password'); ok(!a, 'axe: /password', a);
+  ok(pw.status === 200, 'the password page loads for axe');
+  // The password page is a theme template, edited in the theme editor.
+  const edData = JSON.parse((await admin.get('/admin/theme/editor')).text.match(/id="editor-data">([\s\S]*?)<\/script>/)[1]);
+  ok(edData.pages.some((p) => p[0] === 'password') && edData.theme.groups.password?.[0]?.type === 'password-main' && edData.schema.sections['password-main'], 'the theme editor offers the Password page template');
+  const pwDraft = JSON.parse(JSON.stringify(edData.theme));
+  pwDraft.groups.password[0].settings.heading = 'Something new is coming';
+  pwDraft.groups.password[0].settings.signup_button = 'Keep me posted';
+  pwDraft.groups.password.push({ id: 'pw-faq', type: 'rich-text', settings: {}, blocks: [{ id: 'pw-faq-h', type: 'heading', settings: { text: 'Made in small batches' } }] });
+  x = await admin.req('POST', '/admin/theme/frame?page=password', { json: pwDraft });
+  ok(x.status === 200 && x.text.includes('Something new is coming') && x.text.includes('Made in small batches') && x.text.includes('data-t-section="password-main"') && !x.text.includes('data-cart-link'), 'the editor previews the password page with its sections, without header or footer');
+  x = await admin.req('POST', '/admin/theme/draft', { json: pwDraft });
+  ok(x.status === 200, 'the password page draft saves', x.text.slice(0, 200));
+  await admin.post('/admin/theme/publish', {});
+  x = await v.get('/password');
+  ok(x.text.includes('Something new is coming') && x.text.includes('Keep me posted') && x.text.includes('Made in small batches') && x.text.includes('Doors open in spring.') && !x.text.includes('data-t-section'), 'published, visitors see the edited password page with the message from Preferences');
+  // Turning it off opens the store.
+  await admin.post('/admin/theme/preferences', { storefront_password: 'new sesame', storefront_message: '' });
+  ok((await new Browser().get('/shop')).status === 200 && (await new Browser().get('/password')).loc === '/', 'turned off, the store is open and /password goes home');
+  ok(!(await admin.get('/admin')).text.includes('Your online store is password protected'), 'the admin banner is gone');
+}
+
+console.log(out.join('\n'));
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

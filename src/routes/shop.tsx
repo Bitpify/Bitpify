@@ -1,0 +1,504 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+/** @jsxImportSource hono/jsx */
+import { Hono } from 'hono';
+import { planLabel, type Plan } from '../core/subscriptions';
+import type { Context } from 'hono';
+import type { AppEnv } from '../types';
+import { CURRENCY, getProduct, loadProducts, productImageUrl, seedCatalog, type Product } from '../core/catalog';
+import { paginate } from '../core/paging';
+import { breadcrumbLd, organizationLd, productLd, productSeo, websiteLd } from '../core/seo';
+import { readShopStock } from '../core/stock';
+import { relatedProducts } from '../core/related';
+import { SHOP_URL, STORE_DESCRIPTION } from '../core/store';
+import { getBtcRate, type BtcRate } from '../lib/btcRate';
+import { serveMedia } from '../lib/media';
+import { skipTurnstile } from '../lib/devmode';
+import { btcpayReady } from '../lib/autoInvoice';
+import { claimIpSlot } from '../core/placeOrder';
+import { clientIp } from '../lib/util';
+import { grantStorefrontPass, hasStorefrontPass, passwordMatches, safeNext, storefrontPassword } from '../lib/storefrontLock';
+import { PasswordPage } from '../views/password';
+import { abandonedReminder } from '../lib/email';
+import { adoptCheckout, checkoutForRecovery, openCheckoutPii, priceLines, type CheckoutLine } from '../lib/checkouts';
+import { EMAIL_RE, now } from '../lib/util';
+import { announceReview, approvedReviews, deliveredOrderFor, ratingOf, reviewableOrder, reviewsOn, submitReview, withRatings } from '../lib/reviews';
+import { checkReviewToken, parseReview, reviewsLd } from '../core/reviews';
+import { ReviewForm, type ReviewFormProps, type ReviewsCtx } from '../views/reviews';
+import { recordFailure, tooManyAttempts, verifyTurnstile } from '../lib/auth';
+import { eidx } from '../lib/pii';
+import {
+  CartPage, CheckoutPage, CollectionsPage, PayInfoPage, SORT_OPTIONS, ProductPage, ReceivedPage, SearchPage, shopData, ShopDataScript, ShopIndexPage,
+  type GridLayout, type PageLayout, type ProductLayout,
+} from '../views/shop';
+import type { Theme } from '../theme/schema';
+import { StoreLayout } from '../views/ui';
+import { GroupSections, type RenderCtx } from '../theme/render';
+import { collectionProducts, getCollection, loadCollections, sortProducts, unitsSold, type CollectionSort } from '../core/collections';
+import { getArticle, getBlog, getPage, isLive, loadArticles, loadBlogs, loadPages, loadPolicies, policyByPath, publishedPolicies } from '../core/content';
+import { plainText } from '../core/markdown';
+import { MAX_QUERY, searchStore, type SearchResult } from '../core/search';
+import { shippableCountries } from '../core/shipping';
+import { shippingZones } from '../lib/shipping';
+import { ArticlePage, atomFeed, BlogPage, ContentPage, excerptOf, pageDescription } from '../views/content';
+
+/**
+ * The storefront: home, all products, product pages, cart, checkout and the
+ * order-received page. Orders go to POST /api/cms/orders (core/placeOrder.ts).
+ */
+const shop = new Hono<AppEnv>();
+
+type Loaded = { products: Product[]; stock: Record<string, number | null>; rate: BtcRate | null };
+
+async function load(c: Context<AppEnv>): Promise<Loaded> {
+  const db = c.env.DB;
+  await seedCatalog(db);
+  const products = await withRatings(db, c.var.settings, await loadProducts(db, { status: 'active' }));
+  const [stock, rate] = await Promise.all([
+    readShopStock(db, products),
+    getBtcRate((p) => { try { c.executionCtx.waitUntil(p); } catch { /* no ctx in tests */ } }),
+  ]);
+  return { products, stock: stock.bySlug, rate };
+}
+
+const page = (c: Context<AppEnv>, title: string, body: any, opts: { description?: string; image?: string; noindex?: boolean; canonicalQuery?: string; jsonLd?: object[]; ogType?: string; active?: 'home' | 'shop' | 'cart' | 'search'; status?: number; turnstile?: boolean; sections?: boolean } = {}) =>
+  c.html(
+    <StoreLayout policies={c.var.policies} title={title} settings={c.var.settings} customer={c.var.customer ?? null} flash={c.var.flash} theme={c.var.theme} editor={c.var.themeEditor}
+      description={opts.description} image={opts.image} noindex={opts.noindex ?? false} canonical={`${SHOP_URL}${c.req.path === '/' ? '' : c.req.path}${opts.canonicalQuery ?? ''}`} ogType={opts.ogType} jsonLd={opts.jsonLd} active={opts.active} sections={opts.sections}>
+      {body}
+    </StoreLayout>,
+    (opts.status ?? 200) as any,
+  );
+
+/** The settings of a template's main section (product, product grid, page content). */
+const mainOf = (theme: Theme, group: string, type: string): Record<string, any> => theme.groups[group]?.find((n) => n.type === type)?.settings ?? {};
+
+/**
+ * What a template's extra sections need (products, collections, blog posts).
+ * Loaded only when the template holds more than its main section.
+ */
+async function templateCtx(c: Context<AppEnv>, d: Loaded, group: string): Promise<RenderCtx> {
+  const nodes = c.var.theme.groups[group] ?? [];
+  const has = (...types: string[]) => nodes.some((n) => types.includes(n.type));
+  const collections = has('featured-products', 'collection-list') ? await loadCollections(c.env.DB, { status: 'active' }) : [];
+  const [blogs, posts] = has('blog-posts') ? await Promise.all([loadBlogs(c.env.DB), loadArticles(c.env.DB, { live: true, limit: 50 })]) : [[], { articles: [] }];
+  return {
+    theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor, products: d.products, stock: d.stock, rate: d.rate, collections,
+    blogs, articles: posts.articles,
+  };
+}
+
+const gridLayout = (theme: Theme): GridLayout => {
+  const m = mainOf(theme, 'collection', 'collection-main');
+  return { columns: String(m.columns ?? 'auto'), showDescription: m.show_description !== false, showImage: m.show_image !== false, showFilters: m.show_filters !== false };
+};
+
+shop.get('/media/*', serveMedia);
+
+shop.get('/', async (c) => {
+  const d = await load(c);
+  const collections = await loadCollections(c.env.DB, { status: 'active' });
+  const wantsPosts = c.var.theme.groups.home.some((n) => n.type === 'blog-posts');
+  const [blogs, posts] = wantsPosts ? await Promise.all([loadBlogs(c.env.DB), loadArticles(c.env.DB, { live: true, limit: 50 })]) : [[], { articles: [] }];
+  const ctx = {
+    theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor, products: d.products, stock: d.stock, rate: d.rate, collections,
+    blogs, articles: posts.articles,
+  };
+  return page(c, c.var.settings.store_name, <>
+    <GroupSections group="home" ctx={ctx} />
+    <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
+  </>, {
+    description: STORE_DESCRIPTION, active: 'home', sections: true,
+    jsonLd: [organizationLd({ name: c.var.settings.store_name, url: SHOP_URL, email: c.var.settings.contact_email || undefined }), websiteLd({ name: c.var.settings.store_name, url: SHOP_URL })],
+  });
+});
+
+/** The list's own URL with its sort and filter, which the page links build on. */
+const listBase = (c: Context<AppEnv>, sort: CollectionSort, fallbackSort: CollectionSort, available: boolean) => {
+  const q = [sort !== fallbackSort ? `sort=${sort}` : '', available ? 'available=1' : ''].filter(Boolean).join('&');
+  return `${c.req.path}${q ? `?${q}` : ''}`;
+};
+
+const sortOf = (c: Context<AppEnv>, fallback: CollectionSort): CollectionSort => (SORT_OPTIONS.find((o) => o.value === c.req.query('sort'))?.value ?? fallback);
+
+shop.get('/shop', async (c) => {
+  const d = await load(c);
+  const sort = sortOf(c, 'manual');
+  const available = c.req.query('available') === '1';
+  let list = sortProducts(d.products, sort, sort === 'best-selling' ? await unitsSold(c.env.DB) : {});
+  if (available) list = list.filter((p) => (d.stock[p.slug] ?? 1) > 0);
+  const ctx = await templateCtx(c, d, 'collection');
+  const pg = paginate(list, c.req.query('page'));
+  const main = <ShopIndexPage products={pg.items} stock={d.stock} rate={d.rate} sort={sort} available={available} total={d.products.length} layout={gridLayout(c.var.theme)} paging={{ page: pg.page, pages: pg.pages, count: pg.total, base: listBase(c, sort, 'manual', available) }} />;
+  return page(c, pg.page > 1 ? `Shop · Page ${pg.page}` : 'Shop', <>
+    <GroupSections group="collection" ctx={{ ...ctx, main }} />
+    <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
+  </>, { description: STORE_DESCRIPTION, active: 'shop', noindex: c.req.query('sort') !== undefined || available, canonicalQuery: pg.page > 1 ? `?page=${pg.page}` : '', sections: true });
+});
+
+shop.get('/collections', async (c) => {
+  const d = await load(c);
+  const cols = await loadCollections(c.env.DB, { status: 'active' });
+  const items = cols.map((col) => {
+    const list = collectionProducts(col, d.products, d.stock);
+    return { c: col, count: list.length, image: col.image ?? list[0]?.image ?? null };
+  });
+  return page(c, 'Collections', <CollectionsPage items={items} />, { description: STORE_DESCRIPTION, active: 'shop' });
+});
+
+shop.get('/collections/all', (c) => c.redirect('/shop', 301));
+
+/** Everything a visitor may see, searched in memory (core/search.ts). */
+export async function storeSearch(c: Context<AppEnv>, q: string): Promise<{ d: Loaded; r: SearchResult }> {
+  const d = await load(c);
+  const [collections, pages, posts] = await Promise.all([
+    loadCollections(c.env.DB, { status: 'active' }),
+    loadPages(c.env.DB, { published: true }),
+    loadArticles(c.env.DB, { live: true, limit: 100 }),
+  ]);
+  return { d, r: searchStore(q, { products: d.products, collections, pages, articles: posts.articles }) };
+}
+
+shop.get('/search', async (c) => {
+  const q = (c.req.query('q') ?? '').slice(0, MAX_QUERY);
+  if (!q.trim()) {
+    return page(c, 'Search', <SearchPage q="" r={null} stock={{}} rate={null} />, { noindex: true, active: 'search' });
+  }
+  const { d, r } = await storeSearch(c, q);
+  return page(c, `Search: ${q.trim()}`, <>
+    <SearchPage q={q} r={r} stock={d.stock} rate={d.rate} />
+    <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
+  </>, { noindex: true, active: 'search' });
+});
+
+shop.get('/collections/:handle', async (c) => {
+  const col = await getCollection(c.env.DB, c.req.param('handle'));
+  if (!col || (col.status !== 'active' && !c.var.themeEditor)) return c.notFound();
+  const d = await load(c);
+  const sort = sortOf(c, col.sort);
+  const available = c.req.query('available') === '1';
+  const sales = sort === 'best-selling' ? await unitsSold(c.env.DB) : {};
+  const all = collectionProducts(col, d.products, d.stock, sales, sort);
+  const list = available ? all.filter((p) => (d.stock[p.slug] ?? 1) > 0) : all;
+  const ctx = await templateCtx(c, d, 'collection');
+  const pg = paginate(list, c.req.query('page'));
+  const main = <ShopIndexPage products={pg.items} stock={d.stock} rate={d.rate} title={col.title} description={col.description} image={col.image} sort={sort} available={available} total={all.length} layout={gridLayout(c.var.theme)} paging={{ page: pg.page, pages: pg.pages, count: pg.total, base: listBase(c, sort, col.sort, available) }} />;
+  return page(c, `${col.seoTitle || col.title}${pg.page > 1 ? ` · Page ${pg.page}` : ''}`, <>
+    <GroupSections group="collection" ctx={{ ...ctx, main }} />
+    <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
+  </>, {
+    sections: true,
+    description: col.seoDescription || col.description.split('\n')[0]?.slice(0, 200) || STORE_DESCRIPTION,
+    image: col.image ? `${SHOP_URL}${productImageUrl(col.image)}` : undefined,
+    active: 'shop', noindex: c.req.query('sort') !== undefined || available, canonicalQuery: pg.page > 1 ? `?page=${pg.page}` : '',
+  });
+});
+
+shop.get('/shop/cart', async (c) => {
+  const d = await load(c);
+  return page(c, 'Cart', <><CartPage /><ShopDataScript data={shopData(d.products, d.stock, d.rate)} /></>, { noindex: true, active: 'cart' });
+});
+
+shop.get('/shop/checkout', async (c) => {
+  const zones = await shippingZones(c.env.DB, c.var.settings);
+  const d = await load(c);
+  const siteKey = c.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
+  const reminder = c.var.settings.abandoned_checkouts ? await abandonedReminder(c.env.DB) : null;
+  const skipped = skipTurnstile(c.env, c.req.url, c.req.header('host'));
+  return page(c, 'Checkout', <>
+    <CheckoutPage siteKey={siteKey} turnstileSkipped={skipped} paymentsReady={btcpayReady(c.env)} saveCheckout={!!c.var.settings.abandoned_checkouts} reminder={!!reminder} contact={c.var.settings.contact_email} policies={c.var.policies} countries={zones.length ? shippableCountries(zones) : null} />
+    <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
+  </>, { noindex: true, active: 'cart' });
+});
+
+shop.get('/shop/order/received', async (c) => {
+  const d = await load(c);
+  return page(c, 'Request received', <>
+    <ReceivedPage contact={c.var.settings.contact_email} />
+    <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
+  </>, { noindex: true });
+});
+
+/** The review form's state after a failed send: what was typed, and why it didn't go. */
+type ReviewAttempt = { values: ReviewFormProps['values']; error: { field: string; text: string } };
+
+/**
+ * The reviews block of a product page (views/reviews.tsx), or null while reviews are off.
+ * A signed-in customer with a verified email writes without an email field, and gets the
+ * verified badge when that email has a delivered order with the product.
+ */
+async function reviewsCtx(c: Context<AppEnv>, slug: string, attempt?: ReviewAttempt): Promise<ReviewsCtx | null> {
+  if (!reviewsOn(c.var.settings)) return null;
+  const db = c.env.DB;
+  const page = Math.min(500, Math.max(1, parseInt(c.req.query('reviews') || '1', 10) || 1));
+  const cu = c.var.customer?.email_verified_at ? c.var.customer : null;
+  const [rating, { list, more }, verifiedOrder] = await Promise.all([
+    ratingOf(db, slug), approvedReviews(db, slug, page), cu ? deliveredOrderFor(db, cu.email_key ?? await eidx(cu.email), slug) : Promise.resolve(null),
+  ]);
+  const skip = skipTurnstile(c.env, c.req.url, c.req.header('host'));
+  return {
+    slug, rating, list, page, more, store: c.var.settings.store_name, sent: c.req.query('review') === 'sent',
+    form: {
+      action: `/shop/${slug}/reviews`, siteKey: skip ? '' : (c.env.PUBLIC_TURNSTILE_SITE_KEY ?? ''), knownEmail: !!cu, verified: !!verifiedOrder,
+      values: attempt?.values ?? { name: cu?.first_name ?? '' }, error: attempt?.error ?? null,
+    },
+  };
+}
+
+shop.get('/shop/:slug', (c) => productPage(c));
+
+/**
+ * A review from the product page. Everyone passes Turnstile and the attempt
+ * limit; a typed email only stops a second review, it never earns the badge.
+ */
+shop.post('/shop/:slug/reviews', async (c) => {
+  if (!reviewsOn(c.var.settings)) return c.notFound();
+  const db = c.env.DB;
+  const p = await getProduct(db, c.req.param('slug'));
+  if (!p || p.status !== 'active') return c.notFound();
+  const f = await c.req.parseBody();
+  const one = (x: unknown) => String(Array.isArray(x) ? x[0] : x ?? '');
+  const values = { rating: one(f.rating), title: one(f.title).slice(0, 200), body: one(f.body).slice(0, 4000), name: one(f.name).slice(0, 100), email: one(f.email).trim().slice(0, 254) };
+  const fail = (field: string, text: string, status = 400) => productPage(c, { values, error: { field, text } }, status);
+  if (one(f.website)) return c.redirect(`/shop/${p.slug}?review=sent#reviews`, 303); // bots: say thanks, save nothing
+  const cu = c.var.customer?.email_verified_at ? c.var.customer : null;
+  if (!cu && !EMAIL_RE.test(values.email)) return fail('email', 'Enter the email address you can be reached at. It is never shown.');
+  const emailIdx = cu ? cu.email_key ?? await eidx(cu.email) : await eidx(values.email);
+  if (await tooManyAttempts(c, 'review', emailIdx)) return fail('form', 'Too many reviews from here just now. Try again in a while.', 429);
+  if (!(await verifyTurnstile(c, one(f['cf-turnstile-response'])))) return fail('form', 'The bot check didn’t pass. Try again.');
+  await recordFailure(c, 'review', emailIdx); // counts every send toward the limit
+  const parsed = parseReview(f);
+  if (!parsed.ok) return fail(parsed.field, parsed.error);
+  const orderId = cu ? await deliveredOrderFor(db, emailIdx, p.slug) : null;
+  const r = await submitReview(db, { slug: p.slug, input: parsed.v, emailIdx, orderId, replace: !!cu });
+  if (!r.ok) return fail('form', r.error, 409);
+  await announceReview(c.env, (() => { try { return c.executionCtx; } catch { return null; } })(), r, p.slug, parsed.v.rating, !!orderId);
+  return c.redirect(`/shop/${p.slug}?review=sent#reviews`, 303);
+});
+
+async function productPage(c: Context<AppEnv>, attempt?: ReviewAttempt, status = 200) {
+  const db = c.env.DB;
+  await seedCatalog(db);
+  const p = await getProduct(db, c.req.param('slug') ?? '');
+  if (!p || p.status !== 'active') return c.notFound();
+  const reviews = await reviewsCtx(c, p.slug, attempt);
+  if (reviews) p.rating = reviews.rating;
+  // A template with only its main section needs just this product; extra sections (featured products…) need the catalog.
+  const extra = (c.var.theme.groups.product?.length ?? 0) > 1;
+  const d = extra ? await load(c) : null;
+  const [stock, rate] = d ? [{ bySlug: d.stock }, d.rate] : await Promise.all([
+    readShopStock(db, [p]),
+    getBtcRate((x) => { try { c.executionCtx.waitUntil(x); } catch { /* no ctx */ } }),
+  ]);
+  const m = mainOf(c.var.theme, 'product', 'product-main');
+  const layout: ProductLayout = { gallery: m.gallery_position === 'right' ? 'right' : 'left', breadcrumb: m.show_breadcrumb !== false, description: m.show_description !== false, specs: m.show_specs !== false };
+  const ctx: RenderCtx = d ? await templateCtx(c, d, 'product') : { theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor };
+  const { results: planRows } = await db.prepare('SELECT * FROM subscription_plans WHERE product_slug = ?1 AND active = 1 ORDER BY interval DESC, interval_count, id').bind(p.slug).all<Plan>();
+  const plans = planRows.map((x) => ({ id: x.id, label: planLabel(x), discountPct: x.discount_pct }));
+  const main = <ProductPage p={p} stock={stock.bySlug} rate={rate} variant={c.req.query('variant')} layout={layout} plans={plans} signedIn={!!c.var.customer?.email_verified_at} />;
+  // Automatic related products (core/related.ts): from the full catalog, with their own stock.
+  const catalog = d ? d.products : await loadProducts(db, { status: 'active' });
+  const relStock = d ? stock.bySlug : (await readShopStock(db, catalog)).bySlug;
+  const related = await withRatings(db, c.var.settings, relatedProducts(p, catalog, (x) => (x.variants.length ? x.variants.map((vv) => vv.key) : [x.slug]).some((k) => (relStock[k] ?? 1) > 0)));
+  const seo = productSeo(p, STORE_DESCRIPTION);
+  const url = `${SHOP_URL}/shop/${p.slug}`;
+  const image = p.image ? `${SHOP_URL}${productImageUrl(p.image)}` : undefined;
+  const inStock = (p.variants.length ? p.variants.map((v) => v.key) : [p.slug]).some((k) => (stock.bySlug[k] ?? 1) > 0);
+  return page(c, seo.title, <>
+    <GroupSections group="product" ctx={{ ...ctx, main, related, reviews, stock: { ...ctx.stock, ...relStock } }} />
+    <ShopDataScript data={shopData(d ? d.products : [p, ...related], { ...stock.bySlug, ...relStock }, rate)} />
+  </>, {
+    description: seo.description, image, ogType: 'product',
+    jsonLd: [
+      // Ratings and reviews only from approved reviews, and only while reviews are on.
+      { ...productLd(p, { url, image, currency: CURRENCY, inStock, description: seo.description }), ...(reviews ? reviewsLd(reviews.rating, reviews.page === 1 ? reviews.list : (await approvedReviews(db, p.slug, 1)).list) : {}) },
+      breadcrumbLd([{ name: 'Home', url: SHOP_URL }, { name: 'Shop', url: `${SHOP_URL}/shop` }, { name: p.name, url }]),
+    ],
+    active: 'shop', sections: true, status,
+  });
+}
+
+// ── Review links (signed for one delivered order and one product) ────────
+/**
+ * The link in review request emails and on the order page. It proves the
+ * buyer's email, so the review is verified and can be rewritten (back to the
+ * queue). No Turnstile: the signed link already keeps bots out.
+ */
+async function reviewLinkPage(c: Context<AppEnv>, attempt?: ReviewAttempt, status = 200) {
+  if (!reviewsOn(c.var.settings)) return c.notFound();
+  const db = c.env.DB;
+  const orderId = c.req.param('order') ?? '', slug = c.req.param('slug') ?? '';
+  const bad = (msg: string) => page(c, 'Write a review', <section class="section narrow"><h1>Write a review</h1><p class="muted">{msg}</p><p><a href="/shop">Back to the shop</a></p></section>, { noindex: true, status: 404 });
+  if (!(await checkReviewToken(c.env.ORDER_LINK_SECRET, orderId, slug, c.req.query('t')))) return bad('This review link isn’t valid. Use the link from your email or your order page.');
+  const [p, ord] = await Promise.all([getProduct(db, slug), reviewableOrder(db, orderId, slug)]);
+  if (!p || p.status !== 'active' || !ord) return bad('This product can be reviewed once your order has been delivered.');
+  const existing = await db.prepare('SELECT rating, title, body, display_name FROM product_reviews WHERE product_slug = ?1 AND email_idx = ?2').bind(slug, ord.emailIdx).first<{ rating: number; title: string; body: string; display_name: string }>();
+  let name = existing?.display_name ?? '';
+  if (!name) { const { getOrder } = await import('../lib/orders'); const o = await getOrder(db, orderId); name = (o && !o.pii_erased_at ? o.buyer_name : '').split(/\s+/)[0] ?? ''; }
+  const values = attempt?.values ?? (existing ? { rating: String(existing.rating), title: existing.title, body: existing.body, name } : { name });
+  return page(c, `Review ${p.name}`, (
+    <section class="section narrow">
+      <h1>Review {p.name}</h1>
+      <p class="muted">{existing ? 'You reviewed this product before. Sending again replaces your review, and it is read again before it appears.' : 'Thank you for your order. Your review will carry a verified-buyer badge.'}</p>
+      <ReviewForm action={`/reviews/write/${encodeURIComponent(orderId)}/${encodeURIComponent(slug)}?t=${c.req.query('t')}`} siteKey="" knownEmail verified values={values} error={attempt?.error ?? null} submit={existing ? 'Update review' : 'Send review'} />
+    </section>
+  ), { noindex: true, status });
+}
+
+shop.get('/reviews/write/:order/:slug', (c) => reviewLinkPage(c));
+
+shop.post('/reviews/write/:order/:slug', async (c) => {
+  if (!reviewsOn(c.var.settings)) return c.notFound();
+  const db = c.env.DB;
+  const orderId = c.req.param('order'), slug = c.req.param('slug');
+  if (!(await checkReviewToken(c.env.ORDER_LINK_SECRET, orderId, slug, c.req.query('t')))) return reviewLinkPage(c);
+  const ord = await reviewableOrder(db, orderId, slug);
+  const p = await getProduct(db, slug);
+  if (!ord || !p || p.status !== 'active') return reviewLinkPage(c);
+  const f = await c.req.parseBody();
+  const one = (x: unknown) => String(Array.isArray(x) ? x[0] : x ?? '');
+  const values = { rating: one(f.rating), title: one(f.title).slice(0, 200), body: one(f.body).slice(0, 4000), name: one(f.name).slice(0, 100) };
+  if (one(f.website)) return c.redirect(`/shop/${slug}?review=sent#reviews`, 303);
+  if (await tooManyAttempts(c, 'review', ord.emailIdx)) return reviewLinkPage(c, { values, error: { field: 'form', text: 'Too many reviews from here just now. Try again in a while.' } }, 429);
+  await recordFailure(c, 'review', ord.emailIdx);
+  const parsed = parseReview(f);
+  if (!parsed.ok) return reviewLinkPage(c, { values, error: { field: parsed.field, text: parsed.error } }, 400);
+  const r = await submitReview(db, { slug, input: parsed.v, emailIdx: ord.emailIdx, orderId, replace: true });
+  if (!r.ok) return reviewLinkPage(c, { values, error: { field: 'form', text: r.error } }, 409);
+  await announceReview(c.env, (() => { try { return c.executionCtx; } catch { return null; } })(), r, slug, parsed.v.rating, !!orderId);
+  return page(c, 'Thank you', (
+    <section class="section narrow">
+      <h1>Thank you for your review</h1>
+      <p class="muted">It will appear on the product page once the shop has read it.</p>
+      <p><a class="btn" href={`/shop/${slug}`}>Back to {p.name}</a></p>
+    </section>
+  ), { noindex: true });
+});
+
+shop.get('/pay-with-bitcoin', (c) =>
+  page(c, 'How paying with Bitcoin works', <PayInfoPage contact={c.var.settings.contact_email} />, { description: 'On-chain Bitcoin payments: how ordering, invoices and shipping work.' }));
+
+// ── Pages, blogs, policies (core/content.ts) ────────────────────────────
+shop.get('/pages/:handle', async (c) => {
+  const p = await getPage(c.env.DB, c.req.param('handle'));
+  if (!p || p.status !== 'published') return c.notFound();
+  // The page's own template, if the live theme still has it. The theme editor can preview another with ?template=<id> (or `default`).
+  const override = c.var.themeEditor ? c.req.query('template') : undefined;
+  const wanted = override !== undefined ? (override === 'default' ? '' : override) : p.template;
+  const group = wanted && c.var.theme.groups[`page-${wanted}`] ? `page-${wanted}` : 'page';
+  const d = (c.var.theme.groups[group]?.length ?? 0) > 1 ? await load(c) : null;
+  const ctx: RenderCtx = d ? await templateCtx(c, d, group) : { theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor };
+  const m = mainOf(c.var.theme, group, 'page-content');
+  const layout: PageLayout = { width: m.width === 'wide' ? 'wide' : 'narrow', alignment: m.alignment === 'center' ? 'center' : 'left', showTitle: m.show_title !== false };
+  return page(c, p.seoTitle || p.title, <>
+    <GroupSections group={group as any} ctx={{ ...ctx, main: <ContentPage title={p.title} body={p.body} layout={layout} /> }} />
+    {d ? <ShopDataScript data={shopData(d.products, d.stock, d.rate)} /> : null}
+  </>, { description: pageDescription(p), noindex: false, sections: true });
+});
+
+const PER_PAGE = 12;
+shop.get('/blogs/:blog', async (c) => {
+  const blog = await getBlog(c.env.DB, c.req.param('blog'));
+  if (!blog) return c.notFound();
+  const tag = (c.req.query('tag') ?? '').trim().toLowerCase().slice(0, 40) || null;
+  const n = Math.max(1, Math.min(1000, parseInt(c.req.query('page') ?? '1', 10) || 1));
+  const { articles, total } = await loadArticles(c.env.DB, { blog: blog.handle, live: true, tag: tag ?? undefined, limit: PER_PAGE, offset: (n - 1) * PER_PAGE });
+  const { results } = await c.env.DB.prepare(
+    `SELECT DISTINCT j.value AS tag FROM articles a, json_each(a.tags) j
+     WHERE a.blog = ?1 AND a.status = 'published' AND a.published_at <= ?2 ORDER BY j.value LIMIT 30`,
+  ).bind(blog.handle, Date.now()).all<{ tag: string }>();
+  return page(c, tag ? `${blog.title} · ${tag}` : blog.title,
+    <BlogPage blog={blog} articles={articles} page={n} pages={Math.max(1, Math.ceil(total / PER_PAGE))} tag={tag} tags={(results ?? []).map((r) => r.tag)} />,
+    { description: `${blog.title} from ${c.var.settings.store_name}.`, noindex: !!tag || n > 1 });
+});
+
+shop.get('/blogs/:blog/feed.atom', async (c) => {
+  const blog = await getBlog(c.env.DB, c.req.param('blog'));
+  if (!blog) return c.notFound();
+  const { articles } = await loadArticles(c.env.DB, { blog: blog.handle, live: true, limit: 20 });
+  return c.body(atomFeed(SHOP_URL, c.var.settings.store_name, blog, articles), 200, { 'content-type': 'application/atom+xml; charset=utf-8', 'cache-control': 'public, max-age=600' });
+});
+
+shop.get('/blogs/:blog/:handle', async (c) => {
+  const blog = await getBlog(c.env.DB, c.req.param('blog'));
+  const a = blog ? await getArticle(c.env.DB, blog.handle, c.req.param('handle')) : null;
+  if (!blog || !a || !isLive(a)) return c.notFound();
+  return page(c, a.seoTitle || a.title, <ArticlePage blog={blog} a={a} />, {
+    description: a.seoDescription || excerptOf(a, 160), image: a.image ? `${SHOP_URL}${productImageUrl(a.image)}` : undefined, noindex: false,
+  });
+});
+
+shop.get('/policies/:path', async (c) => {
+  const def = policyByPath(c.req.param('path'));
+  if (!def) return c.notFound();
+  const p = (await loadPolicies(c.env.DB)).find((x) => x.kind === def.kind);
+  if (!p || !p.body.trim()) return c.notFound();
+  return page(c, p.title, <ContentPage title={p.title} body={p.body} updated={p.updatedAt} />, { description: plainText(p.body, 160), noindex: false });
+});
+
+// ── Cart recovery link (Orders → Abandoned checkouts → Send a recovery email) ──
+shop.get('/shop/recover/:token', async (c) => {
+  const row = await checkoutForRecovery(c.env.DB, c.req.param('token'), now());
+  const notFound = () => page(c, 'Cart link', <div class="section narrow card empty"><b>This link has expired</b><p class="muted">Your cart may have been ordered already, or the link is older than 30 days.</p><a href="/shop">Back to the shop →</a></div>, { noindex: true });
+  if (!row) return notFound();
+  const priced = await priceLines(c.env.DB, JSON.parse(row.lines) as CheckoutLine[]);
+  const lines = priced.lines.filter((l) => l.available).map((l) => (l.plan ? { slug: l.slug, quantity: l.quantity, plan: l.plan, planLabel: l.planLabel } : { slug: l.slug, quantity: l.quantity }));
+  if (!lines.length) return notFound();
+  const token = await adoptCheckout(c.env.DB, row.id);
+  const pii = await openCheckoutPii(row);
+  const data = JSON.stringify({ lines, token, email: pii?.email ?? '' });
+  c.header('referrer-policy', 'no-referrer');
+  return page(c, 'Your cart', <div class="section narrow card empty" data-recover={data}><b>Restoring your cart…</b><a href="/shop/checkout">Continue to checkout →</a></div>, { noindex: true });
+});
+
+// ── Password page (lib/storefrontLock.ts) ─────────────────────────────────
+const PASSWORD_TRIES = 10;
+const PASSWORD_WINDOW = 15 * 60_000;
+const passwordPage = (c: Context<AppEnv>, next: string, error?: string, status: 200 | 401 | 429 = 200) =>
+  c.html(<PasswordPage settings={c.var.settings} theme={c.var.theme} next={next} error={error} editor={c.var.themeEditor} flash={c.var.flash} />, status, { 'x-robots-tag': 'noindex, nofollow' });
+
+shop.get('/password', async (c) => {
+  const next = safeNext(c.req.query('next'));
+  // The theme editor previews the page whether or not protection is on.
+  if (c.var.themeEditor) return passwordPage(c, next);
+  if (!c.var.settings.storefront_lock) return c.redirect(next, 302);
+  if (await hasStorefrontPass(c, await storefrontPassword(c.env.DB))) return c.redirect(next, 302);
+  return passwordPage(c, next);
+});
+
+shop.post('/password', async (c) => {
+  const body = await c.req.parseBody();
+  const next = safeNext(body.next);
+  if (!c.var.settings.storefront_lock) return c.redirect(next, 303);
+  // Per-IP budget in the shared attempts table: guessing stays slow.
+  if ((await claimIpSlot(c.env.DB, `spw:${clientIp(c)}`, PASSWORD_TRIES, Date.now(), PASSWORD_WINDOW)) == null) {
+    return passwordPage(c, next, 'Too many tries. Please wait 15 minutes.', 429);
+  }
+  const password = await storefrontPassword(c.env.DB);
+  const input = typeof body.password === 'string' ? body.password.slice(0, 200) : '';
+  if (!(await passwordMatches(input, password))) return passwordPage(c, next, 'That password isn’t right.', 401);
+  await grantStorefrontPass(c, password);
+  return c.redirect(next, 303);
+});
+
+shop.get('/robots.txt', (c) =>
+  c.text(`User-agent: *\nDisallow: /admin\nDisallow: /account\nDisallow: /api/\nDisallow: /shop/cart\nDisallow: /shop/checkout\nDisallow: /shop/order/\nDisallow: /search\nSitemap: ${SHOP_URL}/sitemap.xml\n`, 200, { 'cache-control': 'public, max-age=3600' }));
+
+shop.get('/sitemap.xml', async (c) => {
+  await seedCatalog(c.env.DB);
+  const products = await loadProducts(c.env.DB, { status: 'active' });
+  const cols = await loadCollections(c.env.DB, { status: 'active' });
+  const [pages, blogs, posts, policies] = await Promise.all([
+    loadPages(c.env.DB, { published: true }), loadBlogs(c.env.DB), loadArticles(c.env.DB, { live: true, limit: 100 }), publishedPolicies(c.env.DB),
+  ]);
+  const urls = [
+    '/', '/shop', '/collections', '/pay-with-bitcoin', ...cols.map((x) => `/collections/${x.handle}`), ...products.map((p) => `/shop/${p.slug}`),
+    ...pages.map((p) => `/pages/${p.handle}`), ...blogs.map((b) => `/blogs/${b.handle}`), ...posts.articles.map((a) => `/blogs/${a.blog}/${a.handle}`),
+    ...policies.map((p) => `/policies/${p.path}`),
+  ];
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${SHOP_URL}${u}</loc></url>`).join('\n')}\n</urlset>\n`;
+  return c.body(xml, 200, { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=3600' });
+});
+
+export default shop;

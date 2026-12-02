@@ -1,0 +1,55 @@
+{
+  "name": "bitpify",
+  "version": "1.0.0",
+  "description": "Bitcoin-only store back office on Cloudflare Workers: admin, customer accounts, BTCPay invoices, sealed customer data.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc -p .",
+    "typecheck:test": "tsc -p tsconfig.test.json",
+    "test": "./test/reset.sh && node test/run.mjs",
+    "test:unit": "node --experimental-strip-types --import ./test/register-ts.mjs --test test/*.test.ts",
+    "seed-stock": "node --experimental-strip-types scripts/seed-stock.mjs",
+    "demo": "./test/reset.sh && node scripts/demo.mjs",
+    "regtest": "docker compose -f test/regtest/docker-compose.yml up -d && node test/regtest/setup.mjs"
+  },
+  "keywords": [
+    "bitcoin",
+    "btcpay",
+    "cloudflare-workers",
+    "ecommerce",
+    "d1"
+  ],
+  "author": "Bitpify contributors",
+  "license": "AGPL-3.0-only",
+  "dependencies": {
+    "@simplewebauthn/server": "^14.1.0",
+    "hono": "^4.13.23",
+    "jose": "^6.2.18"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261127.1",
+    "@types/node": "^22.20.5",
+    "axe-core": "^4.14.1",
+    "jsdom": "^31.0.1",
+    "miniflare": "4.20260730.0",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.168.0"
+  },
+  "engines": {
+    "node": ">=22.6"
+  },
+  "overrides": {
+    "miniflare": {
+      "undici": "^7.30.2",
+      "sharp": "^0.35.5",
+      "ws": "^8.23.1"
+    }
+  },
+  "private": true,
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Bitpify/Bitpify"
+  }
+}

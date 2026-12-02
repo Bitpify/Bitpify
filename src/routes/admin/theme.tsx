@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+/** @jsxImportSource hono/jsx */
+import { BITPIFY_FAVICON } from '../../views/brand';
+import { Hono } from 'hono';
+import type { Context } from 'hono';
+import { raw } from 'hono/html';
+import type { AppEnv } from '../../types';
+import { flash } from '../../lib/auth';
+import { loadProducts, productImageUrl } from '../../core/catalog';
+import { loadCollections } from '../../core/collections';
+import { loadBlogs, loadPages, publishedPolicies } from '../../core/content';
+import { PAY_INFO_PATH } from '../../core/store';
+import { listThemeImages, mediaConfigured, storeFont, storeImage, MAX_UPLOAD_BYTES } from '../../lib/media';
+import { fmtDate, relTime } from '../../lib/util';
+import { Icon, PageHeader } from '../../views/ui';
+import { editorSchema, LIMITS, normalizeTheme, type Theme } from '../../theme/schema';
+import { baseTheme, discardDraft, listHistory, loadDraft, loadLiveTheme, publishDraft, restoreToDraft, saveDraft } from '../../theme/store';
+import { PREVIEW_PAGES, renderPreview } from '../../theme/preview';
+import { themeLibrary } from '../../theme/library';
+import { EDITOR_CSS } from '../../theme/editorCss';
+import { render, who, logActivity } from './common';
+import { Annotated, Banner } from '../../views/ui';
+import { saveSettings } from '../../lib/settings';
+import { checkStorefrontPassword, grantStorefrontPass, MESSAGE_MAX, PASSWORD_MAX, saveStorefrontPassword, storefrontPassword } from '../../lib/storefrontLock';
+
+/**
+ * Online store → Themes, and the theme editor (Shopify's "Customize").
+ *
+ * The editor keeps the theme being edited in the browser (undo/redo), shows
+ * it in a same-origin iframe rendered by POST /frame, and saves it as the
+ * draft. Publishing copies the draft live and records it in the history.
+ * Every theme from the browser goes through normalizeTheme before it is
+ * rendered or stored. Custom CSS can only be changed by the owner.
+ */
+const r = new Hono<AppEnv>();
+
+const isOwner = (c: Context<AppEnv>) => c.var.admin?.role === 'owner';
+
+/** What each previewable template can show: the list the editor offers and the path for one pick (the first when none is chosen). */
+async function previewItems(c: Context<AppEnv>, page: string): Promise<{ value: string; label: string; path: string }[]> {
+  if (page === 'product') return (await loadProducts(c.env.DB, { status: 'active' })).map((p) => ({ value: p.slug, label: p.name, path: `/shop/${p.slug}` }));
+  if (page === 'blog') return (await loadBlogs(c.env.DB)).map((b) => ({ value: b.handle, label: b.title, path: `/blogs/${b.handle}` }));
+  if (page === 'collection') return (await loadCollections(c.env.DB, { status: 'active' })).map((x) => ({ value: x.handle, label: x.title, path: `/collections/${x.handle}` }));
+  // 'page' is the default page template; 'page-<id>' a custom one. Both show a visible page, with the template forced.
+  if (page === 'page' || /^page-[a-z0-9-]{1,24}$/.test(page)) {
+    const tpl = page === 'page' ? 'default' : page.slice(5);
+    return (await loadPages(c.env.DB, { published: true })).map((pg) => ({ value: pg.handle, label: pg.title, path: `/pages/${pg.handle}?template=${tpl}` }));
+  }
+  return [];
+}
+
+async function previewPath(c: Context<AppEnv>, page: string, item = ''): Promise<string> {
+  const items = await previewItems(c, page);
+  if (items.length) return (items.find((i) => i.value === item) ?? items[0]).path;
+  if (page === 'product') return '/shop';
+  if (page === 'blog') return '/';
+  if (page === 'collection') return '/collections';
+  if (page === 'page' || /^page-[a-z0-9-]{1,24}$/.test(page)) return '/';
+  return PREVIEW_PAGES[page] ?? '/';
+}
+
+/** Keeps the stored custom CSS when someone other than the owner saves. */
+async function guardCss(c: Context<AppEnv>, theme: Theme): Promise<Theme> {
+  if (isOwner(c)) return theme;
+  const current = (await loadDraft(c.env.DB, c.var.settings)).theme;
+  return { ...theme, settings: { ...theme.settings, custom_css: current.settings.custom_css } };
+}
+
+async function readJson(c: Context<AppEnv>): Promise<unknown | null> {
+  const len = Number(c.req.header('content-length') ?? NaN);
+  if (!Number.isFinite(len) || len > LIMITS.json + 50_000) return null;
+  try { return await c.req.json(); } catch { return null; }
+}
+
+// ── Themes page ─────────────────────────────────────────────────────────
+r.get('/', async (c) => {
+  const [draft, history] = await Promise.all([loadDraft(c.env.DB, c.var.settings), listHistory(c.env.DB)]);
+  return render(c, 'Themes', 'theme', (
+    <div class="page">
+      <PageHeader title="Themes" sub="How your storefront looks: logo, colors, fonts, header, footer and home page.">
+        <a class="btn" href="/admin/theme/view-store" target="_blank" rel="noopener"><Icon name="ext" />View store</a>
+      </PageHeader>
+      {c.var.settings.storefront_lock ? (
+        <Banner tone="info" title="Your online store is password protected.">Visitors see only the password page. <a href="/admin/theme/preferences">Change in Preferences</a></Banner>
+      ) : null}
+      <div class="card theme-card">
+        <div class="theme-thumb" aria-hidden="true"><iframe src="/admin/theme/frame?page=home&amp;live=1" tabindex={-1} loading="lazy" title="Live store"></iframe></div>
+        <div class="theme-meta">
+          <div class="hstack"><h2 class="m-0">{c.var.settings.store_name}</h2><span class="badge b-ok">Live</span>{draft.hasDraft ? <span class="badge b-warn">Unpublished changes</span> : null}</div>
+          <p class="muted" style="margin:6px 0 14px">
+            {draft.liveAt ? <>Published {relTime(draft.liveAt)}.</> : <>Using the default theme.</>}
+            {draft.hasDraft && draft.updatedAt ? <> Draft saved {relTime(draft.updatedAt)}{draft.updatedBy ? ` by ${draft.updatedBy}` : ''}.</> : null}
+          </p>
+          <div class="hstack">
+            <a class="btn btn-primary" href="/admin/theme/editor">Customize</a>
+            {draft.hasDraft ? (
+              <>
+                <a class="btn" href="/admin/theme/frame?page=home" target="_blank" rel="noopener">Preview draft</a>
+                <form method="post" action="/admin/theme/publish" class="inline" data-confirm="Publish the draft? Your live store changes right away."><button class="btn" type="submit">Publish draft</button></form>
+                <form method="post" action="/admin/theme/discard" class="inline" data-confirm="Discard the unpublished changes?"><button class="btn btn-plain" type="submit">Discard draft</button></form>
+              </>
+            ) : null}
+          </div>
+        </div>
+      </div>
+      <section class="card mt-16" aria-labelledby="lib-h">
+        <div class="card-h"><h2 id="lib-h">Theme library</h2><span class="muted">Load a complete theme into your draft, then edit and publish it.</span></div>
+        <div class="preset-grid">
+          {themeLibrary().map((p) => (
+            <form method="post" action={`/admin/theme/presets/${p.id}`} class="preset" data-confirm={`Replace your draft with “${p.name}”? Your live store does not change until you publish.`}>
+              <b>{p.name}</b>
+              <p class="muted">{p.about}</p>
+              {p.pages.length ? (
+                <>
+                  <label class="check"><input type="checkbox" name="pages" value="1" checked /> Also create its pages ({p.pages.map((x) => x.label).join(', ')}) if they don't exist yet</label>
+                  <label class="check"><input type="checkbox" name="replace_pages" value="1" /> Replace the text of those pages if they already exist <span class="muted">(changes them on the live store now; your other pages are not touched)</span></label>
+                </>
+              ) : null}
+              <button class="btn" type="submit">Load into draft</button>
+            </form>
+          ))}
+        </div>
+      </section>
+      <div class="card card-flush mt-16">
+        <div class="card-h" style="padding:16px 16px 12px"><h2>Version history</h2><span class="muted">Each publish is kept; restore one into the draft, then publish it.</span></div>
+        {history.length ? (
+          <table class="tbl">
+            <thead><tr><th>Published</th><th>By</th><th></th></tr></thead>
+            <tbody>
+              {history.map((h, i) => (
+                <tr>
+                  <td title={fmtDate(h.published_at)}>{relTime(h.published_at)}{i === 0 ? <span class="badge b-ok" style="margin-left:8px">Live</span> : null}</td>
+                  <td class="muted">{h.published_by ?? '—'}</td>
+                  <td class="num">{i === 0 ? null : (
+                    <form method="post" action={`/admin/theme/restore/${h.id}`} class="inline" data-confirm="Replace the current draft with this version?"><button class="btn btn-plain" type="submit">Restore to draft</button></form>
+                  )}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : <div class="empty"><b>Nothing published yet</b>Your first publish starts the history.</div>}
+      </div>
+      <style>{raw('.theme-card{display:grid;grid-template-columns:minmax(0,320px) 1fr;gap:20px;align-items:center}.theme-thumb{aspect-ratio:16/10;border:1px solid var(--border);border-radius:10px;overflow:hidden;position:relative;background:var(--bg-2)}.theme-thumb iframe{position:absolute;top:0;left:0;width:1280px;height:800px;border:0;transform:scale(.25);transform-origin:0 0;pointer-events:none}@media(max-width:820px){.theme-card{grid-template-columns:1fr}}.preset-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}.preset{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:16px;border:1px solid var(--border);border-radius:10px}.preset p{margin:0}.preset .btn{margin-top:auto}')}</style>
+    </div>
+  ));
+});
+
+/**
+ * Loads a theme from the library into the draft (publish makes it live). With
+ * "pages", also creates the pages its menus link to; existing pages with the
+ * same address are left alone unless "replace_pages" is ticked too, which
+ * rewrites their title, text, description and template (pages have no draft,
+ * so that change is live at once).
+ */
+r.post('/presets/:id', async (c) => {
+  const preset = themeLibrary().find((p) => p.id === c.req.param('id'));
+  if (!preset) return c.notFound();
+  const f = await c.req.parseBody();
+  let built;
+  try { built = preset.build(c.var.settings); } catch (e) {
+    console.error('theme preset failed to build', preset.id, e instanceof Error ? e.message : e);
+    flash(c, 'err', `${preset.name} could not be loaded. Your draft is unchanged.`);
+    return c.redirect('/admin/theme', 303);
+  }
+  await saveDraft(c.env.DB, c.var.settings, built, who(c));
+  let made = 0, replaced = 0;
+  if (f.pages && preset.pages.length) {
+    const t = Date.now();
+    const handles = preset.pages.map((pg) => pg.handle);
+    const had = new Set((await c.env.DB.prepare(`SELECT handle FROM pages WHERE handle IN (${handles.map(() => '?').join(',')})`).bind(...handles).all<{ handle: string }>()).results.map((x) => x.handle));
+    const replace = !!f.replace_pages;
+    await c.env.DB.batch(preset.pages.map((pg) => c.env.DB.prepare(
+      "INSERT INTO pages (handle, title, body, status, seo_title, seo_description, template, created_at, updated_at) VALUES (?, ?, ?, 'published', '', ?, ?, ?, ?)"
+      + (replace ? ' ON CONFLICT(handle) DO UPDATE SET title = excluded.title, body = excluded.body, seo_description = excluded.seo_description, template = excluded.template, updated_at = excluded.updated_at' : ' ON CONFLICT(handle) DO NOTHING'),
+    ).bind(pg.handle, pg.title, pg.body, pg.seoDescription, pg.template, t, t)));
+    made = handles.filter((h) => !had.has(h)).length;
+    replaced = replace ? had.size : 0;
+  }
+  const pageNote = [made ? `${made} page${made === 1 ? ' was' : 's were'} created` : '', replaced ? `${replaced} page${replaced === 1 ? ' was' : 's were'} replaced` : ''].filter(Boolean).join(' and ');
+  await logActivity(c, `theme preset loaded into the draft: ${preset.name}${pageNote ? ` (${pageNote})` : ''}`);
+  flash(c, 'ok', `${preset.name} is in your draft${pageNote ? `, and ${pageNote}` : ''}. Customize it, then publish.`, { cta: { label: 'Customize', href: '/admin/theme/editor' } });
+  return c.redirect('/admin/theme', 303);
+});
+
+// ── Online store → Preferences: password protection ───────────────────────
+r.get('/preferences', async (c) => {
+  const s = c.var.settings;
+  const password = await storefrontPassword(c.env.DB);
+  return render(c, 'Preferences', 'preferences', (
+    <div class="page">
+      <PageHeader title="Preferences" sub="Settings for your online store." />
+      <form method="post" action="/admin/theme/preferences">
+        <Annotated id="pw-protect" title="Password protection" about="Keep the store hidden while you build it. Visitors see a password page with your message and an email sign-up; anyone with the password can look around. Staff open the store from the admin without it. Search engines are asked not to index it.">
+          <div class="card">
+            <label class="check"><input type="checkbox" name="storefront_lock" value="1" checked={!!s.storefront_lock} /> Restrict access to visitors with the password</label>
+            <div class="field mt-16">
+              <label for="sf-pw">Password</label>
+              <input id="sf-pw" type="text" name="storefront_password" value={password} maxlength={PASSWORD_MAX} autocomplete="off" spellcheck={false} />
+              <span class="hint">Share it with the people who should see the store before it opens. Changing it asks everyone to enter the new one.</span>
+            </div>
+            <div class="field">
+              <label for="sf-msg">Message for your visitors</label>
+              <textarea id="sf-msg" name="storefront_message" rows={3} maxlength={MESSAGE_MAX} placeholder="We’re getting ready. Sign up to hear when we open.">{s.storefront_message}</textarea>
+              <span class="hint">Shown on the password page. Leave it empty for the default. Sign-ups there are tagged “password-page” in Email → Subscribers. The page’s layout is edited in <a href="/admin/theme/editor?page=password">Customize → Password page</a>.</span>
+            </div>
+            <div class="row" style="gap:8px"><button class="btn btn-primary" type="submit">Save</button>{s.storefront_lock ? <a class="btn" href="/password" target="_blank" rel="noopener">See the password page</a> : null}</div>
+          </div>
+        </Annotated>
+      </form>
+    </div>
+  ));
+});
+
+r.post('/preferences', async (c) => {
+  const body = await c.req.parseBody();
+  const lock = body.storefront_lock === '1' ? 1 : 0;
+  const password = typeof body.storefront_password === 'string' ? body.storefront_password.trim() : '';
+  const message = typeof body.storefront_message === 'string' ? body.storefront_message.replace(/\r\n?/g, '\n').trim().slice(0, MESSAGE_MAX) : '';
+  const bad = password || lock ? checkStorefrontPassword(password) : null;
+  if (bad) { flash(c, 'err', bad, { field: 'storefront_password' }); return c.redirect('/admin/theme/preferences', 303); }
+  const before = c.var.settings.storefront_lock;
+  const oldPassword = await storefrontPassword(c.env.DB);
+  await saveSettings(c.env.DB, { storefront_lock: lock, storefront_message: message });
+  if (password !== oldPassword) await saveStorefrontPassword(c.env.DB, password);
+  const what = [
+    before !== lock ? (lock ? 'password protection turned on' : 'password protection turned off') : null,
+    password !== oldPassword ? 'store password changed' : null,
+    message !== c.var.settings.storefront_message ? 'password page message changed' : null,
+  ].filter(Boolean).join(', ');
+  if (what) await logActivity(c, `Online store: ${what}`);
+  flash(c, 'ok', lock ? 'Saved. Your store is password protected.' : 'Saved. Your store is open to everyone.');
+  return c.redirect('/admin/theme/preferences', 303);
+});
+
+/** "View store" for staff: lets this browser past the password page, then opens the store. */
+r.get('/view-store', async (c) => {
+  if (c.var.settings.storefront_lock) {
+    const password = await storefrontPassword(c.env.DB);
+    if (password) await grantStorefrontPass(c, password);
+  }
+  return c.redirect('/', 302);
+});
+
+r.post('/publish', async (c) => {
+  const ok = await publishDraft(c.env.DB, c.var.settings, who(c));
+  if (ok) await logActivity(c, `theme published`);
+  if (c.req.header('accept')?.includes('application/json')) return c.json({ ok });
+  flash(c, ok ? 'ok' : 'err', ok ? 'Theme published.' : 'There is no draft to publish.');
+  return c.redirect('/admin/theme', 303);
+});
+
+r.post('/discard', async (c) => {
+  await discardDraft(c.env.DB);
+  if (c.req.header('accept')?.includes('application/json')) return c.json({ ok: true });
+  flash(c, 'ok', 'Draft discarded.');
+  return c.redirect('/admin/theme', 303);
+});
+
+r.post('/restore/:id{[0-9]+}', async (c) => {
+  const theme = await restoreToDraft(c.env.DB, c.var.settings, Number(c.req.param('id')), who(c));
+  if (c.req.header('accept')?.includes('application/json')) return theme ? c.json({ theme }) : c.json({ error: 'not_found' }, 404);
+  flash(c, theme ? 'ok' : 'err', theme ? 'Version restored into the draft. Publish it to make it live.' : 'That version no longer exists.');
+  return c.redirect('/admin/theme', 303);
+});
+
+r.get('/preview-items', async (c) => {
+  const items = await previewItems(c, c.req.query('page') ?? '');
+  return c.json({ items: items.slice(0, 100).map(({ value, label }) => ({ value, label })) });
+});
+
+r.get('/history', async (c) => c.json({ history: await listHistory(c.env.DB) }));
+
+// ── Preview ─────────────────────────────────────────────────────────────
+r.get('/frame', async (c) => {
+  const page = c.req.query('page') ?? 'home';
+  const theme = c.req.query('live') ? await loadLiveTheme(c.env.DB, c.var.settings) : (await loadDraft(c.env.DB, c.var.settings)).theme;
+  return renderPreview(c.req.raw, await previewPath(c, page, c.req.query('item') ?? ''), theme, c.env, c.executionCtx);
+});
+
+r.post('/frame', async (c) => {
+  const body = await readJson(c);
+  if (!body) return c.json({ error: 'invalid' }, 400);
+  const theme = normalizeTheme(body, baseTheme(c.var.settings));
+  return renderPreview(c.req.raw, await previewPath(c, c.req.query('page') ?? 'home', c.req.query('item') ?? ''), theme, c.env, c.executionCtx);
+});
+
+// ── Save ────────────────────────────────────────────────────────────────
+r.post('/draft', async (c) => {
+  const body = await readJson(c);
+  if (!body) return c.json({ error: 'invalid', message: 'The theme could not be read.' }, 400);
+  try {
+    const normalized = await guardCss(c, normalizeTheme(body, baseTheme(c.var.settings)));
+    const theme = await saveDraft(c.env.DB, c.var.settings, normalized, who(c));
+    return c.json({ theme, savedAt: Date.now() });
+  } catch (e) {
+    if (e instanceof RangeError) return c.json({ error: 'too_large', message: 'The theme is too large to save. Remove some sections or text.' }, 413);
+    throw e;
+  }
+});
+
+// ── Assets (images and fonts) ───────────────────────────────────────────
+r.get('/assets', async (c) => c.json({ images: await listThemeImages(c.env) }));
+
+r.post('/assets', async (c) => {
+  const len = Number(c.req.header('content-length') ?? NaN);
+  if (!Number.isFinite(len) || len > MAX_UPLOAD_BYTES) return c.json({ error: 'Upload one file of up to 8 MB.' }, 413);
+  const body = await c.req.parseBody();
+  const file = body.file;
+  if (!(file instanceof File) || !file.size) return c.json({ error: 'Choose a file.' }, 400);
+  if (body.kind === 'font') {
+    const res = await storeFont(c.env, file);
+    if ('error' in res) return c.json(res, 400);
+    const name = file.name.replace(/\.woff2$/i, '').replace(/[^\p{L}\p{N} _-]/gu, '').slice(0, 40) || 'Custom font';
+    await logActivity(c, `theme font uploaded`);
+    return c.json({ font: { id: `custom-${res.ref.slice(12, 28)}`, name, ref: res.ref } });
+  }
+  const res = await storeImage(c.env, 'theme', file);
+  if ('error' in res) return c.json(res, 400);
+  return c.json({ ref: res.ref, url: productImageUrl(res.ref) });
+});
+
+// ── Editor ──────────────────────────────────────────────────────────────
+r.get('/editor', async (c) => {
+  const [draft, products, images, collections, blogs, pages, policies] = await Promise.all([
+    loadDraft(c.env.DB, c.var.settings),
+    loadProducts(c.env.DB),
+    listThemeImages(c.env),
+    loadCollections(c.env.DB),
+    loadBlogs(c.env.DB),
+    loadPages(c.env.DB, { published: true }),
+    publishedPolicies(c.env.DB),
+  ]);
+  const data = {
+    theme: draft.theme,
+    hasDraft: draft.hasDraft,
+    schema: editorSchema(),
+    products: products.map((p) => ({ slug: p.slug, name: p.name, status: p.status, image: p.image ? productImageUrl(p.image) : '', images: p.images })),
+    images,
+    collections: collections.map((x) => ({ handle: x.handle, title: x.title, status: x.status })),
+    blogs: blogs.map((b) => ({ handle: b.handle, title: b.title })),
+    /** Suggestions for link fields. */
+    links: [
+      { label: 'Home', url: '/' }, { label: 'All products', url: '/shop' }, { label: 'Collections', url: '/collections' },
+      { label: 'Paying with Bitcoin', url: PAY_INFO_PATH }, { label: 'Account', url: '/account' }, { label: 'Cart', url: '/shop/cart' },
+      ...pages.map((p) => ({ label: `Page: ${p.title}`, url: `/pages/${p.handle}` })),
+      ...blogs.map((b) => ({ label: `Blog: ${b.title}`, url: `/blogs/${b.handle}` })),
+      ...policies.map((p) => ({ label: `Policy: ${p.title}`, url: `/policies/${p.path}` })),
+      ...collections.map((x) => ({ label: `Collection: ${x.title}`, url: `/collections/${x.handle}` })),
+      ...products.filter((p) => p.status === 'active').map((p) => ({ label: `Product: ${p.name}`, url: `/shop/${p.slug}` })),
+    ],
+    owner: isOwner(c),
+    uploads: mediaConfigured(c.env),
+    storeName: c.var.settings.store_name,
+    pages: [['home', 'Home page'], ['shop', 'All products'], ['collections', 'Collections'], ['collection', 'Collection page'], ['product', 'Product page'], ['page', 'Page'], ['cart', 'Cart'], ['blog', 'Blog'], ['pay', 'Paying with Bitcoin'], ['password', 'Password page']],
+  };
+  const json = JSON.stringify(data).replace(/</g, '\\u003c');
+  return c.html(
+    <html lang="en">
+      <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <meta name="robots" content="noindex" />
+        <title>{`Customize theme · ${c.var.settings.store_name}`}</title>
+        <link rel="icon" href={BITPIFY_FAVICON} />
+        <style>{raw(EDITOR_CSS)}</style>
+        <script type="application/json" id="editor-data">{raw(json)}</script>
+        <script src="/js/theme-editor.js" defer></script>
+      </head>
+      <body>
+        <div id="te" class="te"><p class="te-loading">Loading the theme editor…</p></div>
+        <noscript>The theme editor needs JavaScript.</noscript>
+      </body>
+    </html>,
+  );
+});
+
+export default r;

@@ -1,0 +1,44 @@
+name: Bug report
+description: Something in Bitpify does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security vulnerabilities do not belong in a public issue. Read [SECURITY.md](https://github.com/Bitpify/Bitpify/blob/main/SECURITY.md) and use GitHub private vulnerability reporting (Security → Report a vulnerability).
+  - type: checkboxes
+    id: not-security
+    attributes:
+      label: Before you file
+      options:
+        - label: This is not a security vulnerability.
+          required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: A short sequence someone else can follow. Leave out customer data, secrets, and keys.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and where it runs
+      description: Bitpify version, Node version, and whether this is local wrangler dev or a deployed Worker.
+      placeholder: "0.4.0, Node 22, wrangler dev"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Anything that helps. Strip secrets, tokens, and customer data before pasting.
+    validations:
+      required: false

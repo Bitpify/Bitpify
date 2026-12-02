@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+import type { Settings } from '../types';
+import storeConfig from 'bitpify-store-config';
+import { applyStoreSettings, FILE_SHOP_TZ, FILE_STORE_DESCRIPTION } from '../core/store';
+import { LIMITS, LIMIT_RANGES } from '../core/orderLimits';
+import { applyPaymentSettings, paymentDefaults } from '../core/paymentPolicy';
+import { MAIL, validMailFrom } from '../core/liveMail';
+
+/**
+ * Unpaid order requests (never invoiced) release their stock after this many
+ * hours. 0 turns it off. 48 sits in the 24–48 hour window: long enough to send
+ * an invoice by hand when BTCPay was down, short enough that a reserved drop
+ * cannot be held indefinitely. Admin → Settings → Privacy can change it.
+ */
+export const DEFAULT_RESERVED_EXPIRY_HOURS = 48;
+
+export const DEFAULT_SETTINGS: Settings = {
+  store_name: storeConfig.store.name,
+  contact_email: storeConfig.store.contactEmail,
+  ship_domestic_cents: storeConfig.shipping.domesticCents,
+  ship_intl_cents: storeConfig.shipping.internationalCents,
+  low_stock_threshold: 5,
+  announcement: '',
+  reserved_expiry_hours: DEFAULT_RESERVED_EXPIRY_HOURS,
+  require_staff_2fa: 0,
+  tax_mode: 'inclusive',
+  email_templates: '',
+  time_zone: FILE_SHOP_TZ,
+  store_description: FILE_STORE_DESCRIPTION,
+  max_per_piece: LIMITS.maxPerPiece,
+  max_open_orders: LIMITS.maxOpenOrdersPerEmail,
+  orders_per_ip_hour: LIMITS.maxOrdersPerIpPerHour,
+  mail_from: '',
+  checkout_ack: '',
+  reassurance: '',
+  txid_explorer: '',
+  storefront_lock: 0,
+  storefront_message: '',
+  abandoned_checkouts: 1,
+  phone_policy: 'required',
+  reviews_enabled: 0,
+  review_request_days: 7,
+  ...paymentDefaults(),
+};
+
+const NUMERIC: (keyof Settings)[] = ['ship_domestic_cents', 'ship_intl_cents', 'low_stock_threshold', 'reserved_expiry_hours', 'require_staff_2fa', 'max_per_piece', 'max_open_orders', 'orders_per_ip_hour', 'pay_signed_off', 'pay_confirmations', 'pay_invoice_hours', 'pay_overpay_cents', 'pay_auto_invoice', 'pay_grace_minutes', 'pay_reminder_hours', 'storefront_lock', 'abandoned_checkouts', 'reviews_enabled', 'review_request_days'];
+
+export async function loadSettings(db: D1Database): Promise<Settings> {
+  const s: any = { ...DEFAULT_SETTINGS };
+  try {
+    const { results } = await db.prepare('SELECT key, value FROM cms_settings').all<{ key: string; value: string }>();
+    for (const r of results) {
+      if (!(r.key in DEFAULT_SETTINGS)) continue;
+      s[r.key] = NUMERIC.includes(r.key as keyof Settings) ? Number(r.value) : r.value;
+    }
+  } catch (e) {
+    console.error('settings unavailable (migrations applied?)', e);
+  }
+  applySettings(s as Settings);
+  return s as Settings;
+}
+
+const inRange = (v: number, [lo, hi]: readonly [number, number]) => Number.isInteger(v) && v >= lo && v <= hi;
+
+/**
+ * Pushes the saved values that the shared code reads as live values (time zone, SEO description, order limits).
+ * A value outside its range, such as from a hand-edited row, is ignored: the file default stays.
+ */
+export function applySettings(s: Settings) {
+  applyStoreSettings(s);
+  applyPaymentSettings(s);
+  MAIL.from = validMailFrom(s.mail_from) ? s.mail_from : '';
+  LIMITS.maxPerPiece = inRange(s.max_per_piece, LIMIT_RANGES.maxPerPiece) ? s.max_per_piece : storeConfig.limits.maxPerPiece;
+  LIMITS.maxOpenOrdersPerEmail = inRange(s.max_open_orders, LIMIT_RANGES.maxOpenOrdersPerEmail) ? s.max_open_orders : storeConfig.limits.maxOpenOrdersPerEmail;
+  LIMITS.maxOrdersPerIpPerHour = inRange(s.orders_per_ip_hour, LIMIT_RANGES.maxOrdersPerIpPerHour) ? s.orders_per_ip_hour : (storeConfig.limits.maxOrdersPerIpPerHour ?? 10);
+}
+
+
+export async function saveSettings(db: D1Database, patch: Partial<Settings>): Promise<void> {
+  const stmts = Object.entries(patch)
+    .filter(([k]) => k in DEFAULT_SETTINGS)
+    .map(([k, v]) =>
+      db.prepare('INSERT INTO cms_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(k, String(v)),
+    );
+  if (stmts.length) await db.batch(stmts);
+}
+
+const norm = (v: string) => v.normalize('NFKC').trim().toLowerCase();
+const DOMESTIC = new Set(storeConfig.shipping.domesticCountries.map(norm));
+
+/** Checkout stores the country as the buyer typed or picked it ("US", "United States"…); match it against the config list. */
+export const isDomestic = (country: string | null | undefined) => DOMESTIC.has(norm(country || ''));
+
+export const defaultShipping = (s: Settings, country: string) => (isDomestic(country) ? s.ship_domestic_cents : s.ship_intl_cents);

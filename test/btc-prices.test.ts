@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import { resolveKey, rowToProduct, satsToCents, withBtcPrices } from "../src/core/catalog.ts";
+import { formatBtc, parseBtc, satsToInput } from "../src/lib/btcRate.ts";
+
+const row = (over: Record<string, unknown> = {}) => ({
+  slug: "coin", name: "Coin", price_cents: 100_000_000, description: "", status: "active" as const, sort_key: 0, mintage: null, weight_g: null,
+  specs: "[]", images: "[]", created_at: 0, updated_at: 0, ...over,
+});
+
+test("BTC amounts: parsed to sats, shown without trailing zeros", () => {
+  assert.equal(parseBtc("1"), 100_000_000);
+  assert.equal(parseBtc("0.0042"), 420_000);
+  assert.equal(parseBtc("0,00000001"), 1);
+  for (const bad of ["", "abc", "0.000000001", "-1", "21000001", "1e3"]) assert.equal(parseBtc(bad), null, bad);
+  assert.equal(formatBtc(100_000_000), "1 BTC");
+  assert.equal(formatBtc(420_000), "0.0042 BTC");
+  assert.equal(formatBtc(329_481), "0.00329481 BTC");
+  assert.equal(satsToInput(100_000_000), "1");
+  assert.equal(satsToInput(420_000), "0.0042");
+});
+
+test("a product priced in BTC keeps its BTC price and gets a store-currency price at the rate", async () => {
+  const p = rowToProduct(row({ price_unit: "btc", compare_at_cents: 120_000_000 }));
+  assert.equal(p.priceUnit, "btc");
+  await withBtcPrices([p], 90_000);
+  assert.equal(p.priceSats, 100_000_000);
+  assert.equal(p.priceCents, 9_000_000);
+  assert.equal(p.compareAtCents, 10_800_000);
+  assert.equal(p.minPriceCents, 9_000_000);
+  assert.equal(resolveKey(p, "coin")?.priceCents, 9_000_000);
+  // The BTC price doesn't move with the rate; the store-currency one does.
+  const q = rowToProduct(row({ price_unit: "btc" }));
+  await withBtcPrices([q], 45_000);
+  assert.equal(q.priceSats, 100_000_000);
+  assert.equal(q.priceCents, 4_500_000);
+  assert.equal(satsToCents(1, 90_000), 0);
+});
+
+test("without a rate a BTC-priced product can't be bought; store-currency products are untouched", async () => {
+  const p = rowToProduct(row({ price_unit: "btc" }));
+  const f = rowToProduct(row({ slug: "bar", price_cents: 5900 }));
+  await withBtcPrices([p, f], null);
+  assert.equal(p.unpriced, true);
+  assert.equal(p.priceCents, 0);
+  assert.equal(resolveKey(p, "coin"), null);
+  assert.equal(f.priceUnit, "fiat");
+  assert.equal(f.priceCents, 5900);
+  assert.equal(resolveKey(f, "bar")?.priceCents, 5900);
+});

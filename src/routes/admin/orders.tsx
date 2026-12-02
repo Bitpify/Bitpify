@@ -1,0 +1,779 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+/** @jsxImportSource hono/jsx */
+import { quoteShipping } from '../../core/shipping';
+import { formatRate, loadTaxRates, orderVatForCountry, stampOrderVat, taxMode } from '../../core/vat';
+import { shippingZones } from '../../lib/shipping';
+import { Hono } from 'hono';
+import { raw } from 'hono/html';
+import type { Context } from 'hono';
+import type { AppEnv, OrderLine, OrderView } from '../../types';
+import { digitalBlock, resetAccess, revokeAccess } from '../../lib/digital';
+import { flash } from '../../lib/auth';
+import { retryAutoInvoice } from '../../lib/autoInvoice';
+import { invoiceAdminUrl } from '../../lib/btcpay';
+import { downloadsEmail, orderShippedEmail, sendMail, type DigitalBlock } from '../../lib/mail';
+import {
+  addEvent, canSendInvoice, closeOrder, emailInvoice, erasePii, getLines, getOrder, invoiceTotal, markPaid, ORDER_SELECT, orderLink,
+  refreshFromBtcpay, sendInvoice, updateMeta,
+} from '../../lib/orders';
+import { defaultShipping } from '../../lib/settings';
+import { createOrderId, loadProducts, paymentPolicy, productImageUrl, readAllStock, reserveOrder, StockError } from '../../lib/site';
+import { hasLiveTracking, refreshTracking } from '../../lib/tracking';
+import { CARRIERS, centsToInput, fmtDate, isEmail, money, now, parseMoney, str, trackingUrl } from '../../lib/util';
+import { AddressBlock, Banner, EmptyState, FulBadge, Icon, PageHeader, Pager, PayBadge, ProductBadge, orderAddress, Amount } from '../../views/ui';
+import { eidx, openOrders, orderSealKeys, sealOrderPii } from '../../lib/pii';
+import { DEFAULT_COUNTRY, OPTIONAL_ACK } from '../../core/store';
+import { like, logAccess, logActivity, OrderTable, PAGE_SIZE, pageNum, render, who } from './common';
+import { loadOrderTags, loadRefunds, loadReturnRequests, loadReturns, RefundsCard, ReturnsCard, TagsCard } from './orderTools';
+import { isOwner } from '../../lib/permissions';
+import { addShipment, clearShipments, listShipments, planParcel, remaining, shippedQuantities } from '../../core/shipments';
+import { canOpen } from '../../lib/permissions';
+import { emitWebhook } from '../../lib/webhooks';
+import { explorerUrl, txidList } from '../../lib/txid';
+import { addOrderTags, allOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags';
+import { parseOrderTags } from '../../core/orderTags';
+
+const r = new Hono<AppEnv>();
+
+
+const TABS: [key: string, label: string, where: string][] = [
+  ['all', 'All', '1=1'],
+  ['requests', 'Requests', "o.status = 'reserved'"],
+  ['unpaid', 'Invoiced', "o.status = 'awaiting_payment'"],
+  ['attention', 'Needs attention', "(m.flag = 'needs_attention' OR (m.flag = 'invoice_expired' AND o.status = 'awaiting_payment'))"],
+  ['to_ship', 'Unfulfilled', "o.status = 'paid'"],
+  ['shipped', 'Fulfilled', "o.status = 'shipped'"],
+  ['closed', 'Closed', "o.status IN ('cancelled','expired')"],
+];
+
+// ── Saved views: a named tab + tag the whole team can open in one click ──────
+const MAX_VIEWS = 12;
+r.post('/views', async (c) => {
+  const f = await c.req.parseBody();
+  const name = str(f.name, 40).trim();
+  const tab = TABS.find((t) => t[0] === f.tab)?.[0] ?? 'all';
+  const tag = parseOrderTags(typeof f.tag === 'string' ? f.tag : '')[0] ?? '';
+  const n = (await c.env.DB.prepare('SELECT COUNT(*) n FROM order_views').first<{ n: number }>())?.n ?? 0;
+  if (!name) flash(c, 'err', 'Give the view a name.');
+  else if (n >= MAX_VIEWS) flash(c, 'err', `You can keep up to ${MAX_VIEWS} saved views. Delete one first.`);
+  else {
+    await c.env.DB.prepare('INSERT INTO order_views(name, tab, tag, created_at) VALUES (?, ?, ?, ?)').bind(name, tab, tag, now()).run();
+    await logActivity(c, `Saved order view “${name}”`);
+    flash(c, 'ok', 'View saved.');
+  }
+  return c.redirect(`/admin/orders?tab=${tab}${tag ? `&tag=${encodeURIComponent(tag)}` : ''}`, 303);
+});
+
+r.post('/views/:id/delete', async (c) => {
+  const v = await c.env.DB.prepare('SELECT name FROM order_views WHERE id = ?').bind(c.req.param('id')).first<{ name: string }>();
+  if (v) {
+    await c.env.DB.prepare('DELETE FROM order_views WHERE id = ?').bind(c.req.param('id')).run();
+    await logActivity(c, `Deleted order view “${v.name}”`);
+    flash(c, 'ok', 'View deleted.');
+  }
+  return c.redirect('/admin/orders', 303);
+});
+
+r.get('/', async (c) => {
+  const tab = TABS.find((t) => t[0] === c.req.query('tab')) ?? TABS[0];
+  const q = str(c.req.query('q'), 100);
+  const page = pageNum(c);
+  const where = [tab[2]];
+  const binds: any[] = [];
+  const tag = parseOrderTags(c.req.query('tag'))[0] ?? '';
+  if (tag) { where.push('EXISTS (SELECT 1 FROM order_tags g WHERE g.order_id = o.id AND g.tag = ?)'); binds.push(tag); }
+  const tagsInUse = await allOrderTags(c.env.DB);
+  const { results: views } = await c.env.DB.prepare('SELECT id, name, tab, tag FROM order_views ORDER BY name').all<{ id: number; name: string; tab: string; tag: string }>();
+  const viewHref = (v: { tab: string; tag: string }) => `/admin/orders?tab=${v.tab}${v.tag ? `&tag=${encodeURIComponent(v.tag)}` : ''}`;
+  const onView = views.find((v) => v.tab === tab[0] && v.tag === tag);
+  const qs = `${tag ? `&tag=${encodeURIComponent(tag)}` : ''}${q ? `&q=${encodeURIComponent(q)}` : ''}`;
+  if (q) {
+    // Buyer details are sealed: search by order id, tracking number or an exact email (its blind index).
+    where.push("(o.id LIKE ? ESCAPE '\\' OR m.tracking_number = ? OR o.buyer_email_idx = ?)");
+    binds.push(like(q), q, isEmail(q) ? await eidx(q) : '-');
+  }
+  const { results } = await c.env.DB.prepare(`${ORDER_SELECT} WHERE ${where.join(' AND ')} ORDER BY o.created_at DESC LIMIT ? OFFSET ?`)
+    .bind(...binds, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE).all<OrderView>();
+  await openOrders(results);
+  return render(c, 'Orders', 'orders', (
+    <div class="page">
+      <PageHeader title="Orders">
+        {canOpen(c.var.admin!, '/admin/orders/export.csv') ? <a class="btn" href="/admin/orders/export.csv">Export</a> : null}
+        <a class="btn btn-primary" href="/admin/orders/new"><Icon name="plus" />Create order</a>
+      </PageHeader>
+      <div class="card card-flush">
+        <div class="tabs">{TABS.map((t) => <a href={`/admin/orders?tab=${t[0]}${tag ? `&tag=${encodeURIComponent(tag)}` : ''}`} class={t === tab ? 'on' : ''}>{t[1]}</a>)}{views.map((v) => <a href={viewHref(v)} class={v === onView && !(tab[0] === 'all' && !tag) ? 'on' : ''} title="Saved view">★ {v.name}</a>)}</div>
+        {(tab[0] !== 'all' || tag) && !onView ? (
+          <form class="toolbar" method="post" action="/admin/orders/views">
+            <input type="hidden" name="tab" value={tab[0]} /><input type="hidden" name="tag" value={tag} />
+            <input type="text" name="name" maxlength={40} placeholder="Name this filter to save it as a view" aria-label="View name" />
+            <button class="btn" type="submit">Save view</button>
+          </form>
+        ) : null}
+        {onView ? (
+          <form class="toolbar" method="post" action={`/admin/orders/views/${onView.id}/delete`} data-confirm="Delete this saved view?">
+            <span class="muted">Saved view “{onView.name}”</span>
+            <button class="btn btn-plain" type="submit">Delete view</button>
+          </form>
+        ) : null}
+        <form class="toolbar" method="get" action="/admin/orders">
+          <input type="hidden" name="tab" value={tab[0]} />
+          <input type="search" name="q" value={q} placeholder="Search by order id, exact email or tracking number" />
+          {tagsInUse.length ? <select name="tag" aria-label="Filter by tag"><option value="">All tags</option>{tagsInUse.map((t) => <option value={t} selected={t === tag}>{t}</option>)}</select> : null}
+          <button class="btn" type="submit">Search</button>
+        </form>
+        <form id="bulk-form" method="post" action="/admin/orders/bulk" class="bulk-bar" hidden>
+          <input type="hidden" name="back" value={`/admin/orders?tab=${tab[0]}${qs}`} />
+          <span data-bulk-count>0 selected</span>
+          <input type="text" name="tag" class="bulk-tag" maxlength={60} placeholder="Tag" aria-label="Tag to add or remove" />
+          <button class="btn" type="submit" name="action" value="tag_add">Add tag</button>
+          <button class="btn" type="submit" name="action" value="tag_remove">Remove tag</button>
+          <button class="btn" type="submit" name="action" value="slips" formtarget="_blank">Print packing slips</button>
+          <button class="btn" type="submit" name="action" value="invoices" formtarget="_blank">Print invoices</button>
+          {canOpen(c.var.admin!, '/admin/orders/export.csv') ? <button class="btn" type="submit" name="action" value="export">Export CSV</button> : null}
+          <button class="btn btn-critical" type="submit" name="action" value="cancel" data-confirm="Cancel the selected unpaid orders? Their stock goes back. Paid or shipped orders are skipped.">Cancel unpaid</button>
+        </form>
+        <OrderTable orders={results.slice(0, PAGE_SIZE)} select="bulk-form" />
+        <Pager page={page} hasNext={results.length > PAGE_SIZE} base={`/admin/orders?tab=${tab[0]}${qs}`} />
+      </div>
+    </div>
+  ));
+});
+
+r.get('/export.csv', async (c) => {
+  // ?ids=a,b,c: only those orders (bulk action from the list).
+  const ids = (c.req.query('ids') ?? '').split(',').filter((x) => /^[A-Z]{2,8}-\d{8}-[a-f0-9]{8}$/.test(x)).slice(0, 100);
+  const { results } = await (ids.length
+    ? c.env.DB.prepare(`${ORDER_SELECT} WHERE o.id IN (${ids.map((_, i) => `?${i + 1}`).join(',')}) ORDER BY o.created_at`).bind(...ids)
+    : c.env.DB.prepare(`${ORDER_SELECT} ORDER BY o.created_at`)).all<OrderView>();
+  await openOrders(results);
+  const cols = ['id', 'created_at', 'status', 'flag', 'buyer_name', 'buyer_email', 'buyer_country', 'subtotal_cents', 'discount_cents', 'discount_title', 'total_cents', 'shipping_cents',
+    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number'] as const;
+  const q = (v: any) => {
+    let s = String(v ?? '');
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const rows = results.map((o) => cols.map((k) => q((o as any)[k])).join(','));
+  await logAccess(c, 'Exported orders CSV', `${results.length} orders`);
+  return c.body([cols.join(','), ...rows].join('\n'), 200, {
+    'content-type': 'text/csv; charset=utf-8',
+    'content-disposition': `attachment; filename="orders-${new Date().toISOString().slice(0, 10)}.csv"`,
+  });
+});
+
+// ── Create order (DM sales) — same reserveOrder the checkout uses ─────────
+/**
+ * Drafts: orders staff created (Create order) that are still order requests, not yet invoiced or marked paid,
+ * like draft orders elsewhere. Each one opens on its order page, where you quote shipping and send the invoice.
+ */
+r.get('/drafts', async (c) => {
+  const page = pageNum(c);
+  const { results } = await c.env.DB.prepare(`${ORDER_SELECT} WHERE m.source = 'admin' AND o.status = 'reserved' ORDER BY o.created_at DESC LIMIT ? OFFSET ?`)
+    .bind(PAGE_SIZE + 1, (page - 1) * PAGE_SIZE).all<OrderView>();
+  await openOrders(results);
+  return render(c, 'Drafts', 'drafts', (
+    <div class="page">
+      <PageHeader title="Drafts" sub="Orders you created for a customer that haven't been invoiced yet. Open one to quote shipping and send the Bitcoin invoice.">
+        <a class="btn btn-primary" href="/admin/orders/new"><Icon name="plus" />Create order</a>
+      </PageHeader>
+      <div class="card card-flush">
+        {results.length ? <OrderTable orders={results.slice(0, PAGE_SIZE)} /> : (
+          <EmptyState title="No drafts" action={{ label: 'Create order', href: '/admin/orders/new' }}>Create an order for a sale agreed by email or message. It stays here until you send the invoice or mark it paid.</EmptyState>
+        )}
+      </div>
+      <Pager page={page} hasNext={results.length > PAGE_SIZE} base="/admin/orders/drafts" />
+    </div>
+  ));
+});
+
+r.get('/new', async (c) => {
+  const stock = await readAllStock(c.env.DB).catch(() => ({} as Record<string, number>));
+  const products = (await loadProducts(c.env.DB)).filter((p) => p.status !== 'archived');
+  const email = c.req.query('email') ?? '';
+  return render(c, 'Create order', 'orders', (
+    <form class="page" method="post" action="/admin/orders/new">
+      <PageHeader title="Create order" back="/admin/orders" sub="For sales agreed in DMs. Stock is reserved exactly like a checkout order request." />
+      <div class="cols">
+        <div>
+          <div class="card card-flush">
+            <div class="card-h" style="padding-bottom:12px"><h2>Items</h2></div>
+            <table class="tbl">
+              <thead><tr><th></th><th>Product</th><th class="num">Price</th><th class="num">Available</th><th style="width:90px">Qty</th></tr></thead>
+              <tbody>
+                {products.flatMap((p) => (p.variants.length ? p.variants.map((v) => ({ p, key: v.key, title: v.title, price: v.priceCents, image: v.image ?? p.image })) : [{ p, key: p.slug, title: null as string | null, price: p.priceCents, image: p.image }]).map(({ p, key, title, price, image }) => (
+                  <tr>
+                    <td style="width:56px"><img class="thumb" src={productImageUrl(image)} alt="" /></td>
+                    <td>{p.name}{title ? <span class="muted"> — {title}</span> : null}{p.status === 'draft' ? <ProductBadge status="draft" class="ml-8" /> : null}</td>
+                    <td class="num"><Amount cents={price} /></td>
+                    <td class="num">{stock[key] ?? '—'}</td>
+                    <td><input type="number" name={`qty_${key}`} min="0" max="200" placeholder="0" aria-label={`${p.name}${title ? ` ${title}` : ''} quantity`} /></td>
+                  </tr>
+                )))}
+              </tbody>
+            </table>
+          </div>
+          <div class="card">
+            <h2 class="mb-12">Buyer & shipping</h2>
+            <div class="row">
+              <div class="field"><label for="name">Name</label><input id="name" type="text" name="name" required maxlength={200} /></div>
+              <div class="field"><label for="email">Email</label><input id="email" type="email" name="email" required value={email} /></div>
+            </div>
+            <div class="field"><label for="street-address-carrier-branch">Street address / carrier branch</label><input id="street-address-carrier-branch" type="text" name="address" maxlength={300} /></div>
+            <div class="row3">
+              <div class="field"><label for="city">City</label><input id="city" type="text" name="city" maxlength={80} /></div>
+              <div class="field"><label for="postal-code">Postal code</label><input id="postal-code" type="text" name="postal" maxlength={20} /></div>
+              <div class="field"><label for="country">Country</label><input id="country" type="text" name="country" required maxlength={80} value={DEFAULT_COUNTRY} /></div>
+            </div>
+            <div class="row">
+              <div class="field"><label for="phone">Phone</label><input id="phone" type="tel" name="phone" maxlength={40} /></div>
+              <div class="field"><label for="note">Note</label><input id="note" type="text" name="note" maxlength={1000} /></div>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <h2 class="mb-12">Next step</h2>
+          <label class="radio-card"><input type="radio" name="next" value="request" checked /><div><b>Save as order request</b><div class="muted">Then quote shipping and send the BTCPay invoice from the order page.</div></div></label>
+          <label class="radio-card"><input type="radio" name="next" value="paid" /><div><b>Already paid</b><div class="muted">Paid outside BTCPay — marks it paid right away.</div></div></label>
+          <button class="btn btn-primary btn-block mt-8" type="submit">Create order</button>
+        </div>
+      </div>
+    </form>
+  ));
+});
+
+r.post('/new', async (c) => {
+  const f = await c.req.parseBody();
+  const lines = Object.entries(f)
+    .filter(([k, v]) => k.startsWith('qty_') && parseInt(String(v), 10) > 0)
+    .map(([k, v]) => ({ slug: k.slice(4), quantity: parseInt(String(v), 10) }));
+  const email = str(f.email, 254);
+  if (!lines.length) { flash(c, 'err', 'Add at least one item.'); return c.redirect('/admin/orders/new', 303); }
+  if (!isEmail(email)) { flash(c, 'err', 'A valid buyer email is required.'); return c.redirect('/admin/orders/new', 303); }
+  const id = createOrderId();
+  let reserved;
+  try {
+    reserved = await reserveOrder(c.env.DB, {
+      id, lines, buyerName: str(f.name, 200), buyerEmail: email, buyerCountry: str(f.country, 80),
+      buyerAddress: str(f.address, 300) || null, buyerCity: str(f.city, 80) || null, buyerPostalCode: str(f.postal, 20) || null,
+      buyerPhone: str(f.phone, 40) || null, buyerNote: str(f.note, 1000) || null, status: 'reserved',
+      seal: orderSealKeys(),
+    });
+  } catch (e) {
+    flash(c, 'err', e instanceof StockError ? (e.code === 'unavailable' ? `Not enough stock${e.slug ? ` for ${e.slug}` : ''}.` : e.message) : 'Could not create the order.');
+    return c.redirect('/admin/orders/new', 303);
+  }
+  // The buyer's country decides the VAT, under the shop's mode. A staff
+  // invoice restamps it with the shipping it quotes.
+  const dmMode = taxMode(c.var.settings);
+  await stampOrderVat(c.env.DB, id, orderVatForCountry(
+    await loadTaxRates(c.env.DB), dmMode, str(f.country, 80),
+    reserved.lines.map((l) => l.lineCents), 0, 0,
+  ), dmMode);
+  await updateMeta(c.env.DB, id, {}, 'admin');
+  await addEvent(c.env.DB, id, 'system', `Order created by ${who(c)} — stock reserved`, who(c));
+  if (f.next === 'paid') await markPaid(c.env, c.var.settings, (await getOrder(c.env.DB, id))!, 'paid outside BTCPay', who(c));
+  flash(c, 'ok', `Order ${id} created.`);
+  return c.redirect(`/admin/orders/${id}`, 303);
+});
+
+// ── Order page ───────────────────────────────────────────────────────────
+r.get('/:id', async (c) => {
+  let o = await getOrder(c.env.DB, c.req.param('id'));
+  if (!o) return c.notFound();
+  o = await retryAutoInvoice(c.env, c.var.settings, o);
+  o = await refreshFromBtcpay(c.env, c.var.settings, o, 60_000);
+  if (!o.pii_erased_at) await logAccess(c, 'Viewed order', o.id);
+  const s = c.var.settings;
+  const policy = paymentPolicy;
+  const lines = await getLines(c.env.DB, o.id);
+  const { results: events } = await c.env.DB.prepare('SELECT * FROM cms_order_events WHERE order_id = ? ORDER BY at DESC, id DESC').bind(o.id).all<any>();
+  const key = o.buyer_email_idx ?? '-';
+  const account = await c.env.DB.prepare('SELECT id, email_verified_at FROM cms_customers WHERE email = ?').bind(key).first<any>();
+  const prior = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE buyer_email_idx = ? AND status IN ('paid','shipped')").bind(key).first<{ n: number }>();
+  const tUrl = trackingUrl(o.tracking_carrier ?? '', o.tracking_number ?? '');
+  const holding = o.status === 'reserved' || o.status === 'awaiting_payment';
+  const qty = lines.reduce((a, l) => a + l.quantity, 0);
+  const shipments = await listShipments(c.env.DB, o.id);
+  // Digital lines never ship: parcels hold the physical ones (all lines, if an order somehow has only digital ones left unfulfilled).
+  const shipLines = physicalLines(lines);
+  const left = remaining(shipLines, o.status === 'shipped' ? Object.fromEntries(shipLines.map((l) => [l.slug, l.quantity])) : await shippedQuantities(c.env.DB, o.id));
+  const digital = lines.some((l) => l.digital) ? await digitalBlock(c.env, o.id, 'staff') : null;
+  const nameOf = (slug: string) => lines.find((l) => l.slug === slug)?.name ?? slug;
+  // Invoice shipping: what staff set, else free, else the rate the buyer picked, else the zone's cheapest rate.
+  const zoneQuote = o.shipping_cents == null && !o.free_shipping && o.shipping_quote_cents == null
+    ? quoteShipping(await shippingZones(c.env.DB, s), o.buyer_country ?? '', o.total_cents, false, lines.reduce((a, l) => a + l.quantity * (l.weightG ?? 0), 0)) : null;
+  const returns = await loadReturns(c, o.id);
+  const returnRequests = await loadReturnRequests(c, o.id);
+  const refunds = await loadRefunds(c, o.id);
+  const orderTags = await loadOrderTags(c, o.id);
+  const shipDefault = o.shipping_cents ?? (o.free_shipping ? 0 : o.shipping_quote_cents ?? (zoneQuote?.ok ? zoneQuote.rates[0]?.priceCents : undefined) ?? defaultShipping(s, o.buyer_country));
+  return render(c, o.id, 'orders', (
+    <div class="page">
+      <PageHeader back="/admin/orders" title={<span class="hstack"><span class="mono" style="font-size:20px">{o.id}</span> <PayBadge o={o} /> <FulBadge o={o} />{o.preorder_note ? <span class="badge b-info">Pre-order</span> : null}</span>}
+        sub={`${fmtDate(o.created_ms)} · ${o.source === 'admin' ? 'Created by staff' : 'Shop checkout'}`}>
+        <a class="btn" href={`/admin/orders/print?doc=slip&ids=${o.id}`} target="_blank" rel="noopener">Packing slip</a>
+        <a class="btn" href={`/admin/orders/print?doc=invoice&ids=${o.id}`} target="_blank" rel="noopener">Invoice</a>
+        <a class="btn" href={await orderLink(c.env, o.id)} target="_blank" rel="noopener">Customer view ↗</a>
+      </PageHeader>
+
+      {o.preorder_note ? <div class="notice"><b>Pre-order:</b> {o.preorder_note}. Ship when ready; a part shipment keeps the order open.</div> : null}
+      {o.flag === 'needs_attention' ? <Banner tone="err" title="Needs attention.">{o.flag_note || 'Check this order in BTCPay.'}</Banner> : null}
+
+      <div class="cols">
+        <div>
+          {/* Items + fulfillment */}
+          <div class="card">
+            <div class="card-h"><h2 class="hstack">{o.status === 'paid' ? <span class="badge b-warn">Unfulfilled</span> : null} {qty} item{qty === 1 ? '' : 's'}</h2>{o.status === 'reserved' ? <a class="btn" href={`/admin/orders/${o.id}/edit`}>Edit</a> : null}</div>
+            <div class="lines">
+              {lines.map((l) => (
+                <div class="line">
+                  {l.image ? <img class="thumb" src={productImageUrl(l.image)} alt="" /> : <div class="thumb"><Icon name="tag" /></div>}
+                  <div class="flex-1"><div class="fw-6">{l.name}{l.digital ? <> <span class="badge b-info plain">Digital</span></> : null}</div><div class="muted mono">{l.slug}</div></div>
+                  <div class="muted"><Amount cents={l.unit_price_cents} /> × {l.quantity}</div>
+                  <div style="min-width:80px;text-align:right"><Amount cents={l.line_cents} /></div>
+                </div>
+              ))}
+            </div>
+            {o.status === 'paid' ? (
+              <form method="post" action={`/admin/orders/${o.id}/ship`} class="card-section">
+                <h3 class="mb-12">{shipments.length ? 'Ship the rest' : 'Ship this order'}</h3>
+                {shipLines.length < lines.length ? <p class="muted mt-0">Digital items are delivered by download; only the items below ship.</p> : null}
+                {shipLines.reduce((a, l) => a + l.quantity, 0) > 1 ? (
+                  <fieldset class="parcel mb-12">
+                    <legend class="lbl">Items in this parcel</legend>
+                    {shipLines.map((l, i) => left[l.slug] > 0 ? (
+                      <div class="parcel-row">
+                        <label for={`qty-${i}`}>{l.name} <span class="muted">· {left[l.slug]} left to ship</span></label>
+                        <input id={`qty-${i}`} type="number" name={`qty_${i}`} min="0" max={left[l.slug]} step="1" value={left[l.slug]} />
+                      </div>
+                    ) : null)}
+                    <span class="hint">Lower a number to ship only part of the order now. The rest stays to ship, with its own tracking number later.</span>
+                  </fieldset>
+                ) : null}
+                <div class="row">
+                  <div class="field"><label for="carrier">Carrier</label><select id="carrier" name="carrier">{Object.entries(CARRIERS).map(([k, v]) => <option value={k}>{v}</option>)}</select></div>
+                  <div class="field"><label for="tracking-number-ttn">Tracking number (TTN)</label><input id="tracking-number-ttn" type="text" name="tracking" placeholder="20450000000000" required /></div>
+                </div>
+                <div class="spread">
+                  <label class="check"><input type="checkbox" name="notify" value="1" checked /> Email the buyer the tracking number</label>
+                  <button class="btn btn-primary" type="submit"><Icon name="truck" />Mark as shipped</button>
+                </div>
+              </form>
+            ) : null}
+            {shipments.length > 1 || (o.status === 'paid' && shipments.length) ? (
+              <div class="card-section">
+                <h3 class="mb-8">Shipments</h3>
+                {shipments.map((s) => {
+                  const u = trackingUrl(s.carrier, s.tracking_number);
+                  return (
+                    <div class="parcel-line">
+                      <div><span class="muted">{CARRIERS[s.carrier] || s.carrier}</span> <span class="mono">{u ? <a href={u} target="_blank" rel="noopener">{s.tracking_number} ↗</a> : s.tracking_number}</span> <span class="subtle fs-12">{fmtDate(s.shipped_at)}</span></div>
+                      <div class="muted">{s.items.map((i) => `${i.quantity} × ${nameOf(i.slug)}`).join(', ')}</div>
+                    </div>
+                  );
+                })}
+                {o.status === 'paid' ? <form method="post" action={`/admin/orders/${o.id}/unship`} data-confirm="Remove all shipments? The order goes back to unfulfilled."><button class="btn btn-plain mt-8" type="submit">Remove shipments</button></form> : null}
+              </div>
+            ) : null}
+            {o.tracking_number ? (
+              <div class="card-section spread">
+                <div>
+                  <div class="muted">{CARRIERS[o.tracking_carrier ?? ''] || o.tracking_carrier}</div>
+                  <div class="mono" style="font-size:14px">{tUrl ? <a href={tUrl} target="_blank" rel="noopener">{o.tracking_number} ↗</a> : o.tracking_number}</div>
+                  {o.tracking_status ? <div style="margin-top:4px">{o.tracking_status}</div> : null}
+                  {o.tracking_checked_at ? <div class="subtle fs-12">checked {fmtDate(o.tracking_checked_at)}</div> : null}
+                </div>
+                <div class="hstack">
+                  {hasLiveTracking(o.tracking_carrier) && !o.delivered_at ? <form class="inline" method="post" action={`/admin/orders/${o.id}/track`}><button class="btn" type="submit">Refresh tracking</button></form> : null}
+                  {!o.delivered_at ? <form class="inline" method="post" action={`/admin/orders/${o.id}/delivered`}><button class="btn" type="submit">Mark delivered</button></form> : null}
+                  <form class="inline" method="post" action={`/admin/orders/${o.id}/unship`} data-confirm="Remove tracking and set the order back to paid / unfulfilled?"><button class="btn btn-plain" type="submit">Undo</button></form>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {digital?.items.length ? <DigitalCard o={o} d={digital} /> : null}
+
+          {/* Payment */}
+          <div class="card">
+            <div class="card-h"><h2 class="hstack"><PayBadge o={o} /> Payment</h2></div>
+            <div class="totals">
+              <span class="muted">Items</span><span><Amount cents={o.subtotal_cents ?? o.total_cents} /></span>
+              {o.discount_cents ? <><span class="muted">Discount{o.discount_title ? ` (${o.discount_title})` : ''}</span><span><Amount prefix="−" cents={o.discount_cents} /></span></> : null}
+              <span class="muted">Shipping{o.shipping_rate ? ` (${o.shipping_rate})` : ''}{o.free_shipping ? ' (free shipping discount)' : ''}</span><span>{o.shipping_cents != null ? <Amount cents={o.shipping_cents} /> : o.shipping_quote_cents != null ? <><Amount cents={o.shipping_quote_cents} /> <span class="subtle">picked at checkout</span></> : 'not quoted yet'}</span>
+              {o.vat_rate_bps ? (o.vat_mode === 'exclusive'
+                ? <><span class="muted">VAT ({formatRate(o.vat_rate_bps)})</span><span><Amount cents={o.vat_cents ?? 0} /></span></>
+                : <><span class="muted">Net excl. VAT</span><span><Amount cents={invoiceTotal(o) - (o.vat_cents ?? 0)} /></span>
+                   <span class="muted">VAT included ({formatRate(o.vat_rate_bps)})</span><span><Amount cents={o.vat_cents ?? 0} /></span></>
+              ) : null}
+              <span class="grand">Invoice total</span><span class="grand"><Amount cents={invoiceTotal(o)} /></span>
+            </div>
+            {o.stock_release_at && o.status === 'awaiting_payment' ? (
+              <p class="muted" style="margin:8px 0 0">Reserved stock goes back at {fmtDate(o.stock_release_at)} unless a payment arrives or you send a new invoice.</p>
+            ) : null}
+
+            {canSendInvoice(o) ? (
+              <form method="post" action={`/admin/orders/${o.id}/invoice`} class="card-section">
+                <h3 class="mb-4">{o.status === 'reserved' ? 'Quote shipping & send the invoice' : 'Send a new invoice'}</h3>
+                <p class="muted">BTCPay invoice in EUR, on-chain, valid {policy.invoiceExpiryHours} h, paid after {policy.confirmationsBeforeShipment} confirmations.</p>
+                <div class="row">
+                  <div class="field"><label>Shipping (€) to {o.buyer_country}</label><input type="text" name="shipping" value={centsToInput(shipDefault)} inputmode="decimal" required /></div>
+                  <div class="field"><label>&nbsp;</label><label class="check" style="height:36px;align-items:center"><input type="checkbox" name="email" value="1" checked /> Email it to {o.buyer_email}</label></div>
+                </div>
+                <button class="btn btn-primary" type="submit">Create BTCPay invoice</button>
+              </form>
+            ) : null}
+
+            {o.btcpay_invoice_id ? (
+              <div class="card-section">
+                <dl class="kv">
+                  <dt>BTCPay invoice</dt><dd><a class="mono" href={invoiceAdminUrl(c.env, o.btcpay_invoice_id)} target="_blank" rel="noopener">{o.btcpay_invoice_id} ↗</a></dd>
+                  <dt>Invoice status</dt><dd>{o.invoice_status}{o.invoice_additional && o.invoice_additional !== 'None' ? ` · ${o.invoice_additional}` : ''}</dd>
+                  {o.invoice_sent_at ? <><dt>Invoiced</dt><dd>{fmtDate(Date.parse(o.invoice_sent_at))}</dd></> : null}
+                  {o.paid_at ? <><dt>Paid</dt><dd>{fmtDate(o.paid_at)}</dd></> : null}
+                  {txidList(o.payment_txids).map((t) => <><dt>Transaction</dt><dd class="mono">{explorerUrl(s.txid_explorer, t) ? <a href={explorerUrl(s.txid_explorer, t)} target="_blank" rel="noopener noreferrer">{t.slice(0, 12)}…{t.slice(-8)} ↗</a> : t}</dd></>)}
+                  {o.checkout_link && o.status === 'awaiting_payment' ? <><dt>Payment link</dt><dd><button type="button" class="btn btn-plain" style="height:24px;padding:0 6px" data-copy={o.checkout_link}>Copy link</button></dd></> : null}
+                </dl>
+              </div>
+            ) : null}
+
+            {o.status === 'awaiting_payment' ? (
+              <div class="card-section hstack">
+                <form class="inline" method="post" action={`/admin/orders/${o.id}/recheck`}><button class="btn" type="submit">Re-check payment</button></form>
+                {o.flag !== 'invoice_expired' ? <form class="inline" method="post" action={`/admin/orders/${o.id}/resend`}><button class="btn" type="submit">Email invoice again</button></form> : null}
+                <form class="inline right" method="post" action={`/admin/orders/${o.id}/mark-paid`} data-confirm="Mark as paid? Only if the money arrived (checked in BTCPay or paid outside it). The buyer gets a confirmation email.">
+                  <button class="btn btn-primary" type="submit">Mark as paid</button>
+                </form>
+              </div>
+            ) : null}
+            {o.status === 'reserved' ? (
+              <div class="card-section">
+                <form class="inline" method="post" action={`/admin/orders/${o.id}/mark-paid`} data-confirm="Mark as paid without a BTCPay invoice? Only if the money already arrived another way.">
+                  <button class="btn btn-plain" type="submit">Mark as paid (outside BTCPay)</button>
+                </form>
+              </div>
+            ) : null}
+          </div>
+
+          <TagsCard o={o} tags={orderTags} />
+          <ReturnsCard o={o} rows={returns} lines={lines} requests={returnRequests} />
+          <RefundsCard o={o} rows={refunds} owner={isOwner(c.var.admin)} />
+
+          {/* Timeline */}
+          <div class="card">
+            <h2 class="mb-12">Timeline</h2>
+            <form method="post" action={`/admin/orders/${o.id}/comment`} class="hstack" style="margin-bottom:16px">
+              <input type="text" name="message" placeholder="Leave a comment…" required style="flex:1" maxlength={1000} />
+              <button class="btn" type="submit">Post</button>
+            </form>
+            <div class="timeline">
+              {events.map((e) => (
+                <div class={`tl-item k-${e.kind}`}>
+                  <div class="msg">{e.message}</div>
+                  <div class="when">{fmtDate(e.at)}{e.author && e.kind === 'comment' ? ` · ${e.author}` : ''}</div>
+                </div>
+              ))}
+              <div class="tl-item"><div class="msg">Order request placed{o.source === 'admin' ? ' (staff)' : ' on the shop checkout'}</div><div class="when">{fmtDate(o.created_ms)}</div></div>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          {o.buyer_note ? <div class="card"><h2 class="mb-8">Buyer note</h2><p style="white-space:pre-wrap;margin:0">{o.buyer_note}</p></div> : null}
+          {o.ack_optional ? <div class="card"><span class="badge b-info plain">Optional box ticked at checkout</span><p class="muted" style="margin:8px 0 0">“{OPTIONAL_ACK || 'Optional confirmation'}”</p></div> : null}
+          <div class="card">
+            <h2 class="mb-8">Customer</h2>
+            {o.pii_erased_at ? <div class="fw-6">Erased buyer</div> : <a href={`/admin/customers/view?k=${o.buyer_email_idx ?? ""}`} style="font-weight:600">{o.buyer_name}</a>}
+            <div class="muted">{prior?.n ?? 0} paid order{prior?.n === 1 ? '' : 's'} · {account ? (account.email_verified_at ? 'has account' : 'account (unverified)') : 'no account'}</div>
+            <div class="card-section"><h3 class="mb-4">Contact</h3>{o.pii_erased_at ? <span class="muted">Erased</span> : <a href={`mailto:${o.buyer_email}`}>{o.buyer_email}</a>}</div>
+            <div class="card-section">
+              <div class="spread mb-4"><h3>Shipping address</h3>{!o.pii_erased_at ? <a href={`/admin/orders/${o.id}/address`} style="font-size:13px">Edit</a> : null}</div>
+              {o.pii_erased_at ? <p class="muted">Erased {fmtDate(o.pii_erased_at, false)}</p> : <AddressBlock a={orderAddress(o)} />}
+            </div>
+          </div>
+          <div class="card">
+            <h2 class="mb-12">More actions</h2>
+            <div class="stack" style="gap:8px">
+              {holding ? (
+                <div class="hstack">
+                  <form class="inline" method="post" action={`/admin/orders/${o.id}/close`} data-confirm="Cancel this order? Its stock goes back to the shop.">
+                    <button class="btn btn-critical" type="submit" name="to" value="cancelled">Cancel order</button>
+                  </form>
+                  <form class="inline" method="post" action={`/admin/orders/${o.id}/close`} data-confirm="Mark as expired (unpaid)? Its stock goes back to the shop.">
+                    <button class="btn" type="submit" name="to" value="expired">Expire (unpaid)</button>
+                  </form>
+                </div>
+              ) : null}
+              {o.status === 'paid' ? (
+                <form method="post" action={`/admin/orders/${o.id}/close`} data-confirm="Cancel a PAID order? Refund it in BTCPay yourself (Invoice → Issue refund).">
+                  <label class="check mb-8"><input type="checkbox" name="restock" value="1" checked /> Put the items back in stock</label>
+                  <button class="btn btn-critical" type="submit" name="to" value="cancelled">Cancel paid order</button>
+                </form>
+              ) : null}
+              {o.flag === 'needs_attention' ? (
+                <form method="post" action={`/admin/orders/${o.id}/clear-flag`}><button class="btn" type="submit">Mark attention item resolved</button></form>
+              ) : null}
+              {!o.pii_erased_at && (o.delivered_at || o.status === 'cancelled' || o.status === 'expired') ? (
+                <form method="post" action={`/admin/orders/${o.id}/erase`} data-confirm="Erase name, phone and address from this order? This can't be undone.">
+                  <button class="btn btn-plain" type="submit">Erase shipping details (privacy)</button>
+                </form>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  ));
+});
+
+const load = (c: Context<AppEnv>) => getOrder(c.env.DB, c.req.param('id')!);
+
+/** The lines a parcel can hold: the physical ones, or every line when none is physical. */
+const physicalLines = (lines: OrderLine[]) => (lines.some((l) => !l.digital) ? lines.filter((l) => !l.digital) : lines);
+
+/** Downloads and keys of the order, for staff: terms, use, key ends. Never the keys themselves. */
+const DigitalCard = ({ o, d }: { o: OrderView; d: DigitalBlock }) => {
+  const paid = d.items.some((it) => it.access);
+  const closed = d.items.some((it) => it.access && it.access.state !== 'ok');
+  return (
+    <div class="card">
+      <div class="card-h"><h2 class="hstack"><Icon name="download" /> Downloads</h2></div>
+      {!paid ? <p class="muted m-0">Downloads open and keys are assigned when the order is paid.</p> : null}
+      {d.items.map((it) => (
+        <div class="card-section">
+          <div class="spread"><b>{it.name}</b>{it.access ? <span class={`badge ${it.access.state === 'ok' ? 'b-ok' : 'b-bad'}`}>{{ ok: 'Open', revoked: 'Closed', expired: 'Expired', used_up: 'All used' }[it.access.state]}</span> : null}</div>
+          {it.access ? (
+            <p class="muted m-0">{it.access.maxDownloads ? `${it.access.downloads} of ${it.access.maxDownloads} downloads used` : `${it.access.downloads} downloads, no limit`} · {it.access.expiresAt ? `until ${fmtDate(it.access.expiresAt)}` : 'no end date'} · {it.files.length} file{it.files.length === 1 ? '' : 's'}</p>
+          ) : null}
+          {it.keys.length ? <p class="m-0 mt-8">License key{it.keys.length === 1 ? '' : 's'}: {it.keys.map((k) => <span class="mono">…{k.hint} </span>)}</p> : null}
+        </div>
+      ))}
+      {d.pendingKeys ? <div class="card-section"><Banner tone="warn" title={`${d.pendingKeys} license key${d.pendingKeys === 1 ? '' : 's'} waiting.`}>The product's key pool is empty. Add keys on the product page: waiting orders get them first, by email.</Banner></div> : null}
+      {paid ? (
+        <div class="card-section hstack">
+          <form class="inline" method="post" action={`/admin/orders/${o.id}/digital/resend`}><button class="btn" type="submit">Email downloads again</button></form>
+          <form class="inline" method="post" action={`/admin/orders/${o.id}/digital/reset`} data-confirm="Reset download access? The count starts again, and an ended period restarts from today."><button class="btn" type="submit">{closed ? 'Restore access' : 'Reset access'}</button></form>
+          {!closed ? <form class="inline right" method="post" action={`/admin/orders/${o.id}/digital/revoke`} data-confirm="Close this order's downloads? The links stop working. License keys stay with the order."><button class="btn btn-plain" type="submit">Close downloads</button></form> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+};
+const back = (c: Context<AppEnv>, id: string) => c.redirect(`/admin/orders/${id}`, 303);
+
+r.post('/:id/return-requests/:rid/close', async (c) => {
+  const id = c.req.param('id');
+  const res = await c.env.DB.prepare("UPDATE return_requests SET status = 'closed', closed_at = ?1 WHERE id = ?2 AND order_id = ?3 AND status = 'open'")
+    .bind(now(), Number(c.req.param('rid')) || 0, id).run();
+  if (res.meta.changes) {
+    await addEvent(c.env.DB, id, 'return', `Return request marked as handled by ${who(c)}`, who(c));
+    await logActivity(c, `Return request handled: ${id}`);
+  }
+  flash(c, 'ok', res.meta.changes ? 'Return request marked as handled.' : 'That request was already handled.');
+  return c.redirect(`/admin/orders/${id}`, 303);
+});
+
+r.post('/:id/comment', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  const msg = str((await c.req.parseBody()).message, 1000);
+  if (msg) await addEvent(c.env.DB, o.id, 'comment', msg, who(c));
+  return back(c, o.id);
+});
+
+r.post('/:id/invoice', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  const f = await c.req.parseBody();
+  const ship = parseMoney(f.shipping);
+  if (ship === null) { flash(c, 'err', 'Enter the shipping cost, e.g. 3.00 (0 for free).'); return back(c, o.id); }
+  if (!canSendInvoice(o)) { flash(c, 'err', 'This order already has an open invoice.'); return back(c, o.id); }
+  try {
+    const fresh = await sendInvoice(c.env, c.var.settings, o, ship, { email: !!f.email, author: who(c) });
+    flash(c, 'ok', `Invoice for ${money(invoiceTotal(fresh))} created${f.email ? ` and emailed to ${o.buyer_email}` : ''}.`);
+  } catch (e: any) {
+    flash(c, 'err', `BTCPay: ${String(e?.message || e).slice(0, 200)}`);
+  }
+  return back(c, o.id);
+});
+
+r.post('/:id/resend', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  await emailInvoice(c.env, c.var.settings, o);
+  flash(c, 'ok', `Invoice emailed to ${o.buyer_email}.`);
+  return back(c, o.id);
+});
+
+r.post('/:id/recheck', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  const after = await refreshFromBtcpay(c.env, c.var.settings, o, 0);
+  flash(c, 'ok', `BTCPay says: ${after.invoice_status ?? 'unknown'}.`);
+  return back(c, o.id);
+});
+
+r.post('/:id/mark-paid', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  await markPaid(c.env, c.var.settings, o, 'manual', who(c));
+  flash(c, 'ok', 'Marked as paid.');
+  return back(c, o.id);
+});
+
+r.post('/:id/ship', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  const f = await c.req.parseBody();
+  const carrier = Object.keys(CARRIERS).includes(String(f.carrier)) ? String(f.carrier) : 'other';
+  const tracking = str(f.tracking, 40).replace(/\s+/g, '');
+  if (!tracking) { flash(c, 'err', 'Enter a tracking number.'); return back(c, o.id); }
+  if (o.status !== 'paid') { flash(c, 'err', 'Only paid orders can be shipped.'); return back(c, o.id); }
+  const db = c.env.DB;
+  const lines = physicalLines(await getLines(db, o.id));
+  // `qty_<n>` fields (n = the line's position among the lines that ship) put only some items in this parcel; none means everything that is left.
+  const partial = Object.keys(f).some((k) => k.startsWith('qty_'));
+  const want = partial ? Object.fromEntries(lines.map((l, i) => [l.slug, Number(String(f[`qty_${i}`] ?? '0').trim() === '' ? 0 : f[`qty_${i}`])])) : null;
+  const plan = planParcel(lines, await shippedQuantities(db, o.id), want);
+  if (!plan.ok) { flash(c, 'err', plan.error); return back(c, o.id); }
+  await addShipment(db, { orderId: o.id, carrier, tracking, at: now(), by: who(c), parcel: plan.parcel });
+  const count = plan.parcel.reduce((a, p) => a + p.quantity, 0);
+  const what = plan.completes && !partial ? '' : ` (${count} item${count === 1 ? '' : 's'})`;
+  await addEvent(db, o.id, 'fulfillment', `${plan.completes ? 'Shipped' : 'Part shipped'} with ${CARRIERS[carrier]} · ${tracking}${what}`, who(c));
+  if (plan.completes) {
+    // The "shipped" transition; the order's own tracking fields follow the last parcel.
+    const res = await db.prepare("UPDATE orders SET status = 'shipped', updated_at = ? WHERE id = ? AND status = 'paid'").bind(new Date().toISOString(), o.id).run();
+    if (!res.meta.changes) { flash(c, 'err', 'Only paid orders can be shipped.'); return back(c, o.id); }
+    await updateMeta(db, o.id, { tracking_carrier: carrier, tracking_number: tracking, tracking_status: '', tracking_code: '', tracking_checked_at: null, shipped_at: now(), delivered_at: null });
+  }
+  if (f.notify) {
+    const after = (await getOrder(db, o.id))!;
+    const parcelOrder = { ...after, tracking_carrier: carrier, tracking_number: tracking };
+    const m = await sendMail(c.env, { to: after.buyer_email, ...orderShippedEmail(c.var.settings, parcelOrder, await orderLink(c.env, o.id), plan.completes ? undefined : 'part') });
+    await addEvent(db, o.id, 'email', m.ok ? 'Shipping email sent to the buyer' : `Shipping email failed: ${m.error}`);
+  }
+  if (plan.completes) await emitWebhook(c.env, 'order.shipped', o.id, { ctx: c.executionCtx });
+  if (plan.completes && hasLiveTracking(carrier)) c.executionCtx.waitUntil(refreshTracking(c.env, [(await getOrder(db, o.id))!]));
+  flash(c, 'ok', plan.completes ? 'Marked as shipped.' : `Parcel saved. ${count} item${count === 1 ? '' : 's'} shipped, the rest is still to ship.`);
+  return back(c, o.id);
+});
+
+r.post('/:id/track', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  await refreshTracking(c.env, [o]);
+  const after = (await getOrder(c.env.DB, o.id))!;
+  flash(c, after.tracking_status ? 'ok' : 'err', after.tracking_status ? `Tracking: ${after.tracking_status}` : 'No tracking status (check NP_API_KEY and the number).');
+  return back(c, o.id);
+});
+
+r.post('/:id/digital/revoke', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  if (await revokeAccess(c.env.DB, o.id)) await addEvent(c.env.DB, o.id, 'digital', 'Downloads closed', who(c));
+  flash(c, 'ok', 'Downloads closed.');
+  return back(c, o.id);
+});
+
+r.post('/:id/digital/reset', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  if (o.status !== 'paid' && o.status !== 'shipped') { flash(c, 'err', 'Only a paid order has downloads.'); return back(c, o.id); }
+  if (await resetAccess(c.env.DB, o.id)) await addEvent(c.env.DB, o.id, 'digital', 'Download access reset', who(c));
+  flash(c, 'ok', 'Download access reset.');
+  return back(c, o.id);
+});
+
+r.post('/:id/digital/resend', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  if (o.status !== 'paid' && o.status !== 'shipped') { flash(c, 'err', 'Only a paid order has downloads.'); return back(c, o.id); }
+  if (o.pii_erased_at) { flash(c, 'err', 'The buyer\'s email was erased with the order\'s personal data.'); return back(c, o.id); }
+  const d = await digitalBlock(c.env, o.id, 'email');
+  const m = await sendMail(c.env, { to: o.buyer_email, ...downloadsEmail(c.var.settings, o, d, await orderLink(c.env, o.id)) });
+  await addEvent(c.env.DB, o.id, 'email', m.ok ? 'Downloads emailed to the buyer again' : `Downloads email failed: ${m.error}`, who(c));
+  flash(c, m.ok ? 'ok' : 'err', m.ok ? `Downloads emailed to ${o.buyer_email}.` : `The email failed: ${m.error}`);
+  return back(c, o.id);
+});
+
+r.post('/:id/delivered', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  if (o.status === 'shipped') {
+    await updateMeta(c.env.DB, o.id, { delivered_at: now() });
+    await addEvent(c.env.DB, o.id, 'fulfillment', 'Marked as delivered', who(c));
+  }
+  return back(c, o.id);
+});
+
+r.post('/:id/unship', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  const res = await c.env.DB.prepare("UPDATE orders SET status = 'paid', updated_at = ? WHERE id = ? AND status IN ('shipped', 'paid')").bind(new Date().toISOString(), o.id).run();
+  if (res.meta.changes) {
+    await clearShipments(c.env.DB, o.id);
+    await updateMeta(c.env.DB, o.id, { tracking_number: '', tracking_status: '', tracking_code: '', shipped_at: null, delivered_at: null });
+    await addEvent(c.env.DB, o.id, 'fulfillment', 'Shipments removed', who(c));
+  }
+  return back(c, o.id);
+});
+
+r.post('/:id/close', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  const f = await c.req.parseBody();
+  const to = f.to === 'expired' ? 'expired' : 'cancelled';
+  const ok = await closeOrder(c.env, o, to, !!f.restock, who(c));
+  flash(c, ok ? 'ok' : 'err', ok ? (o.status === 'paid' ? 'Cancelled. Refund it in BTCPay (Invoice → Issue refund).' : `Order ${to}; stock restored.`) : 'Nothing changed — the order moved on meanwhile.');
+  return back(c, o.id);
+});
+
+r.post('/:id/clear-flag', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  await updateMeta(c.env.DB, o.id, { flag: '', flag_note: '' });
+  await addEvent(c.env.DB, o.id, 'system', `Attention item resolved by ${who(c)}`, who(c));
+  return back(c, o.id);
+});
+
+r.post('/:id/erase', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  await erasePii(c.env.DB, o.id, who(c), 'by hand');
+  await logAccess(c, 'Erased order data', o.id);
+  flash(c, 'ok', 'Shipping details and email erased.');
+  return back(c, o.id);
+});
+
+r.get('/:id/address', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  if (!o.pii_erased_at) await logAccess(c, 'Viewed shipping address', o.id);
+  return render(c, `Address · ${o.id}`, 'orders', (
+    <form class="page-narrow" method="post" action={`/admin/orders/${o.id}/address`}>
+      <PageHeader title="Shipping address" sub={o.id} back={`/admin/orders/${o.id}`} />
+      <div class="card">
+        <div class="row">
+          <div class="field"><label for="name-2">Name</label><input id="name-2" type="text" name="name" required maxlength={200} value={o.buyer_name} /></div>
+          <div class="field"><label for="phone-2">Phone</label><input id="phone-2" type="tel" name="phone" maxlength={40} value={o.buyer_phone ?? ''} /></div>
+        </div>
+        <div class="field"><label for="street-address-carrier-branch-2">Street address / carrier branch</label><input id="street-address-carrier-branch-2" type="text" name="address" maxlength={300} value={o.buyer_address ?? ''} /></div>
+        <div class="row3">
+          <div class="field"><label for="city-2">City</label><input id="city-2" type="text" name="city" maxlength={80} value={o.buyer_city ?? ''} /></div>
+          <div class="field"><label for="postal-code-2">Postal code</label><input id="postal-code-2" type="text" name="postal" maxlength={20} value={o.buyer_postal_code ?? ''} /></div>
+          <div class="field"><label for="country-2">Country</label><input id="country-2" type="text" name="country" required maxlength={80} value={o.buyer_country} /></div>
+        </div>
+        <button class="btn btn-primary" type="submit">Save</button>
+      </div>
+    </form>
+  ));
+});
+
+r.post('/:id/address', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  const f = await c.req.parseBody();
+  const name = str(f.name, 200), country = str(f.country, 80);
+  if (!name || !country) { flash(c, 'err', 'Name and country are required.'); return c.redirect(`/admin/orders/${o.id}/address`, 303); }
+  if (o.pii_erased_at) { flash(c, 'err', 'This order\'s details were erased.'); return back(c, o.id); }
+  const { pii, idx } = await sealOrderPii(o.id, {
+    name, email: o.buyer_email, phone: str(f.phone, 40) || null, address: str(f.address, 300) || null,
+    city: str(f.city, 80) || null, postalCode: str(f.postal, 20) || null, note: o.buyer_note,
+  });
+  await c.env.DB.prepare(
+    `UPDATE orders SET buyer_pii = ?, buyer_email_idx = ?, buyer_name = '[sealed]', buyer_email = '[sealed]', buyer_phone = NULL, buyer_address = NULL,
+       buyer_city = NULL, buyer_postal_code = NULL, buyer_note = NULL, buyer_country = ?, updated_at = ? WHERE id = ?`,
+  ).bind(pii, idx, country, new Date().toISOString(), o.id).run();
+  await addEvent(c.env.DB, o.id, 'system', 'Shipping address edited', who(c));
+  await logAccess(c, 'Edited shipping address', o.id);
+  flash(c, 'ok', 'Address updated.');
+  return back(c, o.id);
+});
+
+export default r;

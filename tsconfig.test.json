@@ -1,0 +1,24 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": [
+      "node",
+      "@cloudflare/workers-types"
+    ],
+    "paths": {
+      "@cloudflare/workers-types": [
+        "./node_modules/@cloudflare/workers-types"
+      ],
+      "bitpify-themes": [
+        "./src/theme/extraThemes.ts"
+      ],
+      "bitpify-store-config": [
+        "./store.config.ts"
+      ]
+    }
+  },
+  "include": [
+    "src",
+    "test"
+  ]
+}

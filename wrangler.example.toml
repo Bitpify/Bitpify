@@ -1,0 +1,88 @@
+# Bitpify: storefront, checkout, customer accounts, admin, BTCPay invoices
+# and sealed customer data, in one Worker.
+# Copy to wrangler.toml and fill in the REPLACE_ME values. wrangler.toml is
+# git-ignored so your IDs never land in a fork.
+name = "bitpify"
+main = "src/index.tsx"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+
+# The whole shop host. (Already have a storefront elsewhere? Route only
+# /admin*, /account*, /api/cms/* here and see README "External storefront".)
+routes = [
+  { pattern = "shop.example.com", custom_domain = true },
+]
+
+# Your logo, favicon, product seed images and the storefront script. Files here
+# are served as they are, before the Worker runs.
+# Extra themes for the theme library (src/theme/extraThemes.ts). A deployment points this at its own file.
+[alias]
+"bitpify-themes" = "./src/theme/extraThemes.ts"
+# The shop's identity and defaults (store.config.ts). A deployment that pins Bitpify can point this at its own file.
+"bitpify-store-config" = "./store.config.ts"
+
+[assets]
+directory = "./public"
+
+# Product photos uploaded in Admin → Products.
+# npx wrangler r2 bucket create bitpify-media
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "bitpify-media"
+
+# Photos resized to the screen and served as WebP/AVIF (srcset). Without it every phone gets the full original.
+# Free for 5,000 unique transformations a month (each size of each photo counts once). Remove these two lines to turn it off.
+[images]
+binding = "IMAGES"
+
+# npx wrangler d1 create bitpify  → paste the id here, then
+# npx wrangler d1 migrations apply bitpify --remote
+[[d1_databases]]
+binding = "DB"
+database_name = "bitpify"
+database_id = "REPLACE_ME"
+migrations_dir = "migrations"
+
+[triggers]
+# every minute: payment re-checks, tracking, newsletter · hourly: retention (src/lib/retention.ts)
+crons = ["* * * * *", "23 * * * *"]
+
+[vars]
+# Do not set DEV here. DEV=1 belongs only in .dev.vars for `wrangler dev`.
+# On any host other than localhost it does not skip Access or Turnstile.
+PUBLIC_URL = "https://shop.example.com"
+# BTCPay Greenfield origin and store id. Placeholders only — use your own.
+# The API key and webhook secret are secrets (listed below), never vars.
+# Checkout creates the invoice when payment.autoInvoice is true in store.config.ts (the default).
+BTCPAY_URL = "https://btcpay.example.com"
+BTCPAY_STORE_ID = "REPLACE_ME"
+# Default sender; the owner can replace it in Admin → Settings → Notifications & integrations.
+MAIL_FROM = "Example Mint <shop@example.com>"
+# Cloudflare Access application protecting /admin (not secrets: the AUD tag is
+# in every Access redirect). The admin verifies the Access JWT itself and
+# refuses every request if these are missing.
+# Managed hosting without Cloudflare Access: set ADMIN_WITHOUT_ACCESS = "1" instead of the two lines below.
+CF_ACCESS_TEAM_DOMAIN = "https://REPLACE_ME.cloudflareaccess.com"
+CF_ACCESS_AUD = "REPLACE_ME"
+# Turnstile site key (public). TURNSTILE_SECRET_KEY is required: without it
+# checkout, sign-up and password reset refuse every request.
+PUBLIC_TURNSTILE_SITE_KEY = "REPLACE_ME"
+# Customer-data encryption: the PUBLIC half of the X25519 key from
+# `node scripts/gen-pii-keys.mjs`. Without it (and the two secrets below)
+# Bitpify refuses every request rather than handle plain customer data.
+PII_SEAL_PUBLIC_KEY = "REPLACE_ME"
+
+# Secrets (npx wrangler secret put NAME):
+#   PII_SEAL_PRIVATE_KEY    – required; X25519 private JWK from scripts/gen-pii-keys.mjs
+#   PII_INDEX_KEY           – required; blind-index key from scripts/gen-pii-keys.mjs
+#   PASSWORD_PEPPER         – required; openssl rand -hex 32 (back it up: losing it resets every password)
+#   TURNSTILE_SECRET_KEY    – required
+#   ORDER_LINK_SECRET       – required; openssl rand -hex 32 (signs guest order-status links)
+#   ADMIN_SETUP_TOKEN       – optional; only for /admin/setup when the request has no Access email (local dev)
+#   BTCPAY_API_KEY          – btcpay.store.cancreateinvoice + canviewinvoices + canmodifyinvoices
+#   BTCPAY_WEBHOOK_SECRET   – secret of the BTCPay store webhook
+#   RESEND_API_KEY          – emails (invoice, paid, shipped, account, newsletter)
+#   NP_API_KEY              – optional; live parcel tracking (carrier id "nova_poshta")
+#   NTFY_TOPIC_URL, NTFY_TOKEN           – optional order pings
+#   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID – optional

@@ -1,0 +1,417 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+/**
+ * Products live in D1 (`products`, migrations/0006_products.sql) and are
+ * edited in Admin → Products. store.config.ts `catalog` only seeds the table
+ * the first time it is empty. Stock lives in the `stock` table.
+ */
+import config from 'bitpify-store-config';
+import type { ProductSpec } from './config.ts';
+import type { ProductKind } from './digital.ts';
+
+type D1Database = import('@cloudflare/workers-types').D1Database;
+
+export type ProductStatus = 'active' | 'draft' | 'archived';
+export const PRODUCT_STATUSES: readonly ProductStatus[] = ['active', 'draft', 'archived'];
+
+export type ProductOption = { name: string; values: string[] };
+
+/** One purchasable combination of a product's options. */
+export type Variant = {
+  id: string;
+  /** Stock key: `<slug>:<id>`. Order lines and the cart use it. */
+  key: string;
+  /** One value per option, in option order. */
+  options: string[];
+  /** "Proof / 1 oz" */
+  title: string;
+  /** Price in the store currency (converted at the current rate when the product is priced in BTC). */
+  priceCents: number;
+  /** Price it was before (shown struck through); null for none. */
+  compareAtCents: number | null;
+  /** The stored BTC price in sats when the product is priced in BTC; null otherwise. */
+  priceSats: number | null;
+  compareAtSats: number | null;
+  sku: string;
+  barcode: string;
+  image: string | null;
+};
+
+export type PriceUnit = 'fiat' | 'btc';
+
+export type Product = {
+  slug: string;
+  name: string;
+  /**
+   * 'fiat': prices are set in the store currency. 'btc': prices are set in
+   * BTC (sats in priceSats / compareAtSats) and priceCents is the store-currency
+   * value at the current rate, so carts, discounts, VAT and invoices work as usual.
+   */
+  priceUnit: PriceUnit;
+  /** True when the product is priced in BTC and there is no usable rate: it can't be bought. */
+  unpriced: boolean;
+  priceCents: number;
+  /** Price it was before (shown struck through); null for none. */
+  compareAtCents: number | null;
+  priceSats: number | null;
+  compareAtSats: number | null;
+  /** What one costs the merchant. Admin only, never sent to the shop. */
+  costCents: number | null;
+  barcode: string;
+  description: string;
+  status: ProductStatus;
+  sortKey: number;
+  mintage: number | null;
+  /** Weight in grams; null = not weighed (counts as 0 toward weight brackets). */
+  weightG: number | null;
+  specs: ProductSpec[];
+  /** Image references: `media:<R2 key>` or a site path starting with `/`. */
+  images: string[];
+  /** The first image, or null. */
+  image: string | null;
+  /** Lowercase tags, used by automated collections. */
+  tags: string[];
+  /** Product type, e.g. "Bar" or "Chip". */
+  productType: string;
+  /** Brand or maker, shown on the product page. */
+  vendor: string;
+  /** Search-result title and description set by the merchant; '' = derive from name and description. */
+  seoTitle: string;
+  seoDescription: string;
+  /** Pre-order: when set ("Ships in March 2027"), the product is sold ahead of shipping and the button says Pre-order. */
+  preorderNote: string;
+  /** 'digital': sold as downloads (and license keys), with no shipping and no weight (core/digital.ts). */
+  kind: ProductKind;
+  /** Digital: days a paid order can download for (0 = no end), and downloads per order (0 = no limit). */
+  downloadDays: number;
+  downloadLimit: number;
+  /** Digital: each unit sold gets a license key from the product's pool. */
+  licenseKeys: boolean;
+  /** Approved reviews (lib/reviews.ts withRatings), on storefront pages while reviews are on. */
+  rating?: { avg: number; count: number } | null;
+  /** Up to 3 options. Empty: the product has no variants and sells under its slug. */
+  options: ProductOption[];
+  variants: Variant[];
+  /** Lowest and highest price a buyer can pay (equal without variants). */
+  minPriceCents: number;
+  maxPriceCents: number;
+  createdAt: number;
+  updatedAt: number;
+};
+
+/** Kept for older call sites: a product as the order code sees it. */
+export type CatalogProduct = Product;
+
+export const CURRENCY = config.currency;
+
+/** a-z, 0-9 and single hyphens; not a word the storefront uses for its own pages. */
+export const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const RESERVED_SLUGS = new Set(['cart', 'checkout', 'order', 'orders', 'new', 'search', 'all', 'import', 'export']);
+export const isValidSlug = (slug: string) => slug.length <= 80 && SLUG_RE.test(slug) && !RESERVED_SLUGS.has(slug);
+
+/** What the cart, checkout, stock and order lines use: a slug, or `<slug>:<variant id>`. */
+export const STOCK_KEY_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*(?::[a-f0-9]{8})?$/;
+export const VARIANT_ID_RE = /^[a-f0-9]{8}$/;
+export const MAX_OPTIONS = 3;
+export const MAX_VARIANTS = 100;
+export function splitKey(key: string): { slug: string; variantId: string | null } {
+  const i = key.indexOf(':');
+  return i < 0 ? { slug: key, variantId: null } : { slug: key.slice(0, i), variantId: key.slice(i + 1) };
+}
+/** SQL: the product slug of an order_lines.slug / stock.slug column holding a stock key. */
+export const keySlugSql = (col: string) => `CASE WHEN instr(${col}, ':') > 0 THEN substr(${col}, 1, instr(${col}, ':') - 1) ELSE ${col} END`;
+/** The stock keys a product sells under. */
+export const purchaseKeys = (p: Pick<Product, 'slug' | 'variants'>) => (p.variants.length ? p.variants.map((v) => v.key) : [p.slug]);
+/** A product line or variant by stock key. */
+export function resolveKey(p: Product, key: string): { key: string; title: string | null; priceCents: number; image: string | null; sku: string } | null {
+  const { slug, variantId } = splitKey(key);
+  if (slug !== p.slug || p.unpriced) return null;
+  if (!p.variants.length) return variantId ? null : { key: p.slug, title: null, priceCents: p.priceCents, image: p.image, sku: '' };
+  const v = variantId ? p.variants.find((x) => x.id === variantId) : null;
+  return v ? { key: v.key, title: v.title, priceCents: v.priceCents, image: v.image ?? p.image, sku: v.sku } : null;
+}
+
+/**
+ * An image reference that is safe to render: an uploaded file (lib/media.ts
+ * key shape), or a same-origin site path: no `//` (protocol-relative URL to
+ * another host) and no `..`.
+ */
+export const IMAGE_REF_RE = /^(?:media:(?:products\/[a-z0-9-]{1,80}|theme)\/[a-f0-9]{16}\.(?:png|jpg|webp|gif|avif)|\/(?!\/)(?!.*\/\/)(?!.*\.\.)[A-Za-z0-9/_.-]{1,200})$/;
+
+type VariantRow = {
+  product_slug: string;
+  id: string;
+  position: number;
+  option1: string;
+  option2: string | null;
+  option3: string | null;
+  price_cents: number;
+  compare_at_cents?: number | null;
+  sku: string;
+  barcode?: string;
+  image: string | null;
+};
+
+type ProductRow = {
+  options?: string;
+  tags?: string;
+  product_type?: string;
+  vendor?: string;
+  compare_at_cents?: number | null;
+  cost_cents?: number | null;
+  barcode?: string;
+  seo_title?: string;
+  seo_description?: string;
+  preorder_note?: string;
+  price_unit?: string;
+  kind?: string;
+  download_days?: number;
+  download_limit?: number;
+  license_keys?: number;
+  slug: string;
+  name: string;
+  price_cents: number;
+  description: string;
+  status: ProductStatus;
+  sort_key: number;
+  mintage: number | null;
+  weight_g: number | null;
+  specs: string;
+  images: string;
+  created_at: number;
+  updated_at: number;
+};
+
+function parseJsonArray(text: string): unknown[] {
+  try {
+    const v = JSON.parse(text);
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+
+export function rowToProduct(row: ProductRow): Product {
+  const images = parseJsonArray(row.images).filter((x): x is string => typeof x === 'string' && IMAGE_REF_RE.test(x));
+  const specs = parseJsonArray(row.specs).flatMap((s) => {
+    if (!s || typeof s !== 'object') return [];
+    const { label, value } = s as Record<string, unknown>;
+    return typeof label === 'string' && typeof value === 'string' ? [{ label, value }] : [];
+  });
+  const options = parseJsonArray(row.options ?? '[]').flatMap((o) => {
+    if (!o || typeof o !== 'object') return [];
+    const { name, values } = o as Record<string, unknown>;
+    if (typeof name !== 'string' || !Array.isArray(values)) return [];
+    const vals = values.filter((v): v is string => typeof v === 'string' && v.length > 0);
+    return vals.length ? [{ name, values: vals }] : [];
+  }).slice(0, MAX_OPTIONS);
+  return {
+    slug: row.slug,
+    name: row.name,
+    options,
+    tags: parseJsonArray(row.tags ?? '[]').filter((t): t is string => typeof t === 'string'),
+    productType: row.product_type ?? '',
+    vendor: row.vendor ?? '',
+    seoTitle: row.seo_title ?? '',
+    seoDescription: row.seo_description ?? '',
+    preorderNote: row.preorder_note ?? '',
+    kind: row.kind === 'digital' ? 'digital' : 'physical',
+    downloadDays: row.download_days ?? 30,
+    downloadLimit: row.download_limit ?? 5,
+    licenseKeys: row.license_keys === 1,
+    variants: [],
+    priceUnit: row.price_unit === 'btc' ? 'btc' : 'fiat',
+    unpriced: false,
+    priceSats: row.price_unit === 'btc' ? row.price_cents : null,
+    compareAtSats: row.price_unit === 'btc' ? (row.compare_at_cents ?? null) : null,
+    minPriceCents: row.price_cents,
+    maxPriceCents: row.price_cents,
+    priceCents: row.price_cents,
+    compareAtCents: row.compare_at_cents ?? null,
+    costCents: row.cost_cents ?? null,
+    barcode: row.barcode ?? '',
+    description: row.description,
+    status: row.status,
+    sortKey: row.sort_key,
+    mintage: row.mintage,
+    weightG: row.weight_g ?? null,
+    specs,
+    images,
+    image: images[0] ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function rowToVariant(r: VariantRow): Variant {
+  const options = [r.option1, r.option2, r.option3].filter((x): x is string => typeof x === 'string');
+  return {
+    id: r.id, key: `${r.product_slug}:${r.id}`, options, title: options.join(' / '), priceCents: r.price_cents, compareAtCents: r.compare_at_cents ?? null, priceSats: null, compareAtSats: null, sku: r.sku, barcode: r.barcode ?? '',
+    image: r.image && IMAGE_REF_RE.test(r.image) ? r.image : null,
+  };
+}
+
+/** Attaches variants (and price range) to products that have options. */
+async function withVariants(db: D1Database, products: Product[]): Promise<Product[]> {
+  const withOpts = products.filter((p) => p.options.length);
+  if (!withOpts.length) return products;
+  const { results } = await db
+    .prepare(`SELECT * FROM product_variants WHERE product_slug IN (${withOpts.map((_, i) => `?${i + 1}`).join(', ')}) ORDER BY position, id`)
+    .bind(...withOpts.map((p) => p.slug))
+    .all<VariantRow>();
+  const by = new Map<string, Variant[]>();
+  for (const r of results ?? []) {
+    const list = by.get(r.product_slug) ?? [];
+    list.push(rowToVariant(r));
+    by.set(r.product_slug, list);
+  }
+  for (const p of withOpts) {
+    // Only variants whose values match the current options count.
+    p.variants = (by.get(p.slug) ?? []).filter((v) => v.options.length === p.options.length && v.options.every((val, i) => p.options[i].values.includes(val)));
+    if (p.priceUnit === 'btc') for (const v of p.variants) { v.priceSats = v.priceCents; v.compareAtSats = v.compareAtCents; }
+    if (p.variants.length) {
+      const prices = p.variants.map((v) => v.priceCents);
+      p.minPriceCents = Math.min(...prices);
+      p.maxPriceCents = Math.max(...prices);
+    }
+  }
+  return products;
+}
+
+/** Sats → minor units of the store currency at `perBtc`, rounded half up. */
+export const satsToCents = (sats: number, perBtc: number) => Math.round((sats * perBtc) / 1e6);
+
+/**
+ * BTC-priced products: fills priceCents (and compare-at, min/max) from the
+ * stored sats at the current rate. Without a usable rate the product is
+ * marked `unpriced` and resolveKey refuses it, so it can't be bought.
+ * Pass `perBtc` to convert at a known rate (tests); otherwise the cached shop rate is used.
+ */
+export async function withBtcPrices(products: Product[], perBtc?: number | null): Promise<Product[]> {
+  const btc = products.filter((p) => p.priceUnit === 'btc');
+  if (!btc.length) return products;
+  let rate = perBtc;
+  if (rate === undefined) {
+    // Loaded lazily: lib/btcRate imports this module.
+    const { getBtcRate, isRateExpired } = await import('../lib/btcRate.ts');
+    const r = await getBtcRate().catch(() => null);
+    rate = r && !isRateExpired(r) ? r.perBtc : null;
+  }
+  for (const p of btc) {
+    // No rate: 0 in the store currency (never shown as a price; the shop shows the BTC price only).
+    if (!rate) p.unpriced = true;
+    const cents = (s: number) => (rate ? satsToCents(s, rate) : 0);
+    p.priceCents = cents(p.priceSats ?? 0);
+    p.compareAtCents = p.compareAtSats === null ? null : cents(p.compareAtSats);
+    for (const v of p.variants) {
+      v.priceCents = cents(v.priceSats ?? 0);
+      v.compareAtCents = v.compareAtSats === null ? null : cents(v.compareAtSats);
+    }
+    const prices = p.variants.length ? p.variants.map((v) => v.priceCents) : [p.priceCents];
+    p.minPriceCents = Math.min(...prices);
+    p.maxPriceCents = Math.max(...prices);
+  }
+  return products;
+}
+
+const byDisplayOrder = (a: Product, b: Product) => a.sortKey - b.sortKey || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0);
+
+/** Every product (any status), in display order. */
+export async function loadProducts(db: D1Database, opts: { status?: ProductStatus } = {}): Promise<Product[]> {
+  const stmt = opts.status
+    ? db.prepare('SELECT * FROM products WHERE status = ?1').bind(opts.status)
+    : db.prepare('SELECT * FROM products');
+  const { results } = await stmt.all<ProductRow>();
+  return withBtcPrices(await withVariants(db, (results ?? []).map(rowToProduct).sort(byDisplayOrder)));
+}
+
+export async function getProduct(db: D1Database, slug: string): Promise<Product | null> {
+  if (!SLUG_RE.test(slug)) return null;
+  const row = await db.prepare('SELECT * FROM products WHERE slug = ?1').bind(slug).first<ProductRow>();
+  return row ? (await withBtcPrices(await withVariants(db, [rowToProduct(row)])))[0] : null;
+}
+
+/** Products by slug, for the given slugs only. */
+export async function getProducts(db: D1Database, slugs: readonly string[]): Promise<Map<string, Product>> {
+  const wanted = [...new Set(slugs.map((s) => splitKey(s).slug))].filter((s) => SLUG_RE.test(s));
+  if (!wanted.length) return new Map();
+  const { results } = await db
+    .prepare(`SELECT * FROM products WHERE slug IN (${wanted.map((_, i) => `?${i + 1}`).join(', ')})`)
+    .bind(...wanted)
+    .all<ProductRow>();
+  const list = await withBtcPrices(await withVariants(db, (results ?? []).map(rowToProduct)));
+  return new Map(list.map((p) => [p.slug, p]));
+}
+
+/**
+ * Copies store.config.ts `catalog` into `products` (as active, with a qty-0
+ * stock row each) once per database, marked by cms_settings.catalog_seeded.
+ * The first call in a Worker isolate does the work; every later call awaits
+ * that same promise and does not touch D1 (index.tsx still invokes it per
+ * request). `fresh` skips the latch so tests can seed another database.
+ * A marker, not "the table is empty": a shop that deletes every sample
+ * product must not get them back on the next cold start.
+ */
+let inflight: Promise<void> | null = null;
+
+async function seedCatalogNow(db: D1Database): Promise<void> {
+  const MARK = db.prepare("INSERT OR IGNORE INTO cms_settings (key, value) VALUES ('catalog_seeded', '1')");
+  const [mark, row] = await db.batch<{ n: number }>([
+    db.prepare("SELECT COUNT(*) AS n FROM cms_settings WHERE key = 'catalog_seeded'"),
+    db.prepare('SELECT COUNT(*) AS n FROM products'),
+  ]);
+  if ((mark.results[0]?.n ?? 0) > 0) return;
+  if ((row.results[0]?.n ?? 0) > 0 || !config.catalog.length) { await MARK.run(); return; }
+  const t = Date.now();
+  await db.batch([
+    MARK,
+    ...config.catalog.flatMap((p, i) => [
+      db.prepare(
+        `INSERT OR IGNORE INTO products (slug, name, price_cents, description, status, sort_key, mintage, specs, images, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?6, ?7, ?8, ?9, ?9)`,
+      ).bind(
+        p.slug, p.name, p.priceCents, p.description ?? '', p.sortKey ?? i + 1, p.mintage ?? null,
+        JSON.stringify(p.specs ?? []), JSON.stringify(p.images.filter((x) => IMAGE_REF_RE.test(x))), t,
+      ),
+      db.prepare('INSERT OR IGNORE INTO stock (slug, qty) VALUES (?1, 0)').bind(p.slug),
+    ]),
+  ]);
+}
+
+export function seedCatalog(db: D1Database, fresh = false): Promise<void> {
+  if (!fresh && inflight) return inflight;
+  const run = seedCatalogNow(db);
+  if (fresh) return run;
+  // Set the latch before this function returns. Callers in the same turn
+  // (a burst of requests) then share this run instead of each seeding.
+  inflight = run.then(
+    () => undefined,
+    (err) => {
+      inflight = null;
+      throw err;
+    },
+  );
+  return inflight;
+}
+
+/** Drops the in-isolate latch. Tests use this to measure a cold seed. */
+export function resetCatalogSeedForTests(): void {
+  inflight = null;
+}
+
+export function formatMoney(cents: number, currency: string = CURRENCY): string {
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(cents / 100);
+}
+
+/** URL for an image reference: uploads are served from /media/…, site paths as they are. */
+export function productImageUrl(image: string | null | undefined): string {
+  if (!image || !IMAGE_REF_RE.test(image)) return '';
+  return image.startsWith('media:') ? `/media/${image.slice(6)}` : image;
+}
+
+/** Absolute image URL, for emails. */
+export const absoluteImageUrl = (image: string | null | undefined, origin: string) => {
+  const u = productImageUrl(image);
+  return u ? `${origin.replace(/\/+$/, '')}${u}` : '';
+};

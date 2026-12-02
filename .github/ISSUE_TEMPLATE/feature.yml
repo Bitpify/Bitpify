@@ -1,0 +1,29 @@
+name: Feature request
+description: Something Bitpify should do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security vulnerabilities do not belong in a public issue. Read [SECURITY.md](https://github.com/Bitpify/Bitpify/blob/main/SECURITY.md) and use GitHub private vulnerability reporting (Security → Report a vulnerability).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is difficult or missing, and who it affects.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you want
+      description: The change you have in mind. A rough sketch is enough.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other ways you considered, if any.
+    validations:
+      required: false

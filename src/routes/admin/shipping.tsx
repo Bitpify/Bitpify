@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+/** @jsxImportSource hono/jsx */
+import { Hono } from 'hono';
+import type { Context } from 'hono';
+import { raw } from 'hono/html';
+import type { AppEnv } from '../../types';
+import { flash } from '../../lib/auth';
+import { CURRENCY } from '../../core/catalog';
+import { COUNTRIES, countryName } from '../../core/countries';
+import { describeCountries, REST_OF_WORLD, type Zone } from '../../core/shipping';
+import { shippingZones } from '../../lib/shipping';
+import { centsToInput, money, parseMoney, str } from '../../lib/util';
+import storeConfig from 'bitpify-store-config';
+import { Banner, Icon, PageHeader } from '../../views/ui';
+import { render, who, logActivity } from './common';
+
+/**
+ * Settings → Shipping (Shopify: Shipping and delivery). Zones of countries,
+ * each with rates; the buyer picks a rate at checkout and it pre-fills the
+ * invoice's shipping. core/shipping.ts has the rules.
+ */
+const r = new Hono<AppEnv>();
+const MAX_RATES = 10;
+
+const rateRule = (min: number | null, max: number | null) =>
+  min !== null && max !== null ? `Orders ${money(min)}–${money(max)}` : min !== null ? `Orders from ${money(min)}` : max !== null ? `Orders up to ${money(max)}` : 'All orders';
+
+r.get('/', async (c) => {
+  const zones = await shippingZones(c.env.DB, c.var.settings);
+  const rest = zones.some((z) => z.countries.includes(REST_OF_WORLD));
+  return render(c, 'Shipping', 'settings', (
+    <div class="page-narrow">
+      <PageHeader title="Shipping" back="/admin/settings" sub="Where you ship and what it costs. Buyers pick a rate at checkout; it pre-fills the invoice, and you can still change it per order.">
+        <a class="btn btn-primary" href="/admin/settings/shipping/new"><Icon name="plus" />Add zone</a>
+      </PageHeader>
+      {!zones.length ? <Banner tone="warn" title="No shipping zones yet.">The checkout accepts every country and shipping is quoted by hand on each invoice. Add a zone below.</Banner> : null}
+      {zones.length && !rest ? <p class="hint">Only countries in a zone can check out. Add a “Rest of the world” zone to ship everywhere else.</p> : null}
+      {zones.map((z) => (
+        <div class="card">
+          <div class="card-h">
+            <div><h2>{z.name}</h2><div class="muted" title={z.countries.map(countryName).join(', ')}>{describeCountries(z.countries, 6)}</div></div>
+            <a class="btn" href={`/admin/settings/shipping/${z.id}`}>Edit</a>
+          </div>
+          {z.rates.length ? (
+            <table class="tbl mt-8">
+              <thead><tr><th>Rate</th><th>Condition</th><th class="num">Price</th></tr></thead>
+              <tbody>{z.rates.map((x) => <tr><td>{x.name}</td><td class="muted">{rateRule(x.minSubtotalCents, x.maxSubtotalCents)}</td><td class="num">{x.priceCents ? money(x.priceCents) : 'Free'}</td></tr>)}</tbody>
+            </table>
+          ) : <p class="muted">No rates: buyers in this zone can't check out.</p>}
+        </div>
+      ))}
+      <div class="card">
+        <p class="muted m-0">Carriers and their tracking links are set in <code>store.config.ts</code>: {storeConfig.carriers.map((x) => x.name).join(', ') || 'none'}.</p>
+      </div>
+    </div>
+  ));
+});
+
+type RateRow = { id: string; name: string; price: string; min: string; max: string; wmin: string; wmax: string; del: boolean };
+type ZoneForm = { name: string; rest: boolean; countries: string[]; rates: RateRow[] };
+
+const toForm = (z: Zone): ZoneForm => ({
+  name: z.name, rest: z.countries.includes(REST_OF_WORLD), countries: z.countries.filter((x) => x !== REST_OF_WORLD),
+  rates: z.rates.map((x) => ({ id: String(x.id), name: x.name, price: centsToInput(x.priceCents), min: centsToInput(x.minSubtotalCents), max: centsToInput(x.maxSubtotalCents), wmin: x.minWeightG === null || x.minWeightG === undefined ? '' : String(x.minWeightG), wmax: x.maxWeightG === null || x.maxWeightG === undefined ? '' : String(x.maxWeightG), del: false })),
+});
+
+async function readForm(c: Context<AppEnv>): Promise<ZoneForm> {
+  const b = await c.req.parseBody({ all: true });
+  const one = (k: string, n = 100) => str(Array.isArray(b[k]) ? (b[k] as unknown[])[0] : b[k], n);
+  const list = (k: string) => (Array.isArray(b[k]) ? b[k] as unknown[] : b[k] === undefined ? [] : [b[k]]).map(String);
+  const rates: RateRow[] = [];
+  for (let i = 0; i < MAX_RATES + 3; i++) {
+    if (b[`rate_name_${i}`] === undefined) continue;
+    rates.push({ id: one(`rate_id_${i}`, 12), name: one(`rate_name_${i}`, 100), price: one(`rate_price_${i}`, 20), min: one(`rate_min_${i}`, 20), max: one(`rate_max_${i}`, 20), wmin: one(`rate_wmin_${i}`, 12), wmax: one(`rate_wmax_${i}`, 12), del: !!b[`rate_del_${i}`] });
+  }
+  return { name: one('name', 100), rest: one('scope', 10) === 'rest', countries: list('countries').slice(0, 300), rates };
+}
+
+type Clean = { name: string; countries: string[]; rates: { id: number | null; name: string; price: number; min: number | null; max: number | null; wmin: number | null; wmax: number | null }[]; remove: number[] };
+
+function validate(f: ZoneForm, others: Zone[]): { ok: true; v: Clean } | { ok: false; error: string } {
+  const name = f.name.replace(/\s+/g, ' ').trim();
+  if (!name || name.length > 80) return { ok: false, error: 'Give the zone a name (up to 80 characters).' };
+  let countries: string[];
+  if (f.rest) {
+    if (others.some((z) => z.countries.includes(REST_OF_WORLD))) return { ok: false, error: 'Another zone already covers the rest of the world.' };
+    countries = [REST_OF_WORLD];
+  } else {
+    const known = new Set(COUNTRIES.map((x) => x.code));
+    countries = [...new Set(f.countries.filter((x) => known.has(x)))];
+    if (!countries.length) return { ok: false, error: 'Pick at least one country, or make this the rest-of-the-world zone.' };
+    const taken = countries.filter((code) => others.some((z) => z.countries.includes(code)));
+    if (taken.length) return { ok: false, error: `${taken.map(countryName).join(', ')} ${taken.length === 1 ? 'is' : 'are'} already in another zone. A country can be in one zone only.` };
+  }
+  const rates: Clean['rates'] = [];
+  const remove: number[] = [];
+  for (const row of f.rates) {
+    const id = /^\d+$/.test(row.id) ? Number(row.id) : null;
+    if (row.del) { if (id) remove.push(id); continue; }
+    if (!row.name.trim() && !row.price.trim()) { if (id) remove.push(id); continue; }
+    const rname = row.name.replace(/\s+/g, ' ').trim();
+    if (!rname || rname.length > 80) return { ok: false, error: 'Each rate needs a name (up to 80 characters), e.g. “Standard” or “Insured express”.' };
+    const price = parseMoney(row.price);
+    if (price === null) return { ok: false, error: `“${rname}”: enter a price like 12.50, or 0 for free.` };
+    const min = row.min.trim() ? parseMoney(row.min) : null;
+    const max = row.max.trim() ? parseMoney(row.max) : null;
+    if ((row.min.trim() && min === null) || (row.max.trim() && max === null)) return { ok: false, error: `“${rname}”: order value limits are amounts like 300 or 299.99.` };
+    if (min !== null && max !== null && min > max) return { ok: false, error: `“${rname}”: the minimum is above the maximum.` };
+    const wmin = row.wmin.trim() ? Number(row.wmin) : null;
+    const wmax = row.wmax.trim() ? Number(row.wmax) : null;
+    const badWeight = (v: number | null) => v === null || !Number.isInteger(v) || v < 0;
+    if ((row.wmin.trim() && badWeight(wmin)) || (row.wmax.trim() && badWeight(wmax))) return { ok: false, error: `“${rname}”: weight limits are whole grams, like 500.` };
+    if (wmin !== null && wmax !== null && wmin > wmax) return { ok: false, error: `“${rname}”: the minimum weight is above the maximum.` };
+    rates.push({ id, name: rname, price, min, max, wmin, wmax });
+  }
+  if (!rates.length) return { ok: false, error: 'Add at least one rate.' };
+  if (rates.length > MAX_RATES) return { ok: false, error: `Up to ${MAX_RATES} rates per zone.` };
+  return { ok: true, v: { name, countries, rates, remove } };
+}
+
+const CountryPicker = ({ selected, taken }: { selected: string[]; taken: Map<string, string> }) => (
+  <div class="field">
+    <label for="z-filter">Countries</label>
+    <input id="z-filter" type="search" placeholder="Filter countries" data-country-filter autocomplete="off" />
+    <div class="country-list" role="group" aria-label="Countries">
+      {COUNTRIES.map((x) => {
+        const other = taken.get(x.code);
+        return (
+          <label class={`check${other ? ' subtle' : ''}`} data-country={x.name.toLowerCase()} title={other ? `In ${other}` : undefined}>
+            <input type="checkbox" name="countries" value={x.code} checked={selected.includes(x.code)} disabled={!!other} /> {x.name}{other ? <span class="subtle"> · {other}</span> : null}
+          </label>
+        );
+      })}
+    </div>
+    <span class="hint"><span data-country-count>{selected.length}</span> selected. Countries already in another zone are greyed out.</span>
+  </div>
+);
+
+
+const ZonePage = (c: Context<AppEnv>, opts: { f: ZoneForm; others: Zone[]; id?: number; error?: string }) => {
+  const { f, others, id, error } = opts;
+  const taken = new Map<string, string>();
+  for (const z of others) for (const code of z.countries) taken.set(code, z.name);
+  const rows = [...f.rates, ...Array.from({ length: f.rates.length ? 1 : 2 }, () => ({ id: '', name: '', price: '', min: '', max: '', wmin: '', wmax: '', del: false }))].slice(0, MAX_RATES + 2);
+  const restTaken = others.some((z) => z.countries.includes(REST_OF_WORLD));
+  return render(c, id ? f.name : 'Add zone', 'settings', (<>
+    <form class="page-narrow" method="post" action={id ? `/admin/settings/shipping/${id}` : '/admin/settings/shipping/new'}>
+      <PageHeader title={id ? f.name : 'Add shipping zone'} back="/admin/settings/shipping" />
+      {error ? <div class="flash flash-err" role="alert">{error}</div> : null}
+      <div class="card">
+        <div class="field"><label for="z-name">Zone name</label><input id="z-name" type="text" name="name" value={f.name} required maxlength={80} placeholder="Europe" /><span class="hint">Only you see it.</span></div>
+        <span class="lbl">Countries in this zone</span>
+        <div class="hstack" style="gap:14px;margin-bottom:10px">
+          <label class="check"><input type="radio" name="scope" value="list" checked={!f.rest} /> Specific countries</label>
+          <label class={`check${restTaken && !f.rest ? ' subtle' : ''}`}><input type="radio" name="scope" value="rest" checked={f.rest} disabled={restTaken && !f.rest} /> Rest of the world{restTaken && !f.rest ? ' (another zone)' : ''}</label>
+        </div>
+        <div id="country-picker" hidden={f.rest}><CountryPicker selected={f.countries} taken={taken} /></div>
+      </div>
+      <div class="card">
+        <h2 class="mb-4">Rates</h2>
+        <p class="muted mt-0">The buyer picks one at checkout. Limit a rate to an order value (after discounts) for things like “Free over 300”, or to a weight range for things like “Standard up to 500 g”. Prices in {CURRENCY}; 0 is free. Unweighed products count as 0 g.</p>
+        <div class="rate-grid">
+          <span class="lbl">Name</span><span class="lbl">Price</span><span class="lbl">From order value</span><span class="lbl">Up to</span><span class="lbl">From weight (g)</span><span class="lbl">Up to</span><span class="lbl" aria-hidden="true"></span>
+          {rows.map((x, i) => (
+            <>
+              <input type="hidden" name={`rate_id_${i}`} value={x.id} />
+              <input type="text" name={`rate_name_${i}`} value={x.name} maxlength={80} placeholder={i === 0 ? 'Standard' : 'Another rate'} aria-label={`Rate ${i + 1} name`} />
+              <input type="text" name={`rate_price_${i}`} value={x.price} inputmode="decimal" placeholder="0.00" aria-label={`Rate ${i + 1} price`} />
+              <input type="text" name={`rate_min_${i}`} value={x.min} inputmode="decimal" placeholder="—" aria-label={`Rate ${i + 1} minimum order value`} />
+              <input type="text" name={`rate_max_${i}`} value={x.max} inputmode="decimal" placeholder="—" aria-label={`Rate ${i + 1} maximum order value`} />
+              <input type="text" name={`rate_wmin_${i}`} value={x.wmin} inputmode="numeric" placeholder="—" aria-label={`Rate ${i + 1} minimum weight in grams`} />
+              <input type="text" name={`rate_wmax_${i}`} value={x.wmax} inputmode="numeric" placeholder="—" aria-label={`Rate ${i + 1} maximum weight in grams`} />
+              {x.id ? <label class="check" title="Delete this rate"><input type="checkbox" name={`rate_del_${i}`} value="1" checked={x.del} /> Delete</label> : <span />}
+            </>
+          ))}
+        </div>
+        <p class="hint mt-8">Save to get another empty row.</p>
+      </div>
+      <div class="save-bar">
+        <a class="btn" href="/admin/settings/shipping">Cancel</a>
+        <button class="btn btn-primary" type="submit">Save zone</button>
+      </div>
+    </form>
+    {id ? <form class="page-narrow" method="post" action={`/admin/settings/shipping/${id}/delete`} data-confirm={`Delete the zone ${f.name}? Its countries can't check out until they're in another zone.`} style="padding-top:0"><button class="btn btn-danger" type="submit">Delete zone</button></form> : null}
+  </>));
+};
+
+async function saveZone(c: Context<AppEnv>, id: number | null, v: Clean): Promise<number> {
+  const db = c.env.DB;
+  const t = Date.now();
+  let zoneId = id;
+  if (zoneId === null) {
+    const pos = (await db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM shipping_zones').first<{ p: number }>())?.p ?? 0;
+    // The rest of the world goes last, so the list reads like the matching order.
+    zoneId = (await db.prepare('INSERT INTO shipping_zones (name, countries, position, created_at) VALUES (?1, ?2, ?3, ?4) RETURNING id')
+      .bind(v.name, JSON.stringify(v.countries), v.countries.includes(REST_OF_WORLD) ? 1000 : pos, t).first<{ id: number }>())!.id;
+  }
+  const stmts = [
+    db.prepare('UPDATE shipping_zones SET name = ?1, countries = ?2 WHERE id = ?3').bind(v.name, JSON.stringify(v.countries), zoneId),
+    ...v.remove.map((rid) => db.prepare('DELETE FROM shipping_rates WHERE id = ?1 AND zone_id = ?2').bind(rid, zoneId)),
+    ...v.rates.map((x, i) => (x.id
+      ? db.prepare('UPDATE shipping_rates SET name = ?1, price_cents = ?2, min_subtotal_cents = ?3, max_subtotal_cents = ?4, min_weight_g = ?5, max_weight_g = ?6, position = ?7 WHERE id = ?8 AND zone_id = ?9').bind(x.name, x.price, x.min, x.max, x.wmin, x.wmax, i, x.id, zoneId)
+      : db.prepare('INSERT INTO shipping_rates (zone_id, name, price_cents, min_subtotal_cents, max_subtotal_cents, min_weight_g, max_weight_g, position) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)').bind(zoneId, x.name, x.price, x.min, x.max, x.wmin, x.wmax, i))),
+  ];
+  await db.batch(stmts);
+  return zoneId;
+}
+
+r.get('/new', async (c) => {
+  const zones = await shippingZones(c.env.DB, c.var.settings);
+  return ZonePage(c, { f: { name: '', rest: false, countries: [], rates: [] }, others: zones });
+});
+
+r.post('/new', async (c) => {
+  const zones = await shippingZones(c.env.DB, c.var.settings);
+  const f = await readForm(c);
+  const res = validate(f, zones);
+  if (!res.ok) return ZonePage(c, { f, others: zones, error: res.error });
+  const id = await saveZone(c, null, res.v);
+  await logActivity(c, `shipping zone created: ${id}`);
+  flash(c, 'ok', 'Zone saved.');
+  return c.redirect('/admin/settings/shipping', 303);
+});
+
+const zoneOf = async (c: Context<AppEnv>) => {
+  const zones = await shippingZones(c.env.DB, c.var.settings);
+  const id = Number(c.req.param('id'));
+  const zone = zones.find((z) => z.id === id) ?? null;
+  return { zone, others: zones.filter((z) => z.id !== id) };
+};
+
+r.get('/:id', async (c) => {
+  const { zone, others } = await zoneOf(c);
+  if (!zone) return c.notFound();
+  return ZonePage(c, { f: toForm(zone), others, id: zone.id });
+});
+
+r.post('/:id', async (c) => {
+  const { zone, others } = await zoneOf(c);
+  if (!zone) return c.notFound();
+  const f = await readForm(c);
+  const res = validate(f, others);
+  if (!res.ok) return ZonePage(c, { f, others, id: zone.id, error: res.error });
+  // Only this zone's own rates can be updated or deleted.
+  const own = new Set(zone.rates.map((x) => x.id));
+  res.v.rates = res.v.rates.map((x) => (x.id && !own.has(x.id) ? { ...x, id: null } : x));
+  res.v.remove = res.v.remove.filter((x) => own.has(x));
+  await saveZone(c, zone.id, res.v);
+  await logActivity(c, `shipping zone edited: ${zone.id}`);
+  flash(c, 'ok', 'Zone saved.');
+  return c.redirect('/admin/settings/shipping', 303);
+});
+
+r.post('/:id/delete', async (c) => {
+  const { zone } = await zoneOf(c);
+  if (!zone) return c.notFound();
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM shipping_rates WHERE zone_id = ?1').bind(zone.id),
+    c.env.DB.prepare('DELETE FROM shipping_zones WHERE id = ?1').bind(zone.id),
+  ]);
+  await logActivity(c, `shipping zone deleted: ${zone.id}`);
+  flash(c, 'ok', `${zone.name} deleted.`);
+  return c.redirect('/admin/settings/shipping', 303);
+});
+
+export default r;

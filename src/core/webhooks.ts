@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+/**
+ * Outbound webhooks, pure parts: which events exist, which addresses are acceptable, how a body is signed
+ * and when a failed delivery is retried. Payloads carry no buyer name, phone or address. An endpoint the owner
+ * ticked "include the buyer's email" for also gets the email, added when the event is sent (lib/webhooks.ts).
+ */
+export const WEBHOOK_EVENTS = {
+  'order.created': 'A new order request was placed',
+  'order.paid': 'An order was paid',
+  'order.shipped': 'An order was fully shipped',
+  'order.cancelled': 'An order was cancelled',
+  'order.expired': 'An unpaid order expired',
+  'order.refunded': 'A refund was created for an order',
+  'payment_issue.opened': 'An order\'s payment needs a person (paid twice, paid late, unknown invoice…)',
+  'subscription.started': 'A subscription started after its first payment',
+  'subscription.cancelled': 'A subscription was cancelled',
+  'review.submitted': 'A product review was sent in (waiting for your approval)',
+} as const;
+export type WebhookEvent = keyof typeof WEBHOOK_EVENTS;
+export const WEBHOOK_EVENT_NAMES = Object.keys(WEBHOOK_EVENTS) as WebhookEvent[];
+
+export const MAX_WEBHOOK_ENDPOINTS = 5;
+/** Retry after these delays (attempt 1 failed → wait 1 min, …). After the last one the delivery is marked failed. */
+export const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 3600_000, 12 * 3600_000];
+export const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
+export const DELIVERY_TIMEOUT_MS = 5000;
+export const DELIVERY_KEEP_MS = 30 * 86400_000;
+
+/** Why `v` can't be a webhook address, or null. https only, a real host name, the default port, no credentials. */
+export function checkWebhookUrl(v: string): string | null {
+  let u: URL;
+  try { u = new URL(v); } catch { return 'Enter a full https:// address.'; }
+  if (u.protocol !== 'https:') return 'The address must start with https://.';
+  if (u.username || u.password) return 'Leave credentials out of the address.';
+  if (u.port && u.port !== '443') return 'Use the default HTTPS port (443).';
+  const h = u.hostname.toLowerCase();
+  if (!h.includes('.') || h.startsWith('[') || /^[\d.]+$/.test(h) || /\.(local|internal|localhost|lan|home|corp)$/.test(h)) return 'Use a public host name, not an IP address or an internal name.';
+  if (v.length > 500) return 'The address is too long.';
+  return null;
+}
+
+/** `events` column: "*" or a comma list of known names. */
+export function parseEvents(v: unknown): string {
+  const raw = Array.isArray(v) ? v : typeof v === 'string' ? [v] : [];
+  const picked = [...new Set(raw.map(String).filter((e) => (WEBHOOK_EVENT_NAMES as string[]).includes(e)))];
+  return !picked.length || picked.length === WEBHOOK_EVENT_NAMES.length ? '*' : picked.join(',');
+}
+export const wantsEvent = (events: string, event: string) => events === '*' || events.split(',').includes(event);
+
+export const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+
+/** `Bitpify-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. Receivers should check t is recent. */
+export async function signWebhook(secret: string, tSeconds: number, body: string): Promise<string> {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return `t=${tSeconds},v1=${hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${tSeconds}.${body}`)))}`;
+}
+
+/** Delay before attempt number `attempts + 1`, or null when the delivery has used all its attempts. */
+export const retryDelay = (attempts: number): number | null => (attempts >= 1 && attempts <= RETRY_DELAYS_MS.length ? RETRY_DELAYS_MS[attempts - 1] : null);
+
+export type OrderRow = { id: string; status: string; currency: string; total_cents: number; subtotal_cents: number | null; discount_cents: number | null; buyer_country: string | null; created_at: string };
+export type LineRow = { slug: string; quantity: number; unit_price_cents: number };
+
+/** The stored body of an event that is not about one order (subscription, review): ids and counts only, never a name, email or text. */
+export function eventBody(id: string, event: string, tSeconds: number, data: Record<string, unknown>) {
+  return { id, type: event, created: tSeconds, data };
+}
+
+/** The stored body: ids, amounts, country and items only. No buyer fields; an opted-in endpoint's email is added at send time. */
+export function webhookBody(id: string, event: string, tSeconds: number, order: OrderRow, lines: LineRow[], extra: Record<string, unknown> = {}) {
+  return {
+    id, type: event, created: tSeconds,
+    data: {
+      order: {
+        id: order.id, status: order.status, currency: order.currency, total_cents: order.total_cents,
+        subtotal_cents: order.subtotal_cents ?? order.total_cents, discount_cents: order.discount_cents ?? 0,
+        country: order.buyer_country ?? null, created_at: order.created_at,
+        items: lines.map((l) => ({ sku: l.slug, quantity: l.quantity, unit_price_cents: l.unit_price_cents })),
+      },
+      ...extra,
+    },
+  };
+}

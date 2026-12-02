@@ -1,0 +1,12 @@
+# Workers Static Assets: headers for files in public/ (served before the Worker).
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: same-origin
+/js/*
+  Cache-Control: public, max-age=300
+/products/*
+  Cache-Control: public, max-age=86400
+/brand/*
+  Cache-Control: public, max-age=86400
+/fonts/*
+  Cache-Control: public, max-age=2592000

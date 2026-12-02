@@ -1,0 +1,35 @@
+# Local end-to-end tests only (npm test): no routes, local D1, mock BTCPay.
+# Secrets and dev keys come from .dev.vars (copied from .dev.vars.example).
+name = "bitpify-test"
+main = "src/index.tsx"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Extra themes for the theme library (src/theme/extraThemes.ts). A deployment points this at its own file.
+[alias]
+"bitpify-themes" = "./src/theme/extraThemes.ts"
+# The shop's identity and defaults (store.config.ts). A deployment that pins Bitpify can point this at its own file.
+"bitpify-store-config" = "./store.config.ts"
+
+[assets]
+directory = "./public"
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "bitpify-media-test"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "bitpify-test"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[triggers]
+crons = ["* * * * *", "23 * * * *"]
+
+[vars]
+# One IP places every test order; the real cap (store.config.ts) is unit-tested.
+ORDER_IP_LIMIT_PER_HOUR = "1000"
+BTCPAY_URL = "http://127.0.0.1:9911"
+BTCPAY_STORE_ID = "teststore"
+MAIL_FROM = "Example Mint <shop@example.com>"

@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+/** @jsxImportSource hono/jsx */
+import type { FC } from 'hono/jsx';
+import type { OrderLine, OrderView, Settings } from '../types';
+import { invoiceTotal } from '../lib/orders';
+import { formatRate } from '../core/vat';
+import { paymentPolicy, productImageUrl } from '../lib/site';
+import { CARRIERS, fmtDate, money, relTime, trackingUrl } from '../lib/util';
+import type { ShipmentRow } from '../core/shipments';
+import { AddressBlock, FulBadge, Icon, orderAddress, PayBadge } from './ui';
+import type { DigitalBlock } from '../lib/mail';
+import { formatBytes } from '../core/digital';
+import { explorerUrl, txidList } from '../lib/txid';
+
+/** The order's downloads and license keys (lib/digital.ts digitalBlock). */
+export const DownloadsCard: FC<{ d: DigitalBlock; paid: boolean; contact: string }> = ({ d, paid, contact }) => (
+  <div class="card" id="downloads">
+    <div class="card-h"><h2 class="hstack"><Icon name="download" /> Downloads</h2></div>
+    {!paid ? <p class="muted m-0">Your downloads open here and arrive by email once the payment confirms.</p> : null}
+    {d.items.map((it) => {
+      const a = it.access;
+      return (
+        <div class="dl-item">
+          <div class="fw-6">{it.name}</div>
+          {paid && a ? (
+            a.state === 'ok' ? (
+              <>
+                <ul class="dl-files">
+                  {it.files.map((f) => <li>{f.url ? <a href={f.url} rel="nofollow noopener" download>{f.name}</a> : f.name} <span class="muted">· {formatBytes(f.size)}</span></li>)}
+                </ul>
+                {it.files.length ? <p class="hint m-0">{[a.maxDownloads ? `${a.downloads} of ${a.maxDownloads} downloads used` : `${a.downloads} download${a.downloads === 1 ? '' : 's'} so far`, a.expiresAt ? `links work until ${fmtDate(a.expiresAt, false)}` : ''].filter(Boolean).join(' · ')}</p> : null}
+              </>
+            ) : <p class="muted m-0">{a.state === 'revoked' ? 'Downloads for this order are closed.' : a.state === 'expired' ? 'The download period has ended.' : 'All downloads for this order have been used.'} Write to {contact} if you need the files again.</p>
+          ) : null}
+          {it.keys.length ? (
+            <div class="dl-keys">
+              <div class="lbl">License key{it.keys.length === 1 ? '' : 's'}</div>
+              {it.keys.map((k) => k.key
+                ? <code class="dl-key">{k.key}</code>
+                : <div class="muted">Key ending in <span class="mono">{k.hint}</span>: shown once on this page and sent to your email.</div>)}
+            </div>
+          ) : null}
+        </div>
+      );
+    })}
+    {paid && d.pendingKeys ? <p class="notice m-0">{d.pendingKeys} license key{d.pendingKeys === 1 ? ' is' : 's are'} on the way. We'll email {d.pendingKeys === 1 ? 'it' : 'them'} shortly.</p> : null}
+  </div>
+);
+
+/** Customer-facing order status (account page and guest link). */
+/** r***@g***.com: enough for the buyer to recognise, useless to anyone else. */
+export function maskEmail(email: string): string {
+  const [user, domain = ''] = email.split('@');
+  const dot = domain.lastIndexOf('.');
+  const host = dot > 0 ? domain.slice(0, dot) : domain;
+  const tld = dot > 0 ? domain.slice(dot) : '';
+  return `${user.slice(0, 1)}***@${host.slice(0, 1)}***${tld}`;
+}
+
+/**
+ * `full` = the signed-in, verified owner. Guest links (in emails, never
+ * expiring) show only city and country and a masked email: a forwarded or
+ * leaked link must not reveal a home address.
+ */
+export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings; full?: boolean; parcels?: ShipmentRow[]; digital?: DigitalBlock | null; reviewLinks?: { name: string; url: string }[] }> = ({ o, lines, s, full = false, parcels = [], digital = null, reviewLinks = [] }) => {
+  const email = o.pii_erased_at ? '' : full ? o.buyer_email : maskEmail(o.buyer_email);
+  const policy = paymentPolicy;
+  const invoiced = o.status !== 'reserved';
+  const paid = o.status === 'paid' || o.status === 'shipped';
+  const shipped = o.status === 'shipped';
+  const delivered = shipped && !!o.delivered_at;
+  const closed = o.status === 'cancelled' || o.status === 'expired';
+  const tUrl = trackingUrl(o.tracking_carrier ?? '', o.tracking_number ?? '');
+  const txids = txidList(o.payment_txids);
+  const digitalOnly = o.delivery === 'digital' || (lines.length > 0 && lines.every((l) => l.digital));
+  return (
+    <div class="stack">
+      <div class="spread">
+        <div>
+          <h1>Order {o.id}</h1>
+          <div class="muted">Placed {fmtDate(o.created_ms)}</div>
+        </div>
+        <div class="hstack"><PayBadge o={o} /> <FulBadge o={o} /></div>
+      </div>
+
+      {closed ? (
+        <div class="banner">This order was {o.status}. Questions? Write to {s.contact_email}.</div>
+      ) : (
+        <div class="steps">
+          <div class="st done">Requested</div>
+          <div class={`st ${invoiced ? 'done' : ''}`}>Invoiced</div>
+          <div class={`st ${paid ? 'done' : ''}`}>Paid</div>
+          {digitalOnly ? null : <div class={`st ${shipped ? 'done' : ''}`}>Shipped</div>}
+          <div class={`st ${delivered ? 'done' : ''}`}>{digitalOnly ? 'Downloads ready' : 'Delivered'}</div>
+        </div>
+      )}
+
+      {o.status === 'reserved' ? (
+        <div class="card"><h2>Order request received</h2><p class="muted" style="margin:4px 0 0">Your items are reserved. We'll email an on-chain Bitcoin invoice with the shipping cost included.</p></div>
+      ) : null}
+      {o.status === 'awaiting_payment' && o.flag !== 'invoice_expired' && o.flag !== 'needs_attention' && o.flag !== 'processing' && o.checkout_link ? (
+        <div class="card">
+          <div class="spread">
+            <div><h2>Waiting for your payment</h2><div class="muted">Pay {money(invoiceTotal(o))} in on-chain Bitcoin. The BTC amount is fixed for {policy.invoiceExpiryHours} hours after the invoice is sent.</div></div>
+            <a class="btn btn-primary btn-lg" href={o.checkout_link}>Pay invoice</a>
+          </div>
+        </div>
+      ) : null}
+      {o.flag === 'processing' && o.status === 'awaiting_payment' ? (
+        <div class="card"><h2>Payment received — confirming</h2><p class="muted" style="margin:4px 0 0">We've seen your transaction. The order counts as paid after {policy.confirmationsBeforeShipment} confirmations; nothing to do.</p></div>
+      ) : null}
+      {o.flag === 'invoice_expired' && o.status === 'awaiting_payment' ? (
+        <div class="card"><h2>The invoice expired</h2><p class="muted" style="margin:4px 0 0">{o.stock_release_at
+          ? `No payment arrived in the ${policy.invoiceExpiryHours}-hour window. Your items stay reserved until ${fmtDate(o.stock_release_at)}. Write to ${s.contact_email} if you still want them.`
+          : `No payment arrived in the ${policy.invoiceExpiryHours}-hour window. Reply to the invoice email or write to ${s.contact_email} if you still want the items.`}</p></div>
+      ) : null}
+      {o.flag === 'needs_attention' && !closed ? (
+        <div class="card"><h2>We're checking your payment</h2><p class="muted" style="margin:4px 0 0">We'll contact you at {email || 'the email on the order'}. You can also write to {s.contact_email}.</p></div>
+      ) : null}
+
+      {paid && !o.pii_erased_at && s.txid_explorer && txids.length ? (
+        <div class="card">
+          <h2 style="margin-bottom:4px">Your payment</h2>
+          <p class="muted mt-0">{txids.length > 1 ? 'Transactions' : 'Transaction'} on the Bitcoin network. The link opens a public block explorer, which can see that someone looked this up.</p>
+          <ul class="dl-files">{txids.map((t) => <li><a class="mono" href={explorerUrl(s.txid_explorer, t)} target="_blank" rel="noopener noreferrer nofollow">{t.slice(0, 12)}…{t.slice(-8)} ↗</a></li>)}</ul>
+        </div>
+      ) : null}
+
+      {o.preorder_note && !closed && !shipped ? <div class="notice"><b>Pre-order:</b> {o.preorder_note}</div> : null}
+
+      {reviewLinks.length && delivered ? (
+        <div class="card" id="review-items">
+          <div class="card-h"><h2>Review your items</h2></div>
+          <p class="muted mt-0">A short review helps other shoppers. It shows your first name and initial, with a verified-buyer badge.</p>
+          <ul class="dl-files">{reviewLinks.map((l) => <li><a href={l.url} rel="nofollow">{l.name}</a></li>)}</ul>
+        </div>
+      ) : null}
+
+      {digital?.items.length && (!closed || digital.items.some((it) => it.access)) ? <DownloadsCard d={digital} paid={paid || o.status === 'cancelled'} contact={s.contact_email} /> : null}
+
+      {parcels.length > 1 ? (
+        <div class="card">
+          <div class="card-h"><h2 class="hstack"><Icon name="truck" /> Shipments ({parcels.length})</h2></div>
+          {parcels.map((pc, i) => {
+            const u = trackingUrl(pc.carrier, pc.tracking_number);
+            return (
+              <dl class="kv" style={i ? 'margin-top:12px' : ''}>
+                <dt>Parcel {i + 1}</dt><dd>{pc.items.map((it) => `${it.quantity} × ${lines.find((l) => l.slug === it.slug)?.name ?? it.slug}`).join(', ')}</dd>
+                <dt>Carrier</dt><dd>{CARRIERS[pc.carrier] || pc.carrier}</dd>
+                <dt>Tracking no.</dt><dd class="mono">{pc.tracking_number}{u ? <> · <a href={u} target="_blank" rel="noopener">Track ↗</a></> : null}</dd>
+                <dt>Shipped</dt><dd class="muted">{fmtDate(pc.shipped_at)}</dd>
+              </dl>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {o.tracking_number && parcels.length <= 1 ? (
+        <div class="card">
+          <div class="card-h"><h2 class="hstack"><Icon name="truck" /> Shipment</h2>{tUrl ? <a class="btn" href={tUrl} target="_blank" rel="noopener">Track on {CARRIERS[o.tracking_carrier ?? ''] || 'carrier'} ↗</a> : null}</div>
+          <dl class="kv">
+            <dt>Carrier</dt><dd>{CARRIERS[o.tracking_carrier ?? ''] || o.tracking_carrier}</dd>
+            <dt>Tracking no.</dt><dd class="mono">{o.tracking_number}</dd>
+            {o.tracking_status ? <><dt>Status</dt><dd>{o.tracking_status}</dd></> : null}
+            {o.tracking_checked_at ? <><dt>Updated</dt><dd class="muted">{relTime(o.tracking_checked_at)}</dd></> : null}
+          </dl>
+        </div>
+      ) : null}
+
+      <div class="cols">
+        <div class="card">
+          <h2 style="margin-bottom:6px">Items</h2>
+          <div class="lines">
+            {lines.map((l) => (
+              <div class="line">
+                {l.image ? <img class="thumb" src={productImageUrl(l.image)} alt="" /> : <div class="thumb"><Icon name="image" /></div>}
+                <div style="flex:1;font-weight:600">{l.name}</div>
+                <div class="muted">× {l.quantity}</div>
+                <div style="min-width:80px;text-align:right">{money(l.line_cents)}</div>
+              </div>
+            ))}
+          </div>
+          <hr />
+          <div class="totals">
+            <span class="muted">Items</span><span>{money(o.subtotal_cents ?? o.total_cents)}</span>
+            {o.discount_cents ? <><span class="muted">Discount{o.discount_title ? ` (${o.discount_title})` : ''}</span><span>−{money(o.discount_cents)}</span></> : null}
+            <span class="muted">Shipping</span><span>{o.shipping_cents != null ? money(o.shipping_cents) : 'Quoted with the invoice'}</span>
+            {o.vat_rate_bps ? (o.vat_mode === 'exclusive'
+              ? <><span class="muted">VAT ({formatRate(o.vat_rate_bps)})</span><span>{money(o.vat_cents ?? 0)}</span></>
+              : <><span class="muted">Net excl. VAT</span><span>{money(invoiceTotal(o) - (o.vat_cents ?? 0))}</span>
+                 <span class="muted">VAT included ({formatRate(o.vat_rate_bps)})</span><span>{money(o.vat_cents ?? 0)}</span></>
+            ) : null}
+            <span class="grand">Total</span><span class="grand">{money(invoiceTotal(o))}</span>
+          </div>
+        </div>
+        <div class="card">
+          <h2 style="margin-bottom:8px">{digitalOnly ? 'Delivery' : 'Shipping to'}</h2>
+          {digitalOnly ? (
+            <p class="muted">Digital: nothing ships. Downloads and keys are on this page and in your email.</p>
+          ) : o.pii_erased_at ? (
+            <p class="muted">Shipping details and email removed after delivery.</p>
+          ) : full ? (
+            <AddressBlock a={orderAddress(o)} />
+          ) : (
+            <>
+              <div style="line-height:1.6">{[o.buyer_city, o.buyer_country].filter(Boolean).join(', ')}</div>
+              <p class="muted" style="margin:6px 0 0;font-size:13px">Sign in to see the full address.</p>
+            </>
+          )}
+          {email ? (
+            <>
+              <hr />
+              <div class="muted">Emails go to</div>
+              <div>{email}</div>
+            </>
+          ) : null}
+        </div>
+      </div>
+      {o.status === 'awaiting_payment' ? <div data-autoreload="30" hidden></div> : null}
+    </div>
+  );
+};

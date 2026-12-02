@@ -1,0 +1,33 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "Bundler",
+    "lib": [
+      "ES2022"
+    ],
+    "types": [
+      "@cloudflare/workers-types"
+    ],
+    "jsx": "react-jsx",
+    "jsxImportSource": "hono/jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "@cloudflare/workers-types": [
+        "./node_modules/@cloudflare/workers-types"
+      ],
+      "bitpify-themes": [
+        "./src/theme/extraThemes.ts"
+      ],
+      "bitpify-store-config": [
+        "./store.config.ts"
+      ]
+    }
+  },
+  "include": [
+    "src"
+  ]
+}

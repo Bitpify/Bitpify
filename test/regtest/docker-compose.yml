@@ -1,0 +1,116 @@
+# BTCPay Server in regtest, for the end-to-end suite.
+#
+#   docker compose -f test/regtest/docker-compose.yml up -d
+#   node test/regtest/setup.mjs
+#
+# The image trio and the environment variables mirror what btcpayserver-docker
+# generates for a regtest deployment (docker-compose-generator/docker-fragments
+# at the time of writing): btcpayserver/bitcoin runs with a plain RPC port,
+# NBXplorer tracks it over RPC plus a whitelisted P2P connection (no zmq), and
+# BTCPay Server talks to NBXplorer's URL and reads its Postgres database.
+# Everything is disposable: `docker compose ... down -v` removes it.
+#
+# Ports: btcpay 8080, bitcoin RPC 43782 (host, regtest/regtest).
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    volumes:
+      # The two databases BTCPay Server and NBXplorer expect (regtest names).
+      # postgres 18+ keeps data in a version directory under /var/lib/postgresql
+      # and refuses a volume mounted at .../data; /var/lib/postgresql itself is
+      # the mount the official btcpayserver-docker fragment uses.
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - pg:/var/lib/postgresql
+
+  bitcoin:
+    image: btcpayserver/bitcoin:32.1
+    environment:
+      BITCOIN_NETWORK: regtest
+      CREATE_WALLET: "false"
+      # rpcuser/rpcpassword: regtest only, so the host can drive the chain.
+      # fallbackfee: a fresh regtest chain has no fee-estimation data, and the
+      # suite's buyer wallet pays with sendtoaddress.
+      BITCOIN_EXTRA_ARGS: |
+        rpcuser=regtest
+        rpcpassword=regtest
+        rpcport=43782
+        rpcbind=0.0.0.0:43782
+        rpcallowip=0.0.0.0/0
+        port=39388
+        whitelist=0.0.0.0/0
+        fallbackfee=0.0002
+        maxmempool=500
+    ports:
+      - "43782:43782"
+    volumes:
+      - bitcoin:/data
+
+  nbxplorer:
+    image: nicolasdorier/nbxplorer:2.6.23
+    restart: unless-stopped
+    environment:
+      NBXPLORER_NETWORK: regtest
+      NBXPLORER_CHAINS: btc
+      NBXPLORER_BTCRPCURL: http://bitcoin:43782/
+      NBXPLORER_BTCRPCUSER: regtest
+      NBXPLORER_BTCRPCPASSWORD: regtest
+      # Whitelisted P2P connection: NBXplorer sees payments as they enter the mempool.
+      NBXPLORER_BTCNODEENDPOINT: bitcoin:39388
+      NBXPLORER_BIND: 0.0.0.0:32838
+      # The node runs walletless, so NBXplorer's regtest warmup (pre-mining to a
+      # default-wallet address) would crash-loop and BTCPay's BTC-CHAIN
+      # services would never register. The suite mines its own blocks.
+      NBXPLORER_NOWARMUP: "1"
+      NBXPLORER_SIGNALFILESDIR: /datadir
+      NBXPLORER_POSTGRES: User ID=postgres;Host=postgres;Port=5432;Application Name=nbxplorer;MaxPoolSize=20;Database=nbxplorerregtest
+    volumes:
+      # BTCPay authenticates to NBXplorer with the cookie NBXplorer writes in
+      # its data dir, so both containers must see the same directory.
+      - nbxplorer:/datadir
+    depends_on:
+      bitcoin:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+
+  btcpay:
+    image: btcpayserver/btcpayserver:2.4.7
+    restart: unless-stopped
+    environment:
+      BTCPAY_NETWORK: regtest
+      BTCPAY_CHAINS: btc
+      BTCPAY_NODEFAULTCHAIN: "true"
+      BTCPAY_POSTGRES: User ID=postgres;Host=postgres;Port=5432;Application Name=btcpayserver;MaxPoolSize=80;Database=btcpayserverregtest
+      # BTCPay reads NBXplorer's database directly for wallet pages.
+      BTCPAY_EXPLORERPOSTGRES: User ID=postgres;Host=postgres;Port=5432;Application Name=btcpayserver;MaxPoolSize=80;Database=nbxplorerregtest
+      BTCPAY_BTCEXPLORERURL: http://nbxplorer:32838/
+      BTCPAY_BIND: 0.0.0.0:80
+      # No SSH key handling; webhooks reach the host through the
+      # host.docker.internal alias the image writes into /etc/hosts itself.
+      BTCPAY_SSHCONNECTION: "false"
+      # BTCPay 2.x SSRF-guards webhook destinations, and the docker bridge
+      # gateway the alias resolves to is not on the default allowlist. Allow
+      # exactly the regtest Worker's endpoint.
+      BTCPAY_SSRFEXCEPTIONS: host.docker.internal:8787
+    volumes:
+      # NBXplorer's data dir (the .cookie BTCPay authenticates with).
+      - nbxplorer:/root/.nbxplorer
+    ports:
+      - "8080:80"
+    depends_on:
+      nbxplorer:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pg:
+  bitcoin:
+  nbxplorer:

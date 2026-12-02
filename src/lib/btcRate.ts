@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+/**
+ * BTC price in the store currency, for the "≈ x BTC" estimates in the shop.
+ * Source: mempool.space /api/v1/prices (USD, EUR, GBP, CAD, CHF, AUD, JPY),
+ * fetched by the Worker (never the browser) and kept in the Cache API.
+ *
+ * - fresh for 10 minutes: served from cache with no network call;
+ * - older: served while a refresh runs in the background;
+ * - older than the invoice window: never shown (EUR-only prices instead).
+ * There is no fallback rate: no quote means no estimate.
+ */
+import config from 'bitpify-store-config';
+import { invoiceExpiryMs } from '../core/paymentPolicy';
+
+const CURRENCY = config.currency;
+
+export type BtcRate = { perBtc: number; fetchedAt: string };
+
+const SOURCE = 'https://mempool.space/api/v1/prices';
+const FRESH_MS = 10 * 60_000;
+const CACHE_KEY = `https://bitpify.invalid/btc-rate/${CURRENCY}`;
+
+export const isRateExpired = (rate: BtcRate, now = Date.now()) => {
+  const t = Date.parse(rate.fetchedAt);
+  return !Number.isFinite(t) || now - t > invoiceExpiryMs();
+};
+
+async function fetchRate(fetchImpl: typeof fetch = fetch): Promise<BtcRate | null> {
+  try {
+    const res = await fetchImpl(SOURCE, { signal: AbortSignal.timeout(3000), headers: { accept: 'application/json' } });
+    if (!res.ok) return null;
+    const body = (await res.json()) as Record<string, unknown>;
+    const perBtc = body[CURRENCY];
+    if (typeof perBtc !== 'number' || !Number.isFinite(perBtc) || perBtc <= 0) return null;
+    const t = typeof body.time === 'number' && body.time > 1e9 ? new Date(body.time * 1000) : new Date();
+    return { perBtc, fetchedAt: t.toISOString() };
+  } catch {
+    return null;
+  }
+}
+
+export async function getBtcRate(waitUntil?: (p: Promise<unknown>) => void): Promise<BtcRate | null> {
+  const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
+  const key = new Request(CACHE_KEY);
+  let cached: (BtcRate & { cachedAt: number }) | null = null;
+  try {
+    const hit = cache ? await cache.match(key) : undefined;
+    if (hit) cached = (await hit.json()) as BtcRate & { cachedAt: number };
+  } catch {
+    cached = null;
+  }
+  const store = async (rate: BtcRate) => {
+    if (!cache) return;
+    const body = JSON.stringify({ ...rate, cachedAt: Date.now() });
+    await cache.put(key, new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': `max-age=${Math.floor(invoiceExpiryMs() / 1000)}` } }));
+  };
+  if (cached && Date.now() - cached.cachedAt < FRESH_MS && !isRateExpired(cached)) return { perBtc: cached.perBtc, fetchedAt: cached.fetchedAt };
+  if (cached && !isRateExpired(cached)) {
+    const refresh = fetchRate().then((r) => (r ? store(r) : undefined)).catch(() => undefined);
+    if (waitUntil) waitUntil(refresh);
+    return { perBtc: cached.perBtc, fetchedAt: cached.fetchedAt };
+  }
+  const fresh = await fetchRate();
+  if (fresh) await store(fresh).catch(() => undefined);
+  return fresh;
+}
+
+/** Minor units of CURRENCY → sats, rounded half up. */
+export function centsToSats(cents: number, perBtc: number): number {
+  return Math.round((cents * 1e6) / perBtc); // cents/100 / perBtc * 1e8
+}
+
+/** "0.00329 BTC", "1 BTC": up to 8 decimals, trailing zeros dropped. */
+export const formatBtc = (sats: number) => {
+  const neg = sats < 0 ? '−' : '';
+  const t = (Math.abs(sats) / 1e8).toFixed(8).replace(/\.?0+$/, '');
+  return `${neg}${Number(t).toLocaleString('en-US', { maximumFractionDigits: 8 })} BTC`;
+};
+/** "0.0042" → 420000 sats; up to 8 decimals, at most 21 million BTC. Null on garbage. */
+export function parseBtc(v: unknown): number | null {
+  const s = String(v ?? '').trim().replace(',', '.');
+  if (!/^\d+(\.\d{1,8})?$/.test(s)) return null;
+  const [i, f = ''] = s.split('.');
+  const sats = Number(i) * 1e8 + Number(f.padEnd(8, '0'));
+  return Number.isSafeInteger(sats) && sats <= 21e14 ? sats : null;
+}
+export const satsToInput = (sats: number | null | undefined) => (sats == null ? '' : (sats / 1e8).toFixed(8).replace(/0+$/, '').replace(/\.$/, ''));
+export const formatSats = (sats: number) => `${sats.toLocaleString('en-US')} sats`;
+
+/**
+ * The rate admin pages show BTC amounts at, set once per admin request
+ * (routes/admin/index.tsx). One quote for the whole Worker, like the cache.
+ */
+let displayRate: BtcRate | null = null;
+export const setDisplayRate = (r: BtcRate | null) => { displayRate = r && !isRateExpired(r) ? r : null; };
+export const getDisplayRate = () => (displayRate && !isRateExpired(displayRate) ? displayRate : null);
