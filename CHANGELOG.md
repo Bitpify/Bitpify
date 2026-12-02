@@ -6,7 +6,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ### Fixed: code-scanning findings
 - `newId` now uses rejection sampling, so every character is equally likely (the old `byte % 62` favoured the first characters slightly).
-- The heading-slug helper in the Markdown renderer strips tags and entities until the text is stable.
+- The heading-slug helper in the Markdown renderer no longer tries to strip tags first. The id only ever keeps `a-z`, `0-9` and `-`, so nothing needs stripping. A heading that contains literal HTML now gets those letters in its id instead of having them dropped.
 - `public/js/shop.js` and `public/js/admin.js` check URLs read from data attributes before using them: http(s) only for the hero video and gallery image, same origin only for admin row links.
 - No behaviour change for valid input, no migration.
 
