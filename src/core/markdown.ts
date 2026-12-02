@@ -36,7 +36,9 @@ export function safeImage(url: string): string | null {
   return null;
 }
 
-const slug = (s: string) => s.toLowerCase().replace(/<[^>]+>/g, '').replace(/&[a-z#0-9]+;/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+// A heading id keeps only a-z, 0-9 and "-", so no markup can survive in it and
+// nothing needs stripping first.
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
 
 function emphasis(escaped: string): string {
   return escaped

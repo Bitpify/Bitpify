@@ -24,9 +24,15 @@ export function randomToken(bytes = 32): string {
 /** Short random id for rows (alphanumeric, ~95 bits for len 16). */
 export function newId(len = 16): string {
   const alphabet = '0123456789abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ';
-  const r = crypto.getRandomValues(new Uint8Array(len));
+  // Rejection sampling: bytes at or above `limit` are dropped so every
+  // character is equally likely (256 is not a multiple of the alphabet size).
+  const limit = 256 - (256 % alphabet.length);
   let s = '';
-  for (const x of r) s += alphabet[x % alphabet.length];
+  while (s.length < len) {
+    for (const x of crypto.getRandomValues(new Uint8Array(len - s.length + 8))) {
+      if (x < limit && s.length < len) s += alphabet[x % alphabet.length];
+    }
+  }
   return s;
 }
 

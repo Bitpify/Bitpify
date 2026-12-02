@@ -10,6 +10,10 @@
  * order from the products table.
  */
 (function () {
+// Only http(s) or same-site URLs from data attributes are put into src.
+function safeUrl(u) {
+  try { var x = new URL(u, location.href); return /^https?:$/.test(x.protocol) ? x.href : null; } catch (e) { return null; }
+}
   'use strict';
 
   var CART_KEY = 'bitpifyCart';
@@ -291,7 +295,9 @@
     document.querySelectorAll('[data-hero-video]').forEach(function (v) {
       var c = navigator.connection;
       if (v.getAttribute('src') || heroCalm || window.innerWidth < 760 || (c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || '')))) return;
-      v.setAttribute('src', v.getAttribute('data-hero-video'));
+      var clip = safeUrl(v.getAttribute('data-hero-video'));
+      if (!clip) return;
+      v.setAttribute('src', clip);
       v.muted = true;
       var play = v.play && v.play();
       if (play && play.catch) play.catch(function () { v.removeAttribute('src'); });
@@ -490,8 +496,9 @@
       var main = document.getElementById('gallery-main');
       var thumb = null;
       product.querySelectorAll('.thumb-btn').forEach(function (b) { if (b.getAttribute('data-src') === src) thumb = b; });
-      if (main && src) {
-        main.src = src;
+      var safeSrc = src && safeUrl(src);
+      if (main && safeSrc) {
+        main.src = safeSrc;
         var set = thumb && thumb.getAttribute('data-srcset');
         if (set) main.setAttribute('srcset', set); else main.removeAttribute('srcset');
         if (thumb && thumb.getAttribute('data-alt')) main.alt = thumb.getAttribute('data-alt');
