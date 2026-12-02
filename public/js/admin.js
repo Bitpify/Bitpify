@@ -12,7 +12,7 @@
   // ── Shared: confirmations, clickable rows, nav, variants, copy ──────────
   try{localStorage.setItem('bitpifyStaff','1')}catch(e){}
 document.addEventListener('click',function(e){
-  var r=e.target.closest('tr[data-href]');if(r&&!e.target.closest('a,button,input,label,select')){location.href=r.getAttribute('data-href')}
+  var r=e.target.closest('tr[data-href]');if(r&&!e.target.closest('a,button,input,label,select')){var u;try{u=new URL(r.getAttribute('data-href'),location.href)}catch(x){}if(u&&u.origin===location.origin)location.href=u.href}
   if(e.target.closest('.menu-btn')){document.querySelector('.adm').classList.toggle('nav-open')}
   var add=e.target.closest('[data-add-variant]');if(add){var tpl=document.getElementById('variant-tpl');var box=document.getElementById('variants');
     var n=box.querySelectorAll('.variant-row:not(.head)').length;box.insertAdjacentHTML('beforeend',tpl.innerHTML.replace(/__i__/g,'n'+Date.now()));}
