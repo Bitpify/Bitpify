@@ -13,6 +13,7 @@ import { fmtDate, relTime, str } from '../../lib/util';
 import { getOrder, invoiceTotal, ORDER_SELECT } from '../../lib/orders';
 import { acceptUnderpayment, issueActions, issueLabel, refundIssue, refundPlan, resolveIssue } from '../../lib/issues';
 import { mailConfigured } from '../../lib/mail';
+import { appOfShop, noRefundMessage } from '../../lib/paymentApp';
 import { Amount, Banner, EmptyState, PageHeader, PayBadge } from '../../views/ui';
 import { logActivity, render, who } from './common';
 
@@ -84,6 +85,7 @@ r.get('/:id', async (c) => {
   const acts = issueActions(o);
   const plan = refundPlan(o);
   const mail = mailConfigured(c.env);
+  const app = appOfShop(c.var.settings, c.env);
   return render(c, `Payment issue ${o.id}`, 'issues', (
     <div class="page page-narrow">
       <PageHeader title={issueLabel(o.issue)} back="/admin/orders/issues" sub={<>Order <a class="mono" href={`/admin/orders/${o.id}`}>{o.id}</a> · since {fmtDate(o.issue_at ?? 0)}</>} />
@@ -106,7 +108,10 @@ r.get('/:id', async (c) => {
           <button class="btn btn-primary" type="submit">Accept and mark paid</button>
         </form>
       ) : null}
-      {acts.includes('refund') && plan ? (
+      {acts.includes('refund') && plan && !app.refunds ? (
+        <div class="card"><div class="card-h"><h2>Refund {plan.what}</h2></div><p class="muted m-0">{noRefundMessage(app)} Then use “Mark as resolved” below and say what you did.</p></div>
+      ) : null}
+      {acts.includes('refund') && plan && app.refunds ? (
         <form class="card" method="post" action={`/admin/orders/issues/${o.id}/refund`} data-confirm={`Create a refund of ${plan.what} in BTCPay?${o.issue === 'underpaid' ? ' The order is cancelled too.' : ''}`}>
           <div class="card-h"><h2>Refund {plan.what}</h2></div>
           <p class="muted mt-0">BTCPay makes a refund link for {plan.what} and works out the amount itself. The buyer enters their address on that link; you approve the payout in BTCPay.{o.issue === 'underpaid' ? ' The order is cancelled and its reserved stock goes back.' : ''}</p>

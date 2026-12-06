@@ -15,6 +15,8 @@ import { formatRate } from '../../core/vat';
 import { editReservedOrder, readAllStock, recordReturn, RETURN_REASONS, StockError, type ReturnReason } from '../../core/stock';
 import { addOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags';
 import { MAX_TAGS_PER_ORDER, parseOrderTags } from '../../core/orderTags';
+import { appOfShop, noRefundMessage } from '../../lib/paymentApp';
+import type { PaymentApp } from '../../core/paymentApps';
 import { canRefund, issueRefund, listRefunds, refundedCents, type RefundRow } from '../../lib/refunds';
 import { refundable } from '../../core/refunds';
 import { addEvent, closeOrder, getLines, getOrder, invoiceTotal, ORDER_SELECT } from '../../lib/orders';
@@ -155,7 +157,7 @@ r.post('/:id/tags/remove', async (c) => {
 export const loadRefunds = (c: Context<AppEnv>, id: string) => listRefunds(c.env.DB, id);
 
 /** Refunds card: what was refunded, what is left, and (owner only) a form to refund through BTCPay. */
-export const RefundsCard = ({ o, rows, owner }: { o: OrderView; rows: RefundRow[]; owner: boolean }) => {
+export const RefundsCard = ({ o, rows, owner, app }: { o: OrderView; rows: RefundRow[]; owner: boolean; app?: PaymentApp }) => {
   if (!rows.length && !canRefund(o)) return null;
   const left = refundable(invoiceTotal(o), refundedCents(rows));
   return (
@@ -169,7 +171,8 @@ export const RefundsCard = ({ o, rows, owner }: { o: OrderView; rows: RefundRow[
         </div>
       ))}
       {!rows.length ? <p class="muted m-0">No refunds yet.</p> : null}
-      {owner && canRefund(o) && left > 0 ? (
+      {owner && canRefund(o) && left > 0 && app && !app.refunds ? <p class="subtle m-0">{noRefundMessage(app)}</p> : null}
+      {owner && canRefund(o) && left > 0 && !(app && !app.refunds) ? (
         <form method="post" action={`/admin/orders/${o.id}/refund`} class="card-section">
           <div class="row">
             <div class="field"><label for="rf-amount">Refund amount</label><input id="rf-amount" type="text" name="amount" inputmode="decimal" value={(left / 100).toFixed(2)} /></div>

@@ -12,6 +12,7 @@ import type { AppEnv, OrderLine, OrderView } from '../../types';
 import { digitalBlock, resetAccess, revokeAccess } from '../../lib/digital';
 import { flash } from '../../lib/auth';
 import { btcpayReady, retryAutoInvoice } from '../../lib/autoInvoice';
+import { appOfShop } from '../../lib/paymentApp';
 import { invoiceAdminUrl } from '../../lib/btcpay';
 import { downloadsEmail, orderShippedEmail, sendMail, type DigitalBlock } from '../../lib/mail';
 import {
@@ -288,6 +289,7 @@ r.get('/:id', async (c) => {
   if (!o.pii_erased_at) await logAccess(c, 'Viewed order', o.id);
   const s = c.var.settings;
   const policy = paymentPolicy;
+  const app = appOfShop(c.var.settings, c.env);
   const lines = await getLines(c.env.DB, o.id);
   const { results: events } = await c.env.DB.prepare('SELECT * FROM cms_order_events WHERE order_id = ? ORDER BY at DESC, id DESC').bind(o.id).all<any>();
   const key = o.buyer_email_idx ?? '-';
@@ -418,19 +420,19 @@ r.get('/:id', async (c) => {
             {canSendInvoice(o) && !btcpayReady(c.env) ? (
               <div class="card-section">
                 <h3 class="mb-4">{o.status === 'reserved' ? 'Approve this order' : 'Send a new invoice'}</h3>
-                <p class="muted">No BTCPay connection is set up, so no invoice can be created yet. Connect BTCPay in <a href="/admin/settings/checkout">Settings → Payments</a>, then come back to approve the order. Its stock stays reserved until then.</p>
+                <p class="muted">No payment app is connected, so no invoice can be created yet. Connect OpenTill or BTCPay Server in <a href="/admin/settings/checkout">Settings → Payments</a>, then come back to approve the order. Its stock stays reserved until then.</p>
               </div>
             ) : null}
 
             {canSendInvoice(o) && btcpayReady(c.env) ? (
               <form method="post" action={`/admin/orders/${o.id}/invoice`} class="card-section">
                 <h3 class="mb-4">{o.status === 'reserved' ? (paymentPolicy.autoInvoice === false ? 'Approve: quote shipping & send the invoice' : 'Quote shipping & send the invoice') : 'Send a new invoice'}</h3>
-                <p class="muted">BTCPay invoice in EUR, on-chain, valid {policy.invoiceExpiryHours} h, paid after {policy.confirmationsBeforeShipment} confirmations.</p>
+                <p class="muted">{app.short} invoice in EUR, on-chain, valid {policy.invoiceExpiryHours} h, paid after {policy.confirmationsBeforeShipment} confirmations.</p>
                 <div class="row">
                   <div class="field"><label>Shipping (€) to {o.buyer_country}</label><input type="text" name="shipping" value={centsToInput(shipDefault)} inputmode="decimal" required /></div>
                   <div class="field"><label>&nbsp;</label><label class="check" style="height:36px;align-items:center"><input type="checkbox" name="email" value="1" checked /> Email it to {o.buyer_email}</label></div>
                 </div>
-                <button class="btn btn-primary" type="submit">{o.status === 'reserved' && paymentPolicy.autoInvoice === false ? 'Approve and create BTCPay invoice' : 'Create BTCPay invoice'}</button>
+                <button class="btn btn-primary" type="submit">{o.status === 'reserved' && paymentPolicy.autoInvoice === false ? `Approve and create ${app.short} invoice` : `Create ${app.short} invoice`}</button>
               </form>
             ) : null}
 
@@ -446,7 +448,7 @@ r.get('/:id', async (c) => {
             {o.btcpay_invoice_id ? (
               <div class="card-section">
                 <dl class="kv">
-                  <dt>BTCPay invoice</dt><dd><a class="mono" href={invoiceAdminUrl(c.env, o.btcpay_invoice_id)} target="_blank" rel="noopener">{o.btcpay_invoice_id} ↗</a></dd>
+                  <dt>{app.short} invoice</dt><dd>{app.id === 'btcpay' ? <a class="mono" href={invoiceAdminUrl(c.env, o.btcpay_invoice_id)} target="_blank" rel="noopener">{o.btcpay_invoice_id} ↗</a> : <span class="mono">{o.btcpay_invoice_id}</span>}</dd>
                   <dt>Invoice status</dt><dd>{o.invoice_status}{o.invoice_additional && o.invoice_additional !== 'None' ? ` · ${o.invoice_additional}` : ''}</dd>
                   {o.invoice_sent_at ? <><dt>Invoiced</dt><dd>{fmtDate(Date.parse(o.invoice_sent_at))}</dd></> : null}
                   {o.paid_at ? <><dt>Paid</dt><dd>{fmtDate(o.paid_at)}</dd></> : null}
@@ -476,7 +478,7 @@ r.get('/:id', async (c) => {
 
           <TagsCard o={o} tags={orderTags} />
           <ReturnsCard o={o} rows={returns} lines={lines} requests={returnRequests} />
-          <RefundsCard o={o} rows={refunds} owner={isOwner(c.var.admin)} />
+          <RefundsCard o={o} rows={refunds} owner={isOwner(c.var.admin)} app={appOfShop(c.var.settings, c.env)} />
 
           {/* Timeline */}
           <div class="card">

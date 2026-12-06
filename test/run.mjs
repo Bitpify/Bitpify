@@ -2592,10 +2592,15 @@ console.log('Settings: BTCPay connection');
   const go = async (b, o) => { const x = await b.post('/admin/settings/checkout/btcpay', bp(o)); return (await b.follow(x)).text; };
   const savedNames = () => sql("SELECT name FROM integration_secrets WHERE name LIKE 'BTCPAY\\_%' ESCAPE '\\'").map((x) => x.name);
   r = await admin.get('/admin/settings/checkout');
-  ok(r.text.includes('Change the connection') && r.text.includes('name="BTCPAY_API_KEY"') && r.text.includes('Test and save'), 'the owner sees the BTCPay form');
+  ok(r.text.includes('Connect or change the app') && r.text.includes('name="BTCPAY_API_KEY"') && r.text.includes('Test and save'), 'the owner sees the payment app form');
+  ok(r.text.includes('name="app" value="opentill"') && r.text.includes('name="app" value="btcpay"') && r.text.indexOf('<h3 class="mb-4">OpenTill') > 0 && r.text.indexOf('<h3 class="mb-4">OpenTill') < r.text.indexOf('<h3 class="mb-4">BTCPay Server') && r.text.indexOf('value="opentill"') < r.text.indexOf('value="btcpay"'), 'both payment apps are offered, OpenTill first');
   ok(!r.text.includes('testkey') && !r.text.includes('whsec_test'), 'the API key and webhook secret are never shown');
   ok((await staff.post('/admin/settings/checkout/btcpay', bp({ BTCPAY_API_KEY: 'testkey' }))).status === 403, 'staff cannot change the connection');
-  let t = await go(admin, { BTCPAY_API_KEY: 'testkey', current: 'wrong password' });
+  let t = await go(admin, { app: 'opentill' });
+  ok(t.includes('Switching to OpenTill needs its server address') && !savedNames().length, 'switching app needs the new app\'s own values');
+  t = await go(admin, { app: 'stripe' });
+  ok(t.includes('Choose OpenTill or BTCPay Server') && !savedNames().length, 'an unknown app is refused');
+  t = await go(admin, { BTCPAY_API_KEY: 'testkey', current: 'wrong password' });
   ok(t.includes('Current password is wrong') && !savedNames().length, 'the password is required');
   t = await go(admin, { BTCPAY_URL: 'https://169.254.169.254' });
   ok(t.includes('public host name') && !savedNames().length, 'an IP address as server is refused');
@@ -2616,9 +2621,9 @@ console.log('Settings: BTCPay connection');
   ok(t.includes('Saved and tested') && savedNames().join() === 'BTCPAY_WEBHOOK_SECRET', 'a tested change is saved (only what changed)');
   ok(sql("SELECT value v FROM integration_secrets WHERE name = 'BTCPAY_WEBHOOK_SECRET'")[0].v !== 'whsec_other_secret_1', 'it is stored encrypted');
   ok((await admin.get('/admin/settings/checkout')).text.includes('Saved here'), 'the page says the connection is saved here');
-  ok(!!one("SELECT 1 x FROM cms_activity WHERE what LIKE 'BTCPay connection changed: webhook secret replaced%'") && !!one("SELECT 1 x FROM cms_pii_access WHERE action = 'Changed the BTCPay connection'"), 'the change is in both logs');
+  ok(!!one("SELECT 1 x FROM cms_activity WHERE what LIKE 'Payment app connection changed: webhook secret replaced%'") && !!one("SELECT 1 x FROM cms_pii_access WHERE action = 'Changed the payment app connection'"), 'the change is in both logs');
   const logTxt = fs.readFileSync(LOG, 'utf8');
-  ok(/subject="Security change[\s\S]{0,400}BTCPay connection of your shop was changed/.test(logTxt.slice(-20000)), 'every owner is emailed');
+  ok(/subject="Security change[\s\S]{0,400}payment app connection of your shop was changed/.test(logTxt.slice(-20000)), 'every owner is emailed');
   ok(!logTxt.includes('whsec_other_secret_1') && !one("SELECT 1 x FROM cms_activity WHERE what LIKE '%whsec_other%'") && !one("SELECT 1 x FROM cms_pii_access WHERE subject LIKE '%whsec_other%'"), 'the new secret appears in no log');
   t = await go(admin, { action: 'save' });
   ok(t.includes('Nothing to change'), 'saving with no change says so');
@@ -3023,7 +3028,7 @@ console.log('Bitpify Email');
 
 console.log('Settings layout and kept input');
 {
-  for (const [path, title] of [['/admin/settings/checkout', 'BTCPay connection'], ['/admin/settings/notifications', 'Email sender'], ['/admin/settings/staff', 'Your passkeys'], ['/admin/settings/privacy', 'Unpaid order requests'], ['/admin/settings/taxes', 'VAT rates'], ['/admin/settings/emails', 'Invoice'], ['/admin/settings/policies', 'Refund policy']]) {
+  for (const [path, title] of [['/admin/settings/checkout', 'Payment app'], ['/admin/settings/notifications', 'Email sender'], ['/admin/settings/staff', 'Your passkeys'], ['/admin/settings/privacy', 'Unpaid order requests'], ['/admin/settings/taxes', 'VAT rates'], ['/admin/settings/emails', 'Invoice'], ['/admin/settings/policies', 'Refund policy']]) {
     const x = await admin.get(path);
     ok(x.status === 200 && /class="set-sec"[^>]*>\s*<div class="set-about"><h2[^>]*>/.test(x.text) && x.text.includes(`>${title}</h2>`), `annotated layout: ${path}`);
   }

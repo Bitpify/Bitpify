@@ -301,6 +301,8 @@ export interface Settings {
   pay_expiry_stock: string;
   pay_grace_minutes: number;
   pay_reminder_hours: number;
+  /** The payment app the owner chose (core/paymentApps.ts): 'opentill', 'btcpay' or '' (not chosen: the API key says which). */
+  payment_app: string;
   /** JSON of the owner's reworded order emails (core/emailTemplates.ts); empty = the built-in wording. */
   email_templates: string;
 }

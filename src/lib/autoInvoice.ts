@@ -371,6 +371,9 @@ export async function ensureInvoice(
     // mode change later.
     await stampOrderVat(env.DB, o.id, vat, mode);
     let fresh = (await getOrder(env.DB, o.id))!;
+    if (inv.noReturnAddress) {
+      await addEvent(env.DB, o.id, 'payment', `The payment app did not accept this shop's address as a return address, so the buyer is not led back here after paying. Add ${new URL(env.PUBLIC_URL).origin} to its list of return addresses (OpenTill dashboard → Settings → Return addresses).`);
+    }
     if (opts.email) await emailInvoice(env, settings, fresh);
     if (inv.status !== 'New') fresh = await applyInvoice(env, settings, fresh, inv);
     return { ok: true, created, order: fresh, invoiceId: inv.id, checkoutUrl: safeCheckoutUrl(env.BTCPAY_URL, fresh.checkout_link ?? link) };

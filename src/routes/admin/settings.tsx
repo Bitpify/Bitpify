@@ -30,7 +30,8 @@ import { eidx, piiKeyId } from '../../lib/pii';
 import { mailConfigured, securityNoticeEmail, sendMail, staffResetEmail } from '../../lib/mail';
 import { checkSecret, forgetSecrets, savedSecrets, sealSecret, SECRET_FIELDS, SECRET_GROUPS, type SecretGroup } from '../../lib/secrets';
 import { notifyOwner } from '../../core/notify';
-import { BTCPAY_CHECKS, BTCPAY_NAMES, checkServer, isPublishedExample, testConnection, type BtcpayName } from '../../lib/btcpayConnect';
+import { BTCPAY_NAMES, checkServer, connectionChecks, isPublishedExample, testConnection, type BtcpayName } from '../../lib/btcpayConnect';
+import { isPaymentAppId, PAYMENT_APPS, paymentAppOf } from '../../core/paymentApps';
 import { isLocalDev } from '../../lib/devmode';
 import { verifyTotpLogin } from '../../lib/totp';
 import { REQUEST_DAYS_RANGE } from '../../core/reviews';
@@ -292,6 +293,7 @@ r.get('/checkout', async (c) => {
   const savedNames = Object.keys(await savedSecrets(c.env));
   const fromAdmin = BTCPAY_NAMES.some((n) => savedNames.includes(n));
   const connected = !!(c.env.BTCPAY_URL && c.env.BTCPAY_STORE_ID && c.env.BTCPAY_API_KEY && c.env.BTCPAY_WEBHOOK_SECRET);
+  const app = paymentAppOf(s.payment_app, c.env.BTCPAY_API_KEY);
   const webhookUrl = `${(c.env.PUBLIC_URL || new URL(c.req.url).origin).replace(/\/$/, '')}/api/cms/btcpay/webhook`;
   const isOwner = c.var.admin!.role === 'owner';
   const unpaid = isOwner ? await unpaidInvoices(c) : 0;
@@ -308,7 +310,7 @@ r.get('/checkout', async (c) => {
           <div class="field"><label for="pay-conf">Confirmations before shipping</label><input id="pay-conf" type="number" name="pay_confirmations" value={String(s.pay_confirmations)} min={R.confirmations[0]} max={R.confirmations[1]} required /><span class="hint">On-chain confirmations before a paid order may ship ({R.confirmations[0]}–{R.confirmations[1]}). Sets BTCPay's speed policy: now <span class="mono">{speedPolicy()}</span>.</span></div>
           <div class="field"><label for="pay-hours">Invoice window (hours)</label><input id="pay-hours" type="number" name="pay_invoice_hours" value={String(s.pay_invoice_hours)} min={R.invoiceHours[0]} max={R.invoiceHours[1]} required /><span class="hint">The BTC amount is fixed for this long. {R.invoiceHours[0]}–{R.invoiceHours[1]}.</span></div>
           <div class="field"><label for="pay-over">Return overpayments from</label><input id="pay-over" type="text" inputmode="decimal" name="pay_overpay" value={centsToInput(s.pay_overpay_cents)} required /><span class="hint">In {CURRENCY}. An overpayment at or above this is returned minus the network fee, by hand in BTCPay.</span></div>
-          <label class="check"><input type="checkbox" name="pay_auto_invoice" value="1" checked={!!s.pay_auto_invoice} /> Create the BTCPay invoice at checkout</label>
+          <label class="check"><input type="checkbox" name="pay_auto_invoice" value="1" checked={!!s.pay_auto_invoice} /> Create the invoice at checkout</label>
           <p class="hint">Off means you approve each order by hand: checkout takes order requests even before BTCPay is connected, the buyer is emailed at once that the request arrived (nothing is charged), and in Orders you approve it (quote shipping, create the invoice) or decline it (the buyer is emailed). Requests nobody approves release their stock after the expiry set in Settings → Privacy &amp; data.</p>
           <div class="field"><label for="pay-exp">When an unpaid invoice expires</label><select id="pay-exp" name="pay_expiry_stock"><option value="release" selected={s.pay_expiry_stock !== 'hold'}>Give the stock back after the grace period</option><option value="hold" selected={s.pay_expiry_stock === 'hold'}>Keep the stock reserved and flag the order</option></select><span class="hint">A partial payment is never released automatically.</span></div>
           <div class="field"><label for="pay-grace">Grace period (minutes)</label><input id="pay-grace" type="number" name="pay_grace_minutes" value={String(s.pay_grace_minutes)} min={R.graceMinutes[0]} max={R.graceMinutes[1]} required /><span class="hint">Wait this long after expiry before releasing stock, so a payment that lands as the invoice expires still completes. 0 releases at once.</span></div>
@@ -328,9 +330,17 @@ r.get('/checkout', async (c) => {
         </div>
       )}
       </Annotated>
-      <Annotated id="pay-btcpay" title="BTCPay connection" about="Where invoices are created and who gets paid. Changing it needs your password, is tested against the server first, and every owner is emailed.">
+      <Annotated id="pay-btcpay" title="Payment app" about="The app that creates invoices and tells the shop when they are paid. OpenTill and BTCPay Server work side by side: choose the one you run. Changing it needs your password, is tested against the server first, and every owner is emailed.">
       <div class="card">
-        <p class="mt-0">{connected ? <>Connection: <span class="badge b-ok">Set</span> {fromAdmin ? <span class="badge b-info">Saved here</span> : <span class="badge">Worker config</span>}</> : <span class="badge b-bad">Not connected: checkout cannot create invoices yet</span>}</p>
+        <p class="mt-0">{connected ? <>{app.label}: <span class="badge b-ok">Connected</span> {fromAdmin ? <span class="badge b-info">Saved here</span> : <span class="badge">Worker config</span>}</> : <span class="badge b-bad">Not connected: checkout cannot create invoices yet</span>}</p>
+        <div class="row" role="list">
+          {PAYMENT_APPS.map((a) => (
+            <div class="card" role="listitem" style="flex:1 1 240px;margin:0 0 12px">
+              <h3 class="mb-4">{a.label}{connected && a.id === app.id ? <> <span class="badge b-ok">In use</span></> : null}</h3>
+              <p class="muted mt-0">{a.about}</p>
+            </div>
+          ))}
+        </div>
         <dl class="kv">
           <dt>Server</dt><dd class="mono">{c.env.BTCPAY_URL || '—'}</dd>
           <dt>Store ID</dt><dd class="mono">{c.env.BTCPAY_STORE_ID || '—'}</dd>
@@ -341,12 +351,17 @@ r.get('/checkout', async (c) => {
         </dl>
         {c.var.admin!.role === 'owner' ? (
           <form method="post" action="/admin/settings/checkout/btcpay" class="mt-16" autocomplete="off">
-            <h3 class="mb-8">Change the connection</h3>
+            <h3 class="mb-8">Connect or change the app</h3>
+            <fieldset class="field" style="border:0;padding:0;margin:0 0 12px">
+              <legend class="fw-6">App</legend>
+              {PAYMENT_APPS.map((a) => <label class="check"><input type="radio" name="app" value={a.id} checked={a.id === app.id} /> {a.label}</label>)}
+              <span class="hint">Switching app means entering the new app's server address, store id, API key and webhook secret below. The old values belong to the other app.</span>
+            </fieldset>
             <p class="hint mt-0">Leave a field empty to keep its current value (a new server address needs its API key and webhook secret entered again). Before anything is saved, Bitpify asks the server whether the key belongs to this store and may create, read and cancel invoices. Keys are stored encrypted and never shown again. Every owner is emailed when this changes.</p>
             <div class="field"><label for="bp-url">Server address</label><input id="bp-url" type="text" name="BTCPAY_URL" placeholder="https://pay.yourshop.com" maxlength={200} /></div>
-            <div class="field"><label for="bp-store">Store ID</label><input id="bp-store" type="text" name="BTCPAY_STORE_ID" maxlength={64} /></div>
-            <div class="field"><label for="bp-key">API key</label><input id="bp-key" type="password" name="BTCPAY_API_KEY" maxlength={100} /><span class="hint">Create it in BTCPay → Account → Manage account → API keys, for this store only, with just: view invoices, create invoice, modify invoices.</span></div>
-            <div class="field"><label for="bp-wh">Webhook secret</label><input id="bp-wh" type="password" name="BTCPAY_WEBHOOK_SECRET" maxlength={200} /><span class="hint">The secret of the BTCPay webhook that points at the Webhook URL above, for all invoice events. BTCPay cannot confirm it for us: if it is wrong, webhooks are refused and payments are picked up by the periodic check instead.</span></div>
+            <div class="field"><label for="bp-store">Store ID</label><input id="bp-store" type="text" name="BTCPAY_STORE_ID" maxlength={64} /><span class="hint">{PAYMENT_APPS.map((a) => `${a.short}: ${a.where.store}`).join(' ')}</span></div>
+            <div class="field"><label for="bp-key">API key</label><input id="bp-key" type="password" name="BTCPAY_API_KEY" maxlength={130} /><span class="hint">{PAYMENT_APPS.map((a) => `${a.short}: ${a.where.key}`).join(' ')}</span></div>
+            <div class="field"><label for="bp-wh">Webhook secret</label><input id="bp-wh" type="password" name="BTCPAY_WEBHOOK_SECRET" maxlength={200} /><span class="hint">The secret of the webhook in your payment app that points at the Webhook URL above, for all invoice events. The app cannot confirm it for us: if it is wrong, webhooks are refused and payments are picked up by the periodic check instead.</span></div>
             {unpaid ? <label class="check"><input type="checkbox" name="ack" value="1" /> {unpaid} unpaid {unpaid === 1 ? 'invoice was' : 'invoices were'} created on the current store. If I change the server or the store id, their payments will not update here and I will handle them in BTCPay.</label> : null}
             <ConfirmPassword c={c} id="bp-pw" about="This decides where buyers pay. Every owner is emailed when it changes, and the change is logged without the values."
               actions={<div class="row" style="gap:8px"><button class="btn btn-primary" type="submit" name="action" value="save">Test and save</button><button class="btn" type="submit" name="action" value="test">Test only</button></div>}>
@@ -358,13 +373,13 @@ r.get('/checkout', async (c) => {
           <form method="post" action="/admin/settings/checkout/btcpay/reset" class="mt-16">
             <p class="hint mt-0">Go back to the values in the Worker configuration (the saved ones are deleted).</p>
             {unpaid ? <label class="check"><input type="checkbox" name="ack" value="1" /> {unpaid} unpaid {unpaid === 1 ? 'invoice was' : 'invoices were'} created on the current store; I will handle {unpaid === 1 ? 'it' : 'them'} in BTCPay.</label> : null}
-            <ConfirmPassword c={c} id="bp-pw2" about="Buyers will pay through the BTCPay set in the Worker configuration again."
-              actions={<button class="btn btn-danger" type="submit" data-confirm="Delete the saved BTCPay connection and use the Worker configuration again?">Use the Worker configuration</button>}>
+            <ConfirmPassword c={c} id="bp-pw2" about="Buyers will pay through the payment app set in the Worker configuration again."
+              actions={<button class="btn btn-danger" type="submit" data-confirm="Delete the saved connection and use the Worker configuration again?">Use the Worker configuration</button>}>
               {needsCode ? <div class="field"><label for="bp-code2">Authenticator code</label><input id="bp-code2" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength={12} /></div> : null}
             </ConfirmPassword>
           </form>
         ) : null}
-        <p class="hint mt-8">The accepted payment methods (<span class="mono">BTCPAY_PAYMENT_METHODS</span>) stay in the Worker configuration.</p>
+        <p class="hint mt-8">The accepted payment methods (<span class="mono">BTCPAY_PAYMENT_METHODS</span>) stay in the Worker configuration. They apply to BTCPay Server only: OpenTill takes on-chain Bitcoin.</p>
       </div>
       </Annotated>
       {isOwner ? (
@@ -409,16 +424,16 @@ async function stepUp(c: Context<AppEnv>, code: unknown): Promise<string | null>
 const unpaidInvoices = async (c: Context<AppEnv>) =>
   (await c.env.DB.prepare("SELECT COUNT(*) n FROM orders o JOIN cms_order_meta m ON m.order_id = o.id WHERE o.status = 'awaiting_payment' AND m.btcpay_invoice_id IS NOT NULL").first<{ n: number }>())?.n ?? 0;
 
-// ── BTCPay connection ──────────────────────────────────────────────────────
+// ── Payment app connection (OpenTill or BTCPay Server) ──────────────────────────────────────────────────────
 // Whoever controls these four values controls where buyers pay, so: owner only, password re-check, tested against the
 // real server before anything is saved, throttled, logged without the values, and announced to every owner.
 async function announceBtcpay(c: Context<AppEnv>, summary: string) {
   const me = c.var.admin!;
   const owners = (await c.env.DB.prepare("SELECT email FROM cms_admins WHERE role = 'owner'").all<{ email: string }>()).results;
-  const what = `The BTCPay connection of your shop was changed (${summary}) by ${me.email}. Buyers pay through it, so if this was not you, sign in and check Settings → Payments, then reset your password.`;
+  const what = `The payment app connection of your shop was changed (${summary}) by ${me.email}. Buyers pay through it, so if this was not you, sign in and check Settings → Payments, then reset your password.`;
   const sends = owners.map((o) => sendMail(c.env, { to: o.email, ...securityNoticeEmail(c.var.settings, what) }).catch(() => undefined));
   try { c.executionCtx.waitUntil(Promise.all(sends)); } catch { await Promise.all(sends); }
-  try { await notifyOwner(c.env, { title: '⚠️ BTCPay connection changed', body: `${summary}\nBy ${me.email}` }, { ctx: c.executionCtx }); } catch { /* no ctx in tests */ }
+  try { await notifyOwner(c.env, { title: '⚠️ Payment app connection changed', body: `${summary}\nBy ${me.email}` }, { ctx: c.executionCtx }); } catch { /* no ctx in tests */ }
 }
 
 r.post('/checkout/btcpay', async (c) => {
@@ -436,6 +451,13 @@ r.post('/checkout/btcpay', async (c) => {
   const next = { ...cur };
   const changed: BtcpayName[] = [];
   const fail = (msg: string) => { flash(c, 'err', `${msg} Nothing was saved.`); return c.redirect(back, 303); };
+  // Which app this connection is for. Unchanged unless the form names the other one.
+  const curApp = paymentAppOf(c.var.settings.payment_app, cur.BTCPAY_API_KEY);
+  const chosen = field('app');
+  if (chosen && !isPaymentAppId(chosen)) return fail('Choose OpenTill or BTCPay Server.');
+  const nextApp = chosen && isPaymentAppId(chosen) ? paymentAppOf(chosen, '') : curApp;
+  const appChanged = nextApp.id !== curApp.id;
+  const checks = connectionChecks(nextApp.id);
   for (const name of BTCPAY_NAMES) {
     const v = field(name);
     if (!v) continue;
@@ -445,23 +467,27 @@ r.post('/checkout/btcpay', async (c) => {
       if (!r2.ok) return fail(r2.error);
       value = r2.value;
     } else {
-      const bad = local ? null : BTCPAY_CHECKS[name](v); // local development talks to a mock with short keys
+      const bad = local ? null : checks[name](v); // local development talks to a mock with short keys
       if (bad) return fail(bad);
     }
     if (!local && (await isPublishedExample(name, value))) return fail('That is the example value from the docs, not a real one.');
     if (value !== cur[name]) { next[name] = value; changed.push(name); }
   }
   const action = f.action === 'test' ? 'test' : 'save';
+  // The old server, store, key and secret belong to the other app, so none of them carries over.
+  if (appChanged && (!field('BTCPAY_URL') || !field('BTCPAY_STORE_ID') || !field('BTCPAY_API_KEY') || (action === 'save' && !field('BTCPAY_WEBHOOK_SECRET')))) {
+    return fail(`Switching to ${nextApp.label} needs its server address, store id, API key${action === 'save' ? ' and webhook secret' : ''} entered too.`);
+  }
   // The saved key and secret only ever go to the server they were saved for. A new address needs them typed again,
   // so "Test only" with a stolen session cannot send the live API key to a server of the attacker's choosing.
   if (changed.includes('BTCPAY_URL') && (!field('BTCPAY_API_KEY') || (action === 'save' && !field('BTCPAY_WEBHOOK_SECRET')))) {
     return fail(action === 'save' ? 'A new server address needs its API key and webhook secret entered too.' : 'A new server address needs its API key entered too.');
   }
   if (action === 'save') { const e2 = await stepUp(c, f.code); if (e2) return fail(e2); }
-  if (action === 'save' && !changed.length) return fail('Nothing to change.');
+  if (action === 'save' && !changed.length && !appChanged) return fail('Nothing to change.');
   if (!next.BTCPAY_URL || !next.BTCPAY_STORE_ID || !next.BTCPAY_API_KEY) return fail('Enter the server address, store id and API key to connect.');
 
-  const identityChanged = changed.includes('BTCPAY_URL') || changed.includes('BTCPAY_STORE_ID');
+  const identityChanged = changed.includes('BTCPAY_URL') || changed.includes('BTCPAY_STORE_ID') || appChanged;
   // Moving payments to another server or store is the change a stolen session would want most. Once a connection exists it
   // needs an authenticator app on the account, so the step-up code below always applies (a passkey alone cannot be re-checked in a form).
   if (action === 'save' && identityChanged && cur.BTCPAY_URL && cur.BTCPAY_STORE_ID && !local && !(await hasTotp(c.env.DB, me.id))) {
@@ -476,7 +502,7 @@ r.post('/checkout/btcpay', async (c) => {
   if (await tooManyAttempts(c, 'btcpay', me.id)) return fail('Too many tests — wait 15 minutes.');
   await recordFailure(c, 'btcpay', me.id);
   const webhookUrl = `${(c.env.PUBLIC_URL || new URL(c.req.url).origin).replace(/\/$/, '')}/api/cms/btcpay/webhook`;
-  const rep = await testConnection({ url: next.BTCPAY_URL, storeId: next.BTCPAY_STORE_ID, apiKey: next.BTCPAY_API_KEY }, { webhookUrl });
+  const rep = await testConnection({ url: next.BTCPAY_URL, storeId: next.BTCPAY_STORE_ID, apiKey: next.BTCPAY_API_KEY }, { webhookUrl, app: nextApp.id, shopOrigin: new URL(webhookUrl).origin });
   const short = (t: string) => (t.length > 700 ? `${t.slice(0, 697)}…` : t);
   if (!rep.ok) { flash(c, 'err', short(`${rep.problems.join(' ')} Nothing was saved.`)); return c.redirect(back, 303); }
   if (action === 'test') { flash(c, 'ok', short(`The server accepted the connection. ${rep.notes.join(' ')}`)); return c.redirect(back, 303); }
@@ -489,11 +515,12 @@ r.post('/checkout/btcpay', async (c) => {
   }
   await c.env.DB.batch(stmts);
   forgetSecrets();
+  await saveSettings(c.env.DB, { payment_app: nextApp.id });
   const label = (n: BtcpayName) => ({ BTCPAY_URL: 'server', BTCPAY_STORE_ID: 'store id', BTCPAY_API_KEY: 'API key', BTCPAY_WEBHOOK_SECRET: 'webhook secret' })[n];
   const host = (u: string) => { try { return new URL(u).host; } catch { return '?'; } };
-  const summary = changed.map((n) => (n === 'BTCPAY_URL' ? `server ${host(cur.BTCPAY_URL) || 'none'} → ${host(next.BTCPAY_URL)}` : `${label(n)} replaced`)).join(', ');
-  await logAccess(c, 'Changed the BTCPay connection', summary);
-  await logActivity(c, `BTCPay connection changed: ${summary}`);
+  const summary = [...(appChanged ? [`app ${curApp.label} → ${nextApp.label}`] : []), ...changed.map((n) => (n === 'BTCPAY_URL' ? `server ${host(cur.BTCPAY_URL) || 'none'} → ${host(next.BTCPAY_URL)}` : `${label(n)} replaced`))].join(', ');
+  await logAccess(c, 'Changed the payment app connection', summary);
+  await logActivity(c, `Payment app connection changed: ${summary}`);
   await announceBtcpay(c, summary);
   flash(c, 'ok', short(`Saved and tested. ${rep.notes.join(' ')}`));
   return c.redirect(back, 303);
@@ -511,8 +538,9 @@ r.post('/checkout/btcpay/reset', async (c) => {
   if (open && f.ack !== '1') { flash(c, 'err', `${open} unpaid ${open === 1 ? 'invoice was' : 'invoices were'} created on the current store: tick the box to confirm you will handle ${open === 1 ? 'it' : 'them'} in BTCPay.`); return c.redirect('/admin/settings/checkout', 303); }
   await c.env.DB.prepare(`DELETE FROM integration_secrets WHERE name IN (${BTCPAY_NAMES.map(() => '?').join(',')})`).bind(...BTCPAY_NAMES).run();
   forgetSecrets();
-  await logAccess(c, 'Changed the BTCPay connection', 'saved values removed, Worker configuration in use');
-  await logActivity(c, 'BTCPay connection reset to the Worker configuration');
+  await saveSettings(c.env.DB, { payment_app: '' });
+  await logAccess(c, 'Changed the payment app connection', 'saved values removed, Worker configuration in use');
+  await logActivity(c, 'Payment app connection reset to the Worker configuration');
   await announceBtcpay(c, 'saved values removed; the Worker configuration is in use again');
   flash(c, 'ok', 'The Worker configuration is in use again.');
   return c.redirect('/admin/settings/checkout', 303);
