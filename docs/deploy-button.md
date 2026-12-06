@@ -41,8 +41,10 @@ Leave the rest as it is. Cloudflare creates the database (`bitpify`) and the pho
 1. Open `<your address>/admin/setup`, enter `ADMIN_SETUP_TOKEN` and choose the owner email and password.
    Then delete the `ADMIN_SETUP_TOKEN` secret in the Worker's settings.
 2. **The admin is protected only by the Bitpify sign-in** (there is no Cloudflare Access in front of it).
-   Add a passkey and require two-step for every account in Settings → Staff right away, or put your own
-   Access application in front of `/admin*` and set `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD`.
+   Two-step sign-in is required from the start, so after you sign in only the page for adding a passkey or an
+   authenticator app opens until you have added one. You can also put your own Access application in front
+   of `/admin*` and set `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD`. Until the owner exists, anyone who has the
+   setup token can create it: delete the token as soon as you are done, and open `/admin/setup` right after the deploy.
 3. Connect BTCPay in Settings → Payments, and add the webhook it shows. Until then checkout is closed.
 4. Back up the keys offline, in two places.
 5. **A custom domain:** add it to the Worker (Settings → Domains & Routes), change the `PUBLIC_URL` secret,
@@ -57,7 +59,10 @@ git remote add upstream https://github.com/Bitpify/bitpify-deploy.git   # once
 git pull upstream main && git push
 ```
 
-Migrations run before each deploy. Read [CHANGELOG.md](../CHANGELOG.md) first.
+This works only if your copy shares history with the template. If git says "refusing to merge
+unrelated histories", copy the changed files across by hand instead. Migrations run before each
+deploy; a migration that needs more than that only comes with a new major version. Read
+[CHANGELOG.md](../CHANGELOG.md) first.
 
 ## For maintainers
 
@@ -73,5 +78,8 @@ Migrations run before each deploy. Read [CHANGELOG.md](../CHANGELOG.md) first.
   Each run is a new commit on top, so deployers can `git pull`.
 - `test/deploy-template.test.ts` fails if a value that production requires is missing from the form,
   if a field has no help text, or if the key generator makes keys the Worker would reject.
-- Before the first public announcement, deploy the template once on a spare Cloudflare account and
-  walk through this page.
+- The template carries no tests (they read files only this repository has). The form links to the key
+  generator at the commit the template was built from.
+- Before the first public announcement, deploy the template once on a spare Cloudflare account and walk
+  through this page. Record what you find about: the order "apply migrations, then deploy" on a first deploy
+  with no `database_id`; whether `git pull upstream main` works in a button-made copy; which fields the form shows.

@@ -1,6 +1,12 @@
 {
   "scripts": {
-    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy"
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "test": null,
+    "test:unit": null,
+    "typecheck:test": null,
+    "demo": null,
+    "regtest": null,
+    "build:deploy-template": null
   },
   "cloudflare": {
     "bindings": {

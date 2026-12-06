@@ -27,7 +27,7 @@ const formFields = (text: string) => text.split("\n").filter((l) => /^[A-Z][A-Z0
 
 describe("key generator page", () => {
   const html = read("docs/key-generator.html");
-  const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
+  const script = /<script>([\s\S]*?)<\/script\s*>/i.exec(html)![1];
 
   it("makes keys the Worker accepts, and that belong together", async () => {
     const ctx = vm.createContext({ btoa, Uint8Array, Array, String, crypto: webcrypto });
@@ -64,7 +64,7 @@ describe("key generator page", () => {
   });
 
   it("cannot reach the network", () => {
-    assert.match(html, /http-equiv="Content-Security-Policy" content="default-src 'none'/);
+    assert.match(html, /http-equiv="Content-Security-Policy" content="default-src 'none'[^"]*form-action 'none'/);
     assert.ok(!/(?:src|href)\s*=\s*["']?(?:https?:)?\/\//i.test(html), "no external src or href");
     assert.ok(!/\b(?:fetch|XMLHttpRequest|WebSocket|sendBeacon)\b/.test(script));
   });
@@ -80,6 +80,7 @@ describe("deploy template", () => {
     const missing = REQUIRED_PRODUCTION.filter((n) => !n.startsWith("CF_ACCESS_") && !provided.has(n));
     assert.deepEqual(missing, []);
     assert.equal(wrangler.vars.ADMIN_WITHOUT_ACCESS, "1");
+    assert.equal(wrangler.vars.ADMIN_REQUIRE_2FA, "1");
   });
 
   it("asks for each secret once, with no value filled in, and explains every field", () => {
@@ -106,11 +107,15 @@ describe("deploy template", () => {
     try {
       execFileSync("node", ["scripts/build-deploy-template.mjs", out], { cwd: new URL("..", import.meta.url), stdio: "pipe" });
       for (const f of ["wrangler.jsonc", ".dev.vars.example", "README.md", "TEMPLATE_SOURCE", "package.json", "src/index.tsx", "migrations/0001_shop.sql"]) assert.ok(existsSync(join(out, f)), f);
-      for (const f of [".github", "CLAUDE.md", "CLA.md", "REVIEW.md", "scripts/claude-review.mjs", "wrangler.example.toml", "deploy"]) assert.ok(!existsSync(join(out, f)), `${f} must not be in the template`);
+      for (const f of [".github", "CLAUDE.md", "CLA.md", "REVIEW.md", "scripts/claude-review.mjs", "scripts/build-deploy-template.mjs", "test", "tsconfig.test.json", "wrangler.test.toml", "wrangler.example.toml", "deploy"]) assert.ok(!existsSync(join(out, f)), `${f} must not be in the template`);
       assert.ok(!/test_|dev-pepper|testkey/.test(readFileSync(join(out, ".dev.vars.example"), "utf8")));
       const pkg = JSON.parse(readFileSync(join(out, "package.json"), "utf8"));
       assert.equal(pkg.scripts.deploy, patch.scripts.deploy);
       assert.equal(pkg.scripts.typecheck, "tsc -p .");
+      for (const s of ["test", "test:unit", "typecheck:test", "demo", "regtest", "build:deploy-template"]) assert.ok(!(s in pkg.scripts), `${s} needs files the template does not have`);
+      const key = Object.values<any>(pkg.cloudflare.bindings).map((b) => b.description).join(" ");
+      assert.match(key, /\/blob\/[0-9a-f]{40}\/docs\/key-generator\.html/);
+      assert.ok(!key.includes("/blob/main/"));
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

@@ -22,7 +22,9 @@
   ],
   "triggers": { "crons": ["* * * * *", "23 * * * *"] },
   "vars": {
-    // No Cloudflare Access in front of the admin: the Bitpify sign-in is the only gate.
-    "ADMIN_WITHOUT_ACCESS": "1"
+    // No Cloudflare Access in front of the admin: the Bitpify sign-in is the only gate, so every
+    // staff member must add a passkey or authenticator app before anything else opens.
+    "ADMIN_WITHOUT_ACCESS": "1",
+    "ADMIN_REQUIRE_2FA": "1"
   }
 }

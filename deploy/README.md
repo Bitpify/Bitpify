@@ -19,8 +19,10 @@ git pull upstream main
 git push
 ```
 
-Migrations run before each deploy and, from Bitpify 1.0, only add tables and columns, so the
-running version keeps working until the new one replaces it. Read the changelog first.
+If git says "refusing to merge unrelated histories", your copy does not share history with the
+template: copy the changed files across by hand instead. Migrations run before each deploy. A
+migration that needs more than that only comes with a new major version, and the changelog says so.
+Read it first.
 
 Bitpify is licensed under AGPL-3.0-only: see [LICENSE](LICENSE). If you change it and let others
 use it over a network, you must offer them your source.
