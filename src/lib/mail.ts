@@ -180,6 +180,17 @@ export function orderReceivedEmail(s: Settings, o: OrderView, lines: OrderLine[]
   };
 }
 
+/** Sent when staff decline an order request. `reason` is the note typed at the time; it is escaped and shown under the template text. */
+export function orderDeclinedEmail(s: Settings, o: OrderView, lines: OrderLine[], reason: string): Omit<Mail, 'to'> {
+  const t = tpl(s, 'declined', vOrder(s, o));
+  const note = reason.trim();
+  return {
+    subject: t.subject,
+    html: shell(s, 'About your order', `${t.html}${note ? `<p><b>Note from the shop:</b> ${esc(note)}</p>` : ''}${itemsTable(o, lines)}${s.contact_email ? `<p style="color:#71717a;font-size:13px">Questions? Reply to this email or write to ${esc(s.contact_email)}.</p>` : ''}`),
+    text: `${t.custom ? `${t.text}\n\n` : ''}We can't accept order ${o.id}. Nothing was charged, and the items are back on sale.${note ? `\n\nNote from the shop: ${note}` : ''}`,
+  };
+}
+
 type CartLine = { name: string; variant: string | null; quantity: number; lineCents: number };
 /** The saved cart and its link, as both recovery emails show them. */
 function cartBlock(lines: CartLine[], link: string): { html: string; text: string } {

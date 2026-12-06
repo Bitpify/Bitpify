@@ -19,7 +19,7 @@ import { eidx, openOrder } from './pii';
 import type { Env, Flag, Issue, OrderLine, OrderView, Settings } from '../types';
 import { getInvoice, getPaymentTxids, type Invoice } from './btcpay';
 import { hmacSha256Hex, timingSafeEqual } from './crypto';
-import { invoiceEmail, orderPaidEmail, sendMail } from './mail';
+import { invoiceEmail, orderDeclinedEmail, orderPaidEmail, sendMail } from './mail';
 import { notifyOwner } from '../core/notify';
 import { emitWebhook } from './webhooks';
 import { expiryReleasePolicy, type ExpiryRelease } from '../core/paymentPolicy.ts';
@@ -402,6 +402,24 @@ export async function closeOrder(env: Env, o: OrderView, to: 'cancelled' | 'expi
     return true;
   }
   return false;
+}
+
+/**
+ * Staff decline an order request that has no invoice yet: the order is cancelled, its stock goes back
+ * on sale, and the buyer gets one email (with the typed note, if any). Nothing was charged, so there
+ * is nothing to refund. Returns false, and changes nothing, once the order has moved on (an invoice
+ * exists, or it was closed or paid meanwhile), so a double click or a stale page cannot send a second email.
+ */
+export async function declineOrder(env: Env, s: Settings, o: OrderView, reason: string, author: string): Promise<boolean> {
+  if (o.status !== 'reserved' || o.btcpay_invoice_id) return false;
+  const note = reason.replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (!(await closeOrder(env, o, 'cancelled', false, author))) return false;
+  await addEvent(env.DB, o.id, 'system', `Order declined by ${author}${note ? `: ${note}` : ''}`, author);
+  if (o.buyer_email && o.buyer_email !== ERASED && o.buyer_email !== '[sealed]') {
+    const r = await sendMail(env, { to: o.buyer_email, ...orderDeclinedEmail(s, o, await getLines(env.DB, o.id), note) });
+    await addEvent(env.DB, o.id, 'email', r.ok ? 'Order-declined email sent to the buyer' : `Order-declined email failed: ${r.error}`);
+  }
+  return true;
 }
 
 export const ERASED = '[erased]';

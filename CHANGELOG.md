@@ -4,6 +4,16 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Added: approve or decline each order by hand (off by default)
+- Turning off **Settings → Payments → Create the BTCPay invoice at checkout** (`payment.autoInvoice: false`) now means a complete "approve by hand" flow. Nothing changes while the setting stays on, which is the default.
+- **Checkout works before a payment app is connected.** With the setting off, the shop takes order requests even when BTCPay is not set up; the checkout page no longer says the shop isn't taking orders. It still needs the database, `ORDER_LINK_SECRET` and `PUBLIC_URL`.
+- **The buyer is emailed at once.** "We received your order" goes out as soon as the order is reserved, instead of after 10 minutes. It is sent once per order: the every-minute job skips an order that already has it. A mail failure never fails the order and shows on its timeline.
+- **Approve or decline in Orders.** On a request without an invoice, *Approve: quote shipping & send the invoice* is the existing invoice action under a clearer name, and it says what to do when BTCPay is not connected yet. New **Decline order** cancels the request, puts the stock back on sale and emails the buyer, with an optional note from you. It works only before an invoice exists, so a second click sends nothing.
+- **New email template "Order declined"** under Settings → Email templates, reworded like the others. The note you type is added under the text and escaped.
+- Requests nobody decides on expire after the existing *Unpaid order requests* setting (48 hours by default).
+- Threat model: one new row for order requests taken before a payment app is connected. No migration.
+- Credit: mrcrypthodl (pull request and code), Claude (co-author).
+
 ### Fixed: code-scanning findings
 - `newId` now uses rejection sampling, so every character is equally likely (the old `byte % 62` favoured the first characters slightly).
 - The heading-slug helper in the Markdown renderer no longer tries to strip tags first. The id only ever keeps `a-z`, `0-9` and `-`, so nothing needs stripping. A heading that contains literal HTML now gets those letters in its id instead of having them dropped.
