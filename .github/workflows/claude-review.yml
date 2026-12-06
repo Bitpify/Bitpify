@@ -37,7 +37,7 @@ jobs:
     name: Claude review
     if: ${{ github.event_name == 'workflow_dispatch' || (!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25 # two API attempts of up to 10 minutes each, a wait, and the failure comment
     env:
       HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
     steps:

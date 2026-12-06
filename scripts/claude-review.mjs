@@ -85,10 +85,10 @@ Never repeat a token, secret or personal data in your answer.
 ${reviewRules ? `\n===== REVIEW.md (base branch) =====\n${reviewRules}\n` : ''}${projectRules ? `\n===== CLAUDE.md (base branch) =====\n${projectRules}\n` : ''}`;
 
 const notReviewed = () => (omitted.length ? `Not reviewed: ${omitted.join(', ').slice(0, 2000)}` : 'All diffs and changed files were sent.');
-// Model output and file names must not notify anyone.
+// Model output and file names must not notify anyone, and a markdown image (a way to load a remote URL) is turned into a plain link.
 const comment = (...parts) =>
   execFileSync('gh', ['pr', 'comment', pr, '--repo', repo, '--body-file', '-'], {
-    input: ['## Claude review (advice only)', ...parts].filter(Boolean).join('\n\n').replace(/@(?=\w)/g, '@\u200b'),
+    input: ['## Claude review (advice only)', ...parts].filter(Boolean).join('\n\n').replace(/@(?=\w)/g, '@\u200b').replace(/!\[/g, '[\u200b'),
     stdio: ['pipe', 'inherit', 'inherit'],
   });
 if (!input) {
