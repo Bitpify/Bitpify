@@ -333,7 +333,19 @@ test("an order flagged for a refused approval is not picked by the missed-webhoo
   assert.equal((await getOrder(db, refused.id))!.flag, "needs_attention");
   const { results } = await db.prepare(`SELECT o.id FROM orders o JOIN cms_order_meta m ON m.order_id = o.id
     WHERE o.status = 'awaiting_payment' AND m.btcpay_invoice_id IS NOT NULL
-      AND (m.invoice_hold = 'pending' AND m.invoice_status = 'New' AND m.flag <> 'needs_attention')`).all<{ id: string }>();
+      AND (m.invoice_hold = 'pending' AND m.invoice_status = 'New' AND COALESCE(m.flag, '') <> 'needs_attention')`).all<{ id: string }>();
   const ids = results.map((r) => r.id);
   assert.ok(ids.includes(waiting.id) && !ids.includes(refused.id));
+});
+
+test("every poll stamps its time, even for an order whose approval was refused", async () => {
+  const h = await held();
+  app.approve(h.invoiceId, "999999.00");
+  await db.prepare("UPDATE cms_order_meta SET invoice_checked_at = 1 WHERE order_id = ?1").bind(h.id).run();
+  const before = (await getOrder(db, h.id))!;
+  assert.equal(before.invoice_checked_at, 1);
+  await refreshFromBtcpay(env(), settings, before, 0);
+  const after = (await getOrder(db, h.id))!;
+  assert.equal(after.flag, "needs_attention");
+  assert.ok((after.invoice_checked_at ?? 0) > 1, "a stuck order's check time moves on, so it stops sorting first");
 });

@@ -313,7 +313,7 @@ async function onInvoiceApproved(env: Env, s: Settings, o: OrderView, rec: Issue
         WHERE id = ?1 AND EXISTS (SELECT 1 FROM order_invoices WHERE invoice_id = ?5 AND amount_cents = ?6)`)
         .bind(o.id, vat.rateBps, vat.vatCents, mode === 'off' ? null : mode, inv.id, approved),
     ]);
-    // A concurrent delivery that lost the race stops here: the one that won finishes the approval, so the buyer is
+    // The second and third statements run for a loser too, but write the same values. A concurrent delivery that lost the race stops here: the one that won finishes the approval, so the buyer is
     // never emailed before the new amount is on the order.
     if (res!.meta.changes !== 1) return (await getOrder(env.DB, o.id))!;
     await addEvent(env.DB, o.id, 'payment', `Approved in ${name} at ${money(approved)}; the shop asked for ${money(rec.amount_cents)}. Shipping on the invoice is now ${money(shipping)}.`);
@@ -475,6 +475,9 @@ export async function refreshFromBtcpay(env: Env, s: Settings, o: OrderView, min
   }
   try {
     const inv = await getInvoice(env, o.btcpay_invoice_id);
+    // Stamped on every poll, not only when the invoice passes applyInvoice's checks, so an order that stays stuck
+    // (a refused approval, a foreign invoice) is re-checked every few minutes like any other and cannot sort first forever.
+    await updateMeta(env.DB, o.id, { invoice_checked_at: now() });
     return inv ? await applyInvoice(env, s, o, inv) : o;
   } catch (e) {
     console.error('BTCPay refresh failed', o.id, e);
