@@ -50,6 +50,8 @@ Trust boundaries, numbered for the table below:
 | TB5 | Worker → D1 / R2 | Cloudflare; whoever obtains a database copy or export |
 | TB6 | Worker → mail, Turnstile, tracking, notifications | third-party APIs |
 | TB7 | External storefront shell (`SITE_SHELL_URL`, optional) | the operator's other site |
+| TB8 | Release → template repository (`DEPLOY_TEMPLATE_TOKEN`) → every deployer's copy | whoever holds that token, or can change this repository's workflows; code pushed there is built and run by deployers. The token is limited to that one repository, is not given to the pull-request build, and the workflow does nothing until the repository variable is set |
+| TB9 | Key generator page (`docs/key-generator.html`) → the owner's browser | the root of all customer-data encryption is made in this page. The form links to it at the exact commit the template was built from; the page has a deny-all resource policy (it does not stop navigation) and no network code (`test/deploy-template.test.ts`); the pinned commit is the real protection. Whoever can change the file on `main` can change future templates, so changes to it need review like code in `src/` |
 
 ## Assets
 

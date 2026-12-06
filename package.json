@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
+    "build:deploy-template": "node scripts/build-deploy-template.mjs",
     "typecheck": "tsc -p .",
     "typecheck:test": "tsc -p tsconfig.test.json",
     "test": "./test/reset.sh && node test/run.mjs",

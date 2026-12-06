@@ -1,0 +1,60 @@
+name: Sync deploy template
+# Publishes the Deploy to Cloudflare template (scripts/build-deploy-template.mjs) to its own repository
+# whenever a release is published (not a pre-release). Does nothing until the repository variable DEPLOY_TEMPLATE_REPO
+# (for example Bitpify/Bitpify-deploy) is set. DEPLOY_TEMPLATE_TOKEN is a fine-grained token with
+# "Contents: read and write" on that one repository and nothing else.
+# Each run adds one commit on top of the template's history (never a rewrite), so a copy that
+# shares that history can "git pull" it. A change to this file runs from main, not from the pull request.
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-template
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync template repository
+    # Only released or main code reaches the template: a manual run from another branch is skipped.
+    if: ${{ vars.DEPLOY_TEMPLATE_REPO != '' && (github.event_name == 'release' || github.ref == 'refs/heads/main') }}
+    # Keep DEPLOY_TEMPLATE_TOKEN as a secret of this environment, and limit the environment to the main
+    # branch and release tags (Settings > Environments), so no other branch's workflow can read it.
+    environment: deploy-template
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Build the template
+        run: node scripts/build-deploy-template.mjs "$RUNNER_TEMP/template"
+      - name: Push it to the template repository
+        env:
+          TEMPLATE_REPO: ${{ vars.DEPLOY_TEMPLATE_REPO }}
+          TOKEN: ${{ secrets.DEPLOY_TEMPLATE_TOKEN }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TOKEN" ]; then echo "DEPLOY_TEMPLATE_TOKEN is not set"; exit 1; fi
+          echo "::add-mask::$TOKEN"
+          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          echo "::add-mask::${AUTH#AUTHORIZATION: basic }"
+          git -c http.extraheader="$AUTH" clone --quiet "https://github.com/${TEMPLATE_REPO}.git" "$RUNNER_TEMP/target"
+          cd "$RUNNER_TEMP/target"
+          git checkout -q -B main
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -a "$RUNNER_TEMP/template/." .
+          git add -A
+          if git diff --cached --quiet; then echo "Template is already up to date."; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --quiet -m "Sync from Bitpify ${SOURCE_SHA:0:7}"
+          git -c http.extraheader="$AUTH" push --quiet origin HEAD:main

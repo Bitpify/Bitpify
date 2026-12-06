@@ -1,0 +1,30 @@
+{
+  // Wrangler config for the Deploy to Cloudflare template repository (see docs/deploy-button.md).
+  // scripts/build-deploy-template.mjs copies this file to the template's root. It lives in deploy/
+  // here on purpose: a wrangler.jsonc at the root of this repo would take precedence over a
+  // self-hoster's own wrangler.toml.
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "bitpify",
+  "main": "src/index.tsx",
+  // The date core is tested with. Do not bump it without running the tests.
+  "compatibility_date": "2025-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  // The first deploy answers on <name>.<your-account>.workers.dev. Add a custom domain afterwards.
+  "workers_dev": true,
+  "alias": { "bitpify-themes": "./src/theme/extraThemes.ts", "bitpify-store-config": "./store.config.ts" },
+  "assets": { "directory": "./public" },
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "bitpify-media" }],
+  "images": { "binding": "IMAGES" },
+  "d1_databases": [
+    // No database_id: Cloudflare creates the database and fills it in.
+    { "binding": "DB", "database_name": "bitpify", "migrations_dir": "migrations" }
+  ],
+  "triggers": { "crons": ["* * * * *", "23 * * * *"] },
+  "vars": {
+    // No Cloudflare Access in front of the admin: the Bitpify sign-in is the only gate, so every
+    // staff member must add a passkey or authenticator app before anything else opens.
+    "ADMIN_WITHOUT_ACCESS": "1",
+    "ADMIN_REQUIRE_2FA": "1"
+  }
+}

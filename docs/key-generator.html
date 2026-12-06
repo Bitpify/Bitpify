@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The policy below stops the page loading resources or making background requests. It does not stop navigation, so use a copy at the commit your form links to. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Bitpify key generator</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.5; }
+  body { max-width: 46rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.5rem; margin-bottom: .25rem; }
+  .muted { opacity: .75; }
+  button { font: inherit; padding: .5rem 1rem; cursor: pointer; }
+  #generate { font-weight: 600; }
+  .row { margin: 1rem 0; }
+  .row label { display: block; font-weight: 600; }
+  .row .where { font-size: .9rem; opacity: .75; }
+  .row .line { display: flex; gap: .5rem; margin-top: .25rem; }
+  .row input { flex: 1; min-width: 0; font: .85rem ui-monospace, monospace; padding: .4rem; }
+  .tag { font-size: .75rem; font-weight: 600; padding: .05rem .4rem; border: 1px solid currentColor; border-radius: .25rem; margin-left: .4rem; }
+  .warn { border: 1px solid currentColor; border-radius: .5rem; padding: .75rem 1rem; margin: 1rem 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Bitpify key generator</h1>
+<p class="muted">Makes the six values the Deploy to Cloudflare form asks for. Everything happens in this page, in your browser. Nothing is sent anywhere and nothing is saved, and a browser policy on the page stops it from loading resources or making background requests.</p>
+
+<p id="unsupported" class="warn" hidden>This browser cannot make the customer-data key (X25519). Use a current Chrome, Edge, Firefox or Safari, or run <code>node scripts/gen-pii-keys.mjs</code> on your computer.</p>
+
+<p><button id="generate" type="button">Generate keys</button></p>
+
+<div id="out" hidden>
+  <p class="warn"><strong>Save these now, in a password manager.</strong> They are not stored anywhere and disappear when you close or reload this page. Without the private key the addresses of your customers cannot be read, and without the pepper every customer password is reset. Never paste them into a chat, an issue or a screenshot.</p>
+  <p class="muted">Key id: <span id="kid"></span> (a short fingerprint of the public key, safe to share).</p>
+  <div id="rows"></div>
+</div>
+
+<script>
+const b64url = (u8) => btoa(String.fromCharCode(...u8)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const hex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
+
+// Same formats as scripts/gen-pii-keys.mjs; test/deploy-template.test.ts checks them against the Worker's own code.
+async function generateKeys(c = globalThis.crypto) {
+  const pair = await c.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
+  const pub = new Uint8Array(await c.subtle.exportKey('raw', pair.publicKey));
+  const jwk = await c.subtle.exportKey('jwk', pair.privateKey);
+  const random = (n) => c.getRandomValues(new Uint8Array(n));
+  return {
+    kid: hex(new Uint8Array(await c.subtle.digest('SHA-256', pub))).slice(0, 8),
+    values: {
+      PII_SEAL_PUBLIC_KEY: b64url(pub),
+      PII_SEAL_PRIVATE_KEY: JSON.stringify({ kty: 'OKP', crv: 'X25519', x: jwk.x, d: jwk.d }),
+      PII_INDEX_KEY: b64url(random(32)),
+      PASSWORD_PEPPER: hex(random(32)),
+      ORDER_LINK_SECRET: hex(random(32)),
+      ADMIN_SETUP_TOKEN: hex(random(16)),
+    },
+  };
+}
+
+const FIELDS = [
+  ['PII_SEAL_PUBLIC_KEY', 'public', 'Paste into the form as it is. Safe to share.'],
+  ['PII_SEAL_PRIVATE_KEY', 'secret', 'The private half of the same pair. Keep a backup offline.'],
+  ['PII_INDEX_KEY', 'secret', 'Lets Bitpify find a customer by e-mail without storing the address in the clear.'],
+  ['PASSWORD_PEPPER', 'secret', 'Mixed into every password hash. Keep a backup.'],
+  ['ORDER_LINK_SECRET', 'secret', 'Signs the order-status links sent to guests.'],
+  ['ADMIN_SETUP_TOKEN', 'secret', 'You type it once at /admin/setup to create the owner account. Delete it afterwards.'],
+];
+
+if (typeof document !== 'undefined') {
+  const $ = (id) => document.getElementById(id);
+  if (!globalThis.crypto || !crypto.subtle) $('unsupported').hidden = false;
+  $('generate').addEventListener('click', async () => {
+    let result;
+    try { result = await generateKeys(); } catch { $('unsupported').hidden = false; return; }
+    $('unsupported').hidden = true;
+    $('kid').textContent = result.kid;
+    const rows = $('rows');
+    rows.textContent = '';
+    for (const [name, kind, help] of FIELDS) {
+      const row = document.createElement('div'); row.className = 'row';
+      const label = document.createElement('label'); label.htmlFor = name; label.textContent = name;
+      const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = kind; label.append(tag);
+      const where = document.createElement('div'); where.className = 'where'; where.textContent = help;
+      const line = document.createElement('div'); line.className = 'line';
+      const input = document.createElement('input'); input.id = name; input.readOnly = true; input.value = result.values[name];
+      input.addEventListener('focus', () => input.select());
+      const copy = document.createElement('button'); copy.type = 'button'; copy.textContent = 'Copy';
+      copy.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(input.value); } catch { input.select(); document.execCommand('copy'); }
+        copy.textContent = 'Copied';
+        setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
+      });
+      line.append(input, copy);
+      row.append(label, where, line);
+      rows.append(row);
+    }
+    $('out').hidden = false;
+  });
+}
+</script>
+</body>
+</html>

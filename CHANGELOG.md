@@ -4,6 +4,13 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Added: Deploy to Cloudflare template and key generator
+- **One-click deploy**: `scripts/build-deploy-template.mjs` (`npm run build:deploy-template -- <dir>`) builds the tree for a template repository that the Deploy to Cloudflare button can use: a `wrangler.jsonc` without a fixed database id or domain (first deploy on `workers.dev`, admin behind the Bitpify sign-in), ten form fields, a `deploy` script that applies migrations first, a neutral shop (`deploy/store.config.ts`) that reads its address from the form, and none of this repository's CI, agent rules, tests or test keys. Two-step sign-in is required from the first sign-in (`ADMIN_REQUIRE_2FA=1`), and the form links to the key generator at the exact commit the template was built from. `.github/workflows/deploy-template.yml` publishes it on each release once `DEPLOY_TEMPLATE_REPO` is set. See [docs/deploy-button.md](docs/deploy-button.md).
+- **Key generator** (`docs/key-generator.html`): makes the customer-data keys, pepper, order-link secret and setup token in the browser. A browser policy on the page stops it loading resources or making background requests; the form links to the exact commit, which is the real protection. The same formats as `scripts/gen-pii-keys.mjs`, checked against the Worker's own code in a test.
+- A test fails if production requires a value the template form does not ask for.
+
+Not yet tested with the real button: see the status note in `docs/deploy-button.md`. No migration. Existing deployments are not affected.
+
 ### Fixed: held invoices, after review
 - Staff "Email invoice again", the reminder job and subscription "pay renewal" can no longer hand out the payment link of an invoice that is still held; the button is hidden and the route says why.
 - When the approved amount adds shipping, the VAT stamped on the order is recalculated for it (it used to keep the figure from the original total), and the invoice record and the order's totals change in one step. Two approvals seen at once adopt it once, and only the one that adopted it emails the buyer.

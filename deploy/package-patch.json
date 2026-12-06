@@ -1,0 +1,25 @@
+{
+  "scripts": {
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "test": null,
+    "test:unit": null,
+    "typecheck:test": null,
+    "demo": null,
+    "regtest": null,
+    "build:deploy-template": null
+  },
+  "cloudflare": {
+    "bindings": {
+      "PII_SEAL_PUBLIC_KEY": { "description": "From the key generator: download [key-generator.html](https://github.com/Bitpify/Bitpify/blob/main/docs/key-generator.html) (\"Download raw file\"), open it in your browser and press Generate. This field takes the **public** key." },
+      "PII_SEAL_PRIVATE_KEY": { "description": "From the key generator: the **private** key of the same pair. Keep a backup; without it stored addresses cannot be read." },
+      "PII_INDEX_KEY": { "description": "From the key generator: the index key." },
+      "PASSWORD_PEPPER": { "description": "From the key generator. Keep a backup; losing it resets every customer password." },
+      "ORDER_LINK_SECRET": { "description": "From the key generator." },
+      "ADMIN_SETUP_TOKEN": { "description": "From the key generator. You type it once at `/admin/setup` to create the owner account; delete it afterwards." },
+      "PUBLIC_URL": { "description": "The address of your shop, with `https://` and no trailing slash, for example `https://bitpify.your-account.workers.dev`." },
+      "MAIL_FROM": { "description": "Sender of shop e-mails, for example `My Shop <shop@example.com>`." },
+      "PUBLIC_TURNSTILE_SITE_KEY": { "description": "Cloudflare dashboard, Turnstile, add a widget for your shop address. The **site key**." },
+      "TURNSTILE_SECRET_KEY": { "description": "The **secret key** of the same Turnstile widget." }
+    }
+  }
+}
