@@ -8,8 +8,11 @@ name: Claude review
 # The rules it reviews against are REVIEW.md and CLAUDE.md on the base branch.
 #
 # Public repository: this uses `pull_request`, never `pull_request_target`. A pull request from a fork gets no
-# secrets from GitHub and is skipped here, so no outside contributor can reach the key or spend it. Everything the
-# model reads (the diff, the files) is data; it has no tools and can only write the comment.
+# secrets from GitHub and is skipped here, so no outside contributor can reach the key or spend it. A maintainer can
+# still start a review of a fork's pull request by hand (Run workflow): the fork's files are only read, never run.
+# Everything the model reads (the diff, the files) is data; it has no tools and can only write the comment.
+# Like every Actions secret, the key is available to anyone who can push a branch here (a workflow on a branch can read
+# it), so give the key a spend limit in the Claude Console and revoke it if a write token ever leaks.
 on:
   pull_request:
     branches: [main]
@@ -27,7 +30,7 @@ permissions:
 
 concurrency:
   group: claude-review-${{ github.event.pull_request.number || inputs.pr }}
-  cancel-in-progress: true
+  cancel-in-progress: false # a review already paid for is finished and posted, not cancelled
 
 jobs:
   review:

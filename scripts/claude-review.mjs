@@ -10,7 +10,9 @@ const MODEL = 'claude-sonnet-5-5';
 const PRICE = { input: 2, output: 10 }; // USD per million tokens, for the estimate in the comment
 const MAX_CHARS = 400_000; // caps the cost: about 100k input tokens
 const MAX_OUTPUT_TOKENS = 16_000;
-const SKIP = /(^|\/)package-lock\.json$/;
+// Not sent: the lockfile (large, no review value) and files that are secrets by name, so that a mistake in a pull
+// request is not also copied to a third party. They are listed as "not reviewed" in the comment.
+const SKIP = /(^|\/)(package-lock\.json|\.dev\.vars|\.env(\..*)?|[^/]*\.(pem|key|p12|pfx))$/;
 
 const { ANTHROPIC_API_KEY: key, REPO: repo, PR: pr, FILES_DIR: dir = '.' } = process.env;
 if (!key || !repo || !/^\d+$/.test(pr ?? '')) throw new Error('ANTHROPIC_API_KEY, REPO and a PR number are required');
@@ -123,7 +125,7 @@ for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
 }
 text = text.trim();
 const cost = (used.input_tokens * PRICE.input + used.output_tokens * PRICE.output) / 1e6;
-const usage = `${used.input_tokens} input and ${used.output_tokens} output tokens, about $${cost.toFixed(2)}`;
+const usage = `${used.input_tokens} input and ${used.output_tokens} output tokens, about $${cost.toFixed(2)} (an estimate from rates set in this script)`;
 console.log(`stop_reason=${stopReason}; ${usage}`);
 if (!text) throw new Error(`no review text (stop_reason=${stopReason})`);
 
