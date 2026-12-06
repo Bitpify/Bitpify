@@ -21,7 +21,8 @@ concurrency:
 jobs:
   sync:
     name: Sync template repository
-    if: ${{ vars.DEPLOY_TEMPLATE_REPO != '' }}
+    # Only released or main code reaches the template: a manual run from another branch is skipped.
+    if: ${{ vars.DEPLOY_TEMPLATE_REPO != '' && (github.event_name == 'release' || github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -46,10 +47,11 @@ jobs:
           echo "::add-mask::${AUTH#AUTHORIZATION: basic }"
           git -c http.extraheader="$AUTH" clone --quiet "https://github.com/${TEMPLATE_REPO}.git" "$RUNNER_TEMP/target"
           cd "$RUNNER_TEMP/target"
+          git checkout -q -B main
           find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
           cp -a "$RUNNER_TEMP/template/." .
           git add -A
           if git diff --cached --quiet; then echo "Template is already up to date."; exit 0; fi
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit --quiet -m "Sync from Bitpify ${SOURCE_SHA:0:7}"
-          git -c http.extraheader="$AUTH" push --quiet origin HEAD
+          git -c http.extraheader="$AUTH" push --quiet origin HEAD:main

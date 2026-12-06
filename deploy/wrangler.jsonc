@@ -12,7 +12,7 @@
   "upload_source_maps": true,
   // The first deploy answers on <name>.<your-account>.workers.dev. Add a custom domain afterwards.
   "workers_dev": true,
-  "alias": { "bitpify-themes": "./src/theme/extraThemes.ts" },
+  "alias": { "bitpify-themes": "./src/theme/extraThemes.ts", "bitpify-store-config": "./store.config.ts" },
   "assets": { "directory": "./public" },
   "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "bitpify-media" }],
   "images": { "binding": "IMAGES" },

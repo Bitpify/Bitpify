@@ -1,5 +1,10 @@
 # Deploy to Cloudflare (one click)
 
+> **Status: not yet tested end to end.** The template builds, serves and creates the owner when run locally
+> with the values below (see [For maintainers](#for-maintainers)); it has not yet been deployed with the real button.
+> Two things are unconfirmed until it is: that Cloudflare creates the database before the migrations step on a
+> first deploy, and that updating by `git pull` works in a button-made copy.
+
 The button creates your own copy of Bitpify on your Cloudflare account, with its database and photo
 storage, and deploys it. You need no command line. It takes about ten minutes the first time, most of
 it spent on the Turnstile widget and the key generator.
@@ -34,7 +39,9 @@ it spent on the Turnstile widget and the key generator.
 | `PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | step 3 |
 
 Leave the rest as it is. Cloudflare creates the database (`bitpify`) and the photo bucket
-(`bitpify-media`), applies every migration and deploys.
+(`bitpify-media`), applies every migration and deploys. The shop starts empty and neutral (name "My Shop", no products);
+its address comes from `PUBLIC_URL`, because the address is compiled into the Worker. Change the name, contact address and
+products in the admin.
 
 ## After the deploy
 
@@ -71,7 +78,8 @@ deploy; a migration that needs more than that only comes with a new major versio
   It is not at this repository's root on purpose: a `wrangler.jsonc` here would take precedence over a
   self-hoster's `wrangler.toml`.
 - `npm run build:deploy-template -- <new empty directory>` writes the template tree. It leaves out
-  `.github/`, `CLAUDE.md`, `CLA.md` and this repository's test-only `.dev.vars.example`.
+  `.github/`, agent and review files, the tests and this repository's test-only `.dev.vars.example`, and swaps
+  in `deploy/store.config.ts`, a neutral shop whose address is read from `PUBLIC_URL` with `import { env } from "cloudflare:workers"`.
 - `.github/workflows/deploy-template.yml` pushes the tree to the template repository when a release is
   published. It does nothing until the variable `DEPLOY_TEMPLATE_REPO` is set; the secret
   `DEPLOY_TEMPLATE_TOKEN` is a fine-grained token with *Contents: read and write* on that repository only.
@@ -79,7 +87,9 @@ deploy; a migration that needs more than that only comes with a new major versio
 - `test/deploy-template.test.ts` fails if a value that production requires is missing from the form,
   if a field has no help text, or if the key generator makes keys the Worker would reject.
 - The template carries no tests (they read files only this repository has). The form links to the key
-  generator at the commit the template was built from.
+  generator at the commit the template was built from. The workflow runs only for a release or from `main`.
+- To try a template without Cloudflare: build it, link `node_modules`, put the ten values in `.dev.vars`, run
+  `npx wrangler d1 migrations apply DB --local` and `npx wrangler dev --local`.
 - Before the first public announcement, deploy the template once on a spare Cloudflare account and walk
   through this page. Record what you find about: the order "apply migrations, then deploy" on a first deploy
   with no `database_id`; whether `git pull upstream main` works in a button-made copy; which fields the form shows.

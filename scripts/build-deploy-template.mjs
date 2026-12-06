@@ -42,6 +42,8 @@ const pkg = merge(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')), 
 const pinned = `${JSON.stringify(pkg, null, 2)}\n`.replaceAll('/blob/main/docs/key-generator.html', `/blob/${sha}/docs/key-generator.html`);
 writeFileSync(join(out, 'package.json'), pinned);
 
+// The neutral shop replaces the example shop (and takes its address from the form).
+copyFileSync(join(root, 'deploy/store.config.ts'), join(out, 'store.config.ts'));
 copyFileSync(join(root, 'deploy/wrangler.jsonc'), join(out, 'wrangler.jsonc'));
 copyFileSync(join(root, 'deploy/dev.vars.example'), join(out, '.dev.vars.example'));
 copyFileSync(join(root, 'deploy/README.md'), join(out, 'README.md'));

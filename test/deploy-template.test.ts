@@ -60,6 +60,9 @@ describe("key generator page", () => {
       TURNSTILE_SECRET_KEY: "0xSECRETKEY",
     };
     assert.equal(await runtimeConfigError(env, false), null);
+    // The setup token is only needed once; deleting it must not stop the shop.
+    const { ADMIN_SETUP_TOKEN: _gone, ...withoutToken } = env;
+    assert.equal(await runtimeConfigError(withoutToken, false), null);
     assert.match((await runtimeConfigError({ ...env, PII_INDEX_KEY: "" }, false)) ?? "", /PII_INDEX_KEY is not set/);
   });
 
@@ -101,6 +104,22 @@ describe("deploy template", () => {
     assert.match(patch.scripts.deploy, /d1 migrations apply DB --remote && wrangler deploy$/);
   });
 
+  it("matches the real example config: same aliases and bindings, neutral shop", () => {
+    const example = read("wrangler.example.toml").split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
+    const aliases = [...example.matchAll(/^"([^"]+)"\s*=\s*"([^"]+)"/gm)].map((m) => [m[1], m[2]]);
+    assert.ok(aliases.length >= 2);
+    for (const [name, target] of aliases) assert.equal(wrangler.alias[name], target, `alias ${name}`);
+    const bindings = [...example.matchAll(/^binding\s*=\s*"([^"]+)"/gm)].map((m) => m[1]).sort();
+    const ours = [wrangler.d1_databases[0].binding, wrangler.r2_buckets[0].binding, wrangler.images.binding].sort();
+    assert.deepEqual(ours, bindings);
+    assert.equal(wrangler.triggers.crons.join("|"), [...example.matchAll(/crons\s*=\s*\[([^\]]+)\]/g)][0][1].replaceAll('"', "").split(",").map((c) => c.trim()).join("|"));
+    const config = read("deploy/store.config.ts");
+    assert.match(config, /shopUrl,/);
+    assert.match(config, /from 'cloudflare:workers'/);
+    assert.ok(!/shop\.example\.com|Example Mint|catalog: \[\s*\{/.test(config.replace(/\/\/ .*$/gm, "")), "no example shop in the template config");
+    assert.match(config, /catalog: \[\],/);
+  });
+
   it("builds a tree without CI, agent rules or test keys", () => {
     const dir = mkdtempSync(join(tmpdir(), "bitpify-template-"));
     const out = join(dir, "out");
@@ -109,6 +128,7 @@ describe("deploy template", () => {
       for (const f of ["wrangler.jsonc", ".dev.vars.example", "README.md", "TEMPLATE_SOURCE", "package.json", "src/index.tsx", "migrations/0001_shop.sql"]) assert.ok(existsSync(join(out, f)), f);
       for (const f of [".github", "CLAUDE.md", "CLA.md", "REVIEW.md", "scripts/claude-review.mjs", "scripts/build-deploy-template.mjs", "test", "tsconfig.test.json", "wrangler.test.toml", "wrangler.example.toml", "deploy"]) assert.ok(!existsSync(join(out, f)), `${f} must not be in the template`);
       assert.ok(!/test_|dev-pepper|testkey/.test(readFileSync(join(out, ".dev.vars.example"), "utf8")));
+      assert.equal(readFileSync(join(out, "store.config.ts"), "utf8"), read("deploy/store.config.ts"));
       const pkg = JSON.parse(readFileSync(join(out, "package.json"), "utf8"));
       assert.equal(pkg.scripts.deploy, patch.scripts.deploy);
       assert.equal(pkg.scripts.typecheck, "tsc -p .");
