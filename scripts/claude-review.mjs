@@ -12,7 +12,7 @@ const MAX_CHARS = 400_000; // caps the cost: about 100k input tokens
 const MAX_OUTPUT_TOKENS = 16_000;
 // Not sent: the lockfile (large, no review value) and files that are secrets by name, so that a mistake in a pull
 // request is not also copied to a third party. They are listed as "not reviewed" in the comment.
-const SKIP = /(^|\/)(package-lock\.json|\.dev\.vars|\.env(\..*)?|[^/]*\.(pem|key|p12|pfx))$/;
+const SKIP = /(^|\/)(package-lock\.json|\.dev\.vars(\.(?!example$).*)?|\.env(\..*)?|\.npmrc|id_(rsa|dsa|ecdsa|ed25519)[^/]*|[^/]*\.(pem|key|p12|pfx|jks))$/;
 
 const { ANTHROPIC_API_KEY: key, REPO: repo, PR: pr, FILES_DIR: dir = '.' } = process.env;
 if (!key || !repo || !/^\d+$/.test(pr ?? '')) throw new Error('ANTHROPIC_API_KEY, REPO and a PR number are required');
@@ -30,14 +30,14 @@ const add = (label, text) => {
 };
 
 for (const f of files) {
-  if (SKIP.test(f.filename)) omitted.push(f.filename);
+  if (SKIP.test(f.filename) || (f.previous_filename && SKIP.test(f.previous_filename))) omitted.push(f.filename);
   else if (f.patch) add(`diff of ${f.filename} (${f.status})`, f.patch);
   else omitted.push(`diff of ${f.filename} (${f.status}, no patch)`);
 }
 // Whole files after all diffs, so that the diffs are never the part that does not fit.
 for (const f of files) {
   // No patch: binary or too large, already listed as not reviewed.
-  if (SKIP.test(f.filename) || f.status === 'removed' || !f.patch) continue;
+  if (SKIP.test(f.filename) || (f.previous_filename && SKIP.test(f.previous_filename)) || f.status === 'removed' || !f.patch) continue;
   const path = join(dir, f.filename);
   let regular = false;
   try {
@@ -106,16 +106,18 @@ const call = async () => {
   });
   return res;
 };
-let res = await call();
-if ([429, 500, 502, 503, 529].includes(res.status)) {
-  await new Promise((r) => setTimeout(r, 20_000));
-  res = await call();
-}
 // A failed review says so on the pull request (status only, never the response body), then fails the job.
 const failed = (why) => {
   comment(`**The review did not run: ${why}.** Nothing was reviewed. Run it again from Actions > Claude review > Run workflow.`);
   throw new Error(why);
 };
+// A network error (DNS, TLS, no answer in time) is reported the same way.
+const attempt = () => call().catch(() => failed('the Claude API could not be reached'));
+let res = await attempt();
+if ([429, 500, 502, 503, 529].includes(res.status)) {
+  await new Promise((r) => setTimeout(r, 20_000));
+  res = await attempt();
+}
 if (!res.ok) failed(`the Claude API answered ${res.status}`);
 let text = '';
 let stopReason = 'stream_cut_off';
