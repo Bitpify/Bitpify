@@ -1,14 +1,14 @@
 name: Sync deploy template
 # Publishes the Deploy to Cloudflare template (scripts/build-deploy-template.mjs) to its own repository
-# whenever a release is published. Does nothing until the repository variable DEPLOY_TEMPLATE_REPO
+# whenever a release is published (not a pre-release). Does nothing until the repository variable DEPLOY_TEMPLATE_REPO
 # (for example Bitpify/bitpify-deploy) is set. DEPLOY_TEMPLATE_TOKEN is a fine-grained token with
 # "Contents: read and write" on that one repository and nothing else.
-# Each run adds one commit on top of the template's history (never a rewrite), so deployers
-# can "git pull" it. A change to this file runs from main, not from the pull request.
+# Each run adds one commit on top of the template's history (never a rewrite), so a copy that
+# shares that history can "git pull" it. A change to this file runs from main, not from the pull request.
 
 on:
   release:
-    types: [published]
+    types: [released]
   workflow_dispatch:
 
 permissions:
@@ -23,6 +23,9 @@ jobs:
     name: Sync template repository
     # Only released or main code reaches the template: a manual run from another branch is skipped.
     if: ${{ vars.DEPLOY_TEMPLATE_REPO != '' && (github.event_name == 'release' || github.ref == 'refs/heads/main') }}
+    # Keep DEPLOY_TEMPLATE_TOKEN as a secret of this environment, and limit the environment to the main
+    # branch and release tags (Settings > Environments), so no other branch's workflow can read it.
+    environment: deploy-template
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

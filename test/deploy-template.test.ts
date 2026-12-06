@@ -64,6 +64,9 @@ describe("key generator page", () => {
     const { ADMIN_SETUP_TOKEN: _gone, ...withoutToken } = env;
     assert.equal(await runtimeConfigError(withoutToken, false), null);
     assert.match((await runtimeConfigError({ ...env, PII_INDEX_KEY: "" }, false)) ?? "", /PII_INDEX_KEY is not set/);
+    // The neutral config falls back to placeholder values when these are missing; the Worker must then refuse to serve.
+    assert.match((await runtimeConfigError({ ...env, PUBLIC_URL: "" }, false)) ?? "", /PUBLIC_URL is not set/);
+    assert.match((await runtimeConfigError({ ...env, MAIL_FROM: "" }, false)) ?? "", /MAIL_FROM is not set/);
   });
 
   it("cannot reach the network", () => {

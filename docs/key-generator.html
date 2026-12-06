@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- The policy below stops the page loading or sending anything. -->
+<!-- The policy below stops the page loading resources or making background requests. It does not stop navigation, so use a copy at the commit your form links to. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Bitpify key generator</title>
@@ -26,7 +26,7 @@
 </head>
 <body>
 <h1>Bitpify key generator</h1>
-<p class="muted">Makes the six values the Deploy to Cloudflare form asks for. Everything happens in this page, in your browser. Nothing is sent anywhere and nothing is saved, and a browser policy on the page stops it from loading or sending anything.</p>
+<p class="muted">Makes the six values the Deploy to Cloudflare form asks for. Everything happens in this page, in your browser. Nothing is sent anywhere and nothing is saved, and a browser policy on the page stops it from loading resources or making background requests.</p>
 
 <p id="unsupported" class="warn" hidden>This browser cannot make the customer-data key (X25519). Use a current Chrome, Edge, Firefox or Safari, or run <code>node scripts/gen-pii-keys.mjs</code> on your computer.</p>
 

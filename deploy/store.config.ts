@@ -4,8 +4,8 @@
 /**
  * The shop of a deployment made with the Deploy to Cloudflare button (see docs/deploy-button.md).
  * Replaces store.config.ts of the main repository in the template: a neutral name, no example
- * products, and the shop address taken from the PUBLIC_URL value of the deploy form, because this
- * file is compiled into the Worker and cannot know the address any other way. The store name,
+ * products, and the shop address taken from the PUBLIC_URL value of the deploy form, read when the
+ * Worker starts (the main repository's file has a fixed address instead). The store name,
  * contact address, products and most settings are changed in the admin; edit this file for the
  * rest (shipping, carriers, payment terms).
  */

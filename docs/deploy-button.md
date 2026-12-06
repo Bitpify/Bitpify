@@ -38,10 +38,10 @@ it spent on the Turnstile widget and the key generator.
 | `MAIL_FROM` | step 4 |
 | `PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | step 3 |
 
-Leave the rest as it is. Cloudflare creates the database (`bitpify`) and the photo bucket
-(`bitpify-media`), applies every migration and deploys. The shop starts empty and neutral (name "My Shop", no products);
-its address comes from `PUBLIC_URL`, because the address is compiled into the Worker. Change the name, contact address and
-products in the admin.
+Leave the rest as it is. Cloudflare is meant to create the database (`bitpify`) and the photo bucket
+(`bitpify-media`), apply the migrations and deploy (see the status note above). The shop starts neutral: the name "My Shop",
+no products and the stock logo. Its address comes from `PUBLIC_URL`, which the Worker reads when it starts, so changing
+that secret later works. Change the name, contact address, logo and products in the admin.
 
 ## After the deploy
 
@@ -81,9 +81,10 @@ deploy; a migration that needs more than that only comes with a new major versio
   `.github/`, agent and review files, the tests and this repository's test-only `.dev.vars.example`, and swaps
   in `deploy/store.config.ts`, a neutral shop whose address is read from `PUBLIC_URL` with `import { env } from "cloudflare:workers"`.
 - `.github/workflows/deploy-template.yml` pushes the tree to the template repository when a release is
-  published. It does nothing until the variable `DEPLOY_TEMPLATE_REPO` is set; the secret
-  `DEPLOY_TEMPLATE_TOKEN` is a fine-grained token with *Contents: read and write* on that repository only.
-  Each run is a new commit on top, so deployers can `git pull`.
+  released (not a pre-release). It does nothing until the variable `DEPLOY_TEMPLATE_REPO` is set; the secret
+  `DEPLOY_TEMPLATE_TOKEN` is a fine-grained token with *Contents: read and write* on that repository only. Put it in
+  an environment named `deploy-template` limited to `main` and release tags, ideally with a required reviewer.
+  Each run is a new commit on top, so a copy that shares the template's history can `git pull`.
 - `test/deploy-template.test.ts` fails if a value that production requires is missing from the form,
   if a field has no help text, or if the key generator makes keys the Worker would reject.
 - The template carries no tests (they read files only this repository has). The form links to the key
