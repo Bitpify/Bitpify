@@ -7,7 +7,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 ### Fixed: held invoices, after review
 - Staff "Email invoice again", the reminder job and subscription "pay renewal" can no longer hand out the payment link of an invoice that is still held; the button is hidden and the route says why.
 - When the approved amount adds shipping, the VAT stamped on the order is recalculated for it (it used to keep the figure from the original total), and the invoice record and the order's totals change in one step. Two approvals seen at once adopt it once, and only the one that adopted it emails the buyer.
-- The missed-webhook check only keeps polling a held invoice that is still waiting (`New`), and goes oldest-checked first, so expired or flagged ones cannot crowd out other open invoices.
+- The missed-webhook check only keeps polling a held invoice that is still waiting (`New`), and goes oldest-checked first, so expired ones cannot crowd out other open invoices; an order flagged *Needs attention* (an approval that was refused) is no longer polled, because it needs a person and a new invoice. The VAT of the order is changed in the same step as the amount, using the VAT mode the order was priced with. A renewal whose invoice is held opens the order page, which says the shop has not confirmed it yet.
 - No migration.
 
 ### Added: invoices held for the owner's approval (OpenTill)

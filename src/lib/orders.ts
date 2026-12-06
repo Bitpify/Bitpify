@@ -25,7 +25,7 @@ import { emitWebhook } from './webhooks';
 import { expiryReleasePolicy, type ExpiryRelease } from '../core/paymentPolicy.ts';
 import { restoreOrder } from './site';
 import { appOfShop } from './paymentApp';
-import { loadTaxRates, orderVatForCountry, stampOrderVat, taxMode } from '../core/vat';
+import { loadTaxRates, orderVatForCountry } from '../core/vat';
 import { IMAGE_REF_RE, keySlugSql, splitKey } from '../core/catalog';
 import { money, now } from './util';
 import { onOrderPaid } from './subscriptions';
@@ -289,7 +289,8 @@ async function onInvoiceApproved(env: Env, s: Settings, o: OrderView, rec: Issue
     }
     // Shipping is what is left of the approved amount after the goods (and, when VAT is added on top, the VAT of that
     // shipping, found in two passes because the VAT depends on it). VAT is restamped for the new shipping.
-    const mode = (o.vat_mode ?? taxMode(s)) as 'off' | 'inclusive' | 'exclusive';
+    // The mode the order was priced with, not today's setting: an order priced without VAT stays without.
+    const mode = (o.vat_mode ?? 'off') as 'off' | 'inclusive' | 'exclusive';
     const lines = await getLines(env.DB, o.id);
     const rates = await loadTaxRates(env.DB);
     const vatFor = (ship: number) => orderVatForCountry(rates, mode, o.buyer_country, lines.map((l) => l.line_cents), o.discount_cents ?? 0, ship);
@@ -301,18 +302,20 @@ async function onInvoiceApproved(env: Env, s: Settings, o: OrderView, rec: Issue
         vat = await vatFor(shipping);
       }
     }
-    // One batch: the recorded amount (only if it still is what the shop recorded) and the order's totals move together.
+    // One batch: the recorded amount (only if it still is what the shop recorded), the order's totals and its VAT move together.
     const [res] = await env.DB.batch([
       env.DB.prepare('UPDATE order_invoices SET amount_cents = ?1 WHERE invoice_id = ?2 AND order_id = ?3 AND amount_cents = ?4')
         .bind(approved, inv.id, o.id, rec.amount_cents),
       env.DB.prepare(`UPDATE cms_order_meta SET invoice_total_cents = ?1, shipping_cents = ?2, updated_at = ?3
         WHERE order_id = ?4 AND EXISTS (SELECT 1 FROM order_invoices WHERE invoice_id = ?5 AND amount_cents = ?1)`)
         .bind(approved, shipping, now(), o.id, inv.id),
+      env.DB.prepare(`UPDATE orders SET vat_rate_bps = ?2, vat_cents = ?3, vat_mode = ?4
+        WHERE id = ?1 AND EXISTS (SELECT 1 FROM order_invoices WHERE invoice_id = ?5 AND amount_cents = ?6)`)
+        .bind(o.id, vat.rateBps, vat.vatCents, mode === 'off' ? null : mode, inv.id, approved),
     ]);
     // A concurrent delivery that lost the race stops here: the one that won finishes the approval, so the buyer is
     // never emailed before the new amount is on the order.
     if (res!.meta.changes !== 1) return (await getOrder(env.DB, o.id))!;
-    await stampOrderVat(env.DB, o.id, vat, mode);
     await addEvent(env.DB, o.id, 'payment', `Approved in ${name} at ${money(approved)}; the shop asked for ${money(rec.amount_cents)}. Shipping on the invoice is now ${money(shipping)}.`);
     await notifyOwner(env, { title: `${o.id} approved in ${name} at a different amount`, body: `${o.id}: asked ${money(rec.amount_cents)}, approved ${money(approved)}.` });
   }

@@ -324,3 +324,16 @@ test("when VAT is included in the prices, it is restamped for the shipping the o
     await db.prepare("DELETE FROM tax_rates WHERE country = 'PT'").run();
   }
 });
+
+test("an order flagged for a refused approval is not picked by the missed-webhook query, a waiting held one is", async () => {
+  const waiting = await held();
+  const refused = await held();
+  app.approve(refused.invoiceId, "999999.00");
+  await approveAndRefresh(refused.id);
+  assert.equal((await getOrder(db, refused.id))!.flag, "needs_attention");
+  const { results } = await db.prepare(`SELECT o.id FROM orders o JOIN cms_order_meta m ON m.order_id = o.id
+    WHERE o.status = 'awaiting_payment' AND m.btcpay_invoice_id IS NOT NULL
+      AND (m.invoice_hold = 'pending' AND m.invoice_status = 'New' AND m.flag <> 'needs_attention')`).all<{ id: string }>();
+  const ids = results.map((r) => r.id);
+  assert.ok(ids.includes(waiting.id) && !ids.includes(refused.id));
+});

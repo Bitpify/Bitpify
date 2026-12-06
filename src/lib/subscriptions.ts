@@ -24,7 +24,7 @@ import {
   type Interval, type PauseReason, type SubStatus,
 } from '../core/subscriptions';
 import { openCustomer, openRow, orderSealKeys } from './pii';
-import { addEvent, awaitingApproval, closeOrder, getOrder, updateMeta } from './orders';
+import { addEvent, awaitingApproval, closeOrder, getOrder, orderLink, updateMeta } from './orders';
 import { issueStaffInvoice } from './autoInvoice';
 import { sendMail, subscriptionEmail } from './mail';
 import { notifyOwner } from '../core/notify';
@@ -187,7 +187,7 @@ export async function payRenewal(env: Env, s: Settings, sub: Subscription): Prom
   if (!sub.last_order_id) return null;
   const o = await getOrder(env.DB, sub.last_order_id);
   if (!o || !OPEN.has(o.status)) return null;
-  if (awaitingApproval(o)) return null; // held for the owner's decision: nothing to pay yet
+  if (awaitingApproval(o)) return orderLink(env, o.id); // held for the owner's decision: the order page says it is waiting
   const live = o.status === 'awaiting_payment' && o.checkout_link && o.flag !== 'invoice_expired' && o.stock_release_at == null;
   if (live) return o.checkout_link;
   const fresh = await issueStaffInvoice(env, s, o, o.shipping_quote_cents ?? 0, { email: false, author: 'subscription' });
