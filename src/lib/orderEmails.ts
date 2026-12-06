@@ -16,8 +16,24 @@ const BATCH = 20;
 const iso = (ms: number) => new Date(ms).toISOString();
 
 /**
+ * "We received your order", once per order. The claim comes first, so two runs (or the checkout and the
+ * every-minute job) can never both send it. A failed send is marked too and shows on the order's timeline.
+ * Returns whether this call sent (or tried to send) it.
+ */
+export async function sendReceivedEmail(env: Env, s: Settings, o: OrderView, nowMs: number): Promise<boolean> {
+  // A web order may not have a meta row yet.
+  await env.DB.prepare("INSERT OR IGNORE INTO cms_order_meta(order_id, source, updated_at) VALUES (?1, 'web', ?2)").bind(o.id, nowMs).run();
+  const claim = await env.DB.prepare('UPDATE cms_order_meta SET received_email_at = ?1 WHERE order_id = ?2 AND received_email_at IS NULL').bind(nowMs, o.id).run();
+  if (!claim.meta.changes) return false;
+  const r = await sendMail(env, { to: o.buyer_email, ...orderReceivedEmail(s, o, await getLines(env.DB, o.id), await orderLink(env, o.id)) });
+  await addEvent(env.DB, o.id, 'email', r.ok ? 'Order-received email sent to the buyer' : `Order-received email failed: ${r.error}`);
+  return true;
+}
+
+/**
  * Two one-time buyer emails, run from the every-minute job (a few minutes apart is fine):
- * - "We received your order", for an order that checkout could not invoice and that is still `reserved`;
+ * - "We received your order", for an order that checkout could not invoice and that is still `reserved`
+ *   (when staff approve orders by hand, checkout sends it at once instead: see core/placeOrder.ts);
  * - one reminder, `payment.invoiceReminderHours` after the invoice, while it is still unpaid and open.
  * Each is marked sent even when the mail provider fails (the failure is on the order's timeline), so nothing repeats every minute.
  */
@@ -30,13 +46,7 @@ export async function sendOrderEmails(env: Env, s: Settings, nowMs: number): Pro
        AND o.created_at <= ?1 AND o.created_at > ?2 ORDER BY o.created_at LIMIT ?3`,
   ).bind(iso(nowMs - RECEIVED_AFTER_MS), iso(nowMs - RECEIVED_WINDOW_MS), BATCH).all<OrderView>();
   for (const o of await openOrders(waiting ?? [])) {
-    // Claim first, so a second run cannot send it again. (A web order may not have a meta row yet.)
-    await env.DB.prepare("INSERT OR IGNORE INTO cms_order_meta(order_id, source, updated_at) VALUES (?1, 'web', ?2)").bind(o.id, nowMs).run();
-    const claim = await env.DB.prepare('UPDATE cms_order_meta SET received_email_at = ?1 WHERE order_id = ?2 AND received_email_at IS NULL').bind(nowMs, o.id).run();
-    if (!claim.meta.changes) continue;
-    const r = await sendMail(env, { to: o.buyer_email, ...orderReceivedEmail(s, o, await getLines(env.DB, o.id), await orderLink(env, o.id)) });
-    await addEvent(env.DB, o.id, 'email', r.ok ? 'Order-received email sent to the buyer' : `Order-received email failed: ${r.error}`);
-    received++;
+    if (await sendReceivedEmail(env, s, o, nowMs)) received++;
   }
 
   const wait = invoiceReminderMs();

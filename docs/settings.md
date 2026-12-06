@@ -21,7 +21,7 @@ The rule: the owner edits business settings in the admin; platform and security 
 | Retention and order-request expiry | Settings → Privacy & data | In the admin |
 | Email, alerts and tracking keys (Resend API key and webhook signing secret, ntfy, Telegram, carriers) | Settings → Notifications & integrations | In the admin, sealed |
 | Staff, permissions, two-step policy, sessions | Settings → Staff | In the admin |
-| Payment terms (confirmations, invoice window, auto-invoice, expiry and grace, reminder, overpayment threshold, sign-off) | Settings → Payments (owner) | In the admin (part 2) |
+| Payment terms (confirmations, invoice window, auto-invoice or approve by hand, expiry and grace, reminder, overpayment threshold, sign-off) | Settings → Payments (owner) | In the admin (part 2) |
 | Transaction link for buyers (block-explorer link with `{txid}`; empty = buyers see no transaction) | Settings → Payments (owner) | In the admin |
 | BTCPay connection (server, store id, API key, webhook secret) | Settings → Payments (owner, password, tested before saving) | In the admin (part 3) |
 | Email sender (`MAIL_FROM`) | Settings → Notifications & integrations (owner, password) | In the admin (part 2); the domain must be verified with the mail provider |

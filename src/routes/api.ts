@@ -9,7 +9,7 @@ import { handleBtcpayWebhook } from '../lib/btcpayWebhook';
 import { subscribe } from '../lib/newsletter';
 import { eidx, openAddress, piiKeyId } from '../lib/pii';
 import { localDevOrderIpLimit, skipTurnstile } from '../lib/devmode';
-import { btcpayReady } from '../lib/autoInvoice';
+import { checkoutOpen } from '../lib/autoInvoice';
 import { cleanLines, completeCheckout, isCheckoutToken, saveCheckout } from '../lib/checkouts';
 import { clientIp, isEmail, now, str } from '../lib/util';
 import { INDEX_CHECK } from '../core/store';
@@ -70,7 +70,8 @@ api.get('/me', async (c) => {
 api.post('/orders', async (c) => {
   // No BTCPay connection yet (a new shop, or a saved one that can't be opened): no order is reserved, so no stock is held
   // for an invoice that can't be made. The checkout page says the same before the buyer fills it in.
-  if (!btcpayReady(c.env)) return c.json({ error: 'payments_not_connected' }, 503);
+  // With the invoice step off (staff approve by hand), no connection is needed to take the order request.
+  if (!checkoutOpen(c.env)) return c.json({ error: 'payments_not_connected' }, 503);
   await shippingZones(c.env.DB, c.var.settings);
   const res = await placeOrder({
     request: c.req.raw,

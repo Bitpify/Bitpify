@@ -11,11 +11,11 @@ import type { Context } from 'hono';
 import type { AppEnv, OrderLine, OrderView } from '../../types';
 import { digitalBlock, resetAccess, revokeAccess } from '../../lib/digital';
 import { flash } from '../../lib/auth';
-import { retryAutoInvoice } from '../../lib/autoInvoice';
+import { btcpayReady, retryAutoInvoice } from '../../lib/autoInvoice';
 import { invoiceAdminUrl } from '../../lib/btcpay';
 import { downloadsEmail, orderShippedEmail, sendMail, type DigitalBlock } from '../../lib/mail';
 import {
-  addEvent, canSendInvoice, closeOrder, emailInvoice, erasePii, getLines, getOrder, invoiceTotal, markPaid, ORDER_SELECT, orderLink,
+  addEvent, canSendInvoice, closeOrder, declineOrder, emailInvoice, erasePii, getLines, getOrder, invoiceTotal, markPaid, ORDER_SELECT, orderLink,
   refreshFromBtcpay, sendInvoice, updateMeta,
 } from '../../lib/orders';
 import { defaultShipping } from '../../lib/settings';
@@ -415,15 +415,31 @@ r.get('/:id', async (c) => {
               <p class="muted" style="margin:8px 0 0">Reserved stock goes back at {fmtDate(o.stock_release_at)} unless a payment arrives or you send a new invoice.</p>
             ) : null}
 
-            {canSendInvoice(o) ? (
+            {canSendInvoice(o) && !btcpayReady(c.env) ? (
+              <div class="card-section">
+                <h3 class="mb-4">{o.status === 'reserved' ? 'Approve this order' : 'Send a new invoice'}</h3>
+                <p class="muted">No BTCPay connection is set up, so no invoice can be created yet. Connect BTCPay in <a href="/admin/settings/checkout">Settings → Payments</a>, then come back to approve the order. Its stock stays reserved until then.</p>
+              </div>
+            ) : null}
+
+            {canSendInvoice(o) && btcpayReady(c.env) ? (
               <form method="post" action={`/admin/orders/${o.id}/invoice`} class="card-section">
-                <h3 class="mb-4">{o.status === 'reserved' ? 'Quote shipping & send the invoice' : 'Send a new invoice'}</h3>
+                <h3 class="mb-4">{o.status === 'reserved' ? (paymentPolicy.autoInvoice === false ? 'Approve: quote shipping & send the invoice' : 'Quote shipping & send the invoice') : 'Send a new invoice'}</h3>
                 <p class="muted">BTCPay invoice in EUR, on-chain, valid {policy.invoiceExpiryHours} h, paid after {policy.confirmationsBeforeShipment} confirmations.</p>
                 <div class="row">
                   <div class="field"><label>Shipping (€) to {o.buyer_country}</label><input type="text" name="shipping" value={centsToInput(shipDefault)} inputmode="decimal" required /></div>
                   <div class="field"><label>&nbsp;</label><label class="check" style="height:36px;align-items:center"><input type="checkbox" name="email" value="1" checked /> Email it to {o.buyer_email}</label></div>
                 </div>
-                <button class="btn btn-primary" type="submit">Create BTCPay invoice</button>
+                <button class="btn btn-primary" type="submit">{o.status === 'reserved' && paymentPolicy.autoInvoice === false ? 'Approve and create BTCPay invoice' : 'Create BTCPay invoice'}</button>
+              </form>
+            ) : null}
+
+            {o.status === 'reserved' && !o.btcpay_invoice_id && !o.pii_erased_at ? (
+              <form method="post" action={`/admin/orders/${o.id}/decline`} class="card-section" data-confirm="Decline this order? It is cancelled, its stock goes back on sale, and the buyer is emailed.">
+                <h3 class="mb-4">Decline this order</h3>
+                <p class="muted">Cancels the request and emails {o.buyer_email}. Nothing was charged, so there is nothing to refund.</p>
+                <div class="field"><label for="decline-reason">Note to the buyer (optional)</label><input id="decline-reason" type="text" name="reason" maxlength={300} /></div>
+                <button class="btn btn-critical" type="submit">Decline order</button>
               </form>
             ) : null}
 
@@ -595,6 +611,14 @@ r.post('/:id/invoice', async (c) => {
   } catch (e: any) {
     flash(c, 'err', `BTCPay: ${String(e?.message || e).slice(0, 200)}`);
   }
+  return back(c, o.id);
+});
+
+r.post('/:id/decline', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  const f = await c.req.parseBody();
+  const done = await declineOrder(c.env, c.var.settings, o, str(f.reason, 300), who(c));
+  flash(c, done ? 'ok' : 'err', done ? `Order declined; stock restored and ${o.buyer_email} emailed.` : 'Nothing changed. This order already has an invoice or was closed.');
   return back(c, o.id);
 });
 

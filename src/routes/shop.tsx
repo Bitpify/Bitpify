@@ -15,7 +15,7 @@ import { SHOP_URL, STORE_DESCRIPTION } from '../core/store';
 import { getBtcRate, type BtcRate } from '../lib/btcRate';
 import { serveMedia } from '../lib/media';
 import { skipTurnstile } from '../lib/devmode';
-import { btcpayReady } from '../lib/autoInvoice';
+import { checkoutOpen } from '../lib/autoInvoice';
 import { claimIpSlot } from '../core/placeOrder';
 import { clientIp } from '../lib/util';
 import { grantStorefrontPass, hasStorefrontPass, passwordMatches, safeNext, storefrontPassword } from '../lib/storefrontLock';
@@ -207,7 +207,7 @@ shop.get('/shop/checkout', async (c) => {
   const reminder = c.var.settings.abandoned_checkouts ? await abandonedReminder(c.env.DB) : null;
   const skipped = skipTurnstile(c.env, c.req.url, c.req.header('host'));
   return page(c, 'Checkout', <>
-    <CheckoutPage siteKey={siteKey} turnstileSkipped={skipped} paymentsReady={btcpayReady(c.env)} saveCheckout={!!c.var.settings.abandoned_checkouts} reminder={!!reminder} contact={c.var.settings.contact_email} policies={c.var.policies} countries={zones.length ? shippableCountries(zones) : null} />
+    <CheckoutPage siteKey={siteKey} turnstileSkipped={skipped} paymentsReady={checkoutOpen(c.env)} saveCheckout={!!c.var.settings.abandoned_checkouts} reminder={!!reminder} contact={c.var.settings.contact_email} policies={c.var.policies} countries={zones.length ? shippableCountries(zones) : null} />
     <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
   </>, { noindex: true, active: 'cart' });
 });

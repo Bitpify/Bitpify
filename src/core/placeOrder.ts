@@ -11,6 +11,10 @@ import { PHONE_POLICY } from "./store.ts";
 import { loadIndexer, loadSealer } from "./seal.ts";
 import { isSameOrigin, json } from "./http.ts";
 import { issueCheckoutInvoice } from "../lib/autoInvoice.ts";
+import { sendReceivedEmail } from "../lib/orderEmails.ts";
+import { getOrder } from "../lib/orders.ts";
+import { autoInvoiceEnabled } from "./paymentPolicy.ts";
+import type { Env } from "../types";
 import { emitWebhook } from "../lib/webhooks.ts";
 import { notifyOwner, orderReservedNotice, type WaitUntilCtx } from "./notify.ts";
 import { createReceiptToken, receiptExpiresAt, sha256Hex } from "./receipt.ts";
@@ -493,6 +497,23 @@ export async function placeOrder(input: {
       fetchImpl: input.fetchImpl,
       enabled: input.autoInvoice,
     });
+  }
+
+  // Staff approve each order by hand (payment.autoInvoice off): tell the buyer right away that the request
+  // arrived and nothing is charged yet. A failure here never fails the order; it shows on the order's timeline.
+  // The every-minute job skips an order that already has this email (received_email_at).
+  const byHand = input.autoInvoice === undefined ? !autoInvoiceEnabled() : input.autoInvoice === false;
+  if (byHand) {
+    const task = (async () => {
+      try {
+        const order = await getOrder(db, reserved.id);
+        if (order && order.status === "reserved") await sendReceivedEmail(input.env as unknown as Env, await loadSettings(db), order, Date.now());
+      } catch {
+        console.warn("order-received email failed", reserved.id);
+      }
+    })();
+    if (input.ctx) input.ctx.waitUntil(task);
+    else await task;
   }
 
   // Pre-order items: the order keeps the note it was placed with.

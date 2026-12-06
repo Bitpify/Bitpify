@@ -93,6 +93,16 @@ export function btcpayReady(env: CheckoutEnv): env is CheckoutEnv & {
   );
 }
 
+/**
+ * Can checkout take an order? With the invoice at checkout it needs BTCPay.
+ * With `payment.autoInvoice` off, staff approve each order by hand, so it
+ * needs only what saves an order and links the buyer back to it; a payment
+ * app can be connected later, before the first approval.
+ */
+export function checkoutOpen(env: CheckoutEnv): boolean {
+  return autoInvoiceEnabled() ? btcpayReady(env) : !!(env.DB && env.ORDER_LINK_SECRET?.trim() && env.PUBLIC_URL?.trim());
+}
+
 function safeCheckoutUrl(base: string, link: string | null | undefined): string | undefined {
   return isBtcpayCheckoutUrl(base, link) ? link : undefined;
 }

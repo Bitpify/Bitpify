@@ -6,15 +6,17 @@
  * the order table, button and links stay as built so a template can never hide the payment link.
  * Text is plain: blank line = new paragraph, `{name}` = a value filled in when the email is sent.
  */
-export type TemplateKey = 'received' | 'invoice' | 'reminder' | 'paid' | 'shipped' | 'refund' | 'recovery';
+export type TemplateKey = 'received' | 'declined' | 'invoice' | 'reminder' | 'paid' | 'shipped' | 'refund' | 'recovery';
 
 export type TemplateDef = { label: string; when: string; subject: string; body: string; vars: Record<string, string> };
 
 const ORDER = { order: 'the order number', store: 'your store name' };
 
 export const TEMPLATES: Record<TemplateKey, TemplateDef> = {
-  received: { label: 'Order received', when: 'Sent about 10 minutes after checkout when the invoice could not be opened yet.', subject: 'We received your order {order}',
+  received: { label: 'Order received', when: 'Sent at once when you approve orders by hand, or about 10 minutes after checkout when the invoice could not be opened yet.', subject: 'We received your order {order}',
     body: "Thank you. Order {order} is reserved for you. We'll email the Bitcoin invoice shortly; nothing is charged until you pay it.", vars: ORDER },
+  declined: { label: 'Order declined', when: 'Sent when you decline an order request from Orders. Your note, if you type one, is added under this text.', subject: 'About your order {order}',
+    body: "We can't accept order {order}. Nothing was charged, and the items are back on sale.", vars: ORDER },
   invoice: { label: 'Invoice', when: 'Sent with the Bitcoin payment link.', subject: 'Your {store} invoice — order {order}',
     body: 'Pay the exact amount shown on the payment page, in on-chain Bitcoin. {rate_hold}', vars: { ...ORDER, rate_hold: 'the sentence about how long the exchange rate is held' } },
   reminder: { label: 'Payment reminder', when: 'Sent once when an invoice is still open after a few hours.', subject: 'Your invoice for order {order} is still open',
