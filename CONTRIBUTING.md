@@ -71,7 +71,7 @@ Open the pull request against `main`.
 - Keep secrets, customer data and personal data out of the diff, the description and the logs. Report vulnerabilities through GitHub private vulnerability reporting, as [SECURITY.md](SECURITY.md) describes. Do not open a public issue for them.
 - Behaviour changes belong in [CHANGELOG.md](CHANGELOG.md).
 
-The maintainers review for correctness and for the threat model. CI has to pass before merge. Once [CLA.md](CLA.md) is in force, a pull request from outside the allowlist also needs the CLA comment above.
+A pull request from a branch of this repository gets one advisory review comment from an automated reviewer (`.github/workflows/claude-review.yml`, rules in [REVIEW.md](REVIEW.md)). It is advice only and does not run for pull requests from forks. The maintainers review for correctness and for the threat model. CI has to pass before merge. Once [CLA.md](CLA.md) is in force, a pull request from outside the allowlist also needs the CLA comment above.
 
 ## Conduct
 
