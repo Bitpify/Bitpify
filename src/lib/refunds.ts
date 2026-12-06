@@ -5,6 +5,7 @@ import { checkRefund, refundable, refundAmountString } from '../core/refunds';
 import { CURRENCY } from '../core/catalog';
 import type { Env, OrderView, Settings } from '../types';
 import { createRefund } from './btcpay';
+import { appOfShop, noRefundMessage } from './paymentApp';
 import { refundEmail, sendMail } from './mail';
 import { addEvent, invoiceTotal } from './orders';
 import { money } from './util';
@@ -30,6 +31,8 @@ export async function issueRefund(
   env: Env, s: Settings, o: OrderView,
   opts: { cents: number | null; note: string; by: string; emailBuyer: boolean; fetchImpl?: typeof fetch },
 ): Promise<{ ok: true; cents: number; emailed: boolean } | { ok: false; error: string }> {
+  const app = appOfShop(s, env);
+  if (!app.refunds) return { ok: false, error: noRefundMessage(app) };
   if (!canRefund(o)) return { ok: false, error: 'Only a paid order with a BTCPay invoice can be refunded here.' };
   const prior = refundedCents(await listRefunds(env.DB, o.id));
   const check = checkRefund(opts.cents, invoiceTotal(o), prior);

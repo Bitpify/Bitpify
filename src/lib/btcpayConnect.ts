@@ -13,6 +13,7 @@
  */
 import { PUBLISHED_PLACEHOLDER_SHA256 } from './devmode';
 import { sha256Hex, timingSafeEqual } from './crypto';
+import { holdsPermission, paymentAppById, type PaymentAppId } from '../core/paymentApps';
 
 export const BTCPAY_NAMES = ['BTCPAY_URL', 'BTCPAY_STORE_ID', 'BTCPAY_API_KEY', 'BTCPAY_WEBHOOK_SECRET'] as const;
 export type BtcpayName = (typeof BTCPAY_NAMES)[number];
@@ -70,6 +71,12 @@ export async function isPublishedExample(name: BtcpayName, value: string): Promi
   return !!digest && timingSafeEqual(await sha256Hex(value), digest);
 }
 
+/** The shape checks for each field of one app's connection. The server address check is the same for both. */
+export function connectionChecks(app: PaymentAppId): Record<Exclude<BtcpayName, 'BTCPAY_URL'>, (v: string) => string | null> {
+  const a = paymentAppById(app);
+  return { BTCPAY_STORE_ID: a.checkStoreId, BTCPAY_API_KEY: a.checkApiKey, BTCPAY_WEBHOOK_SECRET: checkWebhookSecret };
+}
+
 export type ConnectionReport = { ok: boolean; problems: string[]; notes: string[] };
 
 /** Reads at most 256 KB of the body, then gives up: a server the owner typed must not be able to make the Worker buffer more. */
@@ -94,14 +101,34 @@ async function readJson(res: Response): Promise<any | null> {
 }
 
 /**
- * Asks the BTCPay server whether this key belongs to this store and may take invoices. Read-only requests, no redirects,
- * 8 s each. Only fixed messages come back: nothing the server said is shown or stored.
+ * OpenTill returns a buyer to the shop only to an address on the store's list (Settings → Return addresses). Without it
+ * an invoice is still created, but the buyer is not led back, so the owner should know before the first order.
+ */
+async function returnAddressNote(get: (path: string) => Promise<Response>, storeId: string, shopOrigin: string): Promise<string> {
+  const how = `Add ${shopOrigin} in the OpenTill dashboard → Settings → Return addresses, so buyers are led back to the shop after they pay.`;
+  try {
+    const r = await get(`/api/v1/stores/${encodeURIComponent(storeId)}/checkout-redirects`);
+    if (!r.ok) return `Could not read OpenTill's list of return addresses (the key may not read store settings). ${how}`;
+    const body = await readJson(r);
+    const origins: unknown[] = Array.isArray(body?.origins) ? body.origins : [];
+    return origins.some((o) => o === shopOrigin) ? 'This shop is on OpenTill\'s list of return addresses.' : `This shop is not on OpenTill's list of return addresses yet. ${how}`;
+  } catch { return `Could not read OpenTill's list of return addresses. ${how}`; }
+}
+
+/**
+ * Asks the payment app's server whether this key belongs to this store and may take invoices. Read-only requests, no
+ * redirects, 8 s each. Only fixed messages come back: nothing the server said is shown or stored.
+ *
+ * `app` only changes the words and one extra check: OpenTill sends a buyer back to the shop after paying only to an
+ * address its owner listed, so the test says whether this shop's address is on that list (when the key may read it).
  */
 export async function testConnection(
   c: { url: string; storeId: string; apiKey: string },
-  opts: { webhookUrl: string; fetchImpl?: typeof fetch },
+  opts: { webhookUrl: string; fetchImpl?: typeof fetch; app?: PaymentAppId; shopOrigin?: string },
 ): Promise<ConnectionReport> {
   const f = opts.fetchImpl ?? fetch;
+  const app = paymentAppById(opts.app ?? 'btcpay');
+  const name = app.short;
   const headers = { Authorization: `token ${c.apiKey}`, Accept: 'application/json' };
   const get = (path: string) => f(`${c.url}${path}`, { headers, redirect: 'manual', signal: AbortSignal.timeout(8000) });
   const problems: string[] = [];
@@ -111,11 +138,11 @@ export async function testConnection(
   try { key = await get('/api/v1/api-keys/current'); } catch { return { ok: false, problems: ['The server did not answer. Check the address and that it is online.'], notes }; }
   if (key.status >= 300 && key.status < 400) return { ok: false, problems: ['The server redirected the request. Use the final address (the one you reach after any redirect).'], notes };
   if (key.status === 401 || key.status === 403) return { ok: false, problems: ['The server did not accept this API key.'], notes };
-  if (!key.ok) return { ok: false, problems: [`The server answered with an error (${key.status}). Is this a BTCPay Server address?`], notes };
+  if (!key.ok) return { ok: false, problems: [`The server answered with an error (${key.status}). Is this ${app.id === 'opentill' ? 'an' : 'a'} ${app.label} address?`], notes };
   const info = await readJson(key);
   const perms: string[] = Array.isArray(info?.permissions) ? info.permissions.filter((p: unknown): p is string => typeof p === 'string') : [];
-  if (!perms.length) problems.push('The server did not list the key\'s permissions. Is this a BTCPay Server address?');
-  const has = (p: string) => perms.some((x) => x === p || x === `${p}:${c.storeId}`);
+  if (!perms.length) problems.push(`The server did not list the key's permissions. Is this ${app.id === 'opentill' ? 'an' : 'a'} ${app.label} address?`);
+  const has = (p: string) => holdsPermission(perms, p, c.storeId);
   const missing = REQUIRED_PERMISSIONS.filter((p) => !has(p));
   if (perms.length && missing.length) problems.push(`The API key is missing: ${missing.join(', ')}. Create a key with those permissions for this store.`);
   // Only permission names of the expected shape are ever repeated back: nothing else the server sent is shown.
@@ -138,9 +165,10 @@ export async function testConnection(
       if (wh.ok) {
         const list = await readJson(wh);
         const found = Array.isArray(list) && list.some((w) => w && w.enabled !== false && typeof w.url === 'string' && w.url.replace(/\/$/, '') === opts.webhookUrl.replace(/\/$/, ''));
-        notes.push(found ? 'BTCPay has a webhook pointing at this shop.' : `No enabled webhook points at ${opts.webhookUrl}. Add one in BTCPay → Store → Webhooks, for all invoice events, with the webhook secret you enter here.`);
-      } else notes.push('Could not check the webhook (the key has no permission to list webhooks). Make sure BTCPay has one pointing at this shop.');
+        notes.push(found ? `${name} has a webhook pointing at this shop.` : `No enabled webhook points at ${opts.webhookUrl}. Add one in ${app.id === 'opentill' ? 'the OpenTill dashboard → Settings → Webhooks' : 'BTCPay → Store → Webhooks'}, for all invoice events, with the webhook secret you enter here.`);
+      } else notes.push(`Could not check the webhook (the key has no permission to list webhooks). Make sure ${name} has one pointing at this shop.`);
     } catch { notes.push('Could not check the webhook.'); }
+    if (app.id === 'opentill' && opts.shopOrigin) notes.push(await returnAddressNote(get, c.storeId, opts.shopOrigin));
   }
   return { ok: problems.length === 0, problems, notes };
 }

@@ -14,6 +14,11 @@ export interface Invoice {
   currency: string;
   checkoutLink: string;
   metadata?: Record<string, unknown>;
+  /**
+   * Set by `createInvoice` (never by the server): the app refused this shop's return address, so the invoice was
+   * made without one. OpenTill does that until the owner lists the shop's address in its dashboard.
+   */
+  noReturnAddress?: true;
 }
 
 /** What `btcpayClient` reads off the Worker env. A regtest e2e can pass the same shape. */
@@ -106,13 +111,25 @@ export async function createInvoice(
       redirectAutomatically: true,
     },
   };
-  const r = await c.fetch(`${c.baseUrl}/api/v1/stores/${encodeURIComponent(c.storeId)}/invoices`, {
+  const post = (b: unknown) => c.fetch(`${c.baseUrl}/api/v1/stores/${encodeURIComponent(c.storeId)}/invoices`, {
     method: 'POST',
     headers: headers(c),
-    body: JSON.stringify(body),
+    body: JSON.stringify(b),
   });
+  let r = await post(body);
+  let noReturnAddress = false;
+  if (r.status === 422) {
+    // OpenTill refuses a return address that its owner has not listed. A missing return link must not stop a sale:
+    // the invoice is created without it, and the order timeline says what to fix. Anything else is a real error.
+    const text = await r.text();
+    if (!text.includes('redirect-url-not-allowed')) throw new Error(`BTCPay create invoice 422: ${text.slice(0, 300)}`);
+    const { redirectURL: _u, redirectAutomatically: _a, ...checkout } = body.checkout;
+    r = await post({ ...body, checkout });
+    noReturnAddress = true;
+  }
   if (!r.ok) throw new Error(`BTCPay create invoice ${r.status}: ${(await r.text()).slice(0, 300)}`);
-  return (await r.json()) as Invoice;
+  const inv = (await r.json()) as Invoice;
+  return noReturnAddress ? { ...inv, noReturnAddress: true } : inv;
 }
 
 /**

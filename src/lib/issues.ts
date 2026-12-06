@@ -17,6 +17,7 @@
  */
 import type { Env, Issue, OrderView, Settings } from '../types';
 import { createRefund, type RefundVariant } from './btcpay';
+import { appOfShop, noRefundMessage } from './paymentApp';
 import { refundEmail, sendMail } from './mail';
 import { addEvent, closeOrder, getOrder, ISSUE_LABELS, markPaid } from './orders';
 import { now } from './util';
@@ -83,6 +84,8 @@ export async function acceptUnderpayment(env: Env, s: Settings, o: OrderView, no
  * when BTCPay refuses, so staff can fix the cause and try again.
  */
 export async function refundIssue(env: Env, s: Settings, o: OrderView, opts: { note: string; by: string; emailBuyer: boolean; fetchImpl?: typeof fetch }): Promise<Result> {
+  const app = appOfShop(s, env);
+  if (!app.refunds) return { ok: false, error: noRefundMessage(app) };
   const plan = refundPlan(o);
   if (!plan || !issueActions(o).includes('refund')) return { ok: false, error: 'This issue has nothing to refund from here.' };
   let pp: { id: string; viewLink: string };

@@ -4,6 +4,18 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Added: payment apps (OpenTill and BTCPay Server, side by side)
+- **Settings → Payments → Payment app.** Two apps are offered with equal standing, OpenTill first: **OpenTill**, a watch-only Bitcoin checkout you run on your own Cloudflare account, and **BTCPay Server**. Both speak the same invoice API, so the shop talks to either through the same client. Nothing changes for a shop that already uses BTCPay: with no saved choice, the API key says which app it is (`otk_` is OpenTill), and a BTCPay key keeps everything exactly as it was.
+- **Per-app checks.** An OpenTill API key (`otk_…`, which may contain `_` and `-`) and store id are checked by their own rules; BTCPay's rules are unchanged. A key made with only "modify invoices" now passes the test, because that permission includes creating and viewing invoices in both apps' permission lists (OpenTill documents it; BTCPay follows its own permission tree). A permission scoped to another store still grants nothing.
+- **Connection test for OpenTill** says "OpenTill" in its messages and reports whether this shop's address is on OpenTill's list of return addresses (when the key may read it). A missing address is a note, not a failure.
+- **Return addresses.** If OpenTill refuses the shop's return address because the owner has not listed it, the invoice is now created without the return link instead of failing, and the order's timeline says what to add. Any other error still fails as before.
+- **Refunds.** OpenTill never holds your funds, so refund buttons are not shown for it and the refund functions say to send the refund from your own wallet. BTCPay refunds are unchanged.
+- **OpenTill is pre-alpha.** Its own status notice applies, and by default it caps each invoice at 0.01 BTC per store. Bitpify does not change either.
+- **Switching app** needs the new app's server address, store id, API key and webhook secret, the owner's password and the authenticator step-up, like any other change of where buyers pay. The logs and the email to every owner now say "payment app connection".
+- The admin order page names the app in use ("OpenTill invoice", "Create OpenTill invoice").
+- Not in this change: holding invoices for approval inside OpenTill (a separate pull request). Event-log texts that say "BTCPay" are unchanged. No migration.
+- Credit: mrcrypthodl (pull request and code), Claude (co-author).
+
 ### Added: approve or decline each order by hand (off by default)
 - Turning off **Settings → Payments → Create the BTCPay invoice at checkout** (`payment.autoInvoice: false`) now means a complete "approve by hand" flow. Nothing changes while the setting stays on, which is the default.
 - **Checkout works before a payment app is connected.** With the setting off, the shop takes order requests even when BTCPay is not set up; the checkout page no longer says the shop isn't taking orders. It still needs the database, `ORDER_LINK_SECRET` and `PUBLIC_URL`.
