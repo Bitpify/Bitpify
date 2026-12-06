@@ -9,7 +9,7 @@ The button creates your own copy of Bitpify on your Cloudflare account, with its
 storage, and deploys it. You need no command line. It takes about ten minutes the first time, most of
 it spent on the Turnstile widget and the key generator.
 
-> The button lives in the template repository `Bitpify/bitpify-deploy`, which is built from this
+> The button lives in the template repository `Bitpify/Bitpify-deploy`, which is built from this
 > repository by `scripts/build-deploy-template.mjs` (see [For maintainers](#for-maintainers)).
 
 ## Before you click
@@ -62,7 +62,7 @@ that secret later works. Change the name, contact address, logo and products in 
 The button creates a copy, not a fork. To take a new release:
 
 ```bash
-git remote add upstream https://github.com/Bitpify/bitpify-deploy.git   # once
+git remote add upstream https://github.com/Bitpify/Bitpify-deploy.git   # once
 git pull upstream main && git push
 ```
 

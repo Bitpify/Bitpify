@@ -14,7 +14,7 @@ This repository is a copy, not a fork, so GitHub shows no "Sync" button. Pull a 
 the template repository, review it, and push:
 
 ```bash
-git remote add upstream https://github.com/Bitpify/bitpify-deploy.git   # once
+git remote add upstream https://github.com/Bitpify/Bitpify-deploy.git   # once
 git pull upstream main
 git push
 ```
