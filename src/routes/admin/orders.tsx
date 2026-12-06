@@ -468,7 +468,7 @@ r.get('/:id', async (c) => {
             {o.status === 'awaiting_payment' ? (
               <div class="card-section hstack">
                 <form class="inline" method="post" action={`/admin/orders/${o.id}/recheck`}><button class="btn" type="submit">Re-check payment</button></form>
-                {o.flag !== 'invoice_expired' ? <form class="inline" method="post" action={`/admin/orders/${o.id}/resend`}><button class="btn" type="submit">Email invoice again</button></form> : null}
+                {o.flag !== 'invoice_expired' && !awaitingApproval(o) ? <form class="inline" method="post" action={`/admin/orders/${o.id}/resend`}><button class="btn" type="submit">Email invoice again</button></form> : null}
                 <form class="inline right" method="post" action={`/admin/orders/${o.id}/mark-paid`} data-confirm="Mark as paid? Only if the money arrived (checked in BTCPay or paid outside it). The buyer gets a confirmation email.">
                   <button class="btn btn-primary" type="submit">Mark as paid</button>
                 </form>
@@ -633,6 +633,7 @@ r.post('/:id/decline', async (c) => {
 
 r.post('/:id/resend', async (c) => {
   const o = await load(c); if (!o) return c.notFound();
+  if (awaitingApproval(o)) { flash(c, 'err', 'This invoice is held for your approval, so there is nothing to send yet. The buyer gets it when you approve it.'); return back(c, o.id); }
   await emailInvoice(c.env, c.var.settings, o);
   flash(c, 'ok', `Invoice emailed to ${o.buyer_email}.`);
   return back(c, o.id);

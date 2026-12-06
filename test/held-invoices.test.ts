@@ -278,3 +278,74 @@ test("a BTCPay Server invoice carries no approval and is never held", async () =
   assert.ok(fresh.invoice_sent_at, "BTCPay behaves exactly as before");
   assert.equal(r.ok && !!r.checkoutUrl, true);
 });
+
+test("emailing the invoice again does nothing while it is held, and works after approval", async () => {
+  const h = await held();
+  const { emailInvoice } = await import("../src/lib/orders.ts");
+  const n = sent.length;
+  await emailInvoice(env(), settings, (await getOrder(db, h.id))!);
+  assert.equal(sent.length, n, "no payment link goes out for an invoice nobody can pay yet");
+  app.approve(h.invoiceId);
+  await approveAndRefresh(h.id);
+  const m = sent.length;
+  await emailInvoice(env(), settings, (await getOrder(db, h.id))!);
+  assert.equal(sent.length, m + 1, "after approval it is a normal invoice email");
+});
+
+test("two approvals seen at once adopt the new amount once, and the buyer is emailed once, after the order has the new amount", async () => {
+  const h = await held();
+  const asked = (await db.prepare("SELECT amount_cents FROM order_invoices WHERE invoice_id = ?1").bind(h.invoiceId).first<{ amount_cents: number }>())!.amount_cents;
+  app.approve(h.invoiceId, ((asked + 2000) / 100).toFixed(2));
+  await Promise.all([approveAndRefresh(h.id), approveAndRefresh(h.id), approveAndRefresh(h.id)]);
+  const o = (await getOrder(db, h.id))!;
+  assert.equal(o.invoice_hold, "approved");
+  assert.equal(o.invoice_total_cents, asked + 2000);
+  assert.equal(sent.filter((m) => m.text.includes("http://127.0.0.1:9911/i/")).length, 1, "one invoice email");
+  assert.equal((await events(h.id)).filter((m) => m.startsWith("Approved in")).length, 2, "one for the amount change and one for the approval");
+});
+
+test("when VAT is included in the prices, it is restamped for the shipping the owner added", async () => {
+  await db.prepare("INSERT OR REPLACE INTO tax_rates(country, rate_bps, updated_at) VALUES ('PT', 2300, 0)").run();
+  try {
+    const vatSettings = { ...settings, tax_mode: "inclusive" };
+    const o0 = await reserve();
+    const r = await ensureInvoice(env(), vatSettings, o0, { email: false, author: "checkout", fetchImpl: app.fetch });
+    assert.ok(r.ok);
+    const before = (await getOrder(db, o0.id))!;
+    assert.equal(before.vat_mode, "inclusive");
+    const asked = (await db.prepare("SELECT amount_cents FROM order_invoices WHERE invoice_id = ?1").bind(r.invoiceId).first<{ amount_cents: number }>())!.amount_cents;
+    app.approve(r.invoiceId, ((asked + 1000) / 100).toFixed(2));
+    await refreshFromBtcpay(env(), vatSettings, before, 0);
+    const after = (await getOrder(db, o0.id))!;
+    assert.equal(after.invoice_total_cents, asked + 1000);
+    assert.ok((after.vat_cents ?? 0) > (before.vat_cents ?? 0), "the VAT included in the total grew with the shipping");
+    assert.equal(after.vat_mode, "inclusive");
+  } finally {
+    await db.prepare("DELETE FROM tax_rates WHERE country = 'PT'").run();
+  }
+});
+
+test("an order flagged for a refused approval is not picked by the missed-webhook query, a waiting held one is", async () => {
+  const waiting = await held();
+  const refused = await held();
+  app.approve(refused.invoiceId, "999999.00");
+  await approveAndRefresh(refused.id);
+  assert.equal((await getOrder(db, refused.id))!.flag, "needs_attention");
+  const { results } = await db.prepare(`SELECT o.id FROM orders o JOIN cms_order_meta m ON m.order_id = o.id
+    WHERE o.status = 'awaiting_payment' AND m.btcpay_invoice_id IS NOT NULL
+      AND (m.invoice_hold = 'pending' AND m.invoice_status = 'New' AND COALESCE(m.flag, '') <> 'needs_attention')`).all<{ id: string }>();
+  const ids = results.map((r) => r.id);
+  assert.ok(ids.includes(waiting.id) && !ids.includes(refused.id));
+});
+
+test("every poll stamps its time, even for an order whose approval was refused", async () => {
+  const h = await held();
+  app.approve(h.invoiceId, "999999.00");
+  await db.prepare("UPDATE cms_order_meta SET invoice_checked_at = 1 WHERE order_id = ?1").bind(h.id).run();
+  const before = (await getOrder(db, h.id))!;
+  assert.equal(before.invoice_checked_at, 1);
+  await refreshFromBtcpay(env(), settings, before, 0);
+  const after = (await getOrder(db, h.id))!;
+  assert.equal(after.flag, "needs_attention");
+  assert.ok((after.invoice_checked_at ?? 0) > 1, "a stuck order's check time moves on, so it stops sorting first");
+});
