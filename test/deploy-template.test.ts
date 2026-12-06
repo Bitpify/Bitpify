@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { webcrypto } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import vm from "node:vm";
+import { isSealed, loadIndexer, loadOpener, loadSealer, open, rowAad, seal } from "../src/core/seal.ts";
+import { REQUIRED_PRODUCTION, runtimeConfigError } from "../src/lib/devmode.ts";
+
+const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+/** wrangler.jsonc: drop // comments that are outside strings. */
+function jsonc(text: string): any {
+  let out = "";
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) { out += ch; if (ch === "\\") out += text[++i]; else if (ch === '"') inString = false; continue; }
+    if (ch === '"') { inString = true; out += ch; continue; }
+    if (ch === "/" && text[i + 1] === "/") { while (i < text.length && text[i] !== "\n") i++; out += "\n"; continue; }
+    out += ch;
+  }
+  return JSON.parse(out);
+}
+const formFields = (text: string) => text.split("\n").filter((l) => /^[A-Z][A-Z0-9_]*=/.test(l)).map((l) => l.split("=")[0]);
+
+describe("key generator page", () => {
+  const html = read("docs/key-generator.html");
+  const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
+
+  it("makes keys the Worker accepts, and that belong together", async () => {
+    const ctx = vm.createContext({ btoa, Uint8Array, Array, String, crypto: webcrypto });
+    const generateKeys = vm.runInContext(`${script}\n;generateKeys`, ctx) as (c: unknown) => Promise<{ kid: string; values: Record<string, string> }>;
+    const { kid, values } = await generateKeys(webcrypto);
+    const sealer = (await loadSealer(values.PII_SEAL_PUBLIC_KEY))!;
+    const opener = (await loadOpener(values.PII_SEAL_PRIVATE_KEY))!;
+    assert.equal(sealer.kid, opener.kid);
+    assert.equal(sealer.kid, kid);
+    const blob = await seal(sealer, { name: "Example Buyer" }, rowAad("orders", "x"));
+    assert.ok(isSealed(blob));
+    assert.deepEqual(await open(opener, blob, rowAad("orders", "x")), { name: "Example Buyer" });
+    assert.ok(await loadIndexer(values.PII_INDEX_KEY));
+    assert.match(values.PASSWORD_PEPPER, /^[0-9a-f]{64}$/);
+    assert.match(values.ORDER_LINK_SECRET, /^[0-9a-f]{64}$/);
+    assert.ok(values.ADMIN_SETUP_TOKEN.length >= 16);
+    assert.equal(new Set(Object.values(values)).size, Object.keys(values).length);
+  });
+
+  it("fills the template form so that a production Worker agrees to serve", async () => {
+    const ctx = vm.createContext({ btoa, Uint8Array, Array, String, crypto: webcrypto });
+    const generateKeys = vm.runInContext(`${script}\n;generateKeys`, ctx) as (c: unknown) => Promise<{ values: Record<string, string> }>;
+    const { values } = await generateKeys(webcrypto);
+    const env = {
+      ...jsonc(read("deploy/wrangler.jsonc")).vars,
+      ...values,
+      PUBLIC_URL: "https://bitpify.example.workers.dev",
+      MAIL_FROM: "Example Shop <shop@example.com>",
+      PUBLIC_TURNSTILE_SITE_KEY: "0xSITEKEY",
+      TURNSTILE_SECRET_KEY: "0xSECRETKEY",
+    };
+    assert.equal(await runtimeConfigError(env, false), null);
+    assert.match((await runtimeConfigError({ ...env, PII_INDEX_KEY: "" }, false)) ?? "", /PII_INDEX_KEY is not set/);
+  });
+
+  it("cannot reach the network", () => {
+    assert.match(html, /http-equiv="Content-Security-Policy" content="default-src 'none'/);
+    assert.ok(!/(?:src|href)\s*=\s*["']?(?:https?:)?\/\//i.test(html), "no external src or href");
+    assert.ok(!/\b(?:fetch|XMLHttpRequest|WebSocket|sendBeacon)\b/.test(script));
+  });
+});
+
+describe("deploy template", () => {
+  const wrangler = jsonc(read("deploy/wrangler.jsonc"));
+  const fields = formFields(read("deploy/dev.vars.example"));
+  const patch = JSON.parse(read("deploy/package-patch.json"));
+
+  it("covers every value a production Worker requires", () => {
+    const provided = new Set([...fields, ...Object.keys(wrangler.vars)]);
+    const missing = REQUIRED_PRODUCTION.filter((n) => !n.startsWith("CF_ACCESS_") && !provided.has(n));
+    assert.deepEqual(missing, []);
+    assert.equal(wrangler.vars.ADMIN_WITHOUT_ACCESS, "1");
+  });
+
+  it("asks for each secret once, with no value filled in, and explains every field", () => {
+    assert.equal(new Set(fields).size, fields.length);
+    for (const l of read("deploy/dev.vars.example").split("\n")) if (/^[A-Z][A-Z0-9_]*=/.test(l)) assert.match(l, /=$/, `${l.split("=")[0]} must be empty`);
+    assert.deepEqual(Object.keys(patch.cloudflare.bindings).sort(), [...fields].sort());
+    for (const f of fields) assert.ok(!(f in wrangler.vars), `${f} is both a var and a form field`);
+  });
+
+  it("declares the bindings the Worker uses, with no fixed resource id", () => {
+    assert.equal(wrangler.d1_databases[0].binding, "DB");
+    assert.equal(wrangler.d1_databases[0].migrations_dir, "migrations");
+    assert.ok(!("database_id" in wrangler.d1_databases[0]));
+    assert.equal(wrangler.r2_buckets[0].binding, "MEDIA");
+    assert.equal(wrangler.images.binding, "IMAGES");
+    assert.ok(!("routes" in wrangler) && !("route" in wrangler));
+    assert.equal(wrangler.workers_dev, true);
+    assert.match(patch.scripts.deploy, /d1 migrations apply DB --remote && wrangler deploy$/);
+  });
+
+  it("builds a tree without CI, agent rules or test keys", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bitpify-template-"));
+    const out = join(dir, "out");
+    try {
+      execFileSync("node", ["scripts/build-deploy-template.mjs", out], { cwd: new URL("..", import.meta.url), stdio: "pipe" });
+      for (const f of ["wrangler.jsonc", ".dev.vars.example", "README.md", "TEMPLATE_SOURCE", "package.json", "src/index.tsx", "migrations/0001_shop.sql"]) assert.ok(existsSync(join(out, f)), f);
+      for (const f of [".github", "CLAUDE.md", "CLA.md", "wrangler.example.toml", "deploy"]) assert.ok(!existsSync(join(out, f)), `${f} must not be in the template`);
+      assert.ok(!/test_|dev-pepper|testkey/.test(readFileSync(join(out, ".dev.vars.example"), "utf8")));
+      const pkg = JSON.parse(readFileSync(join(out, "package.json"), "utf8"));
+      assert.equal(pkg.scripts.deploy, patch.scripts.deploy);
+      assert.equal(pkg.scripts.typecheck, "tsc -p .");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});

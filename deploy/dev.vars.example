@@ -1,0 +1,25 @@
+# Deploy form. Open docs/key-generator.html in your browser (it works offline) and paste its
+# six values into the fields below, then add the four marked "yours". Keep a copy of the
+# generated values in a password manager: lose the private key and every stored address is
+# unreadable, lose the pepper and every customer password is reset.
+
+# Public key of the customer-data keypair (generator).
+PII_SEAL_PUBLIC_KEY=
+# Private key of the same pair (generator). Secret.
+PII_SEAL_PRIVATE_KEY=
+# Key for the customer e-mail blind index (generator). Secret.
+PII_INDEX_KEY=
+# Password pepper (generator). Secret.
+PASSWORD_PEPPER=
+# Signs guest order-status links (generator). Secret.
+ORDER_LINK_SECRET=
+# Lets you create the owner account at /admin/setup (generator). Delete it afterwards.
+ADMIN_SETUP_TOKEN=
+# Yours: the address of the shop, with https and no trailing slash.
+PUBLIC_URL=
+# Yours: sender of shop e-mails, for example My Shop <shop@example.com>.
+MAIL_FROM=
+# Yours: Turnstile widget site key (Cloudflare dashboard, Turnstile, add widget; hostname = your shop address).
+PUBLIC_TURNSTILE_SITE_KEY=
+# Yours: the secret key of the same Turnstile widget.
+TURNSTILE_SECRET_KEY=

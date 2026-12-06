@@ -4,6 +4,13 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Added: Deploy to Cloudflare template and key generator
+- **One-click deploy**: `scripts/build-deploy-template.mjs` (`npm run build:deploy-template -- <dir>`) builds the tree for a template repository that the Deploy to Cloudflare button can use: a `wrangler.jsonc` without a fixed database id or domain (first deploy on `workers.dev`, admin behind the Bitpify sign-in), ten form fields, a `deploy` script that applies migrations first, and no CI, agent rules or test keys. `.github/workflows/deploy-template.yml` publishes it on each release once `DEPLOY_TEMPLATE_REPO` is set. See [docs/deploy-button.md](docs/deploy-button.md).
+- **Key generator** (`docs/key-generator.html`): makes the customer-data keys, pepper, order-link secret and setup token in the browser. A page-level policy blocks all network access. The same formats as `scripts/gen-pii-keys.mjs`, checked against the Worker's own code in a test.
+- A test fails if production requires a value the template form does not ask for.
+
+No migration. Existing deployments are not affected.
+
 ### Fixed: held invoices, after review
 - Staff "Email invoice again", the reminder job and subscription "pay renewal" can no longer hand out the payment link of an invoice that is still held; the button is hidden and the route says why.
 - When the approved amount adds shipping, the VAT stamped on the order is recalculated for it (it used to keep the figure from the original total), and the invoice record and the order's totals change in one step. Two approvals seen at once adopt it once, and only the one that adopted it emails the buyer.

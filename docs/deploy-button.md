@@ -1,0 +1,77 @@
+# Deploy to Cloudflare (one click)
+
+The button creates your own copy of Bitpify on your Cloudflare account, with its database and photo
+storage, and deploys it. You need no command line. It takes about ten minutes the first time, most of
+it spent on the Turnstile widget and the key generator.
+
+> The button lives in the template repository `Bitpify/bitpify-deploy`, which is built from this
+> repository by `scripts/build-deploy-template.mjs` (see [For maintainers](#for-maintainers)).
+
+## Before you click
+
+1. **A Cloudflare account** with Workers, D1 and R2 available. R2 asks for a payment method even
+   when you stay inside the free allowance. Check the current limits on Cloudflare's pricing pages:
+   Bitpify runs a cron every minute and resizes photos with the Images binding.
+2. **The address your shop will have.** The first deploy answers at
+   `https://bitpify.<your-account>.workers.dev` (your workers.dev name is under *Workers & Pages* in the
+   dashboard). You can move to your own domain afterwards.
+3. **A Turnstile widget** (Cloudflare dashboard → Turnstile → Add widget) for that address. Keep the
+   site key and the secret key. Without them checkout, sign-up and password reset refuse every request.
+4. **A sender address** for shop e-mails, for example `My Shop <shop@example.com>`. Sending needs a
+   Resend account; its key can be added in the admin afterwards.
+5. **The keys.** Download [key-generator.html](key-generator.html) (on GitHub: *Download raw file*),
+   open it in your browser and press *Generate keys*. It works offline, sends nothing anywhere and
+   stores nothing. Save the six values in a password manager before you close the page: without the
+   private key stored addresses cannot be read, and without the pepper every customer password is reset.
+
+## The form
+
+| Field | Where it comes from |
+|---|---|
+| `PII_SEAL_PUBLIC_KEY`, `PII_SEAL_PRIVATE_KEY`, `PII_INDEX_KEY`, `PASSWORD_PEPPER`, `ORDER_LINK_SECRET`, `ADMIN_SETUP_TOKEN` | the key generator |
+| `PUBLIC_URL` | the address from step 2, with `https://` and no trailing slash |
+| `MAIL_FROM` | step 4 |
+| `PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | step 3 |
+
+Leave the rest as it is. Cloudflare creates the database (`bitpify`) and the photo bucket
+(`bitpify-media`), applies every migration and deploys.
+
+## After the deploy
+
+1. Open `<your address>/admin/setup`, enter `ADMIN_SETUP_TOKEN` and choose the owner email and password.
+   Then delete the `ADMIN_SETUP_TOKEN` secret in the Worker's settings.
+2. **The admin is protected only by the Bitpify sign-in** (there is no Cloudflare Access in front of it).
+   Add a passkey and require two-step for every account in Settings → Staff right away, or put your own
+   Access application in front of `/admin*` and set `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD`.
+3. Connect BTCPay in Settings → Payments, and add the webhook it shows. Until then checkout is closed.
+4. Back up the keys offline, in two places.
+5. **A custom domain:** add it to the Worker (Settings → Domains & Routes), change the `PUBLIC_URL` secret,
+   and add the hostname to the Turnstile widget.
+
+## Updating
+
+The button creates a copy, not a fork. To take a new release:
+
+```bash
+git remote add upstream https://github.com/Bitpify/bitpify-deploy.git   # once
+git pull upstream main && git push
+```
+
+Migrations run before each deploy. Read [CHANGELOG.md](../CHANGELOG.md) first.
+
+## For maintainers
+
+- `deploy/` holds what the template adds: `wrangler.jsonc`, `dev.vars.example` (the form fields, no
+  values), `package-patch.json` (the deploy script and the help text under each field) and a short README.
+  It is not at this repository's root on purpose: a `wrangler.jsonc` here would take precedence over a
+  self-hoster's `wrangler.toml`.
+- `npm run build:deploy-template -- <new empty directory>` writes the template tree. It leaves out
+  `.github/`, `CLAUDE.md`, `CLA.md` and this repository's test-only `.dev.vars.example`.
+- `.github/workflows/deploy-template.yml` pushes the tree to the template repository when a release is
+  published. It does nothing until the variable `DEPLOY_TEMPLATE_REPO` is set; the secret
+  `DEPLOY_TEMPLATE_TOKEN` is a fine-grained token with *Contents: read and write* on that repository only.
+  Each run is a new commit on top, so deployers can `git pull`.
+- `test/deploy-template.test.ts` fails if a value that production requires is missing from the form,
+  if a field has no help text, or if the key generator makes keys the Worker would reject.
+- Before the first public announcement, deploy the template once on a spare Cloudflare account and
+  walk through this page.
