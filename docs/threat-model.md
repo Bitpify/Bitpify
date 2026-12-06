@@ -161,6 +161,7 @@ In order of how bad a loss is:
 | Bearer links in logs | Verify, reset and order-status links are never logged. | `src/lib/mail.ts` |
 | Notifications leak buyer data | ntfy and Telegram pings carry the order id, amount and items, never buyer details. | `src/core/notify.ts` |
 | External shell injects script into account pages | Documented, not prevented: pages framed by `SITE_SHELL_URL` keep `'unsafe-inline'` because Bitpify can't vet that HTML. The built-in storefront doesn't use it. | `src/views/shell.tsx`, `src/lib/csp.ts` |
+| Pull request content is sent to a third-party API for the automated review, and the review job holds a CI secret | Automatically only for pull requests from a branch of this repository (`pull_request`, never `pull_request_target`; forks get no secret and are skipped); a maintainer's manual run on a fork's pull request also sends that content. The model has no tools, its output only becomes a comment with `@` neutralised, files that are secrets by name are not sent (a secret inside another file is not caught, so none may be in a pull request), and the secret is a key made for this repository. Anyone who can push a branch here could read any Actions secret by editing a workflow, so the key should have a spend limit and be revoked if a write token leaks. | `.github/workflows/claude-review.yml`, `scripts/claude-review.mjs` |
 
 ## Internal review (November 2026)
 
