@@ -144,6 +144,8 @@ export interface OrderMeta {
   checkout_link: string | null;
   invoice_status: string | null;
   invoice_additional: string | null;
+  /** 'pending' while the payment app holds the invoice for the owner's decision, 'approved' once decided, null when it was never held (migrations/0053). */
+  invoice_hold: string | null;
   invoice_checked_at: number | null;
   /** Failed automatic invoice creates so far. Checkout counts as the first. */
   invoice_attempts: number;

@@ -88,7 +88,7 @@ export const ProductBadge: FC<{ status: string; class?: string }> = ({ status, c
   const [l, c] = PRODUCT_STATE[status] ?? [status, ''];
   return <span class={`badge ${c} ${cls ?? ''}`.trim()}>{l}</span>;
 };
-export const PayBadge: FC<{ o: Pick<OrderView, 'status' | 'flag'> }> = ({ o }) => {
+export const PayBadge: FC<{ o: Pick<OrderView, 'status' | 'flag'> & Partial<Pick<OrderView, 'invoice_hold' | 'invoice_status'>> }> = ({ o }) => {
   const [l, c] = paymentBadge(o);
   return <span class={`badge ${c}`}>{l}</span>;
 };

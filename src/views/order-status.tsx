@@ -4,7 +4,7 @@
 /** @jsxImportSource hono/jsx */
 import type { FC } from 'hono/jsx';
 import type { OrderLine, OrderView, Settings } from '../types';
-import { invoiceTotal } from '../lib/orders';
+import { awaitingApproval, invoiceTotal } from '../lib/orders';
 import { formatRate } from '../core/vat';
 import { paymentPolicy, productImageUrl } from '../lib/site';
 import { CARRIERS, fmtDate, money, relTime, trackingUrl } from '../lib/util';
@@ -67,7 +67,7 @@ export function maskEmail(email: string): string {
 export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings; full?: boolean; parcels?: ShipmentRow[]; digital?: DigitalBlock | null; reviewLinks?: { name: string; url: string }[] }> = ({ o, lines, s, full = false, parcels = [], digital = null, reviewLinks = [] }) => {
   const email = o.pii_erased_at ? '' : full ? o.buyer_email : maskEmail(o.buyer_email);
   const policy = paymentPolicy;
-  const invoiced = o.status !== 'reserved';
+  const invoiced = o.status !== 'reserved' && !awaitingApproval(o);
   const paid = o.status === 'paid' || o.status === 'shipped';
   const shipped = o.status === 'shipped';
   const delivered = shipped && !!o.delivered_at;
@@ -100,7 +100,10 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
       {o.status === 'reserved' ? (
         <div class="card"><h2>Order request received</h2><p class="muted" style="margin:4px 0 0">Your items are reserved. We'll email an on-chain Bitcoin invoice with the shipping cost included.</p></div>
       ) : null}
-      {o.status === 'awaiting_payment' && o.flag !== 'invoice_expired' && o.flag !== 'needs_attention' && o.flag !== 'processing' && o.checkout_link ? (
+      {o.status === 'awaiting_payment' && awaitingApproval(o) && o.flag !== 'invoice_expired' && o.flag !== 'needs_attention' ? (
+        <div class="card"><h2>Waiting for the shop to confirm</h2><p class="muted" style="margin:4px 0 0">Your items are reserved. We'll email you the invoice with the final amount, shipping included, as soon as the order is confirmed. Nothing to pay yet.</p></div>
+      ) : null}
+      {o.status === 'awaiting_payment' && !awaitingApproval(o) && o.flag !== 'invoice_expired' && o.flag !== 'needs_attention' && o.flag !== 'processing' && o.checkout_link ? (
         <div class="card">
           <div class="spread">
             <div><h2>Waiting for your payment</h2><div class="muted">Pay {money(invoiceTotal(o))} in on-chain Bitcoin. The BTC amount is fixed for {policy.invoiceExpiryHours} hours after the invoice is sent.</div></div>
@@ -111,7 +114,12 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
       {o.flag === 'processing' && o.status === 'awaiting_payment' ? (
         <div class="card"><h2>Payment received — confirming</h2><p class="muted" style="margin:4px 0 0">We've seen your transaction. The order counts as paid after {policy.confirmationsBeforeShipment} confirmations; nothing to do.</p></div>
       ) : null}
-      {o.flag === 'invoice_expired' && o.status === 'awaiting_payment' ? (
+      {o.flag === 'invoice_expired' && o.status === 'awaiting_payment' && o.invoice_hold === 'pending' ? (
+        <div class="card"><h2>The order was not confirmed in time</h2><p class="muted" style="margin:4px 0 0">{o.stock_release_at
+          ? `The shop did not confirm this order in time and nothing was charged. Your items stay reserved until ${fmtDate(o.stock_release_at)}. Write to ${s.contact_email} if you still want them.`
+          : `The shop did not confirm this order in time and nothing was charged. Write to ${s.contact_email} if you still want the items.`}</p></div>
+      ) : null}
+      {o.flag === 'invoice_expired' && o.status === 'awaiting_payment' && o.invoice_hold !== 'pending' ? (
         <div class="card"><h2>The invoice expired</h2><p class="muted" style="margin:4px 0 0">{o.stock_release_at
           ? `No payment arrived in the ${policy.invoiceExpiryHours}-hour window. Your items stay reserved until ${fmtDate(o.stock_release_at)}. Write to ${s.contact_email} if you still want them.`
           : `No payment arrived in the ${policy.invoiceExpiryHours}-hour window. Reply to the invoice email or write to ${s.contact_email} if you still want the items.`}</p></div>
