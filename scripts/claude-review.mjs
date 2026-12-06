@@ -47,6 +47,7 @@ for (const f of files) {
     /* not in the checkout */
   }
   if (regular) add(`full file ${f.filename}`, readFileSync(path, 'utf8'));
+  else omitted.push(`full file ${f.filename} (not read: not a regular file in the checkout)`);
 }
 
 // The repository's own rules come from the base branch, never from the pull request, so a pull
@@ -95,39 +96,57 @@ if (!input) {
   process.exit(0);
 }
 
-// Streamed: Node's fetch gives up if no response headers arrive within 300 s.
-const res = await fetch('https://api.anthropic.com/v1/messages', {
-  method: 'POST',
-  headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-  body: JSON.stringify({ model: MODEL, max_tokens: MAX_OUTPUT_TOKENS, stream: true, system, messages: [{ role: 'user', content: input }] }),
-  signal: AbortSignal.timeout(600_000),
-});
-if (!res.ok) throw new Error(`Claude API ${res.status}: ${(await res.text()).slice(0, 500)}`);
+// Streamed: Node's fetch gives up if no response headers arrive within 300 s. One retry for a busy or overloaded API.
+const call = async () => {
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+    body: JSON.stringify({ model: MODEL, max_tokens: MAX_OUTPUT_TOKENS, stream: true, system, messages: [{ role: 'user', content: input }] }),
+    signal: AbortSignal.timeout(600_000),
+  });
+  return res;
+};
+let res = await call();
+if ([429, 500, 502, 503, 529].includes(res.status)) {
+  await new Promise((r) => setTimeout(r, 20_000));
+  res = await call();
+}
+// A failed review says so on the pull request (status only, never the response body), then fails the job.
+const failed = (why) => {
+  comment(`**The review did not run: ${why}.** Nothing was reviewed. Run it again from Actions > Claude review > Run workflow.`);
+  throw new Error(why);
+};
+if (!res.ok) failed(`the Claude API answered ${res.status}`);
 let text = '';
 let stopReason = 'stream_cut_off';
 const used = { input_tokens: 0, output_tokens: 0 };
 let buffer = '';
-for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
-  buffer += chunk;
-  const lines = buffer.split('\n');
-  buffer = lines.pop();
-  for (const line of lines) {
-    if (!line.startsWith('data:')) continue;
-    const event = JSON.parse(line.slice(5));
-    if (event.type === 'error') throw new Error(`Claude API: ${JSON.stringify(event.error).slice(0, 500)}`);
-    if (event.type === 'message_start') Object.assign(used, event.message.usage);
-    if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') text += event.delta.text;
-    if (event.type === 'message_delta') {
-      Object.assign(used, event.usage);
-      stopReason = event.delta.stop_reason ?? stopReason;
+try {
+  for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
+    buffer += chunk;
+    const lines = buffer.split('\n');
+    buffer = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue;
+      const event = JSON.parse(line.slice(5));
+      if (event.type === 'error') failed(`the Claude API reported an error (${String(event.error?.type ?? 'unknown').slice(0, 40)})`);
+      if (event.type === 'message_start') Object.assign(used, event.message.usage);
+      if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') text += event.delta.text;
+      if (event.type === 'message_delta') {
+        Object.assign(used, event.usage);
+        stopReason = event.delta.stop_reason ?? stopReason;
+      }
     }
   }
+} catch (e) {
+  if (!String(e?.message).startsWith('the Claude API')) failed('the response stream broke');
+  throw e;
 }
 text = text.trim();
 const cost = (used.input_tokens * PRICE.input + used.output_tokens * PRICE.output) / 1e6;
 const usage = `${used.input_tokens} input and ${used.output_tokens} output tokens, about $${cost.toFixed(2)} (an estimate from rates set in this script)`;
 console.log(`stop_reason=${stopReason}; ${usage}`);
-if (!text) throw new Error(`no review text (stop_reason=${stopReason})`);
+if (!text) failed(`the model returned no text (stop_reason=${stopReason})`);
 
 comment(
   stopReason === 'end_turn' ? '' : `**Incomplete: the model stopped with \`${stopReason}\`.**`,
