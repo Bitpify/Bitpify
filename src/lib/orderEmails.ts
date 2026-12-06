@@ -52,7 +52,7 @@ export async function sendOrderEmails(env: Env, s: Settings, nowMs: number): Pro
   const wait = invoiceReminderMs();
   if (wait > 0) {
     const { results: open } = await env.DB.prepare(
-      `${ORDER_SELECT} WHERE o.status = 'awaiting_payment' AND m.flag = '' AND m.reminder_sent_at IS NULL AND m.checkout_link IS NOT NULL
+      `${ORDER_SELECT} WHERE o.status = 'awaiting_payment' AND m.flag = '' AND m.reminder_sent_at IS NULL AND m.checkout_link IS NOT NULL AND COALESCE(m.invoice_hold, '') <> 'pending'
          AND o.invoice_sent_at <= ?1 AND o.invoice_sent_at > ?2 ORDER BY o.invoice_sent_at LIMIT ?3`,
     ).bind(iso(nowMs - wait), iso(nowMs - invoiceExpiryMs()), BATCH).all<OrderView>();
     for (const o of await openOrders(open ?? [])) {

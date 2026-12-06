@@ -220,7 +220,7 @@ async function scheduled(ev: ScheduledController, env: Env) {
   // decision is checked for as long as it is held (the hold can outlast the three days).
   const { results: open } = await env.DB.prepare(
     `${ORDER_SELECT} WHERE o.status = 'awaiting_payment' AND m.btcpay_invoice_id IS NOT NULL
-       AND (m.invoice_checked_at IS NULL OR m.invoice_checked_at < ?) AND (m.updated_at > ? OR m.invoice_hold = 'pending') LIMIT 25`,
+       AND (m.invoice_checked_at IS NULL OR m.invoice_checked_at < ?) AND (m.updated_at > ? OR (m.invoice_hold = 'pending' AND m.invoice_status = 'New')) ORDER BY m.invoice_checked_at LIMIT 25`,
   ).bind(t - 4 * 60_000, t - 3 * 86400_000).all<OrderView>();
   for (const o of await openOrders(open)) await refreshFromBtcpay(env, s, o, 0);
 

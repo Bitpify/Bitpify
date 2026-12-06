@@ -4,6 +4,12 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Fixed: held invoices, after review
+- Staff "Email invoice again", the reminder job and subscription "pay renewal" can no longer hand out the payment link of an invoice that is still held; the button is hidden and the route says why.
+- When the approved amount adds shipping, the VAT stamped on the order is recalculated for it (it used to keep the figure from the original total), and the invoice record and the order's totals change in one step. Two approvals seen at once adopt it once, and only the one that adopted it emails the buyer.
+- The missed-webhook check only keeps polling a held invoice that is still waiting (`New`), and goes oldest-checked first, so expired or flagged ones cannot crowd out other open invoices.
+- No migration.
+
 ### Added: invoices held for the owner's approval (OpenTill)
 - **What it is.** An OpenTill store can hold each new invoice until its owner approves or declines it in the OpenTill dashboard (for shops that cannot quote the final price, shipping included, at checkout). Bitpify now understands that. Nothing changes for BTCPay Server, for an OpenTill store that does not hold invoices, or for any shop that has not connected OpenTill.
 - **While an invoice is held** the order is reserved and shows **Awaiting approval** in the admin and "Waiting for the shop to confirm" to the buyer. The buyer is not given a payment link, no payment clock starts, no reminder runs, and the buyer is emailed "we received your order" instead of an invoice. Checkout keeps the buyer on the order page.

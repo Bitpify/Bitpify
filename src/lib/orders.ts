@@ -25,6 +25,7 @@ import { emitWebhook } from './webhooks';
 import { expiryReleasePolicy, type ExpiryRelease } from '../core/paymentPolicy.ts';
 import { restoreOrder } from './site';
 import { appOfShop } from './paymentApp';
+import { loadTaxRates, orderVatForCountry, stampOrderVat, taxMode } from '../core/vat';
 import { IMAGE_REF_RE, keySlugSql, splitKey } from '../core/catalog';
 import { money, now } from './util';
 import { onOrderPaid } from './subscriptions';
@@ -136,7 +137,7 @@ export const itemDesc = (lines: OrderLine[]) => lines.map((l) => `${l.quantity}Ã
 export { issueStaffInvoice as sendInvoice } from './autoInvoice';
 
 export async function emailInvoice(env: Env, s: Settings, o: OrderView) {
-  if (!o.checkout_link) return;
+  if (!o.checkout_link || awaitingApproval(o)) return; // a held invoice cannot be paid yet
   const lines = await getLines(env.DB, o.id);
   const r = await sendMail(env, { to: o.buyer_email, ...invoiceEmail(s, o, lines, o.checkout_link, await orderLink(env, o.id)) });
   await addEvent(env.DB, o.id, 'email', r.ok ? 'Invoice emailed to the buyer' : `Invoice email failed: ${r.error}`);
@@ -286,16 +287,34 @@ async function onInvoiceApproved(env: Env, s: Settings, o: OrderView, rec: Issue
         `${name} approved an invoice at an amount this shop did not accept`);
       return (await getOrder(env.DB, o.id))!;
     }
-    const res = await env.DB.prepare('UPDATE order_invoices SET amount_cents = ?1 WHERE invoice_id = ?2 AND order_id = ?3 AND amount_cents = ?4')
-      .bind(approved, inv.id, o.id, rec.amount_cents).run();
-    if (res.meta.changes === 1) {
-      // VAT is not recalculated: it stays as stamped when the shop asked, and only the shipping line takes the difference.
-      const vat = o.vat_mode === 'exclusive' ? (o.vat_cents ?? 0) : 0;
-      const shipping = Math.max(0, approved - o.total_cents - vat);
-      await updateMeta(env.DB, o.id, { invoice_total_cents: approved, shipping_cents: shipping });
-      await addEvent(env.DB, o.id, 'payment', `Approved in ${name} at ${money(approved)}; the shop asked for ${money(rec.amount_cents)}. Shipping on the invoice is now ${money(shipping)}.`);
-      await notifyOwner(env, { title: `${o.id} approved in ${name} at a different amount`, body: `${o.id}: asked ${money(rec.amount_cents)}, approved ${money(approved)}.` });
+    // Shipping is what is left of the approved amount after the goods (and, when VAT is added on top, the VAT of that
+    // shipping, found in two passes because the VAT depends on it). VAT is restamped for the new shipping.
+    const mode = (o.vat_mode ?? taxMode(s)) as 'off' | 'inclusive' | 'exclusive';
+    const lines = await getLines(env.DB, o.id);
+    const rates = await loadTaxRates(env.DB);
+    const vatFor = (ship: number) => orderVatForCountry(rates, mode, o.buyer_country, lines.map((l) => l.line_cents), o.discount_cents ?? 0, ship);
+    let shipping = Math.max(0, approved - o.total_cents);
+    let vat = await vatFor(shipping);
+    if (mode === 'exclusive') {
+      for (let i = 0; i < 2; i++) {
+        shipping = Math.max(0, approved - o.total_cents - vat.vatCents);
+        vat = await vatFor(shipping);
+      }
     }
+    // One batch: the recorded amount (only if it still is what the shop recorded) and the order's totals move together.
+    const [res] = await env.DB.batch([
+      env.DB.prepare('UPDATE order_invoices SET amount_cents = ?1 WHERE invoice_id = ?2 AND order_id = ?3 AND amount_cents = ?4')
+        .bind(approved, inv.id, o.id, rec.amount_cents),
+      env.DB.prepare(`UPDATE cms_order_meta SET invoice_total_cents = ?1, shipping_cents = ?2, updated_at = ?3
+        WHERE order_id = ?4 AND EXISTS (SELECT 1 FROM order_invoices WHERE invoice_id = ?5 AND amount_cents = ?1)`)
+        .bind(approved, shipping, now(), o.id, inv.id),
+    ]);
+    // A concurrent delivery that lost the race stops here: the one that won finishes the approval, so the buyer is
+    // never emailed before the new amount is on the order.
+    if (res!.meta.changes !== 1) return (await getOrder(env.DB, o.id))!;
+    await stampOrderVat(env.DB, o.id, vat, mode);
+    await addEvent(env.DB, o.id, 'payment', `Approved in ${name} at ${money(approved)}; the shop asked for ${money(rec.amount_cents)}. Shipping on the invoice is now ${money(shipping)}.`);
+    await notifyOwner(env, { title: `${o.id} approved in ${name} at a different amount`, body: `${o.id}: asked ${money(rec.amount_cents)}, approved ${money(approved)}.` });
   }
   const moved = await env.DB.prepare("UPDATE cms_order_meta SET invoice_hold = 'approved', updated_at = ?1 WHERE order_id = ?2 AND invoice_hold = 'pending'").bind(now(), o.id).run();
   if (moved.meta.changes === 1) {
