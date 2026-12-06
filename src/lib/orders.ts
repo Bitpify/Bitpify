@@ -24,13 +24,14 @@ import { notifyOwner } from '../core/notify';
 import { emitWebhook } from './webhooks';
 import { expiryReleasePolicy, type ExpiryRelease } from '../core/paymentPolicy.ts';
 import { restoreOrder } from './site';
+import { appOfShop } from './paymentApp';
 import { IMAGE_REF_RE, keySlugSql, splitKey } from '../core/catalog';
 import { money, now } from './util';
 import { onOrderPaid } from './subscriptions';
 import { digitalBlock, onPaidDigital, revokeAccess } from './digital';
 
 const META_COLS = `m.source, m.shipping_cents, m.invoice_total_cents, m.btcpay_invoice_id, m.checkout_link, m.invoice_status,
-  m.invoice_additional, m.invoice_checked_at, COALESCE(m.invoice_attempts, 0) AS invoice_attempts, m.invoice_next_at, m.stock_release_at, m.invoice_invalidate_id,
+  m.invoice_additional, m.invoice_hold, m.invoice_checked_at, COALESCE(m.invoice_attempts, 0) AS invoice_attempts, m.invoice_next_at, m.stock_release_at, m.invoice_invalidate_id,
   COALESCE(m.flag, '') AS flag, COALESCE(m.flag_note, '') AS flag_note, m.paid_at,
   COALESCE(m.issue, '') AS issue, COALESCE(m.issue_invoice, '') AS issue_invoice, m.issue_at, m.issue_resolved_at, COALESCE(m.issue_resolution, '') AS issue_resolution, COALESCE(m.issue_payout_link, '') AS issue_payout_link,
   COALESCE(m.tracking_carrier, '') AS tracking_carrier, COALESCE(m.tracking_number, '') AS tracking_number,
@@ -90,8 +91,12 @@ export function canSendInvoice(o: Pick<OrderView, 'status' | 'flag' | 'stock_rel
   return o.status === 'reserved' || (o.status === 'awaiting_payment' && (o.flag === 'invoice_expired' || o.stock_release_at != null));
 }
 
-export function paymentBadge(o: Pick<OrderView, 'status' | 'flag'>): Badge {
+/** The payment app is holding the invoice for the owner's decision, and has not decided yet. */
+export const awaitingApproval = (o: Partial<Pick<OrderView, 'invoice_hold' | 'invoice_status'>>) => o.invoice_hold === 'pending' && o.invoice_status === 'New';
+
+export function paymentBadge(o: Pick<OrderView, 'status' | 'flag'> & Partial<Pick<OrderView, 'invoice_hold' | 'invoice_status'>>): Badge {
   if (o.flag === 'needs_attention') return ['Needs attention', 'b-bad'];
+  if (o.status === 'awaiting_payment' && awaitingApproval(o)) return ['Awaiting approval', 'b-warn'];
   switch (o.status) {
     case 'reserved': return ['Order request', 'b-warn'];
     case 'awaiting_payment':
@@ -234,12 +239,88 @@ async function onInvoiceUnpayable(env: Env, o: OrderView, kind: 'expired' | 'inv
   if (o.stock_release_at == null) await updateMeta(env.DB, o.id, { stock_release_at: now() + release.graceMs });
 }
 
+// ── Invoices held for the owner's decision (OpenTill's manual approval) ──────────────────────────────
+/**
+ * The most an approved amount may rise above what the shop asked for, and still be accepted without a person looking.
+ * It may never fall below the value of the goods (`total_cents`, after discounts and without shipping). Outside that,
+ * the order is flagged for staff: the decision was made in another app, so the shop does not take it blindly.
+ */
+export const APPROVED_AMOUNT_MAX_FACTOR = 3;
+
+/** "12.50" → 1250. Only a plain decimal with at most two places is a whole number of cents; anything else is not adopted. */
+function wholeCents(amount: unknown): number | null {
+  const v = String(amount);
+  if (!/^\d{1,12}(\.\d{1,2})?$/.test(v)) return null;
+  const cents = Math.round(Number(v) * 100);
+  return cents > 0 ? cents : null;
+}
+
+/**
+ * The payment app reports the invoice approved. Two things follow, each exactly once and each safe to repeat:
+ *
+ * 1. The amount. The owner may have changed it in the app (shipping added after the order). The shop adopts the new
+ *    amount only when everything agrees that this is the invoice it asked for: the shop's own record of it, for this
+ *    order, on this connection; the amount the app says was requested equals the amount the shop asked; same currency;
+ *    a whole number of cents; and inside the bounds above. The update is conditional on the old amount, so two
+ *    deliveries cannot both adopt. If any check fails nothing is adopted: the amount check in applyInvoice then keeps
+ *    treating a payment on it as money that is not the shop's, and the order is flagged.
+ * 2. The buyer. The first time the hold is seen as decided, the time to pay starts now and the invoice is emailed.
+ *
+ * The approval itself is trusted because only the app's owner can make it: OpenTill answers 403 to an API key that
+ * tries (dashboard only, with a passkey or recovery code). Core reads it back from the app, never from a webhook body.
+ */
+async function onInvoiceApproved(env: Env, s: Settings, o: OrderView, rec: IssuedInvoice, inv: Invoice): Promise<OrderView> {
+  if (o.status !== 'reserved' && o.status !== 'awaiting_payment') return o;
+  const name = appOfShop(s, env).short;
+  if (!invoiceAmountMatches(rec, inv)) {
+    const approved = wholeCents(inv.amount);
+    const asked = inv.approval?.requestedAmount;
+    const fine = approved !== null
+      && String(inv.currency).toUpperCase() === rec.currency.toUpperCase()
+      && typeof asked === 'string' && invoiceAmountMatches(rec, { amount: asked, currency: inv.currency })
+      && approved >= o.total_cents && approved <= rec.amount_cents * APPROVED_AMOUNT_MAX_FACTOR;
+    if (!fine) {
+      const what = `${String(inv.amount).slice(0, 24)} ${String(inv.currency).slice(0, 8)}`;
+      await setFlag(env, o, 'needs_attention',
+        `${name} approved invoice ${inv.id.slice(0, 100)} at ${what}, which is not what this shop asked for (${money(rec.amount_cents)}) or is outside what it accepts without a person looking. It was not adopted. Check it in ${name}, then send a new invoice.`,
+        `${name} approved an invoice at an amount this shop did not accept`);
+      return (await getOrder(env.DB, o.id))!;
+    }
+    const res = await env.DB.prepare('UPDATE order_invoices SET amount_cents = ?1 WHERE invoice_id = ?2 AND order_id = ?3 AND amount_cents = ?4')
+      .bind(approved, inv.id, o.id, rec.amount_cents).run();
+    if (res.meta.changes === 1) {
+      // VAT is not recalculated: it stays as stamped when the shop asked, and only the shipping line takes the difference.
+      const vat = o.vat_mode === 'exclusive' ? (o.vat_cents ?? 0) : 0;
+      const shipping = Math.max(0, approved - o.total_cents - vat);
+      await updateMeta(env.DB, o.id, { invoice_total_cents: approved, shipping_cents: shipping });
+      await addEvent(env.DB, o.id, 'payment', `Approved in ${name} at ${money(approved)}; the shop asked for ${money(rec.amount_cents)}. Shipping on the invoice is now ${money(shipping)}.`);
+      await notifyOwner(env, { title: `${o.id} approved in ${name} at a different amount`, body: `${o.id}: asked ${money(rec.amount_cents)}, approved ${money(approved)}.` });
+    }
+  }
+  const moved = await env.DB.prepare("UPDATE cms_order_meta SET invoice_hold = 'approved', updated_at = ?1 WHERE order_id = ?2 AND invoice_hold = 'pending'").bind(now(), o.id).run();
+  if (moved.meta.changes === 1) {
+    await env.DB.prepare('UPDATE orders SET invoice_sent_at = ?1, updated_at = ?1 WHERE id = ?2').bind(new Date().toISOString(), o.id).run();
+    await addEvent(env.DB, o.id, 'payment', `Approved in ${name}: the buyer can pay now`);
+    await emailInvoice(env, s, (await getOrder(env.DB, o.id))!);
+  }
+  return (await getOrder(env.DB, o.id))!;
+}
+
+/** The owner declined the held invoice in the payment app: the order is cancelled, its stock goes back, and the buyer is told once. */
+async function onInvoiceDeclined(env: Env, s: Settings, o: OrderView): Promise<void> {
+  const name = appOfShop(s, env).short;
+  await updateMeta(env.DB, o.id, { invoice_hold: null });
+  if (!(await closeOrder(env, o, 'cancelled', false, name))) return;
+  await addEvent(env.DB, o.id, 'system', `Declined in ${name}`, name);
+  await sendDeclinedEmail(env, s, o, '');
+}
+
 export async function applyInvoice(env: Env, s: Settings, o: OrderView, inv: Invoice, release: ExpiryRelease = expiryReleasePolicy()): Promise<OrderView> {
   // Only invoices this shop created for this order, for the amount it asked,
   // can move it. Anything else that names the order (BTCPay metadata is free
   // text: pay buttons, other plugins and the BTCPay UI can all set it) is
   // flagged when money arrives on it, and never counts as payment.
-  const rec = await issuedInvoice(env.DB, inv.id);
+  let rec = await issuedInvoice(env.DB, inv.id);
   // A status only counts from the connection that created the invoice: another server cannot confirm it by echoing its id and amount.
   if (fromOtherConnection(env, rec)) {
     if (o.status === 'awaiting_payment') {
@@ -247,6 +328,11 @@ export async function applyInvoice(env: Env, s: Settings, o: OrderView, inv: Inv
       await raiseIssue(env, o, 'old_connection', inv.id);
     }
     return (await getOrder(env.DB, o.id))!;
+  }
+  // The owner decided a held invoice in the payment app (current invoice of this order only).
+  if (rec && rec.order_id === o.id && inv.id === o.btcpay_invoice_id && inv.approval?.status === 'approved') {
+    o = await onInvoiceApproved(env, s, o, rec, inv);
+    rec = (await issuedInvoice(env.DB, inv.id)) ?? rec;
   }
   if (!rec || rec.order_id !== o.id || !invoiceAmountMatches(rec, inv)) {
     if (inv.status === 'Settled' || inv.status === 'Processing') {
@@ -316,7 +402,8 @@ export async function applyInvoice(env: Env, s: Settings, o: OrderView, inv: Inv
       }
       break;
     case 'Invalid':
-      await onInvoiceUnpayable(env, o, 'invalid', release);
+      if (inv.approval?.status === 'declined') await onInvoiceDeclined(env, s, o);
+      else await onInvoiceUnpayable(env, o, 'invalid', release);
       break;
     case 'New':
       if (o.stock_release_at != null) await updateMeta(env.DB, o.id, { stock_release_at: null });
@@ -415,11 +502,15 @@ export async function declineOrder(env: Env, s: Settings, o: OrderView, reason: 
   const note = reason.replace(/\s+/g, ' ').trim().slice(0, 300);
   if (!(await closeOrder(env, o, 'cancelled', false, author))) return false;
   await addEvent(env.DB, o.id, 'system', `Order declined by ${author}${note ? `: ${note}` : ''}`, author);
-  if (o.buyer_email && o.buyer_email !== ERASED && o.buyer_email !== '[sealed]') {
-    const r = await sendMail(env, { to: o.buyer_email, ...orderDeclinedEmail(s, o, await getLines(env.DB, o.id), note) });
-    await addEvent(env.DB, o.id, 'email', r.ok ? 'Order-declined email sent to the buyer' : `Order-declined email failed: ${r.error}`);
-  }
+  await sendDeclinedEmail(env, s, o, note);
   return true;
+}
+
+/** The one "order declined" email to the buyer, recorded on the order's timeline. Nothing is sent to an erased address. */
+export async function sendDeclinedEmail(env: Env, s: Settings, o: OrderView, note: string): Promise<void> {
+  if (!o.buyer_email || o.buyer_email === ERASED || o.buyer_email === '[sealed]') return;
+  const r = await sendMail(env, { to: o.buyer_email, ...orderDeclinedEmail(s, o, await getLines(env.DB, o.id), note) });
+  await addEvent(env.DB, o.id, 'email', r.ok ? 'Order-declined email sent to the buyer' : `Order-declined email failed: ${r.error}`);
 }
 
 export const ERASED = '[erased]';

@@ -16,7 +16,7 @@ import { appOfShop } from '../../lib/paymentApp';
 import { invoiceAdminUrl } from '../../lib/btcpay';
 import { downloadsEmail, orderShippedEmail, sendMail, type DigitalBlock } from '../../lib/mail';
 import {
-  addEvent, canSendInvoice, closeOrder, declineOrder, emailInvoice, erasePii, getLines, getOrder, invoiceTotal, markPaid, ORDER_SELECT, orderLink,
+  addEvent, awaitingApproval, canSendInvoice, closeOrder, declineOrder, emailInvoice, erasePii, getLines, getOrder, invoiceTotal, markPaid, ORDER_SELECT, orderLink,
   refreshFromBtcpay, sendInvoice, updateMeta,
 } from '../../lib/orders';
 import { defaultShipping } from '../../lib/settings';
@@ -445,15 +445,22 @@ r.get('/:id', async (c) => {
               </form>
             ) : null}
 
+            {awaitingApproval(o) ? (
+              <div class="card-section">
+                <h3 class="mb-4">Approve or decline in {app.short}</h3>
+                <p class="muted">This invoice is held until you decide it in the {app.short} dashboard (it asks for your passkey or a recovery code; it cannot be done from here or with an API key). Change the amount there if you need to add shipping: this order follows the amount you approve. The buyer has been told the order is received, has no payment link yet, and is emailed the invoice when you approve. Decline there and the order is cancelled, its stock goes back, and the buyer is emailed.</p>
+              </div>
+            ) : null}
+
             {o.btcpay_invoice_id ? (
               <div class="card-section">
                 <dl class="kv">
                   <dt>{app.short} invoice</dt><dd>{app.id === 'btcpay' ? <a class="mono" href={invoiceAdminUrl(c.env, o.btcpay_invoice_id)} target="_blank" rel="noopener">{o.btcpay_invoice_id} ↗</a> : <span class="mono">{o.btcpay_invoice_id}</span>}</dd>
-                  <dt>Invoice status</dt><dd>{o.invoice_status}{o.invoice_additional && o.invoice_additional !== 'None' ? ` · ${o.invoice_additional}` : ''}</dd>
+                  <dt>Invoice status</dt><dd>{awaitingApproval(o) ? `Held for your approval in ${app.short}` : o.invoice_status}{o.invoice_additional && o.invoice_additional !== 'None' ? ` · ${o.invoice_additional}` : ''}{o.invoice_hold === 'approved' ? ` · approved in ${app.short}` : ''}</dd>
                   {o.invoice_sent_at ? <><dt>Invoiced</dt><dd>{fmtDate(Date.parse(o.invoice_sent_at))}</dd></> : null}
                   {o.paid_at ? <><dt>Paid</dt><dd>{fmtDate(o.paid_at)}</dd></> : null}
                   {txidList(o.payment_txids).map((t) => <><dt>Transaction</dt><dd class="mono">{explorerUrl(s.txid_explorer, t) ? <a href={explorerUrl(s.txid_explorer, t)} target="_blank" rel="noopener noreferrer">{t.slice(0, 12)}…{t.slice(-8)} ↗</a> : t}</dd></>)}
-                  {o.checkout_link && o.status === 'awaiting_payment' ? <><dt>Payment link</dt><dd><button type="button" class="btn btn-plain" style="height:24px;padding:0 6px" data-copy={o.checkout_link}>Copy link</button></dd></> : null}
+                  {o.checkout_link && o.status === 'awaiting_payment' && !awaitingApproval(o) ? <><dt>Payment link</dt><dd><button type="button" class="btn btn-plain" style="height:24px;padding:0 6px" data-copy={o.checkout_link}>Copy link</button></dd></> : null}
                 </dl>
               </div>
             ) : null}

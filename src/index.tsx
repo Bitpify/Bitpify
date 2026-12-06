@@ -216,10 +216,11 @@ async function scheduled(ev: ScheduledController, env: Env) {
     if (rq && rq.sent + rq.failed > 0) console.log('review requests', JSON.stringify(rq));
   }
 
-  // Missed-webhook self-heal: each open invoice re-checked at most every 4 min.
+  // Missed-webhook self-heal: each open invoice re-checked at most every 4 min. An invoice held for the owner's
+  // decision is checked for as long as it is held (the hold can outlast the three days).
   const { results: open } = await env.DB.prepare(
     `${ORDER_SELECT} WHERE o.status = 'awaiting_payment' AND m.btcpay_invoice_id IS NOT NULL
-       AND (m.invoice_checked_at IS NULL OR m.invoice_checked_at < ?) AND m.updated_at > ? LIMIT 25`,
+       AND (m.invoice_checked_at IS NULL OR m.invoice_checked_at < ?) AND (m.updated_at > ? OR m.invoice_hold = 'pending') LIMIT 25`,
   ).bind(t - 4 * 60_000, t - 3 * 86400_000).all<OrderView>();
   for (const o of await openOrders(open)) await refreshFromBtcpay(env, s, o, 0);
 

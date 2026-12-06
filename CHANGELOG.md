@@ -4,6 +4,18 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Added: invoices held for the owner's approval (OpenTill)
+- **What it is.** An OpenTill store can hold each new invoice until its owner approves or declines it in the OpenTill dashboard (for shops that cannot quote the final price, shipping included, at checkout). Bitpify now understands that. Nothing changes for BTCPay Server, for an OpenTill store that does not hold invoices, or for any shop that has not connected OpenTill.
+- **While an invoice is held** the order is reserved and shows **Awaiting approval** in the admin and "Waiting for the shop to confirm" to the buyer. The buyer is not given a payment link, no payment clock starts, no reminder runs, and the buyer is emailed "we received your order" instead of an invoice. Checkout keeps the buyer on the order page.
+- **When you approve** in OpenTill, the clock starts and the buyer is emailed the invoice once, however many times the approval is seen. **When you decline,** the order is cancelled, its stock goes back on sale, and the buyer gets the existing "order declined" email once.
+- **Changing the amount.** You may approve a different amount in OpenTill (to add shipping, say). Bitpify takes the new amount only when it is safe to: the invoice is the one this shop created for this order on this connection, the app says the shop asked for the amount the shop recorded, the currency is the same, the amount is a plain number with at most two decimals, it is not below the value of the goods and not above three times what was asked. The shipping line on the order takes the difference and the timeline records both amounts. If any check fails nothing is adopted and the order is flagged *Needs attention* for a person to look at.
+- **Trust.** The approval is read back from OpenTill over the authenticated connection, never from a webhook body, and OpenTill lets only its owner decide (an API key gets 403). A forged webhook cannot approve anything.
+- **If nobody decides,** the hold ends in OpenTill, the invoice expires, and the order follows the usual expired-invoice rules (stock is released after the grace period). The buyer page says the order was not confirmed in time, not that a payment was missed.
+- **Missed webhooks.** A held invoice is re-checked by the every-minute job for as long as it is held, even past the usual three days.
+- **OpenTill is pre-alpha** and by default caps each invoice at 0.01 BTC per store; this change does not alter either.
+- **Migration 0053** adds one nullable column, `cms_order_meta.invoice_hold`. It is additive and applies with `wrangler d1 migrations apply`; run it before deploying this code. Nothing is backfilled: existing orders were never held.
+- Credit: mrcrypthodl (pull request and code), Claude (co-author).
+
 ### Added: payment apps (OpenTill and BTCPay Server, side by side)
 - **Settings → Payments → Payment app.** Two apps are offered with equal standing, OpenTill first: **OpenTill**, a watch-only Bitcoin checkout you run on your own Cloudflare account, and **BTCPay Server**. Both speak the same invoice API, so the shop talks to either through the same client. Nothing changes for a shop that already uses BTCPay: with no saved choice, the API key says which app it is (`otk_` is OpenTill), and a BTCPay key keeps everything exactly as it was.
 - **Per-app checks.** An OpenTill API key (`otk_…`, which may contain `_` and `-`) and store id are checked by their own rules; BTCPay's rules are unchanged. A key made with only "modify invoices" now passes the test, because that permission includes creating and viewing invoices in both apps' permission lists (OpenTill documents it; BTCPay follows its own permission tree). A permission scoped to another store still grants nothing.
@@ -13,7 +25,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 - **OpenTill is pre-alpha.** Its own status notice applies, and by default it caps each invoice at 0.01 BTC per store. Bitpify does not change either.
 - **Switching app** needs the new app's server address, store id, API key and webhook secret, the owner's password and the authenticator step-up, like any other change of where buyers pay. The logs and the email to every owner now say "payment app connection".
 - The admin order page names the app in use ("OpenTill invoice", "Create OpenTill invoice").
-- Not in this change: holding invoices for approval inside OpenTill (a separate pull request). Event-log texts that say "BTCPay" are unchanged. No migration.
+- Not in this change: holding invoices for approval inside OpenTill (see the entry above). Event-log texts that say "BTCPay" are unchanged. No migration.
 - Credit: mrcrypthodl (pull request and code), Claude (co-author).
 
 ### Added: approve or decline each order by hand (off by default)

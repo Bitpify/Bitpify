@@ -15,6 +15,12 @@ export interface Invoice {
   checkoutLink: string;
   metadata?: Record<string, unknown>;
   /**
+   * Present only on an invoice the payment app holds for its owner's decision (OpenTill's manual approval). Always read
+   * back from the app over the authenticated connection, never taken from a webhook body. `requestedAmount` is what
+   * the shop asked for; `amount` is what was approved, which the owner may have changed (to add shipping, say).
+   */
+  approval?: { status: 'pending' | 'approved' | 'declined' | 'expired'; requestedAmount: string | null; decidedTime: number | null };
+  /**
    * Set by `createInvoice` (never by the server): the app refused this shop's return address, so the invoice was
    * made without one. OpenTill does that until the owner lists the shop's address in its dashboard.
    */

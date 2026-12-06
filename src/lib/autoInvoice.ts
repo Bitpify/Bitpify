@@ -40,6 +40,8 @@ import {
   addEvent, applyInvoice, connectionOf, closeOrder, emailInvoice, getLines, getOrder, invoiceAmountMatches, itemDesc, ORDER_SELECT, orderLink, recordInvoice,
 } from './orders';
 import { openOrders } from './pii';
+import { appOfShop } from './paymentApp';
+import { sendReceivedEmail } from './orderEmails';
 import { loadSettings } from './settings';
 import { invoiceExpiryMinutes, speedPolicy } from './site';
 import { money } from './util';
@@ -208,8 +210,8 @@ async function finishExisting(env: Env, o: OrderView): Promise<EnsureResult> {
   if (o.status === 'reserved') {
     const iso = new Date().toISOString();
     await env.DB.prepare(
-      "UPDATE orders SET status = 'awaiting_payment', invoice_sent_at = COALESCE(invoice_sent_at, ?1), updated_at = ?1 WHERE id = ?2 AND status = 'reserved'",
-    ).bind(iso, o.id).run();
+      "UPDATE orders SET status = 'awaiting_payment', invoice_sent_at = COALESCE(invoice_sent_at, ?3), updated_at = ?1 WHERE id = ?2 AND status = 'reserved'",
+    ).bind(iso, o.id, o.invoice_hold === 'pending' ? null : iso).run();
   }
   await env.DB.prepare(
     'UPDATE cms_order_meta SET invoice_next_at = NULL, invoice_claim = NULL, invoice_claim_at = NULL, invoice_invalidate_id = NULL, updated_at = ? WHERE order_id = ?',
@@ -220,7 +222,7 @@ async function finishExisting(env: Env, o: OrderView): Promise<EnsureResult> {
     created: false,
     order: fresh,
     invoiceId: fresh.btcpay_invoice_id ?? o.btcpay_invoice_id,
-    checkoutUrl: safeCheckoutUrl(env.BTCPAY_URL, fresh.checkout_link),
+    checkoutUrl: fresh.invoice_hold === 'pending' ? undefined : safeCheckoutUrl(env.BTCPAY_URL, fresh.checkout_link),
   };
 }
 
@@ -250,27 +252,32 @@ async function attachInvoice(
   created: boolean,
 ): Promise<boolean> {
   const currency = o.currency || 'EUR';
+  // OpenTill can hold a new invoice for its owner's decision. A held invoice has no address and cannot be paid, so the
+  // buyer is not given the link, no payment clock starts and no invoice email goes out until it is approved
+  // (applyInvoice, lib/orders.ts, sees that and takes it from there).
+  const held = inv.status === 'New' && inv.approval?.status === 'pending';
   await recordInvoice(env.DB, o.id, inv.id, total, currency, connectionOf(env));
   const res = await env.DB.prepare(
     `UPDATE cms_order_meta SET
        shipping_cents = ?1, invoice_total_cents = ?2, btcpay_invoice_id = ?3, checkout_link = ?4,
-       invoice_status = ?5, invoice_additional = ?6, invoice_checked_at = ?7,
+       invoice_status = ?5, invoice_additional = ?6, invoice_checked_at = ?7, invoice_hold = ?10,
        flag = '', flag_note = '', invoice_claim = NULL, invoice_claim_at = NULL, invoice_next_at = NULL,
        invoice_invalidate_id = NULL, stock_release_at = NULL, updated_at = ?7
      WHERE order_id = ?8 AND invoice_claim = ?9`,
   ).bind(
-    shippingCents, total, inv.id, link, inv.status, inv.additionalStatus || 'None', nowMs, o.id, token,
+    shippingCents, total, inv.id, link, inv.status, inv.additionalStatus || 'None', nowMs, o.id, token, held ? 'pending' : null,
   ).run();
   if (changesOf(res) < 1) return false;
   const iso = new Date(nowMs).toISOString();
   await env.DB.prepare(
-    "UPDATE orders SET status = 'awaiting_payment', invoice_sent_at = ?1, updated_at = ?1 WHERE id = ?2 AND status IN ('reserved','awaiting_payment')",
-  ).bind(iso, o.id).run();
+    "UPDATE orders SET status = 'awaiting_payment', invoice_sent_at = ?3, updated_at = ?1 WHERE id = ?2 AND status IN ('reserved','awaiting_payment')",
+  ).bind(iso, o.id, held ? null : iso).run();
   await addEvent(
     env.DB, o.id, 'payment',
     `${replacingId ? `New BTCPay invoice ${inv.id} (replaces ${replacingId})` : created ? `BTCPay invoice ${inv.id} created` : `BTCPay invoice ${inv.id} matched on retry`} — ${money(total)} incl. ${money(shippingCents)} shipping`,
     author,
   );
+  if (held) await addEvent(env.DB, o.id, 'payment', `Held in ${appOfShop(await loadSettings(env.DB), env).short} until you approve it there. The buyer cannot pay yet and has not been sent the invoice.`, author);
   return true;
 }
 
@@ -374,9 +381,12 @@ export async function ensureInvoice(
     if (inv.noReturnAddress) {
       await addEvent(env.DB, o.id, 'payment', `The payment app did not accept this shop's address as a return address, so the buyer is not led back here after paying. Add ${new URL(env.PUBLIC_URL).origin} to its list of return addresses (OpenTill dashboard → Settings → Return addresses).`);
     }
-    if (opts.email) await emailInvoice(env, settings, fresh);
+    const held = fresh.invoice_hold === 'pending';
+    // While held, the buyer is told the order is received (the invoice follows on approval) and stays on the order page.
+    if (held) { if (opts.email) await sendReceivedEmail(env, settings, fresh, nowMs); }
+    else if (opts.email) await emailInvoice(env, settings, fresh);
     if (inv.status !== 'New') fresh = await applyInvoice(env, settings, fresh, inv);
-    return { ok: true, created, order: fresh, invoiceId: inv.id, checkoutUrl: safeCheckoutUrl(env.BTCPAY_URL, fresh.checkout_link ?? link) };
+    return { ok: true, created, order: fresh, invoiceId: inv.id, checkoutUrl: held ? undefined : safeCheckoutUrl(env.BTCPAY_URL, fresh.checkout_link ?? link) };
   } catch (error) {
     return fail(error);
   }
