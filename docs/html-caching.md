@@ -54,7 +54,7 @@ Bitpify has no language or currency switch per visitor; if one is added, it must
 
 `html_cache_version` is a random value in `cms_settings`, read with the other settings on every request. A new value means no page cached before it is looked up again.
 
-- **Every admin change.** Any non-`GET` request to `/admin` by a signed-in staff member writes a new version after it runs (`routes/admin/index.tsx`). That covers products, collections, pages, posts, theme publish, settings, stock, reviews and anything added later. The theme editor's preview frame and its draft autosave are the exceptions: they change nothing a visitor sees until the theme is published.
+- **Every admin change.** Any non-`GET` request to `/admin` by a signed-in staff member that the permission check does not refuse (401 or 403) writes a new version after it runs (`routes/admin/index.tsx`). That covers products, collections, pages, posts, theme publish, settings, stock, reviews and anything added later. The theme editor's preview frame and its draft autosave are the exceptions: they change nothing a visitor sees until the theme is published.
 - **Stock moves outside the admin.** Placing an order, cancelling or expiring an unpaid one (whether staff, the payment app or the cron does it), editing an order request, recording a restocked return and cancelling a paid order with restock all write a new version in the same D1 batch as the stock change (`core/stock.ts`, `lib/orders.ts`). A test fails if a file outside the admin writes stock without it.
 - **Reviews changed outside the admin.** A shopper rewriting their review (it goes back to the queue and off the product page) or deleting their account (their reviews are erased) writes a new version in the same batch (`lib/reviews.ts`). The same test covers files that change `product_reviews`.
 - **Turning caching off** needs no version: the setting is read on every request, and with it off the Worker neither looks up nor stores.
@@ -75,7 +75,7 @@ So a cached page never shows a rate older than an uncached page could show at th
 
 - The Cache API is per data center and is not shared between them. The first visitor in each location renders the page.
 - The Cache API does nothing on `*.workers.dev` and in the dashboard preview: caching only works on a custom domain or route. Cloudflare says it is unavailable for Workers fronted by Cloudflare Access; Bitpify puts Access in front of the admin only, so a storefront route is not affected unless Access is set up in front of it.
-- A cache hit still runs the configuration check and reads the settings (one D1 query); it skips the theme, policies, catalog, stock and page reads.
+- A cache hit still runs the configuration check and reads the settings (one D1 query on a warm Worker: secrets and the catalog seed check are kept in memory); it skips the theme, policies, catalog, stock and page reads.
 - There is no purge button: a new version is the purge, and any save in the admin makes one.
 
 ## Checking it

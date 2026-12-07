@@ -100,7 +100,8 @@ test('every stock or review write outside the admin also bumps the cache version
 
 test('the admin bumps the version on every signed-in change', () => {
   const src = readFileSync('src/routes/admin/index.tsx', 'utf8');
-  assert.match(src, /admin\.use\('\*', loadAdmin\);\n[\s\S]{0,800}bumpHtmlCache\(c\.env\.DB\)/);
+  assert.match(src, /admin\.use\('\*', loadAdmin\);\n[\s\S]{0,1200}bumpHtmlCache\(c\.env\.DB\)/);
+  assert.match(src, /c\.res\.status === 401 \|\| c\.res\.status === 403 \|\|[\s\S]{0,200}return;\n\s*await bumpHtmlCache/, 'a refused admin request does not bump');
 });
 
 // ── Which responses may be stored ────────────────────────────────────────

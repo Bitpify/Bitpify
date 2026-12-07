@@ -83,7 +83,9 @@ admin.use('*', loadAdmin);
 // change nothing public (publishing does), so they keep the cache.
 admin.use('*', async (c, next) => {
   await next();
-  if (c.req.method === 'GET' || c.req.method === 'HEAD' || !c.var.admin || c.req.path.startsWith('/admin/theme/frame') || c.req.path === '/admin/theme/draft') return;
+  // A request refused by the permission check (401, 403) ran nothing, so it keeps the cache. Any other status still
+  // bumps: a handler that failed part-way may have written something.
+  if (c.req.method === 'GET' || c.req.method === 'HEAD' || !c.var.admin || c.res.status === 401 || c.res.status === 403 || c.req.path.startsWith('/admin/theme/frame') || c.req.path === '/admin/theme/draft') return;
   await bumpHtmlCache(c.env.DB).catch(() => console.error('storefront cache version not bumped'));
 });
 // Admin amounts show in BTC at the shop's current rate (views/ui.tsx <Amount>).
