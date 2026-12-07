@@ -3649,6 +3649,57 @@ console.log('Online store password');
   ok(!(await admin.get('/admin')).text.includes('Your online store is password protected'), 'the admin banner is gone');
 }
 
+console.log('Page caching (lib/htmlCache.ts)');
+{
+  const HC = 'x-bitpify-cache';
+  const twice = async (b, p) => { const a = await b.get(p); const z = await b.get(p); return [a, z]; };
+  let [a, z] = await twice(new Browser(), '/');
+  ok(!a.headers.get(HC) && !z.headers.get(HC), 'off by default: pages are not cached');
+  let x = await admin.follow(await admin.post('/admin/theme/preferences/caching', { html_cache: '1', html_cache_ttl: '5' }));
+  ok(x.text.includes('from 10 to 600') && !one("SELECT value v FROM cms_settings WHERE key = 'html_cache'")?.v, 'a time under 10 seconds is refused');
+  x = await admin.follow(await admin.post('/admin/theme/preferences/caching', { html_cache: '1', html_cache_ttl: '60' }));
+  ok(x.text.includes('Public pages are kept for up to 60 seconds') && one("SELECT value v FROM cms_settings WHERE key = 'html_cache'")?.v === '1', 'the owner turns page caching on in Preferences');
+  ok(!!one("SELECT 1 x FROM cms_activity WHERE what LIKE 'Online store: page caching turned on%'"), 'the change is logged');
+  const v = new Browser();
+  for (const p of ['/', '/shop', '/shop/silver-bar-1oz', '/collections', '/pay-with-bitcoin', '/shop?sort=price-asc']) {
+    [a, z] = await twice(v, p);
+    ok(a.status === 200 && a.headers.get(HC) === 'miss' && z.headers.get(HC) === 'hit' && z.text === a.text, `${p}: rendered once, then served from the cache`, `${a.headers.get(HC)} ${z.headers.get(HC)}`);
+  }
+  ok(z.headers.get('cache-control') === 'no-store' && !!z.headers.get('content-security-policy') && !z.headers.get('x-bitpify-cache-stored') && !z.headers.get('set-cookie'), 'a cached page keeps its security headers, tells browsers to keep nothing and sets no cookie');
+  for (const p of ['/shop/cart', '/shop/checkout', '/shop/order/received', '/search?q=silver', '/account/login', '/account', '/password', '/health', '/api/cms/me', '/admin/login', '/robots.txt', '/shop?next=/x']) {
+    [a, z] = await twice(v, p);
+    ok(!a.headers.get(HC) && !z.headers.get(HC), `${p}: never cached`);
+  }
+  for (const name of ['bp_sess', 'bp_flash', 'bp_storepass', 'bp_admin', 'bp_login_code']) {
+    const b = new Browser(); b.jar.set(name, 'x');
+    x = await b.get('/');
+    ok(x.status === 200 && !x.headers.get(HC), `a request carrying ${name} is never served from the cache`);
+  }
+  // A change made behind the admin's back stays hidden until the version moves; any admin change moves it.
+  const name0 = one("SELECT name FROM products WHERE slug = 'silver-bar-1oz'").name;
+  await v.get('/shop/silver-bar-1oz');
+  sql("UPDATE products SET name = 'Cache Probe Bar' WHERE slug = 'silver-bar-1oz'");
+  x = await v.get('/shop/silver-bar-1oz');
+  ok(x.headers.get(HC) === 'hit' && !x.text.includes('Cache Probe Bar'), 'within its time a cached page is served as stored');
+  const ver = one("SELECT value v FROM cms_settings WHERE key = 'html_cache_version'")?.v;
+  await admin.post('/admin/theme/preferences/caching', { html_cache: '1', html_cache_ttl: '60' });
+  ok(one("SELECT value v FROM cms_settings WHERE key = 'html_cache_version'")?.v !== ver, 'an admin change moves the cache version');
+  x = await v.get('/shop/silver-bar-1oz');
+  ok(x.headers.get(HC) === 'miss' && x.text.includes('Cache Probe Bar'), 'and the next visitor gets the page rendered again at once');
+  sql(`UPDATE products SET name = '${name0.replace(/'/g, "''")}' WHERE slug = 'silver-bar-1oz'`);
+  await admin.post('/admin/theme/preferences/caching', { html_cache: '1', html_cache_ttl: '60' });
+  // Password protection, set without the admin (no version change), still stops cached pages at once.
+  await v.get('/'); ok((await v.get('/')).headers.get(HC) === 'hit', 'home is cached again');
+  sql("INSERT INTO cms_settings(key, value) VALUES ('storefront_lock', '1') ON CONFLICT(key) DO UPDATE SET value = '1'");
+  x = await new Browser().get('/');
+  ok(x.status === 302 && !x.headers.get(HC), 'a password-protected store never serves a cached page');
+  sql("UPDATE cms_settings SET value = '0' WHERE key = 'storefront_lock'");
+  // Turning it off: no cached page from the very next request.
+  sql("UPDATE cms_settings SET value = '0' WHERE key = 'html_cache'");
+  x = await v.get('/');
+  ok(x.status === 200 && !x.headers.get(HC), 'turned off, cached pages stop at once');
+}
+
 console.log(out.join('\n'));
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

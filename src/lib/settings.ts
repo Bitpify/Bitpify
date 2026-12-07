@@ -38,6 +38,9 @@ export const DEFAULT_SETTINGS: Settings = {
   txid_explorer: '',
   storefront_lock: 0,
   storefront_message: '',
+  html_cache: 0,
+  html_cache_ttl: 60,
+  html_cache_version: '',
   abandoned_checkouts: 1,
   phone_policy: 'required',
   reviews_enabled: 0,
@@ -46,7 +49,7 @@ export const DEFAULT_SETTINGS: Settings = {
   payment_app: '',
 };
 
-const NUMERIC: (keyof Settings)[] = ['ship_domestic_cents', 'ship_intl_cents', 'low_stock_threshold', 'reserved_expiry_hours', 'require_staff_2fa', 'max_per_piece', 'max_open_orders', 'orders_per_ip_hour', 'pay_signed_off', 'pay_confirmations', 'pay_invoice_hours', 'pay_overpay_cents', 'pay_auto_invoice', 'pay_grace_minutes', 'pay_reminder_hours', 'storefront_lock', 'abandoned_checkouts', 'reviews_enabled', 'review_request_days'];
+const NUMERIC: (keyof Settings)[] = ['ship_domestic_cents', 'ship_intl_cents', 'low_stock_threshold', 'reserved_expiry_hours', 'require_staff_2fa', 'max_per_piece', 'max_open_orders', 'orders_per_ip_hour', 'pay_signed_off', 'pay_confirmations', 'pay_invoice_hours', 'pay_overpay_cents', 'pay_auto_invoice', 'pay_grace_minutes', 'pay_reminder_hours', 'storefront_lock', 'html_cache', 'html_cache_ttl', 'abandoned_checkouts', 'reviews_enabled', 'review_request_days'];
 
 export async function loadSettings(db: D1Database): Promise<Settings> {
   const s: any = { ...DEFAULT_SETTINGS };

@@ -24,6 +24,7 @@ import { orderVat, orderVatAdded } from "./vat.ts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { CURRENCY, getProducts, purchaseKeys, resolveKey, splitKey, type Product } from "./catalog.ts";
 import { ORDER_PREFIX } from "./store.ts";
+import { htmlCacheBump } from "./htmlCacheVersion.ts";
 
 /** `<prefix>-` + UTC `YYYYMMDD` + `-` + 8 lowercase hex chars. */
 export const ORDER_ID_PATTERN = new RegExp(`^${ORDER_PREFIX}-\\d{8}-[a-f0-9]{8}$`);
@@ -420,6 +421,8 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
     statements.push(db.prepare(DECREMENT_SQL).bind(line.quantity, now, line.slug));
     statements.push(db.prepare(GUARD_SQL).bind(line.slug));
   }
+  // Last, after the guards that read changes(): cached storefront pages show the new stock at once.
+  statements.push(htmlCacheBump(db));
 
   try {
     await db.batch(statements);
@@ -474,6 +477,7 @@ export async function restoreOrder(
            AND slug IN (SELECT slug FROM order_lines WHERE order_id = ?1)`,
       )
       .bind(orderId, now),
+    htmlCacheBump(db),
   ]);
 
   const restored = (results[0]?.results?.length ?? 0) === 1;
@@ -535,6 +539,7 @@ export async function editReservedOrder(
     db.prepare("UPDATE orders SET subtotal_cents = ?2, discount_cents = ?3, total_cents = ?4, vat_rate_bps = ?5, vat_cents = ?6 WHERE id = ?1")
       .bind(orderId, subtotalCents, discountCents, totalCents, vat.rateBps, vat.vatCents),
     db.prepare("UPDATE discount_redemptions SET amount_cents = MIN(amount_cents, ?2) WHERE order_id = ?1").bind(orderId, subtotalCents),
+    htmlCacheBump(db),
   );
   try {
     await db.batch(statements);
@@ -596,6 +601,7 @@ export async function recordReturn(
   if (input.restock) {
     for (const l of lines) stmts.push(db.prepare("UPDATE stock SET qty = qty + ?1, updated_at = ?2 WHERE slug = ?3").bind(l.quantity, new Date(now).toISOString(), l.slug));
   }
+  stmts.push(htmlCacheBump(db));
   const [ins] = await db.batch<{ id: number }>(stmts);
   return { id: ins.results[0].id, pieces: lines.reduce((n, l) => n + l.quantity, 0) };
 }

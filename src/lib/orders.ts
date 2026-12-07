@@ -30,6 +30,7 @@ import { IMAGE_REF_RE, keySlugSql, splitKey } from '../core/catalog';
 import { money, now } from './util';
 import { onOrderPaid } from './subscriptions';
 import { digitalBlock, onPaidDigital, revokeAccess } from './digital';
+import { htmlCacheBump } from '../core/htmlCacheVersion';
 
 const META_COLS = `m.source, m.shipping_cents, m.invoice_total_cents, m.btcpay_invoice_id, m.checkout_link, m.invoice_status,
   m.invoice_additional, m.invoice_hold, m.invoice_checked_at, COALESCE(m.invoice_attempts, 0) AS invoice_attempts, m.invoice_next_at, m.stock_release_at, m.invoice_invalidate_id,
@@ -505,7 +506,7 @@ export async function closeOrder(env: Env, o: OrderView, to: 'cancelled' | 'expi
       stmts.push(env.DB.prepare(
         `UPDATE stock SET qty = qty + (SELECT quantity FROM order_lines WHERE order_id = ?1 AND order_lines.slug = stock.slug), updated_at = ?2
           WHERE changes() = 1 AND slug IN (SELECT slug FROM order_lines WHERE order_id = ?1)`,
-      ).bind(o.id, iso));
+      ).bind(o.id, iso), htmlCacheBump(env.DB));
     }
     await env.DB.batch(stmts);
     const revoked = await revokeAccess(env.DB, o.id);

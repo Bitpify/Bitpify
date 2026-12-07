@@ -12,6 +12,7 @@ The rule: the owner edits business settings in the admin; platform and security 
 | Order limits (per item, per email, per IP) | Settings → Order limits | In the admin (part 1) |
 | Logo, favicon, menus, announcement, colors, fonts, tagline and footer text | Online store → Themes | In the admin |
 | Password protection (on/off, the store password, the message on the password page) | Online store → Preferences | In the admin |
+| Page caching (on/off, how long a copy is kept; off by default, see [html-caching.md](html-caching.md)) | Online store → Preferences | In the admin |
 | Abandoned checkouts (save carts that get an email but no order) | Settings → Checkout text | In the admin |
 | Shipping zones, rates, carriers | Settings → Shipping | In the admin |
 | VAT mode and rates | Settings → Taxes | In the admin |
