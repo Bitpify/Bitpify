@@ -4,6 +4,12 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+Nothing yet.
+
+## 1.1.0 — 2026-12-07
+
+Payment apps (OpenTill and BTCPay Server), order approval, invoices held for approval and the Deploy to Cloudflare template (its button is not yet tested end to end). One additive migration, `0053` (`cms_order_meta.invoice_hold`): run `wrangler d1 migrations apply` before deploying.
+
 ### Added: Deploy to Cloudflare template and key generator
 - **One-click deploy**: `scripts/build-deploy-template.mjs` (`npm run build:deploy-template -- <dir>`) builds the tree for a template repository that the Deploy to Cloudflare button can use: a `wrangler.jsonc` without a fixed database id or domain (first deploy on `workers.dev`, admin behind the Bitpify sign-in), ten form fields, a `deploy` script that applies migrations first, a neutral shop (`deploy/store.config.ts`) that reads its address from the form, and none of this repository's CI, agent rules, tests or test keys. Two-step sign-in is required from the first sign-in (`ADMIN_REQUIRE_2FA=1`), and the form links to the key generator at the exact commit the template was built from. `.github/workflows/deploy-template.yml` publishes it on each release once `DEPLOY_TEMPLATE_REPO` is set. See [docs/deploy-button.md](docs/deploy-button.md).
 - **Key generator** (`docs/key-generator.html`): makes the customer-data keys, pepper, order-link secret and setup token in the browser. A browser policy on the page stops it loading resources or making background requests; the form links to the exact commit, which is the real protection. The same formats as `scripts/gen-pii-keys.mjs`, checked against the Worker's own code in a test.
@@ -60,6 +66,10 @@ Not yet tested with the real button: see the status note in `docs/deploy-button.
 ### Added: CI and CodeQL badges
 - The README header shows the status of the CI and CodeQL workflows on `main`.
 - No code change, no migration.
+
+## 1.0.0 — 2026-12-02
+
+The first public release, one commit on a fresh repository. The release branch was cut on 2026-11-27; the entries above *Upgrading from 0.4.0* were merged after that and are part of 1.0.0.
 
 ### Changed: shorter CLA allowlist
 - One account that is no longer used was removed from the CLA allowlist in `.github/workflows/cla.yml` and from the list in CONTRIBUTING. The check stays off until the CLA is in force.
@@ -372,9 +382,9 @@ Migration: `0044_subscriptions` (three new tables, nothing changed in existing o
 - The "confirm with your password" notice now sits in the top bar in place of the search field, like the save bar, with a red dot and a *Go to password* button.
 - The save bar no longer jumps out of place when it shakes (clicking a link with unsaved changes): it shakes sideways where it stands.
 
-## 1.0.0 — 2026-11-27
+### Everything since 0.4.0
 
-The first stable release: everything below, since 0.4.0, in one version.
+As cut on the release branch on 2026-11-27: everything below, since 0.4.0, in one version.
 
 ### Upgrading from 0.4.0
 1. Back up the database (`npx wrangler d1 export <db> --remote --output backup.sql`).
