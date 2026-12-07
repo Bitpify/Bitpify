@@ -4,6 +4,14 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Added: theme editor gaps
+- **Layered showcase**: a "Picture motion" setting with the same choices as Image with text (none, zoom, grow, drift, float), none by default. The section now clips with `overflow: clip` instead of `hidden`, so scroll-linked animations on the pictures are no longer stopped.
+- **Blog posts**: a "Layout" setting, Grid (the default) or Carousel: one row of posts that scrolls sideways, snaps to each post, can be scrolled with the keyboard, and never moves on its own.
+- **Panel**: a "Panel" box on the content sections (rich text, featured products, collection list, image with text, blog posts, multicolumn, collapsible content, email signup, feature grid, logo list, stats, pricing, comparison, code). It puts the content in a rounded, bordered panel. Off by default.
+- **Product cards**: a theme setting "Show the second picture on hover", off by default. It uses the product's second picture, only on devices with a pointer, and swaps instantly for visitors who ask for reduced motion. Products with one picture are unchanged.
+- **Email signup**: the email field is now full width when the form stacks on narrow screens.
+- No migration.
+
 ### Added: Deploy to Cloudflare template and key generator
 - **One-click deploy**: `scripts/build-deploy-template.mjs` (`npm run build:deploy-template -- <dir>`) builds the tree for a template repository that the Deploy to Cloudflare button can use: a `wrangler.jsonc` without a fixed database id or domain (first deploy on `workers.dev`, admin behind the Bitpify sign-in), ten form fields, a `deploy` script that applies migrations first, a neutral shop (`deploy/store.config.ts`) that reads its address from the form, and none of this repository's CI, agent rules, tests or test keys. Two-step sign-in is required from the first sign-in (`ADMIN_REQUIRE_2FA=1`), and the form links to the key generator at the exact commit the template was built from. `.github/workflows/deploy-template.yml` publishes it on each release once `DEPLOY_TEMPLATE_REPO` is set. See [docs/deploy-button.md](docs/deploy-button.md).
 - **Key generator** (`docs/key-generator.html`): makes the customer-data keys, pepper, order-link secret and setup token in the browser. A browser policy on the page stops it loading resources or making background requests; the form links to the exact commit, which is the real protection. The same formats as `scripts/gen-pii-keys.mjs`, checked against the Worker's own code in a test.
