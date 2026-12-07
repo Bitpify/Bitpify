@@ -19,6 +19,14 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 - **Migration 0054** adds columns with defaults that keep today's behaviour: `shipping_rates.kind`, `pickup_area`, `pickup_address`, `pickup_instructions`; `shipping_zones.phone`; `orders.shipping_kind`, `shipping_rate_id`, `pickup_code_idx` (with a unique index where set). It is additive and applies with `wrangler d1 migrations apply`; run it before deploying this code. Nothing is backfilled: existing rates ship to an address, existing zones follow the store setting.
 - Not in this change: staff-created orders (Create order) stay address orders. A pickup order whose rate is later deleted tells the buyer to ask the shop where to collect it.
 
+### Added: theme editor gaps
+- **Layered showcase**: a "Picture motion" setting with the same choices as Image with text (none, zoom, grow, drift, float), none by default. The section now clips with `overflow: clip` instead of `hidden`, so scroll-linked animations on the pictures are no longer stopped.
+- **Blog posts**: a "Layout" setting, Grid (the default) or Carousel: one row of posts that scrolls sideways, snaps to each post, can be scrolled with the keyboard, and never moves on its own.
+- **Panel**: a "Panel" box on the content sections (rich text, featured products, collection list, image with text, blog posts, multicolumn, collapsible content, email signup, feature grid, logo list, stats, pricing, comparison, code). It puts the content in a rounded, bordered panel and keeps the section's own width (a newsletter or FAQ stays narrow). Off by default.
+- **Product cards**: a theme setting "Show the second picture on hover", off by default. It uses the product's second picture, only on devices with a pointer, and swaps instantly for visitors who ask for reduced motion. Products with one picture are unchanged.
+- **Email signup**: the email field is now full width when the form stacks on narrow screens.
+- No migration.
+
 ## 1.1.0 — 2026-12-07
 
 Payment apps (OpenTill and BTCPay Server), order approval, invoices held for approval and the Deploy to Cloudflare template (its button is not yet tested end to end). One additive migration, `0053` (`cms_order_meta.invoice_hold`): run `wrangler d1 migrations apply` before deploying.

@@ -105,6 +105,7 @@ export const ProductCard: FC<{ p: Product; stock: number | null; rate: BtcRate |
   <a class="p-card" href={`/shop/${p.slug}`}>
     <div class="p-img">
       {p.image ? <img src={productImageUrl(p.image)} srcset={imageSrcSet(productImageUrl(p.image)) || undefined} sizes={SIZES.card} alt="" loading={eager ? 'eager' : 'lazy'} decoding={eager ? undefined : 'async'} /> : <Icon name="image" />}
+      {p.images[1] ? <img class="p-img2" src={productImageUrl(p.images[1])} srcset={imageSrcSet(productImageUrl(p.images[1])) || undefined} sizes={SIZES.card} alt="" aria-hidden="true" loading="lazy" decoding="async" /> : null}
       {stock !== null && stock <= 0 ? <span class="p-sold">Sold out</span> : p.preorderNote ? <span class="p-pre">Pre-order</span> : !p.variants.length && saleOf(p.priceCents, p.compareAtCents) ? <span class="p-pre p-sale">Sale</span> : null}
     </div>
     <div class="p-body">

@@ -94,6 +94,7 @@ export function themeCss(theme: Theme): string {
     `body.shop{${vars}}`,
     `.p-sold{${badge}}`,
     hover, cards,
+    s.card_hover_image ? '@media (hover:hover){.p-card .p-img .p-img2{display:block;position:absolute;inset:0;background:var(--surface-2);opacity:0;transition:opacity .3s}.p-card:hover .p-img .p-img2,.p-card:focus-visible .p-img .p-img2{opacity:1}}@media (prefers-reduced-motion:reduce){.p-card .p-img .p-img2{transition:none}}' : '',
     s.card_show_btc ? '' : '.p-card .price-sub{display:none}',
     s.reveal_on_scroll ? '' : '.t-reveal{opacity:1!important;transform:none!important}',
     checkoutCss(theme),
@@ -293,6 +294,12 @@ html:not(.js) .t-announce-items > :first-child{display:block}
 .t-password-owner{font-size:.875em}
 .t-signup input{flex:1;height:44px}
 .t-signup .btn{height:44px}
+/* Section panel: a rounded, bordered box behind the content. Off unless the section's "Panel" box is ticked. */
+.t-section.has-box>.t-wrap{background:var(--surface);border:1px solid var(--border);border-radius:calc(var(--container-radius) + 4px);padding:clamp(24px,4vw,48px);width:calc(100% - 40px)}
+/* Blog posts as one row of cards that scrolls sideways and snaps; the scroller takes keyboard focus. */
+.t-blog .article-grid.car{display:flex;gap:22px;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;padding-bottom:10px}
+.t-blog .article-grid.car>.article-card{flex:0 0 min(320px,82%);scroll-snap-align:start}
+.t-blog .article-grid.car:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
 
 /* Hero */
 .t-hero{position:relative;overflow:hidden;padding:88px 0 72px}
@@ -481,15 +488,15 @@ html:not(.js) .t-announce-items > :first-child{display:block}
 .t-stats-row dd[data-count]{font-variant-numeric:tabular-nums}
 
 /* Layered showcase: back picture, front picture and chips at three depths. --py (scroll, -1…1) and --mx/--my (pointer) come from shop.js. */
-.t-show{padding:112px 0;overflow:hidden}
+.t-show{padding:112px 0;overflow:hidden;overflow:clip}
 .t-show-grid{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:64px;align-items:center}
 .t-show.lay-left .t-show-copy{order:2}
 .t-show-h{font-size:calc(clamp(34px,4.6vw,64px)*var(--hs,1));line-height:1.02;letter-spacing:-.035em;margin:10px 0 18px}
 .t-show-p{margin:0 0 14px;max-width:520px;color:var(--text-2);font-size:clamp(16px,1.4vw,19px);line-height:1.6}
 .t-show .t-buttons{margin-top:26px}
-.t-show-art{--d:0;--py:0;--mx:0;--my:0;position:relative;padding:7% 0 16%}
+.t-show-art{--d:0;--pa:0;--py:0;--mx:0;--my:0;position:relative;padding:7% 0 16%}
 .t-show-art[data-parallax=subtle]{--d:1}.t-show-art[data-parallax=strong]{--d:1.8}
-.t-show-back,.t-show-front{margin:0;border-radius:calc(var(--container-radius) + 4px);overflow:hidden;background:#0b0f11;box-shadow:0 40px 90px -24px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.07)}
+.t-show-back,.t-show-front{margin:0;border-radius:calc(var(--container-radius) + 4px);overflow:hidden;overflow:clip;background:#0b0f11;box-shadow:0 40px 90px -24px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.07)}
 .t-show-back img,.t-show-front img{display:block;width:100%;height:auto}
 .t-show-back{transform:translate3d(calc(var(--mx) * -8px * var(--d)),calc(var(--py) * 36px * var(--d)),0)}
 .t-show-ph{aspect-ratio:16/10;background:linear-gradient(160deg,var(--surface-2),var(--surface))}
@@ -518,10 +525,11 @@ html:not(.js) .t-announce-items > :first-child{display:block}
 /* Image with text: motion and a status chip. --py (-1…1) and --pa (its size) come from shop.js.
    Every motion moves or scales the whole frame, never the picture inside it, so no part of a screenshot is cut off. */
 .t-iwt-media{position:relative;--py:0;--pa:0}
-.t-iwt.fx-zoom .t-iwt-media{transform:scale(calc(1 - var(--pa) * .1));will-change:transform}
-.t-iwt.fx-grow .t-iwt-media{transform:scale(calc(1 - max(var(--py), 0) * .14));will-change:transform}
-.t-iwt.fx-drift .t-iwt-media{transform:translate3d(0,calc(var(--py) * 32px),0);will-change:transform}
+.t-iwt.fx-zoom .t-iwt-media,.t-show.fx-zoom .t-show-art{transform:scale(calc(1 - var(--pa) * .1));will-change:transform}
+.t-iwt.fx-grow .t-iwt-media,.t-show.fx-grow .t-show-art{transform:scale(calc(1 - max(var(--py), 0) * .14));will-change:transform}
+.t-iwt.fx-drift .t-iwt-media,.t-show.fx-drift .t-show-art{transform:translate3d(0,calc(var(--py) * 32px),0);will-change:transform}
 .t-iwt.fx-float .t-iwt-media{animation:t-float 7s ease-in-out infinite;box-shadow:0 30px 70px -30px rgba(0,0,0,.55)}
+.t-show.fx-float .t-show-art{animation:t-float 7s ease-in-out infinite}
 @keyframes t-float{0%,100%{translate:0 0}50%{translate:0 -12px}}
 .t-iwt-chip{position:absolute;left:18px;bottom:18px;z-index:2;transform:none}
 
@@ -566,7 +574,7 @@ html:not(.js) .t-announce-items > :first-child{display:block}
 .t-tl-body,.t-tl-pic{transition:opacity .7s ease,translate .9s cubic-bezier(.16,1,.3,1)}
 .js .t-tl-list[data-timeline] .t-tl-step:not(.on) .t-tl-body,.js .t-tl-list[data-timeline] .t-tl-step:not(.on) .t-tl-pic{opacity:.35;translate:0 24px}
 @media (max-width:860px){.t-tl-list{padding-left:52px;gap:56px}.t-tl-dot{left:-52px}.t-tl-rail{left:17px}.t-tl-step.has-pic{grid-template-columns:1fr;gap:24px}}
-@media (prefers-reduced-motion:reduce){.t-iwt .t-iwt-media,.t-iwt .t-iwt-media img,.t-tl-pic,.t-tl-pic img{transform:none!important;animation:none!important}.t-fcard,.t-tl-body,.t-tl-pic,.t-tl-dot{transition:none}.js [data-stagger]:not(.on) .t-fcard{opacity:1;transform:none}.js .t-tl-list[data-timeline]{--prog:1}.js .t-tl-list[data-timeline] .t-tl-step:not(.on) .t-tl-body,.js .t-tl-list[data-timeline] .t-tl-step:not(.on) .t-tl-pic{opacity:1;translate:none}.t-tl-step .t-tl-dot{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}.t-fcard-pic img{transition:none}}
+@media (prefers-reduced-motion:reduce){.t-iwt .t-iwt-media,.t-iwt .t-iwt-media img,.t-show .t-show-art,.t-tl-pic,.t-tl-pic img{transform:none!important;animation:none!important}.t-fcard,.t-tl-body,.t-tl-pic,.t-tl-dot{transition:none}.js [data-stagger]:not(.on) .t-fcard{opacity:1;transform:none}.js .t-tl-list[data-timeline]{--prog:1}.js .t-tl-list[data-timeline] .t-tl-step:not(.on) .t-tl-body,.js .t-tl-list[data-timeline] .t-tl-step:not(.on) .t-tl-pic{opacity:1;translate:none}.t-tl-step .t-tl-dot{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}.t-fcard-pic img{transition:none}}
 @media (prefers-reduced-motion:reduce){.t-marquee-track{animation:none;flex-wrap:wrap;justify-content:center;width:auto;gap:14px 0}.t-marquee-track li[aria-hidden]{display:none}.t-marquee{-webkit-mask-image:none;mask-image:none}.t-show-back,.t-show-front,.t-chip{transform:none!important}.t-chip-in{animation:none;transition:none}.js .t-show-art[data-parallax]:not(.on) .t-chip-in{opacity:1;scale:1}}
 
 .t-footer ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
@@ -591,7 +599,7 @@ html:not(.js) .t-announce-items > :first-child{display:block}
   .t-banner.h-small{min-height:240px}.t-banner.h-medium{min-height:360px}.t-banner.h-large{min-height:480px}
   .t-ss.h-small .t-ss-slide{min-height:240px}.t-ss.h-medium .t-ss-slide{min-height:360px}.t-ss.h-large .t-ss-slide{min-height:480px}
   .t-ss-content{padding:48px 20px 56px}.t-ss-arrows{display:none}
-  .t-signup{flex-direction:column}
+  .t-signup{flex-direction:column}.t-signup input{flex:none;width:100%}
   .t-hero{padding:56px 0 48px}
   .t-hero.l-split .t-wrap{grid-template-columns:1fr}
   .t-hero.l-cover{min-height:0;padding:96px 0 56px}

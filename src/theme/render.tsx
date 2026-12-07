@@ -136,7 +136,7 @@ type SectionFC = FC<{ n: Node; ctx: RenderCtx; index: number }>;
 const wrap = (n: Node, ctx: RenderCtx, cls: string, children: Child, style?: string) => {
   const reveal = ctx.theme.settings.reveal_on_scroll && !ctx.editor ? ' t-reveal' : '';
   return (
-    <section id={`s-${n.id}`} class={`t-section ${cls} scheme-${n.settings.color_scheme}${reveal}`} style={[hiddenStyle(n), style].filter(Boolean).join(';') || undefined} {...ed(ctx, 'section', n)}>
+    <section id={`s-${n.id}`} class={`t-section ${cls} scheme-${n.settings.color_scheme}${n.settings.panel ? ' has-box' : ''}${reveal}`} style={[hiddenStyle(n), style].filter(Boolean).join(';') || undefined} {...ed(ctx, 'section', n)}>
       {children}
     </section>
   );
@@ -299,11 +299,12 @@ const BlogPosts: SectionFC = ({ n, ctx }) => {
   const blog = (ctx.blogs ?? []).find((b) => b.handle === s.blog) ?? ctx.blogs?.[0];
   const posts = blog ? (ctx.articles ?? []).filter((a) => a.blog === blog.handle).slice(0, s.count) : [];
   const date = (ms: number | null) => (ms ? new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
+  const car = s.layout === 'carousel';
   return wrap(n, ctx, 't-products t-blog', (
     <div class="t-wrap">
       {s.heading || s.view_all ? <div class="t-head">{s.heading ? <h2 class="t-heading">{s.heading}</h2> : <span />}{s.view_all && blog ? <a href={`/blogs/${blog.handle}`}>View all →</a> : null}</div> : null}
       {posts.length ? (
-        <div class="article-grid" style={`grid-template-columns:repeat(${s.columns},minmax(0,1fr))`}>
+        <div class={car ? 'article-grid car' : 'article-grid'} style={car ? undefined : `grid-template-columns:repeat(${s.columns},minmax(0,1fr))`} tabindex={car ? 0 : undefined} role={car ? 'group' : undefined} aria-label={car ? s.heading || 'Blog posts' : undefined}>
           {posts.map((a) => (
             <a class="article-card" href={`/blogs/${a.blog}/${a.handle}`}>
               {s.show_image ? (a.image ? <Img src={imgUrl(a.image)} alt="" sizes={SIZES.column} /> : <span class="ph" aria-hidden="true" />) : null}
@@ -762,7 +763,8 @@ const Showcase: SectionFC = ({ n, ctx, index }) => {
   const front = s.image_front ? imgUrl(s.image_front) : '';
   const chips = visible(n.blocks, ctx).filter((b) => b.settings.label);
   const Tag = index === 0 ? 'h1' : 'h2';
-  return wrap(n, ctx, `t-show lay-${s.layout} depth-${s.depth}`, (
+  const motion = s.motion !== 'none' && !ctx.editor ? s.motion : '';
+  return wrap(n, ctx, `t-show lay-${s.layout} depth-${s.depth}${motion ? ` fx-${motion}` : ''}`, (
     <div class="t-wrap t-show-grid">
       <div class="t-show-copy">
         {s.eyebrow ? <p class="t-caption">{s.eyebrow}</p> : null}
@@ -770,7 +772,7 @@ const Showcase: SectionFC = ({ n, ctx, index }) => {
         {paragraphs(s.text).map((p) => <p class="t-show-p">{p}</p>)}
         {s.label && s.link ? <div class="t-buttons"><a class="btn btn-primary" href={s.link}>{s.label}</a></div> : null}
       </div>
-      <div class="t-show-art" data-parallax={s.depth !== 'none' && !ctx.editor ? s.depth : undefined}>
+      <div class="t-show-art" data-parallax={s.depth !== 'none' && !ctx.editor ? s.depth : undefined} data-scroll={motion && motion !== 'float' && s.depth === 'none' ? '' : undefined}>
         {back ? <figure class="t-show-back"><Img src={back} alt={s.image_alt || ''} sizes={SIZES.half} /></figure> : <div class="t-show-back t-show-ph" aria-hidden="true"></div>}
         {front ? <figure class="t-show-front"><Img src={front} alt={s.image_front_alt || ''} sizes={SIZES.gallery} /></figure> : null}
         {chips.length ? (
