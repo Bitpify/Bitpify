@@ -9,6 +9,7 @@
 import config from 'bitpify-store-config';
 import type { ProductSpec } from './config.ts';
 import type { ProductKind } from './digital.ts';
+import { checkAmount, termsOf, type PwywTerms } from './pwyw.ts';
 
 type D1Database = import('@cloudflare/workers-types').D1Database;
 
@@ -93,6 +94,13 @@ export type Product = {
   /** Up to 3 options. Empty: the product has no variants and sells under its slug. */
   options: ProductOption[];
   variants: Variant[];
+  /**
+   * Pay what you want (core/pwyw.ts): the buyer names the price, from `min` up to `max`, in the product's price unit
+   * (priceCents / priceSats are the minimum). Null for a fixed price, and always null on a product with variants.
+   */
+  pwyw: PwywTerms | null;
+  /** The BTC rate this product's store-currency prices were converted at (BTC-priced products), else null. */
+  perBtc: number | null;
   /** Lowest and highest price a buyer can pay (equal without variants). */
   minPriceCents: number;
   maxPriceCents: number;
@@ -133,6 +141,22 @@ export function resolveKey(p: Product, key: string): { key: string; title: strin
 }
 
 /**
+ * The store-currency price of one item of a pay-what-you-want product at the amount the buyer chose (in the
+ * product's price unit), or why it is refused. A fixed-price product never takes an amount. A BTC amount is
+ * converted at the rate the product was loaded with and must be worth at least one minor unit.
+ */
+export function chosenPrice(p: Product, key: string, amount: unknown):
+  { ok: true; unitCents: number; chosen: { amount: number; unit: PriceUnit; min: number; max: number } } | { ok: false; error: string } {
+  if (!p.pwyw || p.variants.length || splitKey(key).variantId) return { ok: false, error: 'This item has a fixed price.' };
+  if (p.unpriced) return { ok: false, error: 'This item can’t be bought right now.' };
+  const checked = checkAmount(p.pwyw, amount);
+  if (!checked.ok) return checked;
+  const unitCents = p.pwyw.unit === 'btc' ? (p.perBtc ? satsToCents(checked.amount, p.perBtc) : 0) : checked.amount;
+  if (!Number.isSafeInteger(unitCents) || unitCents < 1) return { ok: false, error: 'That amount is too small to pay.' };
+  return { ok: true, unitCents, chosen: { amount: checked.amount, unit: p.pwyw.unit, min: p.pwyw.min, max: p.pwyw.max } };
+}
+
+/**
  * An image reference that is safe to render: an uploaded file (lib/media.ts
  * key shape), or a same-origin site path: no `//` (protocol-relative URL to
  * another host) and no `..`.
@@ -169,6 +193,9 @@ type ProductRow = {
   download_days?: number;
   download_limit?: number;
   license_keys?: number;
+  pwyw?: number;
+  pwyw_suggested?: number | null;
+  pwyw_max?: number | null;
   slug: string;
   name: string;
   price_cents: number;
@@ -220,6 +247,8 @@ export function rowToProduct(row: ProductRow): Product {
     downloadDays: row.download_days ?? 30,
     downloadLimit: row.download_limit ?? 5,
     licenseKeys: row.license_keys === 1,
+    pwyw: termsOf(row),
+    perBtc: null,
     variants: [],
     priceUnit: row.price_unit === 'btc' ? 'btc' : 'fiat',
     unpriced: false,
@@ -269,6 +298,8 @@ async function withVariants(db: D1Database, products: Product[]): Promise<Produc
   for (const p of withOpts) {
     // Only variants whose values match the current options count.
     p.variants = (by.get(p.slug) ?? []).filter((v) => v.options.length === p.options.length && v.options.every((val, i) => p.options[i].values.includes(val)));
+    // Pay what you want is for products without variants (the admin refuses both together): a variant always has its own price.
+    if (p.variants.length) p.pwyw = null;
     if (p.priceUnit === 'btc') for (const v of p.variants) { v.priceSats = v.priceCents; v.compareAtSats = v.compareAtCents; }
     if (p.variants.length) {
       const prices = p.variants.map((v) => v.priceCents);
@@ -301,6 +332,7 @@ export async function withBtcPrices(products: Product[], perBtc?: number | null)
   for (const p of btc) {
     // No rate: 0 in the store currency (never shown as a price; the shop shows the BTC price only).
     if (!rate) p.unpriced = true;
+    p.perBtc = rate || null;
     const cents = (s: number) => (rate ? satsToCents(s, rate) : 0);
     p.priceCents = cents(p.priceSats ?? 0);
     p.compareAtCents = p.compareAtSats === null ? null : cents(p.compareAtSats);

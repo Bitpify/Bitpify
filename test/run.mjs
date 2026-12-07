@@ -3649,6 +3649,170 @@ console.log('Online store password');
   ok(!(await admin.get('/admin')).text.includes('Your online store is password protected'), 'the admin banner is gone');
 }
 
+console.log('Pay what you want and tips');
+{
+  const PW = 'name-your-price';
+  const pwBuyer = (email) => ({ ...shopOrder().buyer, email });
+  const placeOk = (x) => x.status === 201 && !!JSON.parse(x.text).orderId;
+  const lineOf = (id) => one(`SELECT * FROM order_lines WHERE order_id = '${id}'`);
+  // Admin: the price is the minimum; 0 is refused.
+  r = await admin.post('/admin/products/new', { ...newProduct, slug: PW, name: 'Name Your Price', price: '0.00', status: 'active', mintage: '', pwyw: '1', pwyw_suggested: '15.00' });
+  ok(!one(`SELECT slug FROM products WHERE slug = '${PW}'`) && r.text.includes('minimum price above 0'), 'pwyw: a minimum of 0 is refused, with the reason');
+  r = await admin.post('/admin/products/new', { ...newProduct, slug: PW, name: 'Name Your Price', price: '5.00', status: 'active', mintage: '', pwyw: '1', pwyw_suggested: '3.00' });
+  ok(!one(`SELECT slug FROM products WHERE slug = '${PW}'`), 'pwyw: a suggestion below the minimum is refused');
+  r = await admin.post('/admin/products/new', { ...newProduct, slug: PW, name: 'Name Your Price', price: '5.00', status: 'active', mintage: '', pwyw: '1', pwyw_suggested: '15.00', pwyw_max: '100.00' });
+  const pwRow = one(`SELECT price_cents, pwyw, pwyw_suggested, pwyw_max FROM products WHERE slug = '${PW}'`);
+  ok(r.loc === `/admin/products/${PW}` && pwRow?.pwyw === 1 && pwRow.price_cents === 500 && pwRow.pwyw_suggested === 1500 && pwRow.pwyw_max === 10000, 'pwyw: the product stores its minimum, suggestion and maximum', JSON.stringify(pwRow));
+  sql(`UPDATE stock SET qty = 40 WHERE slug = '${PW}'`);
+  let pg = await admin.get(`/admin/products/${PW}`);
+  ok(pg.text.includes('name="pwyw" value="1" checked') && pg.text.includes('name="pwyw_suggested" value="15.00"') && pg.text.includes('name="pwyw_max" value="100.00"'), 'pwyw: the edit form shows the terms');
+  await admin.post(`/admin/products/${PW}/plans`, { interval_count: '1', interval: 'month', discount_pct: '' });
+  ok(!one(`SELECT id FROM subscription_plans WHERE product_slug = '${PW}'`), 'pwyw: a subscription plan is refused on a pay-what-you-want product');
+  r = await admin.post(`/admin/products/${PW}/options`, { name_0: 'Size', values_0: 'S, M' });
+  ok(one(`SELECT options FROM products WHERE slug = '${PW}'`).options === '[]', 'pwyw: options are refused while it is on');
+  await admin.post(`/admin/products/${WHITE}/plans`, { interval_count: '2', interval: 'month', discount_pct: '' });
+  const whitePlan = one(`SELECT id FROM subscription_plans WHERE product_slug = '${WHITE}' AND active = 1`);
+  if (whitePlan) {
+    const wf = await admin.get(`/admin/products/${WHITE}`);
+    const field = (n) => (wf.text.match(new RegExp(`name="${n}" value="([^"]*)"`)) || [])[1] ?? '';
+    await admin.post(`/admin/products/${WHITE}`, { name: 'Silver Bar 1 oz', price: field('price'), status: 'active', sort: field('sort'), mintage: field('mintage'), weight: field('weight'), description: '', specs: '', pwyw: '1' });
+    ok(one(`SELECT pwyw FROM products WHERE slug = '${WHITE}'`).pwyw === 0, 'pwyw: a product with subscription plans cannot become pay what you want');
+    sql(`UPDATE subscription_plans SET active = 0 WHERE id = ${whitePlan.id}`);
+  }
+
+  // Storefront: an amount field prefilled with the suggestion.
+  pg = await visitor.get(`/shop/${PW}`);
+  ok(pg.text.includes('id="pwyw-amount"') && pg.text.includes('value="15.00"') && pg.text.includes('at least €5.00') && pg.text.includes('up to €100.00'), 'pwyw: the product page asks for the price, prefilled with the suggestion');
+  const pwData = JSON.parse(pg.text.match(/id="shop-data">([\s\S]*?)<\/script>/)[1]);
+  ok(pwData.products[PW]?.pwyw?.min === 500 && pwData.products[PW].pwyw.max === 10000, 'pwyw: the page data carries the bounds for the script');
+
+  // At the minimum, and above it.
+  r = await checkout(shopOrder({ lines: [{ slug: PW, qty: 1, amount: 500 }], buyer: pwBuyer('pwyw.min@example.com') }));
+  const pMin = JSON.parse(r.text).orderId;
+  let o = pMin ? order(pMin) : null;
+  ok(placeOk(r) && o.total_cents === 500 && lineOf(pMin).chosen_amount === 500 && lineOf(pMin).unit_price_cents === 500, 'pwyw: buying at the minimum', r.text);
+  ok(o && (await invoice(o.btcpay_invoice_id)).amount === (o.invoice_total_cents / 100).toFixed(2) && o.invoice_total_cents >= 500 + (o.shipping_cents ?? 0), 'pwyw: the invoice is for the chosen amount plus shipping', JSON.stringify(o));
+  r = await checkout(shopOrder({ lines: [{ slug: PW, qty: 2, amount: 2550 }], buyer: pwBuyer('pwyw.above@example.com') }));
+  const pAbove = JSON.parse(r.text).orderId;
+  o = pAbove ? order(pAbove) : null;
+  ok(placeOk(r) && o.subtotal_cents === 5100 && o.total_cents === 5100 && lineOf(pAbove).line_cents === 5100, 'pwyw: buying above the minimum', r.text);
+
+  // Below it, missing, tampered: refused, nothing held.
+  const held = qty(PW);
+  const refusedAmount = async (line, label) => {
+    const x = await checkout(shopOrder({ lines: [line], buyer: pwBuyer('pwyw.tamper@example.com') }));
+    const b = JSON.parse(x.text || '{}');
+    ok(x.status === 400 && b.field === 'lines.amount' && qty(PW) === held, `pwyw: ${label} is refused`, x.text);
+  };
+  await refusedAmount({ slug: PW, qty: 1, amount: 499 }, 'an amount below the minimum');
+  await refusedAmount({ slug: PW, qty: 1, amount: 10001 }, 'an amount above the maximum');
+  await refusedAmount({ slug: PW, qty: 1 }, 'a missing amount');
+  await refusedAmount({ slug: PW, qty: 1, amount: '1500' }, 'an amount sent as text');
+  await refusedAmount({ slug: PW, qty: 1, amount: 15.5 }, 'a fractional amount');
+  await refusedAmount({ slug: PW, qty: 1, amount: -1500 }, 'a negative amount');
+  await refusedAmount({ slug: PW, qty: 1, amount: 1e300 }, 'an absurd amount');
+  await refusedAmount({ slug: PW, qty: 1, priceCents: 1, unitPriceCents: 1, lineCents: 1 }, 'a price sent by the browser instead of an amount');
+  await refusedAmount({ slug: WHITE, qty: 1, amount: 1 }, 'an amount on a fixed-price product');
+  ok(!one("SELECT id FROM orders WHERE id IN (SELECT order_id FROM order_lines WHERE slug = 'silver-bar-1oz' AND unit_price_cents = 1)"), 'pwyw: no fixed-price line was ever priced from the browser');
+  r = await checkout(shopOrder({ lines: [{ slug: PW, qty: 1, amount: 1500, plan: 1 }], buyer: pwBuyer('pwyw.plan@example.com') }));
+  ok(r.status === 400 && JSON.parse(r.text).field === 'lines.plan', 'pwyw: it cannot be bought as a subscription');
+
+  // The totals preview prices the amount and names a bad one.
+  r = await visitor.req('POST', '/api/cms/discounts/preview', { json: { lines: [{ slug: PW, qty: 2, amount: 1234 }, { slug: WHITE, qty: 1 }] }, origin: W });
+  let pv = JSON.parse(r.text);
+  const whiteCents = one(`SELECT price_cents FROM products WHERE slug = '${WHITE}'`).price_cents;
+  ok(pv.subtotalCents === 2468 + whiteCents && pv.lineErrors.length === 0, 'pwyw: the totals preview prices the chosen amount', r.text);
+  r = await visitor.req('POST', '/api/cms/discounts/preview', { json: { lines: [{ slug: PW, qty: 1, amount: 1 }] }, origin: W });
+  pv = JSON.parse(r.text);
+  ok(pv.subtotalCents === 0 && pv.lineErrors[0]?.slug === PW, 'pwyw: the preview leaves out and names an amount it would refuse', r.text);
+
+  // Tips: off by default.
+  r = await checkout(shopOrder({ lines: [{ slug: PW, qty: 2, amount: 2000 }], buyer: pwBuyer('pwyw.tipoff@example.com'), tip: { percent: 10 } }));
+  ok(r.status === 400 && JSON.parse(r.text).field === 'tip', 'tips: refused while the shop offers none', r.text);
+  ok(!(await visitor.get('/shop/checkout')).text.includes('id="tip-box"'), 'tips: no tip box at checkout by default');
+  const phone = one("SELECT value v FROM cms_settings WHERE key = 'phone_policy'")?.v ?? 'required';
+  const ckText = { checkout_ack: '', abandoned_checkouts: '1', phone_policy: phone };
+  await admin.post('/admin/settings/checkout-text', { ...ckText, tips_enabled: '1', tip_percents: '5, 10, 50', tip_custom: '1', tip_max_percent: '20' });
+  ok(one("SELECT value v FROM cms_settings WHERE key = 'tips_enabled'")?.v !== '1', 'tips: a suggested percentage above the cap is refused');
+  await admin.post('/admin/settings/checkout-text', { ...ckText, tips_enabled: '1', tip_percents: '5, 10, 15', tip_custom: '1', tip_max_percent: '20' });
+  ok(one("SELECT value v FROM cms_settings WHERE key = 'tips_enabled'")?.v === '1' && one("SELECT value v FROM cms_settings WHERE key = 'tip_percents'")?.v === '5,10,15', 'tips: the owner turns them on with three percentages');
+  pg = await visitor.get('/shop/checkout');
+  ok(pg.text.includes('id="tip-box"') && pg.text.includes('value="p10"') && pg.text.includes('value="custom"') && pg.text.includes('up to 20%'), 'tips: checkout offers no tip, the percentages and a custom amount');
+
+  // Same goods with and without a tip: same shipping and VAT; the tip is its own amount on top.
+  r = await checkout(shopOrder({ lines: [{ slug: PW, qty: 2, amount: 2000 }], buyer: pwBuyer('pwyw.notip@example.com') }));
+  const noTip = order(JSON.parse(r.text).orderId);
+  r = await checkout(shopOrder({ lines: [{ slug: PW, qty: 2, amount: 2000 }], buyer: pwBuyer('pwyw.tip@example.com'), tip: { percent: 10 } }));
+  const tipId = JSON.parse(r.text).orderId;
+  const withTip = tipId ? order(tipId) : null;
+  ok(placeOk(r) && withTip.tip_cents === 400 && withTip.total_cents === 4400 && withTip.subtotal_cents === 4000 && withTip.tip_max_pct === 20, 'tips: 10% of the items is added to the order', r.text);
+  ok(withTip && withTip.shipping_cents === noTip.shipping_cents && withTip.vat_cents === noTip.vat_cents && withTip.invoice_total_cents === noTip.invoice_total_cents + 400, 'tips: no shipping or VAT on the tip; the invoice grows by exactly the tip', JSON.stringify({ withTip, noTip }));
+  ok((await invoice(withTip.btcpay_invoice_id)).amount === (withTip.invoice_total_cents / 100).toFixed(2), 'tips: the BTCPay invoice includes the tip');
+  r = await checkout(shopOrder({ lines: [{ slug: PW, qty: 2, amount: 2000 }], buyer: pwBuyer('pwyw.tip12@example.com'), tip: { percent: 12 } }));
+  ok(r.status === 400 && JSON.parse(r.text).field === 'tip', 'tips: a percentage the shop does not offer is refused');
+  r = await checkout(shopOrder({ lines: [{ slug: PW, qty: 2, amount: 2000 }], buyer: pwBuyer('pwyw.tipcap@example.com'), tip: { cents: 801 } }));
+  ok(r.status === 400 && JSON.parse(r.text).field === 'tip', 'tips: a custom tip above the cap is refused');
+  r = await checkout(shopOrder({ lines: [{ slug: PW, qty: 2, amount: 2000 }], buyer: pwBuyer('pwyw.tipcap@example.com'), tip: { cents: 800 } }));
+  ok(placeOk(r) && order(JSON.parse(r.text).orderId).tip_cents === 800, 'tips: a custom tip at the cap is taken');
+  r = await checkout(shopOrder({ lines: [{ slug: PW, qty: 1, amount: 2000 }], buyer: pwBuyer('pwyw.tipneg@example.com'), tip: { cents: -100 } }));
+  ok(r.status === 400, 'tips: a negative tip is refused');
+  r = await visitor.req('POST', '/api/cms/discounts/preview', { json: { lines: [{ slug: PW, qty: 2, amount: 2000 }], tip: { percent: 15 } }, origin: W });
+  pv = JSON.parse(r.text);
+  ok(pv.tipCents === 600 && pv.totalCents === 4600, 'tips: the preview shows the tip and the total with it', r.text);
+
+  // Order pages, summary, export, webhook body.
+  pg = await admin.get(`/admin/orders/${tipId}`);
+  ok(pg.text.includes('Tip from the buyer') && pg.text.includes('the buyer chose €20.00 each'), 'admin: the order shows the buyer’s chosen amount and the tip as its own line');
+  pg = await new Browser().get(guestLinkFor(tipId));
+  ok(pg.text.includes('Your price: €20.00 each') && pg.text.includes('>Tip<'), 'buyer: the order page shows the chosen price and the tip');
+  ok((await admin.get('/admin/orders/export.csv')).text.split('\n')[0].includes('tip_cents'), 'admin: the orders export has a tip column');
+
+  // Paid: a refund never exceeds what was paid, tip included.
+  await mock(`/_set/${withTip.btcpay_invoice_id}`, { status: 'Settled' });
+  await mock(`/_webhook/${withTip.btcpay_invoice_id}`, { type: 'InvoiceSettled' });
+  ok(order(tipId).status === 'paid', 'pwyw: the tipped order is paid');
+  const paidCents = order(tipId).invoice_total_cents;
+  r = await admin.post(`/admin/orders/${tipId}/refund`, { amount: ((paidCents + 1) / 100).toFixed(2) });
+  ok(!one(`SELECT id FROM order_refunds WHERE order_id = '${tipId}'`), 'refunds: more than was paid is refused');
+  r = await admin.post(`/admin/orders/${tipId}/refund`, { amount: ((paidCents - 100) / 100).toFixed(2) });
+  r = await admin.post(`/admin/orders/${tipId}/refund`, { amount: '1.01' });
+  r = await admin.post(`/admin/orders/${tipId}/refund`, { amount: '1.00' });
+  const refunded = one(`SELECT COALESCE(SUM(amount_cents), 0) n, COUNT(*) c FROM order_refunds WHERE order_id = '${tipId}'`);
+  ok(refunded.n === paidCents && refunded.c === 2, 'refunds: the paid amount (tip included) can be refunded, and not a cent more', JSON.stringify(refunded));
+
+  // A tampered amount is caught before any new invoice is created.
+  sql(`UPDATE order_lines SET chosen_amount = 100 WHERE order_id = '${pAbove}'`);
+  sql(`UPDATE cms_order_meta SET flag = 'invoice_expired' WHERE order_id = '${pAbove}'`);
+  const before = (await invoices()).length;
+  r = await admin.post(`/admin/orders/${pAbove}/invoice`, { shipping: '0' });
+  ok((await invoices()).length === before && one(`SELECT flag FROM cms_order_meta WHERE order_id = '${pAbove}'`).flag === 'needs_attention', 'pwyw: a stored amount that no longer fits its bounds is never re-invoiced; the order needs attention');
+
+  // Abandoned checkout: the recovery link brings back the chosen amount.
+  const ckToken = 'pwywCheckoutToken_' + 'a'.repeat(30);
+  await visitor.req('POST', '/api/cms/checkouts', { json: { token: ckToken, email: 'pwyw.abandon@example.com', name: 'A', country: 'Germany', lines: [{ slug: PW, qty: 1, amount: 4200 }], discountCode: '' }, origin: W });
+  const ck = one(`SELECT id, subtotal_cents, lines FROM checkouts WHERE subtotal_cents = 4200`);
+  ok(ck && JSON.parse(ck.lines)[0].amount === 4200, 'abandoned checkouts: the chosen amount is saved and priced', JSON.stringify(ck));
+
+  // BTC-priced pay what you want: the mock serves a rate (BTC_RATE_URL), the amount is in sats.
+  await mock('/_rate', { EUR: 90000 });
+  r = await admin.post('/admin/products/new', { ...newProduct, slug: 'btc-name-price', name: 'BTC Name Price', price: '0.0001', price_unit: 'btc', status: 'active', mintage: '', pwyw: '1', pwyw_suggested: '0.0005' });
+  ok(one("SELECT price_cents, price_unit, pwyw, pwyw_suggested FROM products WHERE slug = 'btc-name-price'")?.pwyw_suggested === 50000, 'pwyw: a BTC-priced product stores its terms in sats');
+  sql("UPDATE stock SET qty = 10 WHERE slug = 'btc-name-price'");
+  pg = await visitor.get('/shop/btc-name-price');
+  ok(pg.text.includes('Name your price (BTC)') && pg.text.includes('value="0.0005"'), 'pwyw: the BTC product page asks for the price in BTC');
+  r = await checkout(shopOrder({ lines: [{ slug: 'btc-name-price', qty: 2, amount: 50000 }], buyer: pwBuyer('pwyw.btc@example.com') }));
+  const bId = JSON.parse(r.text).orderId;
+  const bl = bId ? lineOf(bId) : null;
+  ok(placeOk(r) && bl.chosen_unit === 'btc' && bl.chosen_amount === 50000 && bl.unit_price_cents === 4500 && bl.line_cents === 9000 && order(bId).total_cents === 9000, 'pwyw: a BTC-priced product is bought for the chosen sats, invoiced at the rate', r.text);
+  r = await checkout(shopOrder({ lines: [{ slug: 'btc-name-price', qty: 1, amount: 9999 }], buyer: pwBuyer('pwyw.btclow@example.com') }));
+  ok(r.status === 400 && JSON.parse(r.text).field === 'lines.amount', 'pwyw: below the BTC minimum is refused');
+  pg = await admin.get(`/admin/orders/${bId}`);
+  ok(pg.text.includes('the buyer chose 0.0005 BTC each'), 'admin: the order shows the BTC amount the buyer chose');
+  await mock('/_rate', {});
+
+  await admin.post('/admin/settings/checkout-text', { ...ckText, tips_enabled: '', tip_percents: '5, 10, 15', tip_custom: '1', tip_max_percent: '25' });
+}
+
 console.log('Privacy shipping kit');
 {
   // A pickup rate whose address must not show anywhere before the order is paid.
@@ -3765,7 +3929,7 @@ console.log('Privacy shipping kit');
   const code = (x.text.match(/class="pickup-code">([A-Z0-9]{6})</) || [])[1];
   ok(!!code && x.text.includes(ADDR) && x.text.includes('The buyer sees the address and the pickup code only once the order is paid'), 'kit: staff see the pickup address and the code on the order page');
   x = await admin.get(`/admin/orders/export.csv?ids=${pk.orderId}`);
-  ok(x.status === 200 && /,pickup\r?$/m.test(x.text) && !x.text.includes(ADDR) && !x.text.includes(code), 'kit: the order export has the delivery kind, not the address or code');
+  ok(x.status === 200 && /,pickup,\d*\r?$/m.test(x.text) && !x.text.includes(ADDR) && !x.text.includes(code), 'kit: the order export has the delivery kind, not the address or code');
   x = await admin.get('/admin/orders/export.csv');
   ok(!x.text.includes(ADDR) && !x.text.includes(code), 'kit: nor does the full export');
   ok(!sql('SELECT payload FROM webhook_deliveries').some((d) => d.payload.includes(ADDR) || d.payload.includes(code)) && sql("SELECT 1 x FROM webhook_deliveries WHERE event = 'order.created'").length > 0, 'kit: order.created is queued without the address or code');

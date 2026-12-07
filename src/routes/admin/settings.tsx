@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { MAX_TIP_PERCENTS, parseTipPercents, TIP_PERCENT_RANGE, tipSettings } from '../../core/pwyw';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { Admin, AppEnv } from '../../types';
@@ -624,6 +625,14 @@ r.get('/checkout-text', (c) => {
           <option value="off" selected={s.phone_policy === 'off'}>Don't ask</option>
         </select>
         <span class="hint">Applies to checkout and saved addresses for orders that ship. With "Don't ask", no phone number is collected or kept. Some carriers need one for delivery (a courier may call), so check yours first. Carts of only downloads never ask.</span></div>
+      <h2 class="mb-8 mt-16">Tips</h2>
+      <label class="check mb-12"><input type="checkbox" name="tips_enabled" value="1" checked={!!s.tips_enabled} /> Offer a tip at checkout</label>
+      <p class="hint mt-0">Off by default. Buyers see "No tip" first and can add one of your percentages or their own amount. A percentage is of the items after discounts. The tip is added to the invoice as its own line, with no VAT or shipping on it, and shows on the order.</p>
+      <div class="row">
+        <div class="field"><label for="tip-pcts">Suggested percentages</label><input id="tip-pcts" type="text" name="tip_percents" value={s.tip_percents} maxlength={20} placeholder="5, 10, 15" /><span class="hint">Up to {MAX_TIP_PERCENTS} whole numbers, separated by commas. Leave empty to offer only a custom amount.</span></div>
+        <div class="field"><label for="tip-max">Largest tip</label><div class="hstack"><input id="tip-max" type="number" name="tip_max_percent" min={TIP_PERCENT_RANGE[0]} max={TIP_PERCENT_RANGE[1]} step="1" value={String(s.tip_max_percent)} style="max-width:110px" /> <span>% of the items</span></div><span class="hint">A cap on every tip, custom amounts included.</span></div>
+      </div>
+      <label class="check mb-12"><input type="checkbox" name="tip_custom" value="1" checked={!!s.tip_custom} /> Let buyers type their own tip amount</label>
       <div class="field"><label for="ack">Optional checkout checkbox</label><input id="ack" type="text" name="checkout_ack" value={s.checkout_ack} maxlength={300} /><span class="hint">A tick-box buyers may leave empty, for something you want them to confirm. Leave empty for none{FILE_OPTIONAL_ACK ? '; empty here uses the text from store.config.ts' : ''}. Orders record whether it was ticked.</span></div>
       <h2 class="mb-8 mt-16">"Why shop with us" card</h2>
       <p class="hint mt-0">Up to {REASSURANCE_MAX} short points beside the cart. Leave all empty for the built-in three (private by design, Bitcoin invoice, tracked shipping).</p>
@@ -652,7 +661,26 @@ r.post('/checkout-text', async (c) => {
   }
   const json = items.length ? JSON.stringify(items) : '';
   if (json && !parseReassurance(json)) { flash(c, 'err', 'Each point needs a title and text, and a link needs both its text and an address starting with / or https://.'); return c.redirect('/admin/settings/checkout-text', 303); }
-  await saveSettings(c.env.DB, { checkout_ack: str(f.checkout_ack, 300), reassurance: json, abandoned_checkouts: f.abandoned_checkouts === '1' ? 1 : 0, phone_policy: parsePhonePolicy(f.phone_policy) });
+  // Tips (core/pwyw.ts): checked here so the saved offer is exactly what checkout will price. A post without the
+  // tip fields (an older form) leaves them as they are.
+  const tipForm = f.tip_max_percent !== undefined;
+  const tipText = tipForm ? str(f.tip_percents, 40) : c.var.settings.tip_percents;
+  const percents = parseTipPercents(tipText);
+  const tipMax = tipForm ? Number(f.tip_max_percent) : c.var.settings.tip_max_percent;
+  const tokens = tipText.split(/[\s,;]+/).filter(Boolean);
+  const tipProblem = !Number.isInteger(tipMax) || tipMax < TIP_PERCENT_RANGE[0] || tipMax > TIP_PERCENT_RANGE[1] ? `Largest tip: a whole number from ${TIP_PERCENT_RANGE[0]} to ${TIP_PERCENT_RANGE[1]}.`
+    : tokens.length > MAX_TIP_PERCENTS || percents.length !== tokens.length ? `Suggested percentages: up to ${MAX_TIP_PERCENTS} different whole numbers from 1 to 100, like 5, 10, 15.`
+    : percents.some((x) => x > tipMax) ? 'A suggested percentage is above the largest tip.'
+    : tipForm && f.tips_enabled === '1' && !percents.length && f.tip_custom !== '1' ? 'To offer tips, add a percentage or let buyers type their own amount.'
+    : null;
+  if (tipProblem) { flash(c, 'err', tipProblem); return c.redirect('/admin/settings/checkout-text', 303); }
+  const tipsBefore = tipSettings(c.var.settings);
+  const tips = tipForm
+    ? { tips_enabled: f.tips_enabled === '1' ? 1 : 0, tip_percents: percents.join(','), tip_custom: f.tip_custom === '1' ? 1 : 0, tip_max_percent: tipMax }
+    : {};
+  await saveSettings(c.env.DB, { checkout_ack: str(f.checkout_ack, 300), reassurance: json, abandoned_checkouts: f.abandoned_checkouts === '1' ? 1 : 0, phone_policy: parsePhonePolicy(f.phone_policy), ...tips });
+  const tipsAfter = tipSettings({ ...c.var.settings, ...tips });
+  if (JSON.stringify(tipsBefore) !== JSON.stringify(tipsAfter)) await logActivity(c, `Tips at checkout: ${tipsAfter.enabled ? `on (${tipsAfter.percents.map((x) => `${x}%`).join(', ') || 'no percentages'}${tipsAfter.custom ? ', custom amount' : ''}, at most ${tipsAfter.maxPercent}%)` : 'off'}`);
   await logActivity(c, 'Checkout text changed');
   flash(c, 'ok', 'Saved.');
   return c.redirect('/admin/settings/checkout-text', 303);

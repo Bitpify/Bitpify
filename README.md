@@ -556,7 +556,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0054_privacy_shipping)
+migrations/          D1 schema (0001_shop … 0055_pay_what_you_want)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules
@@ -576,7 +576,7 @@ Bitpify **1.0** is feature-complete for a small shop, reviewed internally (inclu
 
 **Planned**
 
-- [ ] An HTML caching policy for the storefront, backorders, price breaks, product modifiers, pay-what-you-want and pre-order deposits
+- [ ] An HTML caching policy for the storefront, backorders, price breaks, product modifiers and pre-order deposits
 - [ ] Universal Commerce Protocol (UCP), starting with a read-only catalog, so AI shopping agents can find products
 - [ ] Gift cards, after a legal check of how stored value is treated
 - [ ] **Bitpify.com managed hosting** for merchants who do not want to run their own Cloudflare account. Self-hosting stays free and AGPL.

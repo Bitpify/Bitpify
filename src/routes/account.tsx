@@ -1091,11 +1091,11 @@ acc.post('/account/data', requireCustomer, async (c) => {
       next_renewal: x.next_at ? new Date(x.next_at).toISOString() : null, orders_made: x.cycles + 1, deliver_to: await openSubPii(x),
     }))),
     orders: await Promise.all(orders.map(async (o) => ({
-      id: o.id, placed: o.created_at, status: o.status, currency: o.currency, total_cents: o.total_cents, subtotal_cents: o.subtotal_cents, discount_cents: o.discount_cents,
+      id: o.id, placed: o.created_at, status: o.status, currency: o.currency, total_cents: o.total_cents, subtotal_cents: o.subtotal_cents, discount_cents: o.discount_cents, tip_cents: o.tip_cents,
       shipping_to: o.pii_erased_at ? null : { name: o.buyer_name, address: o.buyer_address, city: o.buyer_city, postal_code: o.buyer_postal_code, country: o.buyer_country, phone: o.buyer_phone },
       note: o.pii_erased_at ? null : o.buyer_note,
       tracking: o.tracking_number ? { carrier: o.tracking_carrier, number: o.tracking_number } : null,
-      items: (await getLines(c.env.DB, o.id)).map((l) => ({ product: l.slug, quantity: l.quantity, unit_price_cents: l.unit_price_cents })),
+      items: (await getLines(c.env.DB, o.id)).map((l) => ({ product: l.slug, quantity: l.quantity, unit_price_cents: l.unit_price_cents, ...(l.chosen_amount != null ? { chosen_amount: l.chosen_amount, chosen_unit: l.chosen_unit === 'btc' ? 'sats' : 'minor' } : {}) })),
       personal_data_erased: !!o.pii_erased_at,
     }))),
   };

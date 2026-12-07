@@ -27,6 +27,10 @@ import { deleteProductImage, MAX_IMAGES_PER_PRODUCT, MAX_UPLOAD_BYTES, mediaConf
 import { productImageUrl } from '../../lib/site';
 import { centsToInput, money, parseMoney, slugify, str } from '../../lib/util';
 import { cleanBarcode, marginOf } from '../../core/pricing';
+import { PWYW_HARD_MAX, validateTerms, type PwywTerms } from '../../core/pwyw';
+
+/** products.pwyw_max: null when the product takes the built-in ceiling. */
+const pwywMaxColumn = (t: PwywTerms | null) => (t && t.max < PWYW_HARD_MAX[t.unit] ? t.max : null);
 import { Amount, Icon, PageHeader, ProductBadge } from '../../views/ui';
 import { render, who, logActivity } from './common';
 
@@ -48,11 +52,11 @@ const BtcPriceRange = ({ p }: { p: Product }) => {
 
 const specsToText = (p: Pick<Product, 'specs'>) => p.specs.map((s) => `${s.label}: ${s.value}`).join('\n');
 
-type Form = { kind?: string; downloadDays?: string; downloadLimit?: string; licenseKeys?: boolean; termsSent?: boolean; name: string; slug: string; price: string; unit?: string; status: string; sort: string; mintage: string; weight: string; description: string; specs: string; tags: string; ptype: string; seoTitle?: string; seoDescription?: string; preorder?: string; vendor?: string; compareAt?: string; cost?: string; barcode?: string; collections?: string[]; collectionsSent?: boolean };
+type Form = { pwyw?: boolean; pwywSuggested?: string; pwywMax?: string; kind?: string; downloadDays?: string; downloadLimit?: string; licenseKeys?: boolean; termsSent?: boolean; name: string; slug: string; price: string; unit?: string; status: string; sort: string; mintage: string; weight: string; description: string; specs: string; tags: string; ptype: string; seoTitle?: string; seoDescription?: string; preorder?: string; vendor?: string; compareAt?: string; cost?: string; barcode?: string; collections?: string[]; collectionsSent?: boolean };
 
 export { parseTags };
 
-function validate(f: Form, isNew: boolean): { ok: true; v: { kind: ProductKind; downloadDays: number; downloadLimit: number; licenseKeys: boolean; preorderNote: string; seoTitle: string; seoDescription: string; name: string; slug: string; priceCents: number; status: ProductStatus; sortKey: number; mintage: number | null; weightG: number | null; description: string; specs: { label: string; value: string }[]; tags: string[]; productType: string; vendor: string; compareAtCents: number | null; costCents: number | null; barcode: string; priceUnit: PriceUnit } } | { ok: false; error: string } {
+function validate(f: Form, isNew: boolean): { ok: true; v: { pwyw: PwywTerms | null; kind: ProductKind; downloadDays: number; downloadLimit: number; licenseKeys: boolean; preorderNote: string; seoTitle: string; seoDescription: string; name: string; slug: string; priceCents: number; status: ProductStatus; sortKey: number; mintage: number | null; weightG: number | null; description: string; specs: { label: string; value: string }[]; tags: string[]; productType: string; vendor: string; compareAtCents: number | null; costCents: number | null; barcode: string; priceUnit: PriceUnit } } | { ok: false; error: string } {
   const name = f.name.replace(/\s+/g, ' ').trim();
   if (!name || name.length > 120) return { ok: false, error: 'Name is required (up to 120 characters).' };
   const slug = f.slug.trim();
@@ -93,7 +97,18 @@ function validate(f: Form, isNew: boolean): { ok: true; v: { kind: ProductKind; 
   const seoTitle = (f.seoTitle ?? '').replace(/\s+/g, ' ').trim().slice(0, 70);
   const seoDescription = (f.seoDescription ?? '').replace(/\s+/g, ' ').trim().slice(0, 320);
   const preorderNote = (f.preorder ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
-  return { ok: true, v: { kind, downloadDays, downloadLimit, licenseKeys: kind === 'digital' && !!f.licenseKeys, preorderNote, seoTitle, seoDescription, name, slug, priceCents, status: f.status as ProductStatus, sortKey, mintage, weightG, description, specs, tags: parseTags(f.tags), productType, vendor, compareAtCents, costCents, barcode: cleanBarcode(f.barcode ?? ''), priceUnit } };
+  // Pay what you want (core/pwyw.ts): the price is the minimum; a suggestion and a maximum are optional.
+  let pwyw: PwywTerms | null = null;
+  if (f.pwyw) {
+    const opt = (x: string | undefined) => ((x ?? '').trim() === '' ? null : parse(x ?? '') ?? NaN);
+    const suggested = opt(f.pwywSuggested), top = opt(f.pwywMax);
+    if (Number.isNaN(suggested) || Number.isNaN(top)) return { ok: false, error: btc ? 'Enter the suggested and maximum prices in BTC, like 0.005, or leave them empty.' : 'Enter the suggested and maximum prices like 25.00, or leave them empty.' };
+    if (compareAtCents !== null) return { ok: false, error: 'A pay-what-you-want product has no compare-at price: leave it empty.' };
+    const t = validateTerms(priceUnit, priceCents, suggested, top);
+    if (!t.ok) return { ok: false, error: t.error };
+    pwyw = t.terms;
+  }
+  return { ok: true, v: { pwyw, kind, downloadDays, downloadLimit, licenseKeys: kind === 'digital' && !!f.licenseKeys, preorderNote, seoTitle, seoDescription, name, slug, priceCents, status: f.status as ProductStatus, sortKey, mintage, weightG, description, specs, tags: parseTags(f.tags), productType, vendor, compareAtCents, costCents, barcode: cleanBarcode(f.barcode ?? ''), priceUnit } };
 }
 
 const readForm = async (c: Context<AppEnv>): Promise<Form & { photos: File[] }> => {
@@ -103,6 +118,7 @@ const readForm = async (c: Context<AppEnv>): Promise<Form & { photos: File[] }> 
     name: str(one(f.name), 200), slug: str(one(f.slug), 100), price: str(one(f.price), 20), unit: str(one(f.price_unit), 10), status: str(one(f.status), 20),
     sort: str(one(f.sort), 10), mintage: str(one(f.mintage), 12), weight: str(one(f.weight), 12), description: String(one(f.description) ?? '').slice(0, 6000), specs: String(one(f.specs) ?? '').slice(0, 4000),
     tags: String(one(f.tags) ?? '').slice(0, 1500), ptype: str(one(f.ptype), 80), vendor: str(one(f.vendor), 80), compareAt: str(one(f.compare_at), 20), cost: str(one(f.cost), 20), barcode: str(one(f.barcode), 60),
+    pwyw: one(f.pwyw) === '1', pwywSuggested: str(one(f.pwyw_suggested), 20), pwywMax: str(one(f.pwyw_max), 20),
     seoTitle: str(one(f.seo_title), 120), seoDescription: String(one(f.seo_description) ?? '').slice(0, 600), preorder: str(one(f.preorder), 200),
     kind: str(one(f.kind), 20), downloadDays: str(one(f.download_days), 10), downloadLimit: str(one(f.download_limit), 10), licenseKeys: one(f.license_keys) === '1', termsSent: one(f.terms_sent) === '1',
     collections: ([] as unknown[]).concat(f.collections ?? []).filter((x): x is string => typeof x === 'string').slice(0, 200),
@@ -228,6 +244,16 @@ const PricingCard = ({ p, hasVariants, showCost }: { p: Partial<Form>; hasVarian
         <div class="field"><label for="p-price">{hasVariants ? 'Default price' : 'Price'}</label><input id="p-price" form={FORM} type="text" inputmode="decimal" name="price" value={p.price ?? ''} required placeholder={btc ? '0.0042' : '59.00'} data-margin-price />{hasVariants ? <span class="hint">New variants start at this price. Each variant has its own price below.</span> : <span class="hint">{btc ? 'In BTC, up to 8 decimals. The invoice converts the order at the rate of the moment, so the amount paid can differ slightly.' : `In ${CURRENCY}. The BTC price follows the rate; the invoice fixes the BTC amount at checkout.`}</span>}</div>
         <div class="field"><label for="p-compare">Compare-at price</label><input id="p-compare" form={FORM} type="text" inputmode="decimal" name="compare_at" value={p.compareAt ?? ''} placeholder={btc ? '0.005' : '79.00'} /><span class="hint">{hasVariants ? 'For products without variants. ' : ''}The old price, shown struck through next to the price with a Sale badge. Must be higher than the price. Nothing is discounted: buyers pay the price.</span></div>
       </div>
+      {hasVariants ? <p class="hint">Pay what you want is for products without options.</p> : (
+        <div class="field">
+          <label class="check"><input type="checkbox" form={FORM} name="pwyw" value="1" checked={!!p.pwyw} /> Pay what you want</label>
+          <span class="hint">The buyer types their own price, at least the price above (the minimum, above 0). Codes and automatic discounts don't lower it, and it can't be sold as a subscription.</span>
+          <div class="row">
+            <div class="field"><label for="p-pwyw-s">Suggested price</label><input id="p-pwyw-s" form={FORM} type="text" inputmode="decimal" name="pwyw_suggested" value={p.pwywSuggested ?? ''} placeholder={btc ? '0.005' : '25.00'} /><span class="hint">The amount the product page starts with. Empty: the minimum.</span></div>
+            <div class="field"><label for="p-pwyw-m">Maximum</label><input id="p-pwyw-m" form={FORM} type="text" inputmode="decimal" name="pwyw_max" value={p.pwywMax ?? ''} placeholder={btc ? '1' : '1000000.00'} /><span class="hint">The most a buyer can enter for one item. Empty: {btc ? '1 BTC' : `1,000,000.00 ${CURRENCY}`}.</span></div>
+          </div>
+        </div>
+      )}
       {showCost ? <div class="row">
         <div class="field"><label for="p-cost">Cost per item</label><input id="p-cost" form={FORM} type="text" inputmode="decimal" name="cost" value={p.cost ?? ''} placeholder="25.00" data-margin-cost /><span class="hint">What one costs you. Customers never see it.</span></div>
         <div class="field"><span class="label" id="p-margin-l">Margin</span><div class="margin-out" aria-labelledby="p-margin-l" aria-live="polite" data-margin-out>{m ? `${centsToInput(m.profitCents)} profit · ${m.marginPercent}%` : '—'}</div><span class="hint">Price minus cost, and that as a share of the price.</span></div>
@@ -341,7 +367,7 @@ r.get('/', async (c) => {
                   <td style="width:56px">{p.image ? <img class="thumb" src={productImageUrl(p.image)} alt="" /> : <div class="thumb"><Icon name="image" /></div>}</td>
                   <td class="nowrap"><a class="strong" href={`/admin/products/${p.slug}`}>{p.name}</a><div class="subtle mono fs-12">/shop/{p.slug}</div></td>
                   <td><ProductBadge status={p.status} /></td>
-                  <td class="num">{p.priceUnit === 'btc' ? <BtcPriceRange p={p} /> : p.minPriceCents === p.maxPriceCents ? <Amount cents={p.minPriceCents} /> : <><Amount cents={p.minPriceCents} /> – <Amount cents={p.maxPriceCents} /></>}{p.variants.length ? <div class="subtle fs-12">{p.variants.length} variants</div> : null}</td>
+                  <td class="num">{p.priceUnit === 'btc' ? <BtcPriceRange p={p} /> : p.minPriceCents === p.maxPriceCents ? <Amount cents={p.minPriceCents} /> : <><Amount cents={p.minPriceCents} /> – <Amount cents={p.maxPriceCents} /></>}{p.variants.length ? <div class="subtle fs-12">{p.variants.length} variants</div> : null}{p.pwyw ? <div class="subtle fs-12">Pay what you want, from this</div> : null}</td>
                   <td class="num">{p.variants.length ? p.variants.reduce((n, v) => n + (stock[v.key] ?? 0), 0) : stock[p.slug] ?? '—'}</td>
                 </tr>
               ))}
@@ -529,9 +555,10 @@ r.post('/new', async (c) => {
   try {
     await c.env.DB.batch([
       c.env.DB.prepare(
-        `INSERT INTO products (slug, name, price_cents, description, status, sort_key, mintage, weight_g, specs, images, created_at, updated_at, tags, product_type, seo_title, seo_description, preorder_note, vendor, compare_at_cents, cost_cents, barcode, price_unit, kind, download_days, download_limit, license_keys)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?12, ?8, '[]', ?9, ?9, ?10, ?11, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)`,
-      ).bind(v.slug, v.name, v.priceCents, v.description, v.status, v.sortKey, v.mintage, JSON.stringify(v.specs), t, JSON.stringify(v.tags), v.productType, v.weightG, v.seoTitle, v.seoDescription, v.preorderNote, v.vendor, v.compareAtCents, v.costCents, v.barcode, v.priceUnit, v.kind, v.downloadDays, v.downloadLimit, v.licenseKeys ? 1 : 0),
+        `INSERT INTO products (slug, name, price_cents, description, status, sort_key, mintage, weight_g, specs, images, created_at, updated_at, tags, product_type, seo_title, seo_description, preorder_note, vendor, compare_at_cents, cost_cents, barcode, price_unit, kind, download_days, download_limit, license_keys, pwyw, pwyw_suggested, pwyw_max)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?12, ?8, '[]', ?9, ?9, ?10, ?11, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)`,
+      ).bind(v.slug, v.name, v.priceCents, v.description, v.status, v.sortKey, v.mintage, JSON.stringify(v.specs), t, JSON.stringify(v.tags), v.productType, v.weightG, v.seoTitle, v.seoDescription, v.preorderNote, v.vendor, v.compareAtCents, v.costCents, v.barcode, v.priceUnit, v.kind, v.downloadDays, v.downloadLimit, v.licenseKeys ? 1 : 0,
+        v.pwyw ? 1 : 0, v.pwyw?.suggested ?? null, pwywMaxColumn(v.pwyw)),
       c.env.DB.prepare('INSERT OR IGNORE INTO stock (slug, qty) VALUES (?1, 0)').bind(v.slug),
     ]);
   } catch {
@@ -573,6 +600,9 @@ r.get('/:slug', async (c) => {
     mintage: p.mintage === null ? '' : String(p.mintage), weight: p.weightG === null || p.weightG === undefined ? '' : String(p.weightG), description: p.description, specs: specsToText(p),
     kind: p.kind, downloadDays: String(p.downloadDays), downloadLimit: String(p.downloadLimit), licenseKeys: p.licenseKeys,
     tags: p.tags.join(', '), ptype: p.productType, vendor: p.vendor, compareAt: p.priceUnit === 'btc' ? satsToInput(p.compareAtSats) : p.compareAtCents === null ? '' : centsToInput(p.compareAtCents), cost: p.costCents === null ? '' : centsToInput(p.costCents), barcode: p.barcode, seoTitle: p.seoTitle, seoDescription: p.seoDescription, preorder: p.preorderNote, slug: p.slug,
+    pwyw: !!p.pwyw,
+    pwywSuggested: p.pwyw?.suggested != null ? (p.priceUnit === 'btc' ? satsToInput(p.pwyw.suggested) : centsToInput(p.pwyw.suggested)) : '',
+    pwywMax: p.pwyw && p.pwyw.max < PWYW_HARD_MAX[p.pwyw.unit] ? (p.priceUnit === 'btc' ? satsToInput(p.pwyw.max) : centsToInput(p.pwyw.max)) : '',
   };
   return render(c, p.name, 'products', (
     <div class="page">
@@ -632,9 +662,23 @@ r.post('/:slug', async (c) => {
     const stored = (cents: number | null, sats: number | null) => (p.priceUnit === 'btc' ? sats : cents);
     if (f.price.trim() === oldIn(p.priceCents, p.priceSats)) f.price = conv(stored(p.priceCents, p.priceSats));
     if ((f.compareAt ?? '').trim() === oldIn(p.compareAtCents, p.compareAtSats)) f.compareAt = conv(stored(p.compareAtCents, p.compareAtSats));
+    // Pay what you want: the suggestion and the maximum convert the same way (stored in the product's unit).
+    const was = p.pwyw;
+    if (was && was.suggested !== null && (f.pwywSuggested ?? '').trim() === oldIn(was.suggested, was.suggested)) f.pwywSuggested = conv(was.suggested);
+    if (was && was.max < PWYW_HARD_MAX[was.unit] && (f.pwywMax ?? '').trim() === oldIn(was.max, was.max)) f.pwywMax = conv(was.max);
   }
   const res = validate(f, false);
   if (!res.ok) { flash(c, 'err', res.error); return c.redirect(`/admin/products/${p.slug}`, 303); }
+  if (res.v.pwyw) {
+    // Pay what you want and fixed prices per variant, or a subscription, can't go together (core/pwyw.ts).
+    if (p.options.length) { flash(c, 'err', 'Pay what you want is for products without options. Remove the options first.'); return c.redirect(`/admin/products/${p.slug}`, 303); }
+    const plans = await c.env.DB.prepare("SELECT (SELECT COUNT(*) FROM subscription_plans WHERE product_slug = ?1 AND active = 1) AS plans, (SELECT COUNT(*) FROM subscriptions s JOIN subscription_plans sp ON sp.id = s.plan_id WHERE sp.product_slug = ?1 AND s.status IN ('active','paused','pending')) AS subs")
+      .bind(p.slug).first<{ plans: number; subs: number }>();
+    if ((plans?.plans ?? 0) > 0 || (plans?.subs ?? 0) > 0) {
+      flash(c, 'err', 'Pay what you want can’t be combined with subscriptions: a renewal has nobody to choose its price. Remove the subscription plans first (current subscribers must cancel or finish before you switch).');
+      return c.redirect(`/admin/products/${p.slug}`, 303);
+    }
+  }
   // Without the Cost permission the saved cost stays as it is.
   const v = can(c.var.admin!, 'cost') ? res.v : { ...res.v, costCents: p.costCents };
   if (factor !== null) {
@@ -642,8 +686,8 @@ r.post('/:slug', async (c) => {
   }
   // The download terms are only on the page of a digital product: without them the stored terms stay.
   const terms = f.termsSent ? v : { ...v, downloadDays: p.downloadDays, downloadLimit: p.downloadLimit, licenseKeys: v.kind === 'digital' && p.licenseKeys };
-  await c.env.DB.prepare('UPDATE products SET kind = ?1, download_days = ?2, download_limit = ?3, license_keys = ?4 WHERE slug = ?5')
-    .bind(v.kind, terms.downloadDays, terms.downloadLimit, terms.licenseKeys ? 1 : 0, p.slug).run();
+  await c.env.DB.prepare('UPDATE products SET kind = ?1, download_days = ?2, download_limit = ?3, license_keys = ?4, pwyw = ?6, pwyw_suggested = ?7, pwyw_max = ?8 WHERE slug = ?5')
+    .bind(v.kind, terms.downloadDays, terms.downloadLimit, terms.licenseKeys ? 1 : 0, p.slug, v.pwyw ? 1 : 0, v.pwyw?.suggested ?? null, pwywMaxColumn(v.pwyw)).run();
   await c.env.DB.prepare(
     `UPDATE products SET price_unit = ?20, vendor = ?16, compare_at_cents = ?17, cost_cents = ?18, barcode = ?19, name = ?1, price_cents = ?2, description = ?3, status = ?4, sort_key = ?5, mintage = ?6, weight_g = ?12, specs = ?7, updated_at = ?8, tags = ?10, product_type = ?11, seo_title = ?13, seo_description = ?14, preorder_note = ?15 WHERE slug = ?9`,
   ).bind(v.name, v.priceCents, v.description, v.status, v.sortKey, v.mintage, JSON.stringify(v.specs), Date.now(), p.slug, JSON.stringify(v.tags), v.productType, v.weightG, v.seoTitle, v.seoDescription, v.preorderNote, v.vendor, v.compareAtCents, v.costCents, v.barcode, v.priceUnit).run();
@@ -651,7 +695,7 @@ r.post('/:slug', async (c) => {
   const up = await addPhotos(c, p.slug, p.images, f.photos);
   if (up.refs.length) await saveImages(c, p.slug, [...p.images, ...up.refs]);
   const before = p.priceUnit === 'btc' ? `${p.priceSats} sats` : String(p.priceCents), after = v.priceUnit === 'btc' ? `${v.priceCents} sats` : String(v.priceCents);
-  const changed = [before !== after && `price ${before} → ${after}`, p.status !== v.status && `status ${p.status} → ${v.status}`].filter(Boolean);
+  const changed = [before !== after && `price ${before} → ${after}`, p.status !== v.status && `status ${p.status} → ${v.status}`, !!p.pwyw !== !!v.pwyw && `pay what you want ${v.pwyw ? 'on' : 'off'}`].filter(Boolean);
   await logActivity(c, `product edited: ${p.slug}${changed.length ? ` (${changed.join(', ')})` : ''}`);
   if (up.errors.length) flash(c, 'err', `Saved, but: ${up.errors.join(' ')}`);
   else flash(c, 'ok', up.refs.length ? `Saved. ${up.refs.length} photo${up.refs.length === 1 ? '' : 's'} added.` : 'Saved.');
@@ -696,6 +740,7 @@ const PurchaseOptionsCard = ({ p, plans }: { p: Product; plans: (SubPlan & { sub
 r.post('/:slug/plans', async (c) => {
   const p = await getProduct(c.env.DB, c.req.param('slug'));
   if (!p) return c.notFound();
+  if (p.pwyw) { flash(c, 'err', 'A pay-what-you-want product can’t be sold as a subscription: a renewal has nobody to choose its price. Turn off Pay what you want first.'); return c.redirect(`/admin/products/${p.slug}#po-h`, 303); }
   const v = parsePlanForm(await c.req.parseBody());
   if ('error' in v) { flash(c, 'err', v.error, { field: v.field }); return c.redirect(`/admin/products/${p.slug}#po-h`, 303); }
   const n = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM subscription_plans WHERE product_slug = ? AND active = 1').bind(p.slug).first<{ n: number }>();
@@ -779,6 +824,8 @@ r.post('/:slug/options', async (c) => {
   const p = await getProduct(c.env.DB, c.req.param('slug'));
   if (!p) return c.notFound();
   const f = await c.req.parseBody();
+  const anyOption = Array.from({ length: MAX_OPTIONS }, (_, i) => str(f[`name_${i}`], 40) || String(f[`values_${i}`] ?? '').trim()).some(Boolean);
+  if (p.pwyw && anyOption) { flash(c, 'err', 'Pay what you want is for products without options. Turn it off first to add options.'); return c.redirect(`/admin/products/${p.slug}`, 303); }
   const options: ProductOption[] = [];
   for (let i = 0; i < MAX_OPTIONS; i++) {
     const name = str(f[`name_${i}`], 40);

@@ -24,7 +24,7 @@ import {
 import { defaultShipping } from '../../lib/settings';
 import { createOrderId, loadProducts, paymentPolicy, productImageUrl, readAllStock, reserveOrder, StockError } from '../../lib/site';
 import { hasLiveTracking, refreshTracking } from '../../lib/tracking';
-import { CARRIERS, centsToInput, fmtDate, isEmail, money, now, parseMoney, str, trackingUrl } from '../../lib/util';
+import { CARRIERS, centsToInput, chosenAmountText, fmtDate, isEmail, money, now, parseMoney, str, trackingUrl } from '../../lib/util';
 import { AddressBlock, Banner, EmptyState, FulBadge, Icon, PageHeader, Pager, PayBadge, ProductBadge, orderAddress, Amount } from '../../views/ui';
 import { eidx, openOrders, orderSealKeys, sealOrderPii } from '../../lib/pii';
 import { DEFAULT_COUNTRY, OPTIONAL_ACK } from '../../core/store';
@@ -154,7 +154,7 @@ r.get('/export.csv', async (c) => {
     : c.env.DB.prepare(`${ORDER_SELECT} ORDER BY o.created_at`)).all<OrderView>();
   await openOrders(results);
   const cols = ['id', 'created_at', 'status', 'flag', 'buyer_name', 'buyer_email', 'buyer_country', 'subtotal_cents', 'discount_cents', 'discount_title', 'total_cents', 'shipping_cents',
-    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind'] as const;
+    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind', 'tip_cents'] as const;
   const q = (v: any) => {
     let s = String(v ?? '');
     if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
@@ -309,7 +309,7 @@ r.get('/:id', async (c) => {
   const nameOf = (slug: string) => lines.find((l) => l.slug === slug)?.name ?? slug;
   // Invoice shipping: what staff set, else free, else the rate the buyer picked, else the zone's cheapest rate.
   const zoneQuote = o.shipping_cents == null && !o.free_shipping && o.shipping_quote_cents == null
-    ? quoteShipping(await shippingZones(c.env.DB, s), o.buyer_country ?? '', o.total_cents, false, lines.reduce((a, l) => a + l.quantity * (l.weightG ?? 0), 0)) : null;
+    ? quoteShipping(await shippingZones(c.env.DB, s), o.buyer_country ?? '', o.total_cents - (o.tip_cents ?? 0), false, lines.reduce((a, l) => a + l.quantity * (l.weightG ?? 0), 0)) : null;
   const returns = await loadReturns(c, o.id);
   const returnRequests = await loadReturnRequests(c, o.id);
   const refunds = await loadRefunds(c, o.id);
@@ -337,7 +337,7 @@ r.get('/:id', async (c) => {
               {lines.map((l) => (
                 <div class="line">
                   {l.image ? <img class="thumb" src={productImageUrl(l.image)} alt="" /> : <div class="thumb"><Icon name="tag" /></div>}
-                  <div class="flex-1"><div class="fw-6">{l.name}{l.digital ? <> <span class="badge b-info plain">Digital</span></> : null}</div><div class="muted mono">{l.slug}</div></div>
+                  <div class="flex-1"><div class="fw-6">{l.name}{l.digital ? <> <span class="badge b-info plain">Digital</span></> : null}</div><div class="muted mono">{l.slug}</div>{chosenAmountText(l) ? <div class="subtle">Pay what you want: the buyer chose {chosenAmountText(l)} each</div> : null}</div>
                   <div class="muted"><Amount cents={l.unit_price_cents} /> × {l.quantity}</div>
                   <div style="min-width:80px;text-align:right"><Amount cents={l.line_cents} /></div>
                 </div>
@@ -430,10 +430,11 @@ r.get('/:id', async (c) => {
             <div class="totals">
               <span class="muted">Items</span><span><Amount cents={o.subtotal_cents ?? o.total_cents} /></span>
               {o.discount_cents ? <><span class="muted">Discount{o.discount_title ? ` (${o.discount_title})` : ''}</span><span><Amount prefix="−" cents={o.discount_cents} /></span></> : null}
+              {o.tip_cents ? <><span class="muted">Tip from the buyer</span><span><Amount cents={o.tip_cents} /></span></> : null}
               <span class="muted">Shipping{o.shipping_rate ? ` (${o.shipping_rate})` : ''}{o.free_shipping ? ' (free shipping discount)' : ''}</span><span>{o.shipping_cents != null ? <Amount cents={o.shipping_cents} /> : o.shipping_quote_cents != null ? <><Amount cents={o.shipping_quote_cents} /> <span class="subtle">picked at checkout</span></> : 'not quoted yet'}</span>
               {o.vat_rate_bps ? (o.vat_mode === 'exclusive'
                 ? <><span class="muted">VAT ({formatRate(o.vat_rate_bps)})</span><span><Amount cents={o.vat_cents ?? 0} /></span></>
-                : <><span class="muted">Net excl. VAT</span><span><Amount cents={invoiceTotal(o) - (o.vat_cents ?? 0)} /></span>
+                : <><span class="muted">Net excl. VAT{o.tip_cents ? ' and tip' : ''}</span><span><Amount cents={invoiceTotal(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0)} /></span>
                    <span class="muted">VAT included ({formatRate(o.vat_rate_bps)})</span><span><Amount cents={o.vat_cents ?? 0} /></span></>
               ) : null}
               <span class="grand">Invoice total</span><span class="grand"><Amount cents={invoiceTotal(o)} /></span>

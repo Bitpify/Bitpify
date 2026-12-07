@@ -16,7 +16,7 @@
  * completed is deleted 30 days after its last change.
  */
 import type { Env } from '../types';
-import { getProducts, resolveKey, STOCK_KEY_RE, type Product } from '../core/catalog';
+import { chosenPrice, getProducts, resolveKey, STOCK_KEY_RE, type Product } from '../core/catalog';
 import { planLabel, type Plan } from '../core/subscriptions';
 import { randomToken, sha256Hex } from './crypto';
 import { eidx, openRow, sealRow } from './pii';
@@ -27,7 +27,8 @@ export const MAX_CHECKOUT_LINES = 50;
 const TOKEN_RE = /^[A-Za-z0-9_-]{32,64}$/;
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,63}$/;
 
-export type CheckoutLine = { slug: string; quantity: number; plan?: number };
+/** `amount`: pay what you want (core/pwyw.ts), the buyer's price for one item in the product's price unit. */
+export type CheckoutLine = { slug: string; quantity: number; plan?: number; amount?: number };
 export type CheckoutRow = {
   id: string; token_hash: string; email_idx: string | null; pii: string | null; country: string | null;
   lines: string; item_count: number; subtotal_cents: number; discount_code: string | null; customer_id: string | null;
@@ -48,7 +49,12 @@ export function cleanLines(raw: unknown): CheckoutLine[] {
     const slug = (l as any).slug, qty = (l as any).qty ?? (l as any).quantity, plan = (l as any).plan;
     if (typeof slug !== 'string' || slug.length > 100 || !STOCK_KEY_RE.test(slug)) continue;
     if (!Number.isInteger(qty) || qty < 1 || qty > 999) continue;
-    out.push(Number.isInteger(plan) && plan > 0 ? { slug, quantity: qty, plan } : { slug, quantity: qty });
+    const line: CheckoutLine = { slug, quantity: qty };
+    if (Number.isInteger(plan) && plan > 0) line.plan = plan;
+    // Only a whole, positive number is kept; the product's bounds are checked whenever the line is priced.
+    const amount = (l as any).amount;
+    if (Number.isSafeInteger(amount) && amount > 0) line.amount = amount;
+    out.push(line);
   }
   return out;
 }
@@ -67,8 +73,12 @@ export async function priceLines(db: D1Database, lines: CheckoutLine[]): Promise
     const p: Product | undefined = products.get(l.slug.split(':')[0]);
     const item = p ? resolveKey(p, l.slug) : null;
     const plan = l.plan ? plans.get(l.plan) : undefined;
-    const available = !!(p && item && p.status === 'active' && (!l.plan || (plan && plan.active && plan.product_slug === p.slug)));
-    const priceCents = item?.priceCents ?? 0;
+    // A pay-what-you-want line is priced at the amount the shopper chose, checked against today's terms like a
+    // checkout; a missing or refused amount makes it unavailable (the shopper picks it again on the product page).
+    const chosen = p && item && (p.pwyw || l.amount !== undefined) ? chosenPrice(p, l.slug, l.amount) : null;
+    // A plan and a chosen amount never go together (checkout refuses it), so such a line is unavailable too.
+    const available = !!(p && item && p.status === 'active' && (!l.plan || (plan && plan.active && plan.product_slug === p.slug)) && (!chosen || (chosen.ok && !l.plan)));
+    const priceCents = chosen ? (chosen.ok ? chosen.unitCents : 0) : item?.priceCents ?? 0;
     const lineCents = priceCents * l.quantity;
     if (available) { subtotalCents += lineCents; itemCount += l.quantity; }
     return { ...l, name: p?.name ?? l.slug, variant: item?.title ?? null, image: item?.image ?? p?.image ?? null, priceCents, lineCents, planLabel: plan ? planLabel(plan) : null, available };

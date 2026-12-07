@@ -223,6 +223,9 @@ export async function markInvoiceInvalid(
  */
 export type RefundVariant = 'Custom' | 'OverpaidAmount' | 'RateThen';
 
+/** BTCPay answered a refund request with a 4xx: it refused it and created nothing. Any other failure is ambiguous. */
+export class RefundRefused extends Error {}
+
 export async function createRefund(
   src: BtcpayAuth | BtcpayClient,
   invoiceId: string,
@@ -241,6 +244,7 @@ export async function createRefund(
         : { refundVariant: 'Custom', customAmount: o.amount, customCurrency: o.currency }),
     }),
   });
+  if (r.status >= 400 && r.status < 500) throw new RefundRefused(`BTCPay refund ${r.status}: ${(await r.text()).slice(0, 300)}`);
   if (!r.ok) throw new Error(`BTCPay refund ${r.status}: ${(await r.text()).slice(0, 300)}`);
   const pp = (await r.json()) as { id?: string; viewLink?: string };
   if (!pp.id || !pp.viewLink) throw new Error('BTCPay refund: no pull payment in the answer');

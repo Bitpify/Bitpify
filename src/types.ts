@@ -50,6 +50,8 @@ export interface Env {
   TURNSTILE_SECRET_KEY?: string;
   /** Local tests only. Applied only when this request is local dev (DEV=1 on localhost). */
   ORDER_IP_LIMIT_PER_HOUR?: string;
+  /** Local end-to-end tests only (wrangler.test.toml): where the BTC rate is read from. Ignored unless the request is local dev. */
+  BTC_RATE_URL?: string;
   PUBLIC_TURNSTILE_SITE_KEY?: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
@@ -131,6 +133,9 @@ export interface SiteOrder {
   vat_cents: number | null;
   /** How it was sold: 'inclusive' prices contained the tax, 'exclusive' it was added; NULL untaxed/old. */
   vat_mode: string | null;
+  /** A tip at checkout (core/pwyw.ts), inside total_cents; 0 for none. tip_max_pct: its cap when placed. */
+  tip_cents: number;
+  tip_max_pct: number | null;
   /** How it is delivered (migrations/0054): to an address, picked up from the shop, or to a parcel locker. */
   shipping_kind: 'ship' | 'pickup' | 'locker';
   /** The shipping rate it was placed with; NULL on older orders. A pickup order reads its pickup details from it once paid. */
@@ -218,6 +223,14 @@ export interface OrderLine {
   weightG: number | null;
   /** A digital product: downloaded, never shipped. */
   digital: boolean;
+  /**
+   * Pay what you want (core/pwyw.ts): what the buyer chose for one item, in chosen_unit's minor units (cents of the
+   * store currency, or sats), and the bounds it was accepted under. All null on a fixed-price line.
+   */
+  chosen_amount: number | null;
+  chosen_unit: string | null;
+  chosen_min: number | null;
+  chosen_max: number | null;
 }
 
 export interface Address {
@@ -301,6 +314,14 @@ export interface Settings {
   abandoned_checkouts: number;
   /** Phone number at checkout for orders that ship: 'required' (default), 'optional', or 'off' (not asked, never kept). core/store.ts PHONE_POLICY. */
   phone_policy: string;
+  /** Tips at checkout (core/pwyw.ts tipSettings), off by default: 1 = offer a tip. */
+  tips_enabled: number;
+  /** Up to three suggested tip percentages, "5,10,15". */
+  tip_percents: string;
+  /** 1 = the buyer may also type their own tip amount. */
+  tip_custom: number;
+  /** The most a tip may be, in percent of the goods after discounts (1–100). */
+  tip_max_percent: number;
   /** Bitcoin payment terms (core/paymentPolicy.ts): defaults come from store.config.ts `payment`. */
   pay_signed_off: number;
   pay_confirmations: number;

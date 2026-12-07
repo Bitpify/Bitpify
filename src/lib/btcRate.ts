@@ -27,9 +27,19 @@ export const isRateExpired = (rate: BtcRate, now = Date.now()) => {
   return !Number.isFinite(t) || now - t > invoiceExpiryMs();
 };
 
+/**
+ * Local end-to-end tests only: the rate source for this request (BTC_RATE_URL in wrangler.test.toml, a local mock).
+ * src/index.tsx sets it on each request, and only when that request is local dev (lib/devmode.ts); any other request
+ * clears it, so a deployed shop always reads mempool.space.
+ */
+let localSource: string | null = null;
+export function setLocalRateSource(url: string | null): void {
+  localSource = url && /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(url) ? url : null;
+}
+
 async function fetchRate(fetchImpl: typeof fetch = fetch): Promise<BtcRate | null> {
   try {
-    const res = await fetchImpl(SOURCE, { signal: AbortSignal.timeout(3000), headers: { accept: 'application/json' } });
+    const res = await fetchImpl(localSource ?? SOURCE, { signal: AbortSignal.timeout(3000), headers: { accept: 'application/json' } });
     if (!res.ok) return null;
     const body = (await res.json()) as Record<string, unknown>;
     const perBtc = body[CURRENCY];

@@ -277,6 +277,9 @@ async function renew(env: Env, s: Settings, sub: Subscription, t: number): Promi
   const p = products.get(splitKey(sub.item_key).slug);
   const item = p && p.status === 'active' ? resolveKey(p, sub.item_key) : null;
   if (!p || !item) return pause('stock', 'the item is no longer sold');
+  // Pay what you want (core/pwyw.ts) has no fixed price to renew at, and nobody to choose one: the admin refuses
+  // the two together, so this only catches a product changed by hand.
+  if (p.pwyw) return pause('stock', 'the item is now pay what you want, which can’t renew');
   const addr = await openSubPii(sub);
   if (!addr) return pause('shipping', 'the delivery address is missing');
 

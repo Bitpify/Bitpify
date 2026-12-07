@@ -716,6 +716,8 @@ input[aria-invalid=true],textarea[aria-invalid=true]{border-color:var(--bad) !im
 .variant-opt legend{font-size:13px;font-weight:600;color:var(--text);margin-bottom:8px;padding:0}
 .variant-opt legend .muted{font-weight:500}
 .opt-values{display:flex;flex-wrap:wrap;gap:8px}
+.tip-box{border:0;margin:12px 0;padding:0}.tip-box legend{font-size:13px;font-weight:600;margin-bottom:8px;padding:0}.tip-box .field{margin:10px 0 0}.tip-box .hint{margin:8px 0 0}
+.pwyw-field{margin:0 0 14px}.pwyw-field input{max-width:220px}
 .opt-pill{position:relative;cursor:pointer}
 .opt-pill input{position:absolute;opacity:0;width:1px;height:1px}
 .opt-pill span{display:inline-flex;align-items:center;min-height:38px;padding:0 14px;border:1px solid var(--border-2);border-radius:var(--btn-radius,999px);background:var(--bg-2);font-weight:600;font-size:14px;color:var(--text)}
