@@ -20,11 +20,11 @@ test("countries resolve from codes, names and common aliases", () => {
 });
 
 const rate = (id: number, zoneId: number, name: string, priceCents: number, min: number | null = null, max: number | null = null, minWeightG: number | null = null, maxWeightG: number | null = null) =>
-  ({ id, zoneId, name, priceCents, minSubtotalCents: min, maxSubtotalCents: max, minWeightG, maxWeightG, position: id });
+  ({ id, zoneId, name, priceCents, minSubtotalCents: min, maxSubtotalCents: max, minWeightG, maxWeightG, position: id, kind: "ship" as const, area: "" });
 const zones: Zone[] = [
-  { id: 1, name: "United States", countries: ["US"], position: 0, rates: [rate(1, 1, "Ground", 300), rate(2, 1, "Free over 300", 0, 30000)] },
-  { id: 2, name: "Europe", countries: ["PL", "DE", "CH"], position: 1, rates: [rate(3, 2, "Insured", 2500), rate(4, 2, "Express", 4500, null, 99999)] },
-  { id: 3, name: "Rest of the world", countries: ["*"], position: 2, rates: [rate(5, 3, "International", 4000)] },
+  { id: 1, name: "United States", countries: ["US"], position: 0, phone: "", rates: [rate(1, 1, "Ground", 300), rate(2, 1, "Free over 300", 0, 30000)] },
+  { id: 2, name: "Europe", countries: ["PL", "DE", "CH"], position: 1, phone: "", rates: [rate(3, 2, "Insured", 2500), rate(4, 2, "Express", 4500, null, 99999)] },
+  { id: 3, name: "Rest of the world", countries: ["*"], position: 2, phone: "", rates: [rate(5, 3, "International", 4000)] },
 ];
 
 test("a country uses its own zone, else the rest of the world", () => {
@@ -41,7 +41,7 @@ test("rates follow the order value, cheapest first", () => {
 });
 
 test("rates follow weight brackets; unweighed products count as 0 g", () => {
-  const zone: Zone = { id: 9, name: "Weighted", countries: ["US"], position: 0, rates: [
+  const zone: Zone = { id: 9, name: "Weighted", countries: ["US"], position: 0, phone: "", rates: [
     rate(10, 9, "Standard up to 500 g", 400, null, null, null, 500),
     rate(11, 9, "Heavy", 900, null, null, 500),
   ] };

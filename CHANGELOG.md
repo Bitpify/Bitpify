@@ -4,6 +4,21 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Fixed
+- **Tests**: the end-to-end runner waits for its report to be written before it exits. In CI the report was cut off at 64 KiB, which hid the summary line and any failed check after that point, so a red run showed no cause.
+
+### Added: privacy shipping kit (pickup, parcel lockers, phone per zone)
+- **Pickup rates.** In Settings → Shipping a rate can be *Pickup*, with an area, a pickup address and optional instructions. Before payment the buyer sees only the area you write ("De Pijp, Amsterdam"). Once the order is paid, the address and instructions are on the buyer's order page (the signed order link) and in the payment email. Before that they are in no storefront page, API or checkout response, webhook, order export, abandoned-checkout email or structured data: the zones and quotes the checkout reads never load them, and only the paid order page and the paid email read them.
+- **Pickup orders collect no street address** (one sent anyway is dropped) and get a six-character pickup code, unique per order. The buyer sees it once the order is paid; staff see it on the order page and can find the order by typing the code in the Orders search. The code is sealed with the buyer's details; only its keyed hash is stored, to keep codes unique.
+- **Pickup status** reuses the fulfilment states: paid is *Preparing for pickup*, **Ready for pickup** (a new button on the order page, optionally emailing the buyer) is the shipped state without tracking, and *Mark as picked up* is delivered. The order page says which, with a Ready for pickup / Picked up step.
+- **Locker or parcel shop rates.** The buyer types the locker or parcel shop id instead of a street address. It is sealed like the address, shown to staff and to the signed-in buyer, and not on a forwarded order link.
+- **Phone per zone.** A shipping zone can make the phone optional or not ask for it, on top of the store-wide setting in Checkout text. A zone can only ask for less, never more.
+- An order with no rate picked always gets the cheapest rate that ships to an address: a pickup or locker rate is used only when the buyer picks it. Pickup and locker rates are not offered when the cart has a subscription (the checkout leaves them out, and an order that names one is refused), and renewals use only address rates.
+- The order export (CSV) gains a last column, `shipping_kind`.
+- **Erasure.** The pickup code and the locker id are erased with the rest of the buyer's data, on the existing schedule (30 days after pickup or delivery, 60 after "ready" without a pickup, an hour after an unpaid order closes, or by hand).
+- **Migration 0054** adds columns with defaults that keep today's behaviour: `shipping_rates.kind`, `pickup_area`, `pickup_address`, `pickup_instructions`; `shipping_zones.phone`; `orders.shipping_kind`, `shipping_rate_id`, `pickup_code_idx` (with a unique index where set). It is additive and applies with `wrangler d1 migrations apply`; run it before deploying this code. Nothing is backfilled: existing rates ship to an address, existing zones follow the store setting.
+- Not in this change: staff-created orders (Create order) stay address orders. A pickup order whose rate is later deleted tells the buyer to ask the shop where to collect it.
+
 ### Added: theme editor gaps
 - **Layered showcase**: a "Picture motion" setting with the same choices as Image with text (none, zoom, grow, drift, float), none by default. The section now clips with `overflow: clip` instead of `hidden`, so scroll-linked animations on the pictures are no longer stopped.
 - **Blog posts**: a "Layout" setting, Grid (the default) or Carousel: one row of posts that scrolls sideways, snaps to each post, can be scrolled with the keyboard, and never moves on its own.
