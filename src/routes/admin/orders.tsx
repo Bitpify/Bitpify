@@ -154,7 +154,7 @@ r.get('/export.csv', async (c) => {
     : c.env.DB.prepare(`${ORDER_SELECT} ORDER BY o.created_at`)).all<OrderView>();
   await openOrders(results);
   const cols = ['id', 'created_at', 'status', 'flag', 'buyer_name', 'buyer_email', 'buyer_country', 'subtotal_cents', 'discount_cents', 'discount_title', 'total_cents', 'shipping_cents',
-    'invoice_total_cents', 'shipping_rate', 'shipping_kind', 'btcpay_invoice_id', 'tracking_number'] as const;
+    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind'] as const;
   const q = (v: any) => {
     let s = String(v ?? '');
     if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
@@ -699,6 +699,7 @@ r.post('/:id/ship', async (c) => {
   const tracking = str(f.tracking, 40).replace(/\s+/g, '');
   if (!tracking) { flash(c, 'err', 'Enter a tracking number.'); return back(c, o.id); }
   if (o.status !== 'paid') { flash(c, 'err', 'Only paid orders can be shipped.'); return back(c, o.id); }
+  if (o.shipping_kind === 'pickup') { flash(c, 'err', 'A pickup order is not shipped: use Ready for pickup.'); return back(c, o.id); }
   const db = c.env.DB;
   const lines = physicalLines(await getLines(db, o.id));
   // `qty_<n>` fields (n = the line's position among the lines that ship) put only some items in this parcel; none means everything that is left.
@@ -834,19 +835,26 @@ r.get('/:id/address', async (c) => {
   if (!o.pii_erased_at) await logAccess(c, 'Viewed shipping address', o.id);
   return render(c, `Address · ${o.id}`, 'orders', (
     <form class="page-narrow" method="post" action={`/admin/orders/${o.id}/address`}>
-      <PageHeader title="Shipping address" sub={o.id} back={`/admin/orders/${o.id}`} />
+      <PageHeader title={o.shipping_kind === 'pickup' ? 'Buyer details' : 'Shipping address'} sub={o.id} back={`/admin/orders/${o.id}`} />
       <div class="card">
         <div class="row">
           <div class="field"><label for="name-2">Name</label><input id="name-2" type="text" name="name" required maxlength={200} value={o.buyer_name} /></div>
           <div class="field"><label for="phone-2">Phone</label><input id="phone-2" type="tel" name="phone" maxlength={40} value={o.buyer_phone ?? ''} /></div>
         </div>
         {o.shipping_kind === 'locker' ? <div class="field"><label for="locker-2">Locker or parcel shop id</label><input id="locker-2" type="text" name="locker" maxlength={64} value={o.buyer_locker ?? ''} /></div> : null}
-        <div class="field"><label for="street-address-carrier-branch-2">Street address / carrier branch</label><input id="street-address-carrier-branch-2" type="text" name="address" maxlength={300} value={o.buyer_address ?? ''} /></div>
-        <div class="row3">
-          <div class="field"><label for="city-2">City</label><input id="city-2" type="text" name="city" maxlength={80} value={o.buyer_city ?? ''} /></div>
-          <div class="field"><label for="postal-code-2">Postal code</label><input id="postal-code-2" type="text" name="postal" maxlength={20} value={o.buyer_postal_code ?? ''} /></div>
+        {/* A pickup or locker order collects no street address, so there is none to edit. */}
+        {o.shipping_kind === 'pickup' || o.shipping_kind === 'locker' ? (
           <div class="field"><label for="country-2">Country</label><input id="country-2" type="text" name="country" required maxlength={80} value={o.buyer_country} /></div>
-        </div>
+        ) : (
+          <>
+            <div class="field"><label for="street-address-carrier-branch-2">Street address / carrier branch</label><input id="street-address-carrier-branch-2" type="text" name="address" maxlength={300} value={o.buyer_address ?? ''} /></div>
+            <div class="row3">
+              <div class="field"><label for="city-2">City</label><input id="city-2" type="text" name="city" maxlength={80} value={o.buyer_city ?? ''} /></div>
+              <div class="field"><label for="postal-code-2">Postal code</label><input id="postal-code-2" type="text" name="postal" maxlength={20} value={o.buyer_postal_code ?? ''} /></div>
+              <div class="field"><label for="country-2">Country</label><input id="country-2" type="text" name="country" required maxlength={80} value={o.buyer_country} /></div>
+            </div>
+          </>
+        )}
         <button class="btn btn-primary" type="submit">Save</button>
       </div>
     </form>
@@ -859,9 +867,10 @@ r.post('/:id/address', async (c) => {
   const name = str(f.name, 200), country = str(f.country, 80);
   if (!name || !country) { flash(c, 'err', 'Name and country are required.'); return c.redirect(`/admin/orders/${o.id}/address`, 303); }
   if (o.pii_erased_at) { flash(c, 'err', 'This order\'s details were erased.'); return back(c, o.id); }
+  const street = o.shipping_kind !== 'pickup' && o.shipping_kind !== 'locker'; // pickup and locker orders keep no street address
   const { pii, idx } = await sealOrderPii(o.id, {
-    name, email: o.buyer_email, phone: str(f.phone, 40) || null, address: str(f.address, 300) || null,
-    city: str(f.city, 80) || null, postalCode: str(f.postal, 20) || null, note: o.buyer_note,
+    name, email: o.buyer_email, phone: str(f.phone, 40) || null, address: street ? str(f.address, 300) || null : null,
+    city: street ? str(f.city, 80) || null : null, postalCode: street ? str(f.postal, 20) || null : null, note: o.buyer_note,
     // Kept through the edit: the pickup code never changes, and a locker id only from its own field.
     ...(o.shipping_kind === 'locker' ? { locker: str(f.locker, 64) || null } : {}), ...(o.pickup_code ? { pickupCode: o.pickup_code } : {}),
   });

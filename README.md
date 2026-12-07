@@ -576,7 +576,6 @@ Bitpify **1.0** is feature-complete for a small shop, reviewed internally (inclu
 
 **Planned**
 
-- [ ] Privacy shipping kit: a pickup rate whose address is shown only after payment, with a pickup code
 - [ ] An HTML caching policy for the storefront, backorders, price breaks, product modifiers, pay-what-you-want and pre-order deposits
 - [ ] Universal Commerce Protocol (UCP), starting with a read-only catalog, so AI shopping agents can find products
 - [ ] Gift cards, after a legal check of how stored value is treated

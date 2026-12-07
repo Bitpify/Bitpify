@@ -10,10 +10,12 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 - **Pickup status** reuses the fulfilment states: paid is *Preparing for pickup*, **Ready for pickup** (a new button on the order page, optionally emailing the buyer) is the shipped state without tracking, and *Mark as picked up* is delivered. The order page says which, with a Ready for pickup / Picked up step.
 - **Locker or parcel shop rates.** The buyer types the locker or parcel shop id instead of a street address. It is sealed like the address, shown to staff and to the signed-in buyer, and not on a forwarded order link.
 - **Phone per zone.** A shipping zone can make the phone optional or not ask for it, on top of the store-wide setting in Checkout text. A zone can only ask for less, never more.
-- An order with no rate picked always gets the cheapest rate that ships to an address: a pickup or locker rate is used only when the buyer picks it. Pickup and locker rates are not offered for subscriptions, and renewals use only address rates.
+- An order with no rate picked always gets the cheapest rate that ships to an address: a pickup or locker rate is used only when the buyer picks it. Pickup and locker rates are not offered when the cart has a subscription (the checkout leaves them out, and an order that names one is refused), and renewals use only address rates.
+- The order export (CSV) gains a last column, `shipping_kind`.
 - **Erasure.** The pickup code and the locker id are erased with the rest of the buyer's data, on the existing schedule (30 days after pickup or delivery, 60 after "ready" without a pickup, an hour after an unpaid order closes, or by hand).
 - **Migration 0054** adds columns with defaults that keep today's behaviour: `shipping_rates.kind`, `pickup_area`, `pickup_address`, `pickup_instructions`; `shipping_zones.phone`; `orders.shipping_kind`, `shipping_rate_id`, `pickup_code_idx` (with a unique index where set). It is additive and applies with `wrangler d1 migrations apply`; run it before deploying this code. Nothing is backfilled: existing rates ship to an address, existing zones follow the store setting.
 - Not in this change: staff-created orders (Create order) stay address orders. A pickup order whose rate is later deleted tells the buyer to ask the shop where to collect it.
+
 ## 1.1.0 — 2026-12-07
 
 Payment apps (OpenTill and BTCPay Server), order approval, invoices held for approval and the Deploy to Cloudflare template (its button is not yet tested end to end). One additive migration, `0053` (`cms_order_meta.invoice_hold`): run `wrangler d1 migrations apply` before deploying.

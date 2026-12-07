@@ -3737,6 +3737,14 @@ console.log('Privacy shipping kit');
     ok(phoneBox()?.hidden === false && k$.getElementById('f-phone').required && !k$.getElementById('address-fields').hidden, 'kit (script): back in a zone that follows the store, the phone is required again and the address is asked');
     kw.close();
   }
+  // With a subscription in the cart, only rates that deliver to an address are offered.
+  {
+    const plan = one("SELECT p.id, p.product_slug FROM subscription_plans p JOIN products x ON x.slug = p.product_slug WHERE p.active = 1 AND x.status = 'active' AND NOT EXISTS (SELECT 1 FROM product_variants v WHERE v.product_slug = p.product_slug) LIMIT 1");
+    if (plan) {
+      const sp = JSON.parse((await visitor.req('POST', '/api/cms/discounts/preview', { json: { lines: [{ slug: plan.product_slug, qty: 1, plan: plan.id }], country: 'Netherlands' }, origin: W })).text);
+      ok(sp.shipping && sp.shipping.rates.length > 0 && sp.shipping.rates.every((r) => r.kind === 'ship'), 'kit: with a subscription in the cart, pickup and locker options are left out', JSON.stringify(sp.shipping));
+    }
+  }
   // A webhook endpoint, to see what it would be sent.
   await admin.post('/admin/settings/webhooks/new', { url: 'https://hooks.example.com/kit', current: 'correct horse battery' });
   const logBefore = fs.readFileSync(LOG, 'utf8').length;
@@ -3786,6 +3794,10 @@ console.log('Privacy shipping kit');
   // Fulfilment reuses shipped / delivered: ready for pickup, then picked up.
   x = await admin.get(`/admin/orders/${pk.orderId}`);
   ok(x.text.includes('Ready for pickup') && !x.text.includes('Mark as shipped'), 'kit: a paid pickup order offers "Ready for pickup" instead of shipping');
+  await admin.post(`/admin/orders/${pk.orderId}/ship`, { carrier: 'other', tracking: 'X123' });
+  ok(order(pk.orderId).status === 'paid' && !order(pk.orderId).tracking_number, 'kit: a pickup order cannot be shipped with tracking');
+  x = await admin.get(`/admin/orders/${pk.orderId}/address`);
+  ok(x.status === 200 && !x.text.includes('name="address"') && !x.text.includes('name="postal"'), 'kit: editing a pickup order asks for no street address');
   await admin.post(`/admin/orders/${pk.orderId}/pickup-ready`, { notify: '1' });
   ok(order(pk.orderId).status === 'shipped' && /subject="Order [^"]+ is ready for pickup"/.test(fs.readFileSync(LOG, 'utf8').slice(logBefore)), 'kit: ready for pickup = shipped without tracking, and the buyer is emailed');
   x = await new Browser().get(guest);

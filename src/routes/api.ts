@@ -179,7 +179,12 @@ api.post('/discounts/preview', async (c) => {
   // `phone` is the phone rule in this country's zone (the store-wide setting, made less strict by the zone).
   let shipping: { rates: QuoteRate[]; selected: number | null; error: string | null; phone: PhonePolicy } | null = null;
   if (country.trim() && !digitalOnly) {
-    const q = quoteShipping(await shippingZones(c.env.DB, c.var.settings), country, r.subtotalCents - r.discountCents, r.freeShipping, weightG);
+    let q = quoteShipping(await shippingZones(c.env.DB, c.var.settings), country, r.subtotalCents - r.discountCents, r.freeShipping, weightG);
+    // A subscription ships to the address each renewal: pickup and locker rates are not offered with one (core/placeOrder.ts refuses them too).
+    if (q.ok && lines.some((l: { plan?: number }) => l.plan != null)) {
+      const rates = q.rates.filter((x) => x.kind === 'ship');
+      q = rates.length || !q.rates.length ? { ...q, rates } : { ok: false, code: q.code, error: 'Subscriptions are delivered to an address, and no delivery option fits this order. Email us and we’ll quote it.' };
+    }
     const want = Number.isInteger(body?.shippingRate) ? body.shippingRate : null;
     shipping = q.ok
       ? { rates: q.rates, selected: q.rates.find((x) => x.id === want)?.id ?? defaultRate(q.rates)?.id ?? q.rates[0]?.id ?? null, error: null, phone: zonePhonePolicy(PHONE_POLICY, q.zone?.phone) }
