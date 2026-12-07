@@ -4,6 +4,9 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Fixed
+- **Tests**: the sealed-secret test changes a byte of the authentication tag for certain. It wrote `AA` over the end, which left the value unchanged when the last tag byte was already 0, so about 1 CI run in 256 failed for no reason.
+
 ## 1.2.0 — 2026-12-08
 
 A privacy shipping kit (pickup with a hidden address, parcel lockers, phone per zone), pay what you want and tips at checkout (both off by default), theme editor gaps, and a fix for the cut-off end-to-end report in CI. Two additive migrations, `0054` (`0054_privacy_shipping.sql`) and `0055` (`0055_pay_what_you_want.sql`): run `wrangler d1 migrations apply` before deploying. The orders CSV gains two last columns, `shipping_kind` then `tip_cents`: update any import that reads it by position.

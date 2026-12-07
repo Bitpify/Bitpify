@@ -26,7 +26,10 @@ test("a sealed value opens only with the same pepper and the same name", async (
   assert.equal(await openSecret(PEPPER + "x", "RESEND_API_KEY", sealed), null, "another pepper");
   assert.equal(await openSecret(PEPPER, "NP_API_KEY", sealed), null, "a row moved under another name");
   const [iv, ct] = sealed.split(".");
-  assert.equal(await openSecret(PEPPER, "RESEND_API_KEY", `${iv}.${ct.slice(0, -2)}AA`), null, "tampered");
+  // Change the last tag byte for certain: the second-to-last character carries its top 6 bits (unpadded base64url).
+  // Writing "AA" over the end left it unchanged whenever that byte was already 0 (about 1 run in 256).
+  const flipped = ct.at(-2) === "A" ? "B" : "A";
+  assert.equal(await openSecret(PEPPER, "RESEND_API_KEY", `${iv}.${ct.slice(0, -2)}${flipped}${ct.at(-1)}`), null, "tampered");
   assert.equal(await openSecret(PEPPER, "RESEND_API_KEY", "garbage"), null);
 });
 
