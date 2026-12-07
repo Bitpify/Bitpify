@@ -8,7 +8,7 @@ Nothing yet.
 
 ## 1.1.0 — 2026-12-07
 
-Payment apps (OpenTill and BTCPay Server), order approval, invoices held for approval and the Deploy to Cloudflare template. One additive migration, `0053` (`cms_order_meta.invoice_hold`): run `wrangler d1 migrations apply` before deploying.
+Payment apps (OpenTill and BTCPay Server), order approval, invoices held for approval and the Deploy to Cloudflare template (its button is not yet tested end to end). One additive migration, `0053` (`cms_order_meta.invoice_hold`): run `wrangler d1 migrations apply` before deploying.
 
 ### Added: Deploy to Cloudflare template and key generator
 - **One-click deploy**: `scripts/build-deploy-template.mjs` (`npm run build:deploy-template -- <dir>`) builds the tree for a template repository that the Deploy to Cloudflare button can use: a `wrangler.jsonc` without a fixed database id or domain (first deploy on `workers.dev`, admin behind the Bitpify sign-in), ten form fields, a `deploy` script that applies migrations first, a neutral shop (`deploy/store.config.ts`) that reads its address from the form, and none of this repository's CI, agent rules, tests or test keys. Two-step sign-in is required from the first sign-in (`ADMIN_REQUIRE_2FA=1`), and the form links to the key generator at the exact commit the template was built from. `.github/workflows/deploy-template.yml` publishes it on each release once `DEPLOY_TEMPLATE_REPO` is set. See [docs/deploy-button.md](docs/deploy-button.md).
@@ -382,8 +382,9 @@ Migration: `0044_subscriptions` (three new tables, nothing changed in existing o
 - The "confirm with your password" notice now sits in the top bar in place of the search field, like the save bar, with a red dot and a *Go to password* button.
 - The save bar no longer jumps out of place when it shakes (clicking a link with unsaved changes): it shakes sideways where it stands.
 
+### Everything since 0.4.0
 
-The first stable release: everything below, since 0.4.0, in one version.
+As cut on the release branch on 2026-11-27: everything below, since 0.4.0, in one version.
 
 ### Upgrading from 0.4.0
 1. Back up the database (`npx wrangler d1 export <db> --remote --output backup.sql`).
