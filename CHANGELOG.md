@@ -4,6 +4,10 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+## 1.2.0 — 2026-12-08
+
+A privacy shipping kit (pickup with a hidden address, parcel lockers, phone per zone), pay what you want and tips at checkout (both off by default), theme editor gaps, and a fix for the cut-off end-to-end report in CI. Two additive migrations, `0054` (`0054_privacy_shipping.sql`) and `0055` (`0055_pay_what_you_want.sql`): run `wrangler d1 migrations apply` before deploying. The orders CSV gains two last columns, `shipping_kind` then `tip_cents`: update any import that reads it by position.
+
 ### Fixed
 - **Tests**: the end-to-end runner waits for its report to be written before it exits. In CI the report was cut off at 64 KiB, which hid the summary line and any failed check after that point, so a red run showed no cause.
 
