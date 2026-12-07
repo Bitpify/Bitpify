@@ -568,7 +568,7 @@ test("order summary accepts only an unexpired receipt token and hides buyer fiel
     totalCents: number;
     lines: Array<{ slug: string; name: string; qty: number; lineCents: number }>;
   };
-  assert.deepEqual(Object.keys(summary).sort(), ["createdAt", "currency", "discountCents", "discountTitle", "lines", "orderId", "status", "tax", "totalCents"]);
+  assert.deepEqual(Object.keys(summary).sort(), ["createdAt", "currency", "discountCents", "discountTitle", "lines", "orderId", "status", "tax", "tipCents", "totalCents"]);
   assert.equal(summary.orderId, created.orderId);
   assert.equal(summary.status, "reserved");
   assert.equal(summary.totalCents, 11800);

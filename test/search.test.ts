@@ -10,7 +10,7 @@ import type { Collection } from "../src/core/collections.ts";
 
 const product = (slug: string, name: string, extra: Partial<Product> = {}): Product => ({
   slug, name, priceCents: 1000, description: "", status: "active", sortKey: 0, mintage: null, weightG: null, specs: [], images: [], image: null,
-  tags: [], productType: "", seoTitle: "", seoDescription: "", preorderNote: "", vendor: "", compareAtCents: null, costCents: null, barcode: "", options: [], variants: [], minPriceCents: 1000, maxPriceCents: 1000, createdAt: 0, updatedAt: 0, priceUnit: "fiat", unpriced: false, priceSats: null, compareAtSats: null, kind: "physical", downloadDays: 30, downloadLimit: 5, licenseKeys: false, ...extra,
+  tags: [], productType: "", seoTitle: "", seoDescription: "", preorderNote: "", vendor: "", compareAtCents: null, costCents: null, barcode: "", options: [], variants: [], minPriceCents: 1000, maxPriceCents: 1000, createdAt: 0, updatedAt: 0, priceUnit: "fiat", unpriced: false, priceSats: null, compareAtSats: null, kind: "physical", downloadDays: 30, downloadLimit: 5, licenseKeys: false, pwyw: null, perBtc: null, ...extra,
 });
 
 const bar = product("silver-bar-1oz", "Silver Bar 1 oz", { sortKey: 2, description: "Fine silver, .999, minted in Switzerland.", specs: [{ label: "Metal", value: "Silver 999" }], tags: ["silver"], productType: "Bar" });

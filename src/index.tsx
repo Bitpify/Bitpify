@@ -16,6 +16,7 @@ import { RETENTION_CRON, runRetention } from './lib/retention';
 import { initPii, openOrders, piiFailure } from './lib/pii';
 import { sealBacklog } from './lib/backlog';
 import { backgroundDevMode, isLocalDev, noteDevRequest, runtimeConfigError } from './lib/devmode';
+import { setLocalRateSource } from './lib/btcRate';
 import { now } from './lib/util';
 import { StoreLayout } from './views/ui';
 import { renderAccountPage } from './views/shell';
@@ -73,6 +74,8 @@ app.use('*', async (c, next) => {
   // Record the host even when this request is refused, so one public request
   // keeps cron from treating the isolate as local dev afterwards.
   noteDevRequest(c.env, c.req.url, c.req.header('host'));
+  // Tests only: a local-dev request may read the BTC rate from the mock server instead of mempool.space.
+  setLocalRateSource(local ? c.env.BTC_RATE_URL ?? null : null);
   if (blocked) {
     console.error(blocked);
     c.header('cache-control', 'no-store');

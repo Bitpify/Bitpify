@@ -60,8 +60,9 @@ export async function signWebhook(secret: string, tSeconds: number, body: string
 /** Delay before attempt number `attempts + 1`, or null when the delivery has used all its attempts. */
 export const retryDelay = (attempts: number): number | null => (attempts >= 1 && attempts <= RETRY_DELAYS_MS.length ? RETRY_DELAYS_MS[attempts - 1] : null);
 
-export type OrderRow = { id: string; status: string; currency: string; total_cents: number; subtotal_cents: number | null; discount_cents: number | null; buyer_country: string | null; created_at: string };
-export type LineRow = { slug: string; quantity: number; unit_price_cents: number };
+export type OrderRow = { id: string; status: string; currency: string; total_cents: number; subtotal_cents: number | null; discount_cents: number | null; tip_cents?: number | null; buyer_country: string | null; created_at: string };
+/** chosen_*: pay what you want (core/pwyw.ts), what the buyer chose for one item in chosen_unit's minor units. */
+export type LineRow = { slug: string; quantity: number; unit_price_cents: number; chosen_amount?: number | null; chosen_unit?: string | null };
 
 /** The stored body of an event that is not about one order (subscription, review): ids and counts only, never a name, email or text. */
 export function eventBody(id: string, event: string, tSeconds: number, data: Record<string, unknown>) {
@@ -76,8 +77,13 @@ export function webhookBody(id: string, event: string, tSeconds: number, order: 
       order: {
         id: order.id, status: order.status, currency: order.currency, total_cents: order.total_cents,
         subtotal_cents: order.subtotal_cents ?? order.total_cents, discount_cents: order.discount_cents ?? 0,
+        // total_cents includes the tip; it is never taxed or discounted.
+        tip_cents: order.tip_cents ?? 0,
         country: order.buyer_country ?? null, created_at: order.created_at,
-        items: lines.map((l) => ({ sku: l.slug, quantity: l.quantity, unit_price_cents: l.unit_price_cents })),
+        items: lines.map((l) => ({
+          sku: l.slug, quantity: l.quantity, unit_price_cents: l.unit_price_cents,
+          ...(l.chosen_amount != null ? { chosen_amount: l.chosen_amount, chosen_unit: l.chosen_unit === 'btc' ? 'sats' : 'minor' } : {}),
+        })),
       },
       ...extra,
     },

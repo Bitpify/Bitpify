@@ -34,21 +34,32 @@ export async function issueRefund(
   const app = appOfShop(s, env);
   if (!app.refunds) return { ok: false, error: noRefundMessage(app) };
   if (!canRefund(o)) return { ok: false, error: 'Only a paid order with a BTCPay invoice can be refunded here.' };
+  const total = invoiceTotal(o);
   const prior = refundedCents(await listRefunds(env.DB, o.id));
-  const check = checkRefund(opts.cents, invoiceTotal(o), prior);
+  const check = checkRefund(opts.cents, total, prior);
   if (!check.ok) return check;
+  // Claim the amount before asking BTCPay, in one statement that re-adds every refund already recorded: two refunds
+  // sent at once can never together exceed what the order was invoiced (and paid). The claim is dropped if BTCPay refuses.
+  const claim = await env.DB.prepare(
+    `INSERT INTO order_refunds (order_id, amount_cents, currency, pull_payment_id, view_link, note, created_by, created_at)
+     SELECT ?1, ?2, ?3, '', '', ?4, ?5, ?6
+     WHERE (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1) + ?2 <= ?7
+     RETURNING id`,
+  ).bind(o.id, check.cents, CURRENCY, opts.note.slice(0, 300), opts.by, Date.now(), total).first<{ id: number }>();
+  if (!claim) return { ok: false, error: 'That is more than is left to refund: another refund was recorded meanwhile. Reload the order and check what is left.' };
   let pp: { id: string; viewLink: string };
   try {
     pp = await createRefund(env, o.btcpay_invoice_id!, {
       amount: refundAmountString(check.cents), currency: CURRENCY, name: `Refund ${o.id}`, description: opts.note || `Refund for order ${o.id}`,
     }, opts.fetchImpl);
   } catch (e) {
+    await env.DB.prepare('DELETE FROM order_refunds WHERE id = ?1').bind(claim.id).run();
     const msg = String((e as Error)?.message || e).slice(0, 240);
     return { ok: false, error: /\b40[13]\b/.test(msg) ? `BTCPay refused: its API key may lack the permission to create pull payments (${msg})` : msg };
   }
-  await env.DB.prepare('INSERT INTO order_refunds (order_id, amount_cents, currency, pull_payment_id, view_link, note, created_by, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)')
-    .bind(o.id, check.cents, CURRENCY, pp.id, pp.viewLink, opts.note.slice(0, 300), opts.by, Date.now()).run();
-  await addEvent(env.DB, o.id, 'refund', `Refund of ${money(check.cents)} created in BTCPay (${money(refundable(invoiceTotal(o), prior + check.cents))} left to refund)${opts.note ? ` · ${opts.note}` : ''}`, opts.by);
+  await env.DB.prepare('UPDATE order_refunds SET pull_payment_id = ?2, view_link = ?3 WHERE id = ?1').bind(claim.id, pp.id, pp.viewLink).run();
+  const after = refundedCents(await listRefunds(env.DB, o.id));
+  await addEvent(env.DB, o.id, 'refund', `Refund of ${money(check.cents)} created in BTCPay (${money(refundable(total, after))} left to refund)${opts.note ? ` · ${opts.note}` : ''}`, opts.by);
   await emitWebhook(env, 'order.refunded', o.id, { extra: { refund: { amount_cents: check.cents, currency: CURRENCY } } });
   // A refund closes the order's downloads (staff can reset access on the order page). Keys stay assigned.
   if (await revokeAccess(env.DB, o.id)) await addEvent(env.DB, o.id, 'digital', 'Downloads closed by the refund', opts.by);

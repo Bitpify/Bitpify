@@ -4,7 +4,7 @@
 import type { Env, OrderLine, OrderView, Settings } from '../types';
 import { invoiceRateHoldSentence, paymentPolicy } from './site';
 import { devMailAllowed } from './devmode';
-import { money, trackingUrl, CARRIERS } from './util';
+import { chosenAmountText, money, trackingUrl, CARRIERS } from './util';
 import { formatRate } from '../core/vat';
 import { MAIL } from '../core/liveMail';
 import { parseCustom, templateBody, templateSubject, type TemplateKey } from '../core/emailTemplates';
@@ -75,10 +75,13 @@ const btn = (href: string, label: string) =>
 
 function itemsTable(o: OrderView, lines: OrderLine[]) {
   const rows = lines
-    .map((l) => `<tr><td style="padding:6px 0">${esc(l.name)} × ${l.quantity}</td><td align="right">${money(l.line_cents)}</td></tr>`)
+    .map((l) => `<tr><td style="padding:6px 0">${esc(l.name)} × ${l.quantity}${l.chosen_amount != null ? `<br><span style="color:#71717a">Your price: ${esc(chosenAmountText(l) ?? '')} each</span>` : ''}</td><td align="right">${money(l.line_cents)}</td></tr>`)
     .join('');
   const disc = o.discount_cents
     ? `<tr><td style="padding-top:10px;color:#71717a">Discount${o.discount_title ? ` (${esc(o.discount_title)})` : ''}</td><td align="right" style="padding-top:10px">−${money(o.discount_cents)}</td></tr>`
+    : '';
+  const tip = o.tip_cents
+    ? `<tr><td style="padding-top:10px;color:#71717a">Tip</td><td align="right" style="padding-top:10px">${money(o.tip_cents)}</td></tr>`
     : '';
   const ship = o.shipping_cents != null
     ? `<tr><td style="padding-top:10px;color:#71717a">Shipping</td><td align="right" style="padding-top:10px">${money(o.shipping_cents)}</td></tr>`
@@ -88,7 +91,7 @@ function itemsTable(o: OrderView, lines: OrderLine[]) {
       ? `<tr><td style="padding-top:10px;color:#71717a">VAT (${esc(formatRate(o.vat_rate_bps))}), added at checkout</td><td align="right" style="padding-top:10px">${money(o.vat_cents ?? 0)}</td></tr>`
       : `<tr><td style="padding-top:10px;color:#71717a">Includes ${esc(formatRate(o.vat_rate_bps))} VAT</td><td align="right" style="padding-top:10px">${money(o.vat_cents ?? 0)}</td></tr>`
     : '';
-  return `<table width="100%" style="font-size:14px;border-collapse:collapse">${rows}${disc}${ship}${vat}
+  return `<table width="100%" style="font-size:14px;border-collapse:collapse">${rows}${disc}${tip}${ship}${vat}
 <tr><td style="font-weight:700;padding-top:6px">Total</td><td align="right" style="font-weight:700;padding-top:6px">${money(o.total_cents + (o.shipping_cents ?? 0))}</td></tr></table>${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>Pre-order:</b> ${esc(o.preorder_note)}. We ship when it is ready.</p>` : ''}`;
 }
 
