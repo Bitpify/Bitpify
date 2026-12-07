@@ -37,8 +37,9 @@ import { createInvoice, getInvoice, isBtcpayCheckoutUrl, listInvoices, markInvoi
 import { hmacSha256Hex, randomToken } from './crypto';
 import { notifyOwner } from '../core/notify';
 import {
-  addEvent, applyInvoice, connectionOf, closeOrder, emailInvoice, getLines, getOrder, invoiceAmountMatches, itemDesc, ORDER_SELECT, orderLink, recordInvoice,
+  addEvent, applyInvoice, connectionOf, closeOrder, emailInvoice, getLines, getOrder, invoiceAmountMatches, itemDesc, ORDER_SELECT, orderLink, recordInvoice, updateMeta,
 } from './orders';
+import { checkOrderAmounts, hasChosenAmounts } from '../core/pwyw';
 import { openOrders } from './pii';
 import { appOfShop } from './paymentApp';
 import { sendReceivedEmail } from './orderEmails';
@@ -314,6 +315,19 @@ export async function ensureInvoice(
   // The VAT of the invoiced shape: extracted from tax-inclusive prices, or the
   // amount an exclusive invoice adds on top of them.
   const lines = await getLines(env.DB, o.id);
+  // Pay what you want and tips (core/pwyw.ts): before any invoice is created or re-created, the amounts on the
+  // order must still be the ones checkout accepted. A mismatch is never invoiced; a person looks at it.
+  if (hasChosenAmounts(o, lines)) {
+    const problem = checkOrderAmounts(o, lines);
+    if (problem) {
+      if (o.flag !== 'needs_attention') {
+        await updateMeta(env.DB, o.id, { flag: 'needs_attention', flag_note: `Not invoiced: the order's amounts do not add up (${problem}).` });
+        await addEvent(env.DB, o.id, 'payment', `No invoice created: the buyer-chosen amounts or the tip do not add up (${problem})`, opts.author ?? '');
+        await notifyOwner(env, { title: `⚠️ ${o.id} needs attention`, body: `${o.id}: no invoice created, the order's amounts do not add up (${problem}).\n${CMS_URL}/admin/orders/${o.id}` });
+      }
+      return { ok: false, error: `This order's amounts do not add up (${problem}), so no invoice was created.` };
+    }
+  }
   const vat = await orderVatForCountry(await loadTaxRates(env.DB), mode, o.buyer_country,
     lines.map((l) => l.line_cents), o.discount_cents ?? 0, shippingCents);
   const total = o.total_cents + shippingCents + (mode === 'exclusive' ? vat.vatCents : 0);

@@ -15,6 +15,14 @@ export const fromTzInput = (v: unknown, tz: string = SHOP_TZ) => fromTz(v, tz);
 
 export const now = () => Date.now();
 
+/** A pay-what-you-want line (core/pwyw.ts): the amount the buyer chose for one item, as text ("0.0005 BTC", "€12.50"). Null on a fixed-price line. */
+export function chosenAmountText(l: { chosen_amount?: number | null; chosen_unit?: string | null }): string | null {
+  if (l.chosen_amount == null) return null;
+  if (l.chosen_unit !== 'btc') return money(l.chosen_amount);
+  const t = (l.chosen_amount / 1e8).toFixed(8).replace(/\.?0+$/, '');
+  return `${Number(t).toLocaleString('en-US', { maximumFractionDigits: 8 })} BTC`;
+}
+
 export function money(cents: number, currency: string = CURRENCY): string {
   return new Intl.NumberFormat('en-IE', { style: 'currency', currency }).format((cents || 0) / 100);
 }

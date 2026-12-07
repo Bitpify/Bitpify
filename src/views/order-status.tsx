@@ -7,7 +7,7 @@ import type { OrderLine, OrderView, Settings } from '../types';
 import { awaitingApproval, invoiceTotal } from '../lib/orders';
 import { formatRate } from '../core/vat';
 import { paymentPolicy, productImageUrl } from '../lib/site';
-import { CARRIERS, fmtDate, money, relTime, trackingUrl } from '../lib/util';
+import { CARRIERS, chosenAmountText, fmtDate, money, relTime, trackingUrl } from '../lib/util';
 import type { ShipmentRow } from '../core/shipments';
 import { AddressBlock, FulBadge, Icon, orderAddress, PayBadge } from './ui';
 import type { DigitalBlock } from '../lib/mail';
@@ -184,7 +184,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
             {lines.map((l) => (
               <div class="line">
                 {l.image ? <img class="thumb" src={productImageUrl(l.image)} alt="" /> : <div class="thumb"><Icon name="image" /></div>}
-                <div style="flex:1;font-weight:600">{l.name}</div>
+                <div style="flex:1;font-weight:600">{l.name}{chosenAmountText(l) ? <div class="muted" style="font-weight:400">Your price: {chosenAmountText(l)} each</div> : null}</div>
                 <div class="muted">× {l.quantity}</div>
                 <div style="min-width:80px;text-align:right">{money(l.line_cents)}</div>
               </div>
@@ -194,10 +194,11 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
           <div class="totals">
             <span class="muted">Items</span><span>{money(o.subtotal_cents ?? o.total_cents)}</span>
             {o.discount_cents ? <><span class="muted">Discount{o.discount_title ? ` (${o.discount_title})` : ''}</span><span>−{money(o.discount_cents)}</span></> : null}
+            {o.tip_cents ? <><span class="muted">Tip</span><span>{money(o.tip_cents)}</span></> : null}
             <span class="muted">Shipping</span><span>{o.shipping_cents != null ? money(o.shipping_cents) : 'Quoted with the invoice'}</span>
             {o.vat_rate_bps ? (o.vat_mode === 'exclusive'
               ? <><span class="muted">VAT ({formatRate(o.vat_rate_bps)})</span><span>{money(o.vat_cents ?? 0)}</span></>
-              : <><span class="muted">Net excl. VAT</span><span>{money(invoiceTotal(o) - (o.vat_cents ?? 0))}</span>
+              : <><span class="muted">Net excl. VAT{o.tip_cents ? ' and tip' : ''}</span><span>{money(invoiceTotal(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0))}</span>
                  <span class="muted">VAT included ({formatRate(o.vat_rate_bps)})</span><span>{money(o.vat_cents ?? 0)}</span></>
             ) : null}
             <span class="grand">Total</span><span class="grand">{money(invoiceTotal(o))}</span>

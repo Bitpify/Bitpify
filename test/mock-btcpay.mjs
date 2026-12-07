@@ -14,6 +14,8 @@ const refunds = [];
 const M_BASE = `http://localhost:${PORT}`;
 const np = new Map(); // tracking number -> {code,status}
 let seq = 0;
+// mempool.space-style price feed (lib/btcRate.ts reads it when BTC_RATE_URL points here). Off until a test sets it.
+let btcRate = null;
 
 const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
 const body = (req) => new Promise((r) => { let b = ''; req.on('data', (d) => (b += d)); req.on('end', () => r(b)); });
@@ -34,6 +36,9 @@ http.createServer(async (req, res) => {
   const p = url.pathname;
   const auth = req.headers.authorization;
   try {
+    // ── BTC rate (mempool.space /api/v1/prices shape) ──
+    if (req.method === 'POST' && p === '/_rate') { const b = JSON.parse((await body(req)) || '{}'); btcRate = typeof b.EUR === 'number' ? b.EUR : null; return json(res, 200, {}); }
+    if (req.method === 'GET' && p === '/prices') return btcRate ? json(res, 200, { time: Math.floor(Date.now() / 1000), EUR: btcRate }) : json(res, 404, {});
     // ── Greenfield ──
     let m;
     if (req.method === 'GET' && p === '/api/v1/api-keys/current') {

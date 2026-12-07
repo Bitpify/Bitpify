@@ -128,9 +128,9 @@ async function queueEvent(env: Needs, event: string, build: (id: string, tSecond
 /** An event about one order. The body has the order's ids, amounts, country and items, and `extra`; no buyer fields. */
 export async function emitWebhook(env: Needs, event: string, orderId: string, opts: { ctx?: { waitUntil(p: Promise<unknown>): void } | null; extra?: Record<string, unknown>; fetchImpl?: typeof fetch } = {}): Promise<void> {
   await queueEvent(env, event, async (id, t) => {
-    const order = await env.DB.prepare('SELECT id, status, currency, total_cents, subtotal_cents, discount_cents, buyer_country, created_at FROM orders WHERE id = ?1').bind(orderId).first<OrderRow>();
+    const order = await env.DB.prepare('SELECT id, status, currency, total_cents, subtotal_cents, discount_cents, tip_cents, buyer_country, created_at FROM orders WHERE id = ?1').bind(orderId).first<OrderRow>();
     if (!order) return null;
-    const lines = (await env.DB.prepare('SELECT slug, quantity, unit_price_cents FROM order_lines WHERE order_id = ?1 ORDER BY slug').bind(orderId).all<LineRow>()).results;
+    const lines = (await env.DB.prepare('SELECT slug, quantity, unit_price_cents, chosen_amount, chosen_unit FROM order_lines WHERE order_id = ?1 ORDER BY slug').bind(orderId).all<LineRow>()).results;
     return webhookBody(id, event, t, order, lines, opts.extra);
   }, opts.ctx, opts.fetchImpl);
 }

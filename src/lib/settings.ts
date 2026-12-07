@@ -7,6 +7,7 @@ import { applyStoreSettings, FILE_SHOP_TZ, FILE_STORE_DESCRIPTION } from '../cor
 import { LIMITS, LIMIT_RANGES } from '../core/orderLimits';
 import { applyPaymentSettings, paymentDefaults } from '../core/paymentPolicy';
 import { MAIL, validMailFrom } from '../core/liveMail';
+import { DEFAULT_TIP_MAX_PERCENT } from '../core/pwyw';
 
 /**
  * Unpaid order requests (never invoiced) release their stock after this many
@@ -40,13 +41,17 @@ export const DEFAULT_SETTINGS: Settings = {
   storefront_message: '',
   abandoned_checkouts: 1,
   phone_policy: 'required',
+  tips_enabled: 0,
+  tip_percents: '5,10,15',
+  tip_custom: 1,
+  tip_max_percent: DEFAULT_TIP_MAX_PERCENT,
   reviews_enabled: 0,
   review_request_days: 7,
   ...paymentDefaults(),
   payment_app: '',
 };
 
-const NUMERIC: (keyof Settings)[] = ['ship_domestic_cents', 'ship_intl_cents', 'low_stock_threshold', 'reserved_expiry_hours', 'require_staff_2fa', 'max_per_piece', 'max_open_orders', 'orders_per_ip_hour', 'pay_signed_off', 'pay_confirmations', 'pay_invoice_hours', 'pay_overpay_cents', 'pay_auto_invoice', 'pay_grace_minutes', 'pay_reminder_hours', 'storefront_lock', 'abandoned_checkouts', 'reviews_enabled', 'review_request_days'];
+const NUMERIC: (keyof Settings)[] = ['ship_domestic_cents', 'ship_intl_cents', 'low_stock_threshold', 'reserved_expiry_hours', 'require_staff_2fa', 'max_per_piece', 'max_open_orders', 'orders_per_ip_hour', 'pay_signed_off', 'pay_confirmations', 'pay_invoice_hours', 'pay_overpay_cents', 'pay_auto_invoice', 'pay_grace_minutes', 'pay_reminder_hours', 'storefront_lock', 'abandoned_checkouts', 'reviews_enabled', 'review_request_days', 'tips_enabled', 'tip_custom', 'tip_max_percent'];
 
 export async function loadSettings(db: D1Database): Promise<Settings> {
   const s: any = { ...DEFAULT_SETTINGS };

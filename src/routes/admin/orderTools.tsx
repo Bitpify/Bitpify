@@ -21,7 +21,7 @@ import { canRefund, issueRefund, listRefunds, refundedCents, type RefundRow } fr
 import { refundable } from '../../core/refunds';
 import { addEvent, closeOrder, getLines, getOrder, invoiceTotal, ORDER_SELECT } from '../../lib/orders';
 import { openOrders } from '../../lib/pii';
-import { fmtDate, money, parseMoney, str } from '../../lib/util';
+import { chosenAmountText, fmtDate, money, parseMoney, str } from '../../lib/util';
 import { AddressBlock, Banner, Icon, PageHeader, orderAddress } from '../../views/ui';
 import { logAccess, render, who } from './common';
 
@@ -332,7 +332,7 @@ const PrintDoc = ({ o, lines, doc, store, url, contact, seller }: { o: OrderView
       <table>
         <thead><tr>{doc === 'slip' ? <th style="width:28px"></th> : null}<th>Item</th><th>SKU</th><th class="num">Qty</th>{doc === 'invoice' ? <><th class="num">Price</th><th class="num">Total</th></> : null}</tr></thead>
         <tbody>{lines.map((l) => (
-          <tr>{doc === 'slip' ? <td><span class="tick" /></td> : null}<td>{l.name}</td><td class="mono">{l.sku || '—'}</td><td class="num">{l.quantity}</td>
+          <tr>{doc === 'slip' ? <td><span class="tick" /></td> : null}<td>{l.name}{doc === 'invoice' && chosenAmountText(l) ? <div class="muted">Buyer's price: {chosenAmountText(l)} each</div> : null}</td><td class="mono">{l.sku || '—'}</td><td class="num">{l.quantity}</td>
             {doc === 'invoice' ? <><td class="num">{money(l.unit_price_cents)}</td><td class="num">{money(l.line_cents)}</td></> : null}</tr>
         ))}</tbody>
       </table>
@@ -340,11 +340,12 @@ const PrintDoc = ({ o, lines, doc, store, url, contact, seller }: { o: OrderView
         <table class="totals"><tbody>
           <tr><td>Subtotal</td><td class="num">{money(o.subtotal_cents ?? o.total_cents)}</td></tr>
           {o.discount_cents ? <tr><td>Discount{o.discount_title ? ` (${o.discount_title})` : ''}</td><td class="num">−{money(o.discount_cents)}</td></tr> : null}
+          {o.tip_cents ? <tr><td>Tip</td><td class="num">{money(o.tip_cents)}</td></tr> : null}
           <tr><td>Shipping{o.shipping_rate ? ` (${o.shipping_rate})` : ''}</td><td class="num">{o.shipping_cents != null ? money(o.shipping_cents) : 'not quoted yet'}</td></tr>
           {o.vat_rate_bps ? (o.vat_mode === 'exclusive'
             ? <tr><td>VAT ({formatRate(o.vat_rate_bps)}), added at checkout</td><td class="num">{money(o.vat_cents ?? 0)}</td></tr>
             : <>
-              <tr><td>Net excl. VAT</td><td class="num">{money(invoiceTotal(o) - (o.vat_cents ?? 0))}</td></tr>
+              <tr><td>Net excl. VAT{o.tip_cents ? ' and tip' : ''}</td><td class="num">{money(invoiceTotal(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0))}</td></tr>
               <tr><td>VAT included ({formatRate(o.vat_rate_bps)})</td><td class="num">{money(o.vat_cents ?? 0)}</td></tr>
             </>
           ) : null}
