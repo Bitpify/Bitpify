@@ -313,13 +313,23 @@ test("refunds: two at once can never add up to more than the order was invoiced"
   // The rest, and not a cent more.
   assert.equal((await issueRefund(env, DEFAULT_SETTINGS, o, { ...opts, cents: 3001 })).ok, false);
   assert.equal((await issueRefund(env, DEFAULT_SETTINGS, o, { ...opts, cents: 3000 })).ok, true);
-  // A refused BTCPay call leaves no claim behind.
-  const failing = (async () => new Response("nope", { status: 500 })) as typeof fetch;
+  // A refusal (4xx) leaves no claim behind; an ambiguous failure (5xx, dropped connection) keeps it counted.
   const id2 = createOrderId();
   await reserveOrder(db, { id: id2, ...buyer, lines: [{ slug: "tip-jar", quantity: 1, amount: 1000 }] });
   const o2 = { ...o, id: id2, total_cents: 1000, invoice_total_cents: 1000 } as OrderView;
-  assert.equal((await issueRefund(env, DEFAULT_SETTINGS, o2, { ...opts, cents: 1000, fetchImpl: failing })).ok, false);
-  assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM order_refunds WHERE order_id = ?1").bind(id2).first<{ n: number }>())!.n, 0);
+  const claims = async () => (await db.prepare("SELECT COUNT(*) AS n FROM order_refunds WHERE order_id = ?1").bind(id2).first<{ n: number }>())!.n;
+  const refused = (async () => new Response("nope", { status: 422 })) as typeof fetch;
+  assert.equal((await issueRefund(env, DEFAULT_SETTINGS, o2, { ...opts, cents: 1000, fetchImpl: refused })).ok, false);
+  assert.equal(await claims(), 0, "a 4xx refusal drops the claim");
+  const dropped = (async () => { throw new TypeError("network connection lost"); }) as typeof fetch;
+  const lost = await issueRefund(env, DEFAULT_SETTINGS, o2, { ...opts, cents: 600, fetchImpl: dropped });
+  assert.equal(lost.ok, false);
+  assert.match(!lost.ok ? lost.error : "", /stays counted/);
+  assert.equal(await claims(), 1, "a lost answer keeps the claim");
+  const serverError = (async () => new Response("bad gateway", { status: 502 })) as typeof fetch;
+  assert.equal((await issueRefund(env, DEFAULT_SETTINGS, o2, { ...opts, cents: 400, fetchImpl: serverError })).ok, false);
+  assert.equal(await claims(), 2, "a 5xx keeps the claim too");
+  assert.equal((await issueRefund(env, DEFAULT_SETTINGS, o2, { ...opts, cents: 1, fetchImpl })).ok, false, "nothing is left to refund until the owner checks");
 });
 
 test("refunds: an interrupted claim keeps counting until the owner releases it, and only it can be released", async () => {

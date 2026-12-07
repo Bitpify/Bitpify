@@ -4,7 +4,7 @@
 import { checkRefund, refundable, refundAmountString } from '../core/refunds';
 import { CURRENCY } from '../core/catalog';
 import type { Env, OrderView, Settings } from '../types';
-import { createRefund } from './btcpay';
+import { createRefund, RefundRefused } from './btcpay';
 import { appOfShop, noRefundMessage } from './paymentApp';
 import { refundEmail, sendMail } from './mail';
 import { addEvent, invoiceTotal } from './orders';
@@ -71,8 +71,15 @@ export async function issueRefund(
       amount: refundAmountString(check.cents), currency: CURRENCY, name: `Refund ${o.id}`, description: opts.note || `Refund for order ${o.id}`,
     }, opts.fetchImpl);
   } catch (e) {
-    await env.DB.prepare('DELETE FROM order_refunds WHERE id = ?1').bind(claim.id).run();
     const msg = String((e as Error)?.message || e).slice(0, 240);
+    // Only a definite refusal (BTCPay answered 4xx) drops the claim. A timeout, a dropped connection or a 5xx may come
+    // after BTCPay created the pull payment, so the amount stays counted: the order page shows the claim as interrupted
+    // after INTERRUPTED_REFUND_MS, and the owner releases it once BTCPay shows no refund for it.
+    if (!(e instanceof RefundRefused)) {
+      await addEvent(env.DB, o.id, 'refund', `Refund of ${money(check.cents)}: no clear answer from BTCPay (${msg}); the amount stays counted until checked`, opts.by);
+      return { ok: false, error: `No clear answer from BTCPay (${msg}). The ${money(check.cents)} stays counted, because BTCPay may have created the refund. Look for "Refund ${o.id}" under Pull payments in BTCPay. If there is none, release the amount from this order page after 10 minutes.` };
+    }
+    await env.DB.prepare('DELETE FROM order_refunds WHERE id = ?1').bind(claim.id).run();
     return { ok: false, error: /\b40[13]\b/.test(msg) ? `BTCPay refused: its API key may lack the permission to create pull payments (${msg})` : msg };
   }
   await env.DB.prepare('UPDATE order_refunds SET pull_payment_id = ?2, view_link = ?3 WHERE id = ?1').bind(claim.id, pp.id, pp.viewLink).run();
