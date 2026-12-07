@@ -4051,6 +4051,47 @@ console.log('Page caching (lib/htmlCache.ts)');
   ok(x.status === 200 && !x.headers.get(HC), 'turned off, cached pages stop at once');
 }
 
+console.log('UCP catalog for AI agents (routes/ucp.ts)');
+{
+  const Ajv = (await import('ajv/dist/2020.js')).default, fmt = (await import('ajv-formats')).default;
+  const { readdirSync, readFileSync, statSync } = await import('node:fs');
+  const ajv = new Ajv({ strict: false }); fmt(ajv);
+  const walk = (d) => readdirSync(d).flatMap((f) => { const q = `${d}/${f}`; return statSync(q).isDirectory() ? walk(q) : q.endsWith('.json') ? [q] : []; });
+  for (const f of walk('test/fixtures/ucp/2026-08-25')) ajv.addSchema(JSON.parse(readFileSync(f, 'utf8')));
+  const valid = (ref, d) => { const v = ajv.getSchema(`https://ucp.dev/schemas/${ref}`); return !!v && v(d); };
+  const H = { 'ucp-agent': 'profile="https://agent.example.com/.well-known/ucp"', 'request-id': 'e2e-1', 'content-type': 'application/json' };
+  const call = async (op, body, headers = H) => { const r = await fetch(`${W}/ucp/catalog/${op}`, { method: 'POST', headers, body: JSON.stringify(body) }); return { status: r.status, headers: r.headers, json: await r.json().catch(() => null) }; };
+  let r = await fetch(`${W}/.well-known/ucp`);
+  ok(r.status === 404 && (await call('search', { query: 'silver' })).status === 404, 'off by default: no profile and no catalog');
+  let x = await admin.follow(await admin.post('/admin/theme/preferences/agents', { ucp_catalog: '1' }));
+  ok(x.text.includes('AI shopping agents can read your catalog') && !!one("SELECT 1 x FROM cms_activity WHERE what = 'Online store: AI shopping agents turned on'"), 'the owner turns it on in Preferences, and it is logged');
+  r = await fetch(`${W}/.well-known/ucp`);
+  const prof = await r.json();
+  ok(r.status === 200 && valid('profile.json', prof) && prof.ucp.services['dev.ucp.shopping'][0].endpoint.endsWith('/ucp'), 'the profile is served and valid');
+  // Visitors' view only: drafts never show.
+  const draft = one("SELECT slug FROM products WHERE status != 'active' LIMIT 1")?.slug;
+  const bar = one("SELECT slug, name, price_cents FROM products WHERE slug = 'silver-bar-1oz'");
+  let s = await call('search', { query: 'silver', pagination: { limit: 50 } });
+  ok(s.status === 200 && valid('shopping/catalog_search.json#/$defs/search_response', s.json) && s.headers.get('request-id') === 'e2e-1' && s.headers.get('cache-control') === 'no-store', 'search answers with a valid response', JSON.stringify(s.json).slice(0, 300));
+  const hit = s.json.products.find((p) => p.id === 'silver-bar-1oz');
+  ok(!!hit && hit.title === bar.name && hit.variants[0].price.amount === bar.price_cents && hit.price_range.min.currency.length === 3, 'prices are the shop’s, in minor units');
+  s = await call('lookup', { ids: ['silver-bar-1oz', ...(draft ? [draft] : []), 'no-such-thing'] });
+  ok(s.status === 200 && valid('shopping/catalog_lookup.json#/$defs/lookup_response', s.json) && s.json.products.length === 1 && s.json.messages.every((m) => m.code === 'not_found'), 'lookup finds active products and reports the rest as not found');
+  s = await call('product', { id: draft || 'no-such-thing' });
+  ok(s.status === 200 && s.json.ucp.status === 'error' && s.json.messages[0].code === 'not_found', 'a draft product is not found');
+  s = await call('product', { id: 'silver-bar-1oz' });
+  ok(s.status === 200 && valid('shopping/catalog_lookup.json#/$defs/get_product_response', s.json), 'product detail is valid');
+  ok((await call('search', { query: 'silver' }, { 'content-type': 'application/json' })).status === 400, 'the UCP-Agent and Request-Id headers are required');
+  ok((await call('search', {})).status === 400 && (await call('lookup', { ids: Array.from({ length: 51 }, (_, i) => `x${i}`) })).json.messages[0].code === 'request_too_large', 'bad and oversized requests get 400');
+  r = await fetch(`${W}/ucp/catalog/search`, { method: 'POST', headers: { ...H, origin: 'https://evil.example.com', cookie: 'bp_admin=x' }, body: '{"query":"silver"}' });
+  ok(r.status === 200, 'agents call from their own servers: no same-origin check, cookies ignored');
+  sql("INSERT INTO cms_settings(key, value) VALUES ('storefront_lock', '1') ON CONFLICT(key) DO UPDATE SET value = '1'");
+  ok((await call('search', { query: 'silver' })).status === 404 && (await fetch(`${W}/.well-known/ucp`)).status === 404, 'a password-protected store tells agents nothing');
+  sql("UPDATE cms_settings SET value = '0' WHERE key = 'storefront_lock'");
+  await admin.post('/admin/theme/preferences/agents', {});
+  ok((await call('search', { query: 'silver' })).status === 404, 'turned off, it stops at once');
+}
+
 // Exit only once stdout has drained: in CI stdout is a pipe, and process.exit() right after a large
 // console.log cut the report at the pipe buffer (64 KiB), hiding the summary and every later ✘ line.
 process.stdout.write(`${out.join('\n')}\n\n${pass} passed, ${fail} failed\n`, () => process.exit(fail ? 1 : 0));

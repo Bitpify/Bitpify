@@ -4,6 +4,11 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Added: catalog for AI shopping agents (UCP, off by default)
+- **AI shopping agents** can search and read your catalog through the [Universal Commerce Protocol](https://ucp.dev) (version 2026-08-25): the profile at `/.well-known/ucp`, and catalog search, lookup by id, variant id or SKU, and full product detail with option selection. Turn it on in Online store → Preferences → *AI shopping agents*. See [docs/ucp.md](docs/ucp.md).
+- Read-only: no cart, checkout or payment through UCP; agents send buyers to the product page. Agents see what any visitor sees: active products, prices in the store currency (BTC-priced products at the current rate, left out while there is no rate) and whether each item is in stock. Nothing while the store is password protected.
+- Requests need the `UCP-Agent` and `Request-Id` headers and are limited per IP. No migration.
+
 ### Fixed
 - **Tests**: the sealed-secret test changes a byte of the authentication tag for certain. It wrote `AA` over the end, which left the value unchanged when the last tag byte was already 0, so about 1 CI run in 256 failed for no reason.
 

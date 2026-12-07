@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+/**
+ * UCP read-only catalog for AI shopping agents (core/ucp.ts, docs/ucp.md). Off by default.
+ *
+ * Mounted before the same-origin check: agents call from their own servers, and nothing here reads a cookie or
+ * changes anything. It answers 404 while the feature is off or the store is password protected, and 503 while the
+ * store is suspended, so it never shows more than a visitor could see. Requests are budgeted per IP.
+ */
+import { Hono, type Context } from 'hono';
+import type { AppEnv } from '../types';
+import { CURRENCY, loadProducts, seedCatalog } from '../core/catalog';
+import { readShopStock } from '../core/stock';
+import { claimIpSlot } from '../core/placeOrder';
+import { SHOP_URL } from '../core/store';
+import { CAP_LOOKUP, CAP_SEARCH, getProduct, lookup, MAX_LOOKUP_IDS, profile, search, UCP_PATH, type Catalog } from '../core/ucp';
+import { ipKey } from '../lib/auth';
+import { storeSuspended } from '../lib/managed';
+import { withRatings } from '../lib/reviews';
+
+const ucp = new Hono<AppEnv>();
+const PER_MIN = 60;
+const MAX_BODY = 32 * 1024;
+const HEADERS = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex' };
+
+/** Off, password protected or suspended: say nothing about the catalog. */
+function closed(c: Context<AppEnv>): Response | null {
+  if (storeSuspended(c.env)) return c.json({ error: 'store_suspended' }, 503, { ...HEADERS, 'retry-after': '3600' });
+  if (!c.var.settings.ucp_catalog || c.var.settings.storefront_lock) return c.json({ error: 'not_found' }, 404, HEADERS);
+  return null;
+}
+
+ucp.get('/.well-known/ucp', (c) => closed(c) ?? c.json(profile(SHOP_URL), 200, { ...HEADERS, 'cache-control': 'public, max-age=60', 'access-control-allow-origin': '*' }));
+
+/** A transport error (HTTP 4xx) in the UCP envelope. */
+const transportError = (c: Context<AppEnv>, cap: string, status: 400 | 429, code: string, content: string) =>
+  c.json({ ucp: { version: profile(SHOP_URL).ucp.version, status: 'error', capabilities: { [cap]: [{ version: profile(SHOP_URL).ucp.version }] } }, messages: [{ type: 'error', code, content, severity: 'unrecoverable' }] }, status, HEADERS);
+
+async function catalog(c: Context<AppEnv>): Promise<Catalog> {
+  const db = c.env.DB;
+  await seedCatalog(db);
+  // loadProducts converts BTC-priced products at the current rate, or marks them unpriced (core/catalog.ts withBtcPrices).
+  const products = await withRatings(db, c.var.settings, await loadProducts(db, { status: 'active' }));
+  const stock = await readShopStock(db, products);
+  return { products, stock: stock.bySlug, shopUrl: SHOP_URL, currency: CURRENCY };
+}
+
+function handler(cap: string, run: (body: unknown, cat: Catalog) => object) {
+  return async (c: Context<AppEnv>) => {
+    const shut = closed(c);
+    if (shut) return shut;
+    // UCP-Agent and Request-Id are required on every REST call (rest.openapi.json).
+    if (!c.req.header('ucp-agent') || !c.req.header('request-id')) return transportError(c, cap, 400, 'invalid_request', 'The UCP-Agent and Request-Id headers are required.');
+    if (!(await claimIpSlot(c.env.DB, await ipKey(c, 'ucp'), PER_MIN, Date.now(), 60_000))) return transportError(c, cap, 429, 'rate_limited', 'Too many requests. Try again in a minute.');
+    const text = await c.req.text();
+    if (text.length > MAX_BODY) return transportError(c, cap, 400, 'request_too_large', 'The request body is too large.');
+    let body: unknown;
+    try { body = JSON.parse(text || '{}'); } catch { return transportError(c, cap, 400, 'invalid_request', 'The body is not valid JSON.'); }
+    const out = run(body, await catalog(c)) as Record<string, unknown>;
+    if ('tooLarge' in out) return transportError(c, cap, 400, 'request_too_large', `At most ${MAX_LOOKUP_IDS} ids per request.`);
+    if ('bad' in out) return transportError(c, cap, 400, 'invalid_request', String(out.bad));
+    const rid = c.req.header('request-id')!.slice(0, 200);
+    return c.json(out, 200, { ...HEADERS, 'request-id': rid });
+  };
+}
+
+ucp.post(`${UCP_PATH}/catalog/search`, handler(CAP_SEARCH, search));
+ucp.post(`${UCP_PATH}/catalog/lookup`, handler(CAP_LOOKUP, lookup));
+ucp.post(`${UCP_PATH}/catalog/product`, handler(CAP_LOOKUP, getProduct));
+
+export default ucp;
