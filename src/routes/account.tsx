@@ -23,6 +23,7 @@ import { AddressBlock, FulBadge, PayBadge } from '../views/ui';
 import { renderAccountPage } from '../views/shell';
 import { listShipments } from '../core/shipments';
 import { OrderStatusView } from '../views/order-status';
+import { pickupFor } from '../lib/pickup';
 import { digitalBlock, serveDownload } from '../lib/digital';
 import { eraseReviewsOf, reviewLinks, reviewsOn } from '../lib/reviews';
 import { eidx, openAddress, openOrders, openRow, sealAddress, sealCustomer, sealRow } from '../lib/pii';
@@ -606,8 +607,8 @@ acc.get('/account/orders/:id', requireCustomer, async (c) => {
           {again.skipped ? <span class="muted" style="margin-left:10px">{again.skipped === 1 ? '1 item is' : `${again.skipped} items are`} no longer available and will be left out.</span> : null}
         </div>
       ) : null}
-      <div style="margin-top:10px"><OrderStatusView o={o} lines={await getLines(c.env.DB, o.id)} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'owner')} reviewLinks={await orderReviewLinks(c, o)} full /></div>
-      {o.status === 'shipped' && o.delivery !== 'digital' ? await ReturnRequest(c, o.id) : null}
+      <div style="margin-top:10px"><OrderStatusView o={o} lines={await getLines(c.env.DB, o.id)} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'owner')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} full /></div>
+      {o.status === 'shipped' && o.delivery !== 'digital' && (o.shipping_kind !== 'pickup' || o.delivered_at) ? await ReturnRequest(c, o.id) : null}
     </AccountShell>
   ), { heading: 'My account' });
 });
@@ -674,7 +675,7 @@ acc.get('/account/order/:id', async (c) => {
   const cu = c.var.customer;
   return page(c, `Order ${o.id}`, (
     <div class="page">
-      <OrderStatusView o={o} lines={await getLines(c.env.DB, o.id)} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'guest')} reviewLinks={await orderReviewLinks(c, o)} />
+      <OrderStatusView o={o} lines={await getLines(c.env.DB, o.id)} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'guest')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} />
       {!cu && !o.pii_erased_at ? (
         <div class="card" style="margin-top:16px">
           <div class="spread">

@@ -30,6 +30,7 @@ import { IMAGE_REF_RE, keySlugSql, splitKey } from '../core/catalog';
 import { money, now } from './util';
 import { onOrderPaid } from './subscriptions';
 import { digitalBlock, onPaidDigital, revokeAccess } from './digital';
+import { pickupFor } from './pickup';
 
 const META_COLS = `m.source, m.shipping_cents, m.invoice_total_cents, m.btcpay_invoice_id, m.checkout_link, m.invoice_status,
   m.invoice_additional, m.invoice_hold, m.invoice_checked_at, COALESCE(m.invoice_attempts, 0) AS invoice_attempts, m.invoice_next_at, m.stock_release_at, m.invoice_invalidate_id,
@@ -39,7 +40,7 @@ const META_COLS = `m.source, m.shipping_cents, m.invoice_total_cents, m.btcpay_i
   COALESCE(m.tracking_status, '') AS tracking_status, COALESCE(m.tracking_code, '') AS tracking_code, m.tracking_checked_at,
   m.shipped_at, m.delivered_at, m.pii_erased_at, m.customer_id, COALESCE(m.preorder_note, '') AS preorder_note, COALESCE(m.delivery, '') AS delivery, COALESCE(m.payment_txids, '') AS payment_txids`;
 
-export const ORDER_SELECT = `SELECT o.id, o.status, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, o.discount_title, o.free_shipping, o.shipping_rate, o.shipping_quote_cents, o.vat_rate_bps, o.vat_cents, o.vat_mode, COALESCE(o.tip_cents, 0) AS tip_cents, o.tip_max_pct, o.buyer_name, o.buyer_email, o.buyer_country,
+export const ORDER_SELECT = `SELECT o.id, o.status, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, o.discount_title, o.free_shipping, o.shipping_rate, o.shipping_quote_cents, o.vat_rate_bps, o.vat_cents, o.vat_mode, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.shipping_rate_id, COALESCE(o.tip_cents, 0) AS tip_cents, o.tip_max_pct, o.buyer_name, o.buyer_email, o.buyer_country,
   o.buyer_address, o.buyer_city, o.buyer_postal_code, o.buyer_phone, o.buyer_note, o.buyer_pii, o.buyer_email_idx, o.ack_optional, o.invoice_sent_at,
   o.created_at, o.updated_at, CAST(strftime('%s', o.created_at) AS INTEGER) * 1000 AS created_ms, (SELECT COUNT(*) FROM order_shipments sh WHERE sh.order_id = o.id) AS parcels, (SELECT group_concat(tag, ',') FROM (SELECT tag FROM order_tags WHERE order_id = o.id ORDER BY tag)) AS tag_list, ${META_COLS}
   FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id`;
@@ -111,7 +112,16 @@ export function paymentBadge(o: Pick<OrderView, 'status' | 'flag'> & Partial<Pic
   }
 }
 
-export function fulfillmentBadge(o: Pick<OrderView, 'status' | 'delivered_at'> & { parcels?: number }): Badge | null {
+/**
+ * Pickup orders reuse the fulfilment states: paid = to prepare, shipped without a delivery = ready for pickup,
+ * delivered = picked up. No new status, so retention, reports and webhooks treat them like any other order.
+ */
+export function fulfillmentBadge(o: Pick<OrderView, 'status' | 'delivered_at'> & { parcels?: number; shipping_kind?: string | null }): Badge | null {
+  if (o.shipping_kind === 'pickup') {
+    if (o.status === 'paid') return ['Preparing for pickup', 'b-warn'];
+    if (o.status === 'shipped') return o.delivered_at ? ['Picked up', 'b-ok'] : ['Ready for pickup', 'b-info'];
+    return null;
+  }
   if (o.status === 'paid') return o.parcels ? ['Partly shipped', 'b-info'] : ['Unfulfilled', 'b-warn'];
   if (o.status === 'shipped') return o.delivered_at ? ['Delivered', 'b-ok'] : ['Shipped', 'b-info'];
   return null;
@@ -455,7 +465,9 @@ export async function markPaid(env: Env, s: Settings, o: OrderView, note = '', a
   const digital = await onPaidDigital(env, s, o, lines);
   const paid = (await getOrder(env.DB, o.id))!;
   const block = digital.has ? await digitalBlock(env, o.id, 'email').catch(() => null) : null;
-  const r = await sendMail(env, { to: paid.buyer_email, ...orderPaidEmail(s, paid, lines, await orderLink(env, paid.id), block, digital.digitalOnly) });
+  // A pickup order is paid now: its pickup address, instructions and code go in this email (and never in an earlier one).
+  const pickup = await pickupFor(env.DB, paid).catch(() => null);
+  const r = await sendMail(env, { to: paid.buyer_email, ...orderPaidEmail(s, paid, lines, await orderLink(env, paid.id), block, digital.digitalOnly, pickup) });
   await addEvent(env.DB, o.id, 'email', r.ok ? 'Payment confirmation emailed to the buyer' : `Confirmation email failed: ${r.error}`);
   await notifyOwner(env, { title: `🟠 ${paid.id} paid`, body: `${money(invoiceTotal(paid))}\n${itemDesc(lines)}` });
   await emitWebhook(env, 'order.paid', paid.id);
@@ -541,7 +553,7 @@ export async function sendDeclinedEmail(env: Env, s: Settings, o: OrderView, not
 export const ERASED = '[erased]';
 
 /**
- * Privacy: remove the buyer's name, address, phone, note AND email from an
+ * Privacy: remove the buyer's name, address, phone, note, locker id, pickup code AND email from an
  * order (SECURITY.md: 30 days after delivery, or when an order ends unpaid).
  * Kept: order id, dates, pieces, amounts and country, as an anonymous sales
  * record. A verified account with that email keeps the order in its history
@@ -571,7 +583,7 @@ export async function erasePii(db: D1Database, orderId: string, author: string, 
   stmts.push(
     db.prepare(
       `UPDATE orders SET buyer_name = '[erased]', buyer_email = '[erased]', buyer_address = NULL, buyer_city = NULL,
-         buyer_postal_code = NULL, buyer_phone = NULL, buyer_note = NULL, buyer_pii = NULL, buyer_email_idx = NULL, updated_at = ? WHERE id = ?`,
+         buyer_postal_code = NULL, buyer_phone = NULL, buyer_note = NULL, buyer_pii = NULL, buyer_email_idx = NULL, pickup_code_idx = NULL, updated_at = ? WHERE id = ?`,
     ).bind(new Date(t).toISOString(), orderId),
   );
   if (key) {

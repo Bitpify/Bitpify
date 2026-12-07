@@ -9,7 +9,8 @@ import type { AppEnv } from '../../types';
 import { flash } from '../../lib/auth';
 import { CURRENCY } from '../../core/catalog';
 import { COUNTRIES, countryName } from '../../core/countries';
-import { describeCountries, REST_OF_WORLD, type Zone } from '../../core/shipping';
+import { describeCountries, parseRateKind, parseZonePhone, REST_OF_WORLD, zonePhonePolicy, zonePickupFields, type RateKind, type Zone, type ZonePhone } from '../../core/shipping';
+import { PHONE_POLICY, type PhonePolicy } from '../../core/store';
 import { shippingZones } from '../../lib/shipping';
 import { centsToInput, money, parseMoney, str } from '../../lib/util';
 import storeConfig from 'bitpify-store-config';
@@ -23,6 +24,10 @@ import { render, who, logActivity } from './common';
  */
 const r = new Hono<AppEnv>();
 const MAX_RATES = 10;
+
+const KIND_LABEL: Record<RateKind, string> = { ship: 'Ship to an address', pickup: 'Pickup', locker: 'Locker or parcel shop' };
+const PHONE_LABEL: Record<PhonePolicy, string> = { required: 'required', optional: 'optional', off: 'not asked' };
+const zonePhoneText = (z: Pick<Zone, 'phone'>) => `Phone ${PHONE_LABEL[zonePhonePolicy(PHONE_POLICY, z.phone)]}`;
 
 const rateRule = (min: number | null, max: number | null) =>
   min !== null && max !== null ? `Orders ${money(min)}–${money(max)}` : min !== null ? `Orders from ${money(min)}` : max !== null ? `Orders up to ${money(max)}` : 'All orders';
@@ -40,13 +45,13 @@ r.get('/', async (c) => {
       {zones.map((z) => (
         <div class="card">
           <div class="card-h">
-            <div><h2>{z.name}</h2><div class="muted" title={z.countries.map(countryName).join(', ')}>{describeCountries(z.countries, 6)}</div></div>
+            <div><h2>{z.name}</h2><div class="muted" title={z.countries.map(countryName).join(', ')}>{describeCountries(z.countries, 6)} · {zonePhoneText(z)}</div></div>
             <a class="btn" href={`/admin/settings/shipping/${z.id}`}>Edit</a>
           </div>
           {z.rates.length ? (
             <table class="tbl mt-8">
-              <thead><tr><th>Rate</th><th>Condition</th><th class="num">Price</th></tr></thead>
-              <tbody>{z.rates.map((x) => <tr><td>{x.name}</td><td class="muted">{rateRule(x.minSubtotalCents, x.maxSubtotalCents)}</td><td class="num">{x.priceCents ? money(x.priceCents) : 'Free'}</td></tr>)}</tbody>
+              <thead><tr><th>Rate</th><th>Delivery</th><th>Condition</th><th class="num">Price</th></tr></thead>
+              <tbody>{z.rates.map((x) => <tr><td>{x.name}</td><td class="muted">{KIND_LABEL[x.kind]}{x.kind === 'pickup' && x.area ? ` · ${x.area}` : ''}</td><td class="muted">{rateRule(x.minSubtotalCents, x.maxSubtotalCents)}</td><td class="num">{x.priceCents ? money(x.priceCents) : 'Free'}</td></tr>)}</tbody>
             </table>
           ) : <p class="muted">No rates: buyers in this zone can't check out.</p>}
         </div>
@@ -58,12 +63,14 @@ r.get('/', async (c) => {
   ));
 });
 
-type RateRow = { id: string; name: string; price: string; min: string; max: string; wmin: string; wmax: string; del: boolean };
-type ZoneForm = { name: string; rest: boolean; countries: string[]; rates: RateRow[] };
+type RateRow = { id: string; name: string; price: string; min: string; max: string; wmin: string; wmax: string; del: boolean; kind: RateKind; area: string; address: string; instructions: string };
+type ZoneForm = { name: string; rest: boolean; countries: string[]; phone: ZonePhone; rates: RateRow[] };
+const EMPTY_ROW: RateRow = { id: '', name: '', price: '', min: '', max: '', wmin: '', wmax: '', del: false, kind: 'ship', area: '', address: '', instructions: '' };
 
-const toForm = (z: Zone): ZoneForm => ({
-  name: z.name, rest: z.countries.includes(REST_OF_WORLD), countries: z.countries.filter((x) => x !== REST_OF_WORLD),
-  rates: z.rates.map((x) => ({ id: String(x.id), name: x.name, price: centsToInput(x.priceCents), min: centsToInput(x.minSubtotalCents), max: centsToInput(x.maxSubtotalCents), wmin: x.minWeightG === null || x.minWeightG === undefined ? '' : String(x.minWeightG), wmax: x.maxWeightG === null || x.maxWeightG === undefined ? '' : String(x.maxWeightG), del: false })),
+const toForm = (z: Zone, pickup: Map<number, { address: string; instructions: string }>): ZoneForm => ({
+  name: z.name, rest: z.countries.includes(REST_OF_WORLD), countries: z.countries.filter((x) => x !== REST_OF_WORLD), phone: z.phone,
+  rates: z.rates.map((x) => ({ id: String(x.id), name: x.name, price: centsToInput(x.priceCents), min: centsToInput(x.minSubtotalCents), max: centsToInput(x.maxSubtotalCents), wmin: x.minWeightG === null || x.minWeightG === undefined ? '' : String(x.minWeightG), wmax: x.maxWeightG === null || x.maxWeightG === undefined ? '' : String(x.maxWeightG), del: false,
+    kind: x.kind, area: x.area, address: pickup.get(x.id)?.address ?? '', instructions: pickup.get(x.id)?.instructions ?? '' })),
 });
 
 async function readForm(c: Context<AppEnv>): Promise<ZoneForm> {
@@ -73,12 +80,16 @@ async function readForm(c: Context<AppEnv>): Promise<ZoneForm> {
   const rates: RateRow[] = [];
   for (let i = 0; i < MAX_RATES + 3; i++) {
     if (b[`rate_name_${i}`] === undefined) continue;
-    rates.push({ id: one(`rate_id_${i}`, 12), name: one(`rate_name_${i}`, 100), price: one(`rate_price_${i}`, 20), min: one(`rate_min_${i}`, 20), max: one(`rate_max_${i}`, 20), wmin: one(`rate_wmin_${i}`, 12), wmax: one(`rate_wmax_${i}`, 12), del: !!b[`rate_del_${i}`] });
+    // Read a little past the limits, so an over-long value is refused with a message instead of being cut short silently.
+    rates.push({ id: one(`rate_id_${i}`, 12), name: one(`rate_name_${i}`, 100), price: one(`rate_price_${i}`, 20), min: one(`rate_min_${i}`, 20), max: one(`rate_max_${i}`, 20), wmin: one(`rate_wmin_${i}`, 12), wmax: one(`rate_wmax_${i}`, 12), del: !!b[`rate_del_${i}`],
+      kind: parseRateKind(one(`rate_kind_${i}`, 10)), area: one(`rate_area_${i}`, 100), address: one(`rate_address_${i}`, 320), instructions: one(`rate_instructions_${i}`, 520) });
   }
-  return { name: one('name', 100), rest: one('scope', 10) === 'rest', countries: list('countries').slice(0, 300), rates };
+  return { name: one('name', 100), rest: one('scope', 10) === 'rest', countries: list('countries').slice(0, 300), phone: parseZonePhone(one('phone', 10)), rates };
 }
 
-type Clean = { name: string; countries: string[]; rates: { id: number | null; name: string; price: number; min: number | null; max: number | null; wmin: number | null; wmax: number | null }[]; remove: number[] };
+type Clean = { name: string; countries: string[]; phone: ZonePhone; rates: { id: number | null; name: string; price: number; min: number | null; max: number | null; wmin: number | null; wmax: number | null; kind: RateKind; area: string; address: string; instructions: string }[]; remove: number[] };
+
+const oneLine = (v: string) => v.replace(/\s+/g, ' ').trim();
 
 function validate(f: ZoneForm, others: Zone[]): { ok: true; v: Clean } | { ok: false; error: string } {
   const name = f.name.replace(/\s+/g, ' ').trim();
@@ -113,11 +124,21 @@ function validate(f: ZoneForm, others: Zone[]): { ok: true; v: Clean } | { ok: f
     const badWeight = (v: number | null) => v === null || !Number.isInteger(v) || v < 0;
     if ((row.wmin.trim() && badWeight(wmin)) || (row.wmax.trim() && badWeight(wmax))) return { ok: false, error: `“${rname}”: weight limits are whole grams, like 500.` };
     if (wmin !== null && wmax !== null && wmin > wmax) return { ok: false, error: `“${rname}”: the minimum weight is above the maximum.` };
-    rates.push({ id, name: rname, price, min, max, wmin, wmax });
+    // Pickup: a public area, and an address and instructions the buyer sees only once the order is paid.
+    // Other kinds keep none of the three, so an address typed and then switched away from is not kept.
+    let area = '', address = '', instructions = '';
+    if (row.kind === 'pickup') {
+      area = oneLine(row.area); address = oneLine(row.address); instructions = row.instructions.replace(/[ \t]+/g, ' ').replace(/\r/g, '').trim();
+      if (!area || area.length > 80) return { ok: false, error: `“${rname}”: a pickup needs an area buyers see before they pay (up to 80 characters), e.g. “Kreuzberg, Berlin”.` };
+      if (!address || address.length > 300) return { ok: false, error: `“${rname}”: a pickup needs the pickup address (up to 300 characters). Buyers see it only once they have paid.` };
+      if (instructions.length > 500) return { ok: false, error: `“${rname}”: pickup instructions are up to 500 characters.` };
+      if (address.toLowerCase() === area.toLowerCase()) return { ok: false, error: `“${rname}”: the area is shown before payment, so it should not be the whole address.` };
+    }
+    rates.push({ id, name: rname, price, min, max, wmin, wmax, kind: row.kind, area, address, instructions });
   }
   if (!rates.length) return { ok: false, error: 'Add at least one rate.' };
   if (rates.length > MAX_RATES) return { ok: false, error: `Up to ${MAX_RATES} rates per zone.` };
-  return { ok: true, v: { name, countries, rates, remove } };
+  return { ok: true, v: { name, countries, phone: f.phone, rates, remove } };
 }
 
 const CountryPicker = ({ selected, taken }: { selected: string[]; taken: Map<string, string> }) => (
@@ -143,7 +164,7 @@ const ZonePage = (c: Context<AppEnv>, opts: { f: ZoneForm; others: Zone[]; id?: 
   const { f, others, id, error } = opts;
   const taken = new Map<string, string>();
   for (const z of others) for (const code of z.countries) taken.set(code, z.name);
-  const rows = [...f.rates, ...Array.from({ length: f.rates.length ? 1 : 2 }, () => ({ id: '', name: '', price: '', min: '', max: '', wmin: '', wmax: '', del: false }))].slice(0, MAX_RATES + 2);
+  const rows = [...f.rates, ...Array.from({ length: f.rates.length ? 1 : 2 }, () => ({ ...EMPTY_ROW }))].slice(0, MAX_RATES + 2);
   const restTaken = others.some((z) => z.countries.includes(REST_OF_WORLD));
   return render(c, id ? f.name : 'Add zone', 'settings', (<>
     <form class="page-narrow" method="post" action={id ? `/admin/settings/shipping/${id}` : '/admin/settings/shipping/new'}>
@@ -157,6 +178,15 @@ const ZonePage = (c: Context<AppEnv>, opts: { f: ZoneForm; others: Zone[]; id?: 
           <label class={`check${restTaken && !f.rest ? ' subtle' : ''}`}><input type="radio" name="scope" value="rest" checked={f.rest} disabled={restTaken && !f.rest} /> Rest of the world{restTaken && !f.rest ? ' (another zone)' : ''}</label>
         </div>
         <div id="country-picker" hidden={f.rest}><CountryPicker selected={f.countries} taken={taken} /></div>
+        <div class="field mt-8">
+          <label for="z-phone">Phone number at checkout</label>
+          <select id="z-phone" name="phone">
+            <option value="" selected={f.phone === ''}>Same as the store setting ({PHONE_LABEL[PHONE_POLICY]})</option>
+            <option value="optional" selected={f.phone === 'optional'}>Optional in this zone</option>
+            <option value="off" selected={f.phone === 'off'}>Don't ask for a phone in this zone</option>
+          </select>
+          <span class="hint">A zone can only ask for less than the store setting in <a href="/admin/settings/checkout-text">Checkout text</a>, never more. Not asked means a phone sent anyway is not kept.</span>
+        </div>
       </div>
       <div class="card">
         <h2 class="mb-4">Rates</h2>
@@ -173,10 +203,19 @@ const ZonePage = (c: Context<AppEnv>, opts: { f: ZoneForm; others: Zone[]; id?: 
               <input type="text" name={`rate_wmin_${i}`} value={x.wmin} inputmode="numeric" placeholder="—" aria-label={`Rate ${i + 1} minimum weight in grams`} />
               <input type="text" name={`rate_wmax_${i}`} value={x.wmax} inputmode="numeric" placeholder="—" aria-label={`Rate ${i + 1} maximum weight in grams`} />
               {x.id ? <label class="check" title="Delete this rate"><input type="checkbox" name={`rate_del_${i}`} value="1" checked={x.del} /> Delete</label> : <span />}
+              <div class="rate-more" data-rate-more>
+                <select name={`rate_kind_${i}`} aria-label={`Rate ${i + 1} delivery`}>
+                  {(['ship', 'pickup', 'locker'] as const).map((k) => <option value={k} selected={x.kind === k}>{KIND_LABEL[k]}</option>)}
+                </select>
+                <input type="text" name={`rate_area_${i}`} value={x.area} maxlength={80} placeholder="Pickup area, shown before payment" aria-label={`Rate ${i + 1} pickup area, shown before payment`} data-pickup-only hidden={x.kind !== 'pickup'} />
+                <input type="text" name={`rate_address_${i}`} value={x.address} maxlength={300} placeholder="Pickup address, shown only once paid" aria-label={`Rate ${i + 1} pickup address, shown only once the order is paid`} data-pickup-only hidden={x.kind !== 'pickup'} />
+                <input type="text" name={`rate_instructions_${i}`} value={x.instructions} maxlength={500} placeholder="Instructions, shown only once paid (optional)" aria-label={`Rate ${i + 1} pickup instructions, shown only once the order is paid`} data-pickup-only hidden={x.kind !== 'pickup'} />
+              </div>
             </>
           ))}
         </div>
         <p class="hint mt-8">Save to get another empty row.</p>
+        <p class="hint">Delivery: <b>Ship to an address</b> asks for a street address. <b>Pickup</b> asks for none: before payment the buyer sees only the area; the pickup address, your instructions and a pickup code for the order appear on their order page and in the payment email once it is paid. <b>Locker or parcel shop</b> asks for the locker or parcel shop id instead of a street address. Pickup and locker rates are offered only when the buyer picks them, and not for subscriptions.</p>
       </div>
       <div class="save-bar">
         <a class="btn" href="/admin/settings/shipping">Cancel</a>
@@ -198,11 +237,13 @@ async function saveZone(c: Context<AppEnv>, id: number | null, v: Clean): Promis
       .bind(v.name, JSON.stringify(v.countries), v.countries.includes(REST_OF_WORLD) ? 1000 : pos, t).first<{ id: number }>())!.id;
   }
   const stmts = [
-    db.prepare('UPDATE shipping_zones SET name = ?1, countries = ?2 WHERE id = ?3').bind(v.name, JSON.stringify(v.countries), zoneId),
+    db.prepare('UPDATE shipping_zones SET name = ?1, countries = ?2, phone = ?3 WHERE id = ?4').bind(v.name, JSON.stringify(v.countries), v.phone, zoneId),
     ...v.remove.map((rid) => db.prepare('DELETE FROM shipping_rates WHERE id = ?1 AND zone_id = ?2').bind(rid, zoneId)),
     ...v.rates.map((x, i) => (x.id
-      ? db.prepare('UPDATE shipping_rates SET name = ?1, price_cents = ?2, min_subtotal_cents = ?3, max_subtotal_cents = ?4, min_weight_g = ?5, max_weight_g = ?6, position = ?7 WHERE id = ?8 AND zone_id = ?9').bind(x.name, x.price, x.min, x.max, x.wmin, x.wmax, i, x.id, zoneId)
-      : db.prepare('INSERT INTO shipping_rates (zone_id, name, price_cents, min_subtotal_cents, max_subtotal_cents, min_weight_g, max_weight_g, position) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)').bind(zoneId, x.name, x.price, x.min, x.max, x.wmin, x.wmax, i))),
+      ? db.prepare(`UPDATE shipping_rates SET name = ?1, price_cents = ?2, min_subtotal_cents = ?3, max_subtotal_cents = ?4, min_weight_g = ?5, max_weight_g = ?6, position = ?7,
+          kind = ?10, pickup_area = ?11, pickup_address = ?12, pickup_instructions = ?13 WHERE id = ?8 AND zone_id = ?9`).bind(x.name, x.price, x.min, x.max, x.wmin, x.wmax, i, x.id, zoneId, x.kind, x.area, x.address, x.instructions)
+      : db.prepare(`INSERT INTO shipping_rates (zone_id, name, price_cents, min_subtotal_cents, max_subtotal_cents, min_weight_g, max_weight_g, position, kind, pickup_area, pickup_address, pickup_instructions)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`).bind(zoneId, x.name, x.price, x.min, x.max, x.wmin, x.wmax, i, x.kind, x.area, x.address, x.instructions))),
   ];
   await db.batch(stmts);
   return zoneId;
@@ -210,7 +251,7 @@ async function saveZone(c: Context<AppEnv>, id: number | null, v: Clean): Promis
 
 r.get('/new', async (c) => {
   const zones = await shippingZones(c.env.DB, c.var.settings);
-  return ZonePage(c, { f: { name: '', rest: false, countries: [], rates: [] }, others: zones });
+  return ZonePage(c, { f: { name: '', rest: false, countries: [], phone: '', rates: [] }, others: zones });
 });
 
 r.post('/new', async (c) => {
@@ -234,7 +275,7 @@ const zoneOf = async (c: Context<AppEnv>) => {
 r.get('/:id', async (c) => {
   const { zone, others } = await zoneOf(c);
   if (!zone) return c.notFound();
-  return ZonePage(c, { f: toForm(zone), others, id: zone.id });
+  return ZonePage(c, { f: toForm(zone, await zonePickupFields(c.env.DB, zone.id)), others, id: zone.id });
 });
 
 r.post('/:id', async (c) => {

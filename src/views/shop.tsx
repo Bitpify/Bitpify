@@ -550,11 +550,19 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
           {countries ? <CountrySelect countries={countries} /> : <Field id="f-country" label="Country" name="country" auto="country-name" />}
           {/* Hidden by shop.js when every item is digital: nothing ships, so no address or phone is asked for. */}
           <div id="ship-fields" class="fields">
-            <Field id="f-address" label="Street address" name="address" auto="street-address" />
-            <div class="row">
-              <Field id="f-city" label="City" name="city" auto="address-level2" />
-              <Field id="f-postal" label="Postal code" name="postalCode" auto="postal-code" />
+            {/* The shipping option picks which of these are asked (shop.js): an address, a locker id, or nothing for a pickup. */}
+            <div id="address-fields" class="fields">
+              <Field id="f-address" label="Street address" name="address" auto="street-address" />
+              <div class="row">
+                <Field id="f-city" label="City" name="city" auto="address-level2" />
+                <Field id="f-postal" label="Postal code" name="postalCode" auto="postal-code" />
+              </div>
             </div>
+            <div id="locker-fields" class="fields" hidden>
+              <Field id="f-locker" label="Locker or parcel shop id" name="locker" auto="off" />
+              <p class="hint" style="margin-top:-8px">The id of the parcel locker or parcel shop where you collect the parcel. We need no street address.</p>
+            </div>
+            <p class="hint" id="pickup-note" hidden></p>
             {PHONE_POLICY !== 'off' ? <Field id="f-phone" label={PHONE_POLICY === 'optional' ? 'Phone (optional)' : 'Phone'} name="phone" type="tel" auto="tel" optional={PHONE_POLICY === 'optional'} /> : null}
           </div>
           <p class="hint" id="digital-note" hidden>Everything in your cart is a download, so there is nothing to ship. Your download links arrive by email once the payment confirms.</p>

@@ -940,7 +940,7 @@ function safeUrl(u) {
     var fields = [
       ['buyer.name', 'f-name', 'Name'], ['buyer.email', 'f-email', 'Email'], ['buyer.country', 'f-country', 'Country'],
       ['buyer.address', 'f-address', 'Street address'], ['buyer.city', 'f-city', 'City'],
-      ['buyer.postalCode', 'f-postal', 'Postal code'], ['buyer.phone', 'f-phone', 'Phone'],
+      ['buyer.postalCode', 'f-postal', 'Postal code'], ['buyer.locker', 'f-locker', 'Locker or parcel shop id'], ['buyer.phone', 'f-phone', 'Phone'],
     ];
     try {
       var pre = sessionStorage.getItem('bitpifyPrefillEmail');
@@ -950,9 +950,43 @@ function safeUrl(u) {
     } catch (e) { /* storage off */ }
     // Every item digital (the server says so in the totals preview): no address or phone, no shipping.
     var digitalOnly = false;
-    var SHIP_FIELDS = ['buyer.address', 'buyer.city', 'buyer.postalCode', 'buyer.phone'];
-    // The server renders data-phone="required|optional|off" on the checkout page.
-    var phonePolicy = (checkoutPage && checkoutPage.dataset.phone) || 'required';
+    var SHIP_FIELDS = ['buyer.address', 'buyer.city', 'buyer.postalCode', 'buyer.locker', 'buyer.phone'];
+    var ADDRESS_FIELDS = ['buyer.address', 'buyer.city', 'buyer.postalCode'];
+    // The server renders data-phone="required|optional|off" on the checkout page. The country's shipping zone can
+    // ask for less (the totals preview says so in shipping.phone), never more.
+    var storePhone = (checkoutPage && checkoutPage.dataset.phone) || 'required';
+    var phonePolicy = storePhone;
+    // How the picked rate delivers: 'ship' (street address), 'pickup' (no address) or 'locker' (a locker id instead).
+    var shipKind = 'ship';
+    var lastShipping = null;
+    function applyPhone(p) {
+      phonePolicy = p === 'off' || p === 'optional' || p === 'required' ? p : storePhone;
+      var el = document.getElementById('f-phone');
+      if (!el) return;
+      var box = el.closest('.field');
+      if (box) box.hidden = phonePolicy === 'off';
+      el.required = phonePolicy === 'required';
+      var lab = document.querySelector('label[for="f-phone"]');
+      if (lab) {
+        lab.textContent = phonePolicy === 'optional' ? 'Phone (optional)' : 'Phone';
+        if (phonePolicy === 'required') { var req = document.createElement('span'); req.className = 'req'; req.setAttribute('aria-hidden', 'true'); req.textContent = ' *'; lab.appendChild(req); }
+      }
+      if (phonePolicy !== 'required') setError('f-phone', '');
+    }
+    function applyKind() {
+      var rate = lastShipping && (lastShipping.rates || []).find(function (x) { return x.id === selectedRate(); });
+      shipKind = rate && (rate.kind === 'pickup' || rate.kind === 'locker') ? rate.kind : 'ship';
+      var addr = document.getElementById('address-fields'), locker = document.getElementById('locker-fields'), note = document.getElementById('pickup-note');
+      if (addr) addr.hidden = shipKind !== 'ship';
+      if (locker) locker.hidden = shipKind !== 'locker';
+      if (note) {
+        note.hidden = shipKind !== 'pickup';
+        // Only the area is known before payment; the address is on the order page once it is paid.
+        note.textContent = shipKind === 'pickup' ? 'You collect this order' + (rate.area ? ' in ' + rate.area : '') + '. The exact address and your pickup code are on your order page and in the payment email once the order is paid.' : '';
+      }
+      if (shipKind !== 'ship') ADDRESS_FIELDS.forEach(function (f) { setError(idFor[f], ''); });
+      if (shipKind !== 'locker') setError('f-locker', '');
+    }
     function setDigitalOnly(on) {
       digitalOnly = !!on;
       var box = document.getElementById('ship-fields'), note = document.getElementById('digital-note');
@@ -1006,7 +1040,9 @@ function safeUrl(u) {
       var errors = [];
       fields.forEach(function (f) {
         if (digitalOnly && SHIP_FIELDS.indexOf(f[0]) >= 0) return;
-        if (f[0] === 'buyer.phone' && phonePolicy !== 'required') return; // optional or not asked (Settings → Checkout text)
+        if (f[0] === 'buyer.phone' && phonePolicy !== 'required') return; // optional or not asked (Settings → Checkout text, or the zone)
+        if (shipKind !== 'ship' && ADDRESS_FIELDS.indexOf(f[0]) >= 0) return; // a pickup or locker asks for no street address
+        if (f[0] === 'buyer.locker' && shipKind !== 'locker') return;
         if (!clean(val(f[1]))) errors.push({ field: f[0], msg: 'This field is required.' });
       });
       if (clean(val('f-email')) && !EMAIL.test(clean(val('f-email')))) errors.push({ field: 'buyer.email', msg: 'Enter a valid email address.' });
@@ -1018,12 +1054,13 @@ function safeUrl(u) {
         if (!Number.isInteger(l.qty) || l.qty < 1 || l.qty > DATA.maxPerPiece) errors.push({ field: 'lines', msg: 'Quantity must be between 1 and ' + DATA.maxPerPiece + '.' });
       });
       if (errors.length) return { errors: errors };
-      var buyer = digitalOnly
-        ? { name: clean(val('f-name')), email: clean(val('f-email')), country: clean(val('f-country')) }
-        : {
-          name: clean(val('f-name')), email: clean(val('f-email')), country: clean(val('f-country')), address: clean(val('f-address')),
-          city: clean(val('f-city')), postalCode: clean(val('f-postal')), phone: phonePolicy === 'off' ? '' : clean(val('f-phone')),
-        };
+      var buyer = { name: clean(val('f-name')), email: clean(val('f-email')), country: clean(val('f-country')) };
+      if (!digitalOnly) {
+        // Only what the picked rate needs leaves the browser: no street address for a pickup or a locker.
+        if (shipKind === 'ship') { buyer.address = clean(val('f-address')); buyer.city = clean(val('f-city')); buyer.postalCode = clean(val('f-postal')); }
+        if (shipKind === 'locker') buyer.locker = clean(val('f-locker'));
+        buyer.phone = phonePolicy === 'off' ? '' : clean(val('f-phone'));
+      }
       var note = clean(val('f-note'));
       if (note) buyer.note = note;
       var acks = { payInvoicedAmount: true, readPayPage: true };
@@ -1204,8 +1241,10 @@ function safeUrl(u) {
     }
     function renderShipping(s) {
       var box = document.getElementById('shipping-box'), opts = document.getElementById('shipping-options'), err = document.getElementById('shipping-error');
-      if (!box || !opts) return;
-      if (!s) { box.hidden = true; opts.replaceChildren(); show(err, ''); return; }
+      lastShipping = s || null;
+      applyPhone(s && s.phone);
+      if (!box || !opts) { applyKind(); return; }
+      if (!s) { box.hidden = true; opts.replaceChildren(); show(err, ''); applyKind(); return; }
       box.hidden = false;
       show(err, s.error || '');
       var current = selectedRate();
@@ -1215,14 +1254,20 @@ function safeUrl(u) {
         var input = document.createElement('input'); input.type = 'radio'; input.name = 'shipping-rate'; input.value = String(rate.id);
         input.checked = rate.id === (s.rates.some(function (x) { return x.id === current; }) ? current : s.selected);
         var name = document.createElement('span'); name.className = 'ship-name'; name.textContent = rate.name;
+        if (rate.kind === 'pickup' || rate.kind === 'locker') {
+          var sub = document.createElement('span'); sub.className = 'ship-sub';
+          sub.textContent = rate.kind === 'pickup' ? 'Pickup' + (rate.area ? ' · ' + rate.area : '') : 'Parcel locker or parcel shop';
+          name.appendChild(sub);
+        }
         var price = document.createElement('span'); price.className = 'ship-price'; price.textContent = rate.priceCents ? fiat(rate.priceCents) : 'Free';
         label.appendChild(input); label.appendChild(name); label.appendChild(price); opts.appendChild(label);
       });
+      applyKind();
     }
     var countryEl = document.getElementById('f-country');
     if (countryEl) countryEl.addEventListener('change', function () { setError('f-country', ''); refreshTotals(); });
     var shipOpts = document.getElementById('shipping-options');
-    if (shipOpts) shipOpts.addEventListener('change', function () { show(document.getElementById('shipping-error'), ''); refreshTotals(); });
+    if (shipOpts) shipOpts.addEventListener('change', function () { show(document.getElementById('shipping-error'), ''); applyKind(); refreshTotals(); });
     var tipBox = document.getElementById('tip-box');
     if (tipBox) {
       tipBox.addEventListener('change', function (e) {

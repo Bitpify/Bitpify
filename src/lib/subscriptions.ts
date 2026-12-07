@@ -288,7 +288,10 @@ async function renew(env: Env, s: Settings, sub: Subscription, t: number): Promi
   const [zones, taxRates] = await Promise.all([loadZones(env.DB), loadTaxRates(env.DB)]);
   const quote = quoteShipping(zones, sub.country, lineCents - saveCents, false, sub.quantity * (p.weightG ?? 0));
   if (!quote.ok) return pause('shipping', 'the shop no longer ships to this address');
-  const rate = quote.rates.find((r) => r.name === sub.shipping_rate) ?? quote.rates[0] ?? null;
+  // Renewals ship to the saved address: pickup and locker rates are never used for them (core/placeOrder.ts refuses them for subscriptions).
+  const shipRates = quote.rates.filter((r) => r.kind === 'ship');
+  if (quote.rates.length && !shipRates.length) return pause('shipping', 'the shop no longer ships to this address');
+  const rate = shipRates.find((r) => r.name === sub.shipping_rate) ?? shipRates[0] ?? null;
   const mode = taxMode(s);
   const vat = orderVatForCountry(taxRates, mode, sub.country, [lineCents], saveCents, rate?.priceCents ?? 0);
 

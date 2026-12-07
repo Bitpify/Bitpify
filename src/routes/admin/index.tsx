@@ -537,7 +537,7 @@ admin.get('/', async (c) => {
         SUM(o.status = 'awaiting_payment' AND COALESCE(m.flag,'') = '') AS unpaid,
         SUM(o.status = 'awaiting_payment' AND m.flag = 'processing') AS confirming,
         SUM(m.flag = 'needs_attention' OR (m.flag = 'invoice_expired' AND o.status = 'awaiting_payment')) AS attention,
-        SUM(o.status = 'shipped' AND COALESCE(m.tracking_number,'') = '' AND COALESCE(m.delivery,'') <> 'digital') AS no_tracking,
+        SUM(o.status = 'shipped' AND COALESCE(m.tracking_number,'') = '' AND COALESCE(m.delivery,'') <> 'digital' AND o.shipping_kind <> 'pickup') AS no_tracking,
         (SELECT COUNT(*) FROM return_requests WHERE status = 'open') AS returns
       FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id`),
     db.prepare(`${ORDER_SELECT} ORDER BY o.created_at DESC LIMIT 6`),

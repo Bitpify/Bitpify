@@ -2,7 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /**
- * Pay what you want, and tips at checkout (migrations/0054). Pure rules, no database.
+ * Pay what you want, and tips at checkout (migrations/0055). Pure rules, no database.
  *
  * The server prices every order; the browser only says which amount the buyer chose. A chosen amount is a line
  * input like the quantity: a whole number of minor units in the product's price unit (cents of the store currency,
