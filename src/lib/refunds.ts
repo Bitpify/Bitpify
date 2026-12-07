@@ -12,10 +12,28 @@ import { money } from './util';
 import { emitWebhook } from './webhooks';
 import { revokeAccess } from './digital';
 
-export type RefundRow = { id: number; amount_cents: number; currency: string; view_link: string; note: string; created_by: string; created_at: number };
+export type RefundRow = { id: number; amount_cents: number; currency: string; pull_payment_id: string; view_link: string; note: string; created_by: string; created_at: number };
 
 export async function listRefunds(db: D1Database, orderId: string): Promise<RefundRow[]> {
-  return (await db.prepare('SELECT id, amount_cents, currency, view_link, note, created_by, created_at FROM order_refunds WHERE order_id = ?1 ORDER BY id').bind(orderId).all<RefundRow>()).results ?? [];
+  return (await db.prepare('SELECT id, amount_cents, currency, pull_payment_id, view_link, note, created_by, created_at FROM order_refunds WHERE order_id = ?1 ORDER BY id').bind(orderId).all<RefundRow>()).results ?? [];
+}
+
+/** How long a refund claim may wait for BTCPay's answer before it counts as interrupted. */
+export const INTERRUPTED_REFUND_MS = 10 * 60 * 1000;
+
+/**
+ * A claim with no pull payment recorded after INTERRUPTED_REFUND_MS: the request died between the claim and BTCPay's
+ * answer (or before its answer was saved). It still counts against what can be refunded, because BTCPay may have created
+ * the refund; it is never cleared on its own. The owner checks BTCPay and releases it by hand (releaseInterruptedRefund).
+ */
+export const isInterruptedRefund = (r: Pick<RefundRow, 'pull_payment_id' | 'created_at'>, now = Date.now()) =>
+  !r.pull_payment_id && now - r.created_at >= INTERRUPTED_REFUND_MS;
+
+/** Deletes an interrupted claim (only one with no pull payment, past the wait). True when one was deleted. */
+export async function releaseInterruptedRefund(db: D1Database, orderId: string, refundId: number, now = Date.now()): Promise<boolean> {
+  const r = await db.prepare(`DELETE FROM order_refunds WHERE id = ?1 AND order_id = ?2 AND pull_payment_id = '' AND created_at <= ?3`)
+    .bind(refundId, orderId, now - INTERRUPTED_REFUND_MS).run();
+  return (r.meta?.changes ?? 0) > 0;
 }
 
 export const refundedCents = (rows: Pick<RefundRow, 'amount_cents'>[]) => rows.reduce((a, r) => a + r.amount_cents, 0);

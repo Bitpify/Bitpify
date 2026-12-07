@@ -76,7 +76,8 @@ export async function priceLines(db: D1Database, lines: CheckoutLine[]): Promise
     // A pay-what-you-want line is priced at the amount the shopper chose, checked against today's terms like a
     // checkout; a missing or refused amount makes it unavailable (the shopper picks it again on the product page).
     const chosen = p && item && (p.pwyw || l.amount !== undefined) ? chosenPrice(p, l.slug, l.amount) : null;
-    const available = !!(p && item && p.status === 'active' && (!l.plan || (plan && plan.active && plan.product_slug === p.slug)) && (!chosen || chosen.ok));
+    // A plan and a chosen amount never go together (checkout refuses it), so such a line is unavailable too.
+    const available = !!(p && item && p.status === 'active' && (!l.plan || (plan && plan.active && plan.product_slug === p.slug)) && (!chosen || (chosen.ok && !l.plan)));
     const priceCents = chosen ? (chosen.ok ? chosen.unitCents : 0) : item?.priceCents ?? 0;
     const lineCents = priceCents * l.quantity;
     if (available) { subtotalCents += lineCents; itemCount += l.quantity; }

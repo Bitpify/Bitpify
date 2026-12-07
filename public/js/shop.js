@@ -208,14 +208,17 @@ function safeUrl(u) {
   function addToCart(slug, qty, plan, amount) {
     var p = DATA.products[slug];
     if (!p || p.stock === 0) return { ok: false, message: 'This piece is not available.' };
-    var current = (readLines().find(function (l) { return l.slug === slug; }) || {}).quantity || 0;
+    var existing = readLines().find(function (l) { return l.slug === slug; }) || {};
+    var current = existing.quantity || 0;
+    // Pay what you want: a cart line has one price for all its items, so a new price applies to the ones already in it.
+    var repriced = current > 0 && Number.isSafeInteger(amount) && Number.isSafeInteger(existing.amount) && amount !== existing.amount;
     var cap = capFor(slug);
     var want = current + Math.max(1, Math.floor(qty || 1));
     var next = setQuantity(slug, want, plan === undefined ? null : plan, amount);
     if (next > current) track('cart', slug);
     if (next === current) return { ok: true, capped: true, message: 'Already at the limit (' + cap + ').' };
     if (next < want) return { ok: true, capped: true, message: 'Added up to the limit (' + cap + ').' };
-    return { ok: true, message: 'Added to cart.' };
+    return { ok: true, message: repriced ? 'Added to cart. Your price now applies to all ' + next + ' in your cart.' : 'Added to cart.' };
   }
   /** The header badge counts stored lines (other pages may not know every product). */
   function updateBadge() {

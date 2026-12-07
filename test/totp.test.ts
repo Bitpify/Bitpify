@@ -136,7 +136,7 @@ test("every staff member can manage their own authenticator; unknown paths stay 
 
 test("money and irreversible actions are the owner's, whatever area a staff member has", () => {
   const staff = { role: "staff" as const, permissions: "orders,customers,products,export" };
-  for (const p of ["/orders/EXM-20261121-2a2b2c2d/refund", "/orders/EXM-20261121-2a2b2c2d/mark-paid", "/orders/EXM-20261121-2a2b2c2d/erase", "/customers/delete"]) {
+  for (const p of ["/orders/EXM-20261121-2a2b2c2d/refund", "/orders/EXM-20261121-2a2b2c2d/mark-paid", "/orders/EXM-20261121-2a2b2c2d/erase", "/orders/EXM-20261121-2a2b2c2d/refunds/7/release", "/customers/delete"]) {
     assert.equal(required(p), "owner", p);
     assert.equal(allowed(staff, p), false, p);
   }

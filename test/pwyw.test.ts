@@ -11,7 +11,7 @@ import {
 } from "../src/core/pwyw.ts";
 import { parseOrderPayload } from "../src/core/placeOrder.ts";
 import { createOrderId, editReservedOrder, reserveOrder, StockError } from "../src/core/stock.ts";
-import { issueRefund } from "../src/lib/refunds.ts";
+import { INTERRUPTED_REFUND_MS, isInterruptedRefund, issueRefund, listRefunds, releaseInterruptedRefund } from "../src/lib/refunds.ts";
 import { DEFAULT_SETTINGS } from "../src/lib/settings.ts";
 import type { Env, OrderView } from "../src/types.ts";
 
@@ -320,4 +320,24 @@ test("refunds: two at once can never add up to more than the order was invoiced"
   const o2 = { ...o, id: id2, total_cents: 1000, invoice_total_cents: 1000 } as OrderView;
   assert.equal((await issueRefund(env, DEFAULT_SETTINGS, o2, { ...opts, cents: 1000, fetchImpl: failing })).ok, false);
   assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM order_refunds WHERE order_id = ?1").bind(id2).first<{ n: number }>())!.n, 0);
+});
+
+test("refunds: an interrupted claim keeps counting until the owner releases it, and only it can be released", async () => {
+  const id = createOrderId();
+  await reserveOrder(db, { id, ...buyer, lines: [{ slug: "tip-jar", quantity: 1, amount: 2000 }] });
+  const now = Date.now();
+  const ins = (ppId: string, at: number) => db.prepare(
+    "INSERT INTO order_refunds (order_id, amount_cents, currency, pull_payment_id, view_link, note, created_by, created_at) VALUES (?1, 500, 'EUR', ?2, '', '', 'Staff', ?3) RETURNING id",
+  ).bind(id, ppId, at).first<{ id: number }>();
+  const old = (await ins("", now - INTERRUPTED_REFUND_MS - 1))!.id;
+  const fresh = (await ins("", now - 1000))!.id;
+  const done = (await ins("PP-DONE", now - INTERRUPTED_REFUND_MS - 1))!.id;
+  const rows = await listRefunds(db, id);
+  assert.deepEqual(rows.map((r) => isInterruptedRefund(r, now)), [true, false, false], "only the old claim with no pull payment is interrupted");
+  assert.equal(await releaseInterruptedRefund(db, id, fresh, now), false, "a claim still waiting for BTCPay is kept");
+  assert.equal(await releaseInterruptedRefund(db, id, done, now), false, "a recorded refund is never released");
+  assert.equal(await releaseInterruptedRefund(db, "EXM-20260101-00000000", old, now), false, "the order must match");
+  assert.equal(await releaseInterruptedRefund(db, id, old, now), true);
+  assert.equal(await releaseInterruptedRefund(db, id, old, now), false, "released once");
+  assert.deepEqual((await listRefunds(db, id)).map((r) => r.id), [fresh, done]);
 });

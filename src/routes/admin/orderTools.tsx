@@ -17,7 +17,7 @@ import { addOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags'
 import { MAX_TAGS_PER_ORDER, parseOrderTags } from '../../core/orderTags';
 import { appOfShop, noRefundMessage } from '../../lib/paymentApp';
 import type { PaymentApp } from '../../core/paymentApps';
-import { canRefund, issueRefund, listRefunds, refundedCents, type RefundRow } from '../../lib/refunds';
+import { canRefund, isInterruptedRefund, issueRefund, listRefunds, refundedCents, releaseInterruptedRefund, type RefundRow } from '../../lib/refunds';
 import { refundable } from '../../core/refunds';
 import { addEvent, closeOrder, getLines, getOrder, invoiceTotal, ORDER_SELECT } from '../../lib/orders';
 import { openOrders } from '../../lib/pii';
@@ -168,6 +168,16 @@ export const RefundsCard = ({ o, rows, owner, app }: { o: OrderView; rows: Refun
           <div class="spread"><b>{money(x.amount_cents)}</b><span class="muted">{fmtDate(x.created_at)}</span></div>
           <div class="muted">{x.note || 'Refund'}{x.created_by ? ` · by ${x.created_by}` : ''}</div>
           {x.view_link ? <div class="subtle">Claim link: <a href={x.view_link} rel="noopener noreferrer" target="_blank">open in BTCPay</a>. Approve the payout there once the buyer enters an address.</div> : null}
+          {isInterruptedRefund(x) ? (
+            <div class="subtle" data-refund-interrupted>
+              Interrupted: this refund was counted, but BTCPay's answer was never recorded. Look for a pull payment named "Refund {o.id}" in BTCPay. If there is one, nothing is lost: send its link to the buyer from BTCPay. If there is none, release this amount so it can be refunded again.
+              {owner ? (
+                <form method="post" action={`/admin/orders/${o.id}/refunds/${x.id}/release`} class="mt-8" data-confirm={`Release ${money(x.amount_cents)}? Only do this if BTCPay has no pull payment for it, or the buyer could be refunded twice.`}>
+                  <button class="btn btn-sm" type="submit">Release this amount</button>
+                </form>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ))}
       {!rows.length ? <p class="muted m-0">No refunds yet.</p> : null}
@@ -194,6 +204,20 @@ r.post('/:id/refund', async (c) => {
   const res = await issueRefund(c.env, c.var.settings, o, { cents: parseMoney(b.amount), note: str(b.note, 300), by: who(c), emailBuyer: !!b.email });
   if (!res.ok) flash(c, 'err', res.error);
   else flash(c, 'ok', `Refund of ${money(res.cents)} created in BTCPay${res.emailed ? ' and the buyer was emailed' : ''}. Approve the payout there once the buyer enters an address.`);
+  return back(c, o.id);
+});
+
+r.post('/:id/refunds/:rid/release', async (c) => {
+  const o = await load(c);
+  if (!o) return c.notFound();
+  const rid = Number(c.req.param('rid'));
+  const row = Number.isSafeInteger(rid) ? (await listRefunds(c.env.DB, o.id)).find((x) => x.id === rid) : undefined;
+  if (!row || !(await releaseInterruptedRefund(c.env.DB, o.id, rid))) {
+    flash(c, 'err', 'Nothing released: only an interrupted refund (no BTCPay answer after 10 minutes) can be released.');
+    return back(c, o.id);
+  }
+  await addEvent(c.env.DB, o.id, 'refund', `Interrupted refund of ${money(row.amount_cents)} released (no BTCPay answer was recorded)`, who(c));
+  flash(c, 'ok', `Released ${money(row.amount_cents)}. It can be refunded again.`);
   return back(c, o.id);
 });
 
