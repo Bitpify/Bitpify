@@ -22,7 +22,8 @@
 import { type Indexer, rowAad, type Sealer, seal } from "./seal.ts";
 import { orderVat, orderVatAdded } from "./vat.ts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
-import { CURRENCY, getProducts, purchaseKeys, resolveKey, splitKey, type Product } from "./catalog.ts";
+import { chosenPrice, CURRENCY, getProducts, purchaseKeys, resolveKey, splitKey, type PriceUnit, type Product } from "./catalog.ts";
+import { PWYW_HARD_MAX, tipCap, TIP_PERCENT_RANGE } from "./pwyw.ts";
 import { ORDER_PREFIX } from "./store.ts";
 import { htmlCacheBump } from "./htmlCacheVersion.ts";
 
@@ -41,7 +42,16 @@ export type ReserveLineInput = {
   /** Stock key: a product slug, or `<slug>:<variant id>` for a variant. */
   slug: string;
   quantity: number;
+  /**
+   * Pay what you want (core/pwyw.ts): the amount the buyer chose for one item, in the product's price unit. Only a
+   * pay-what-you-want product takes it, and it is checked against the product's terms here and again inside the
+   * batch. Left out on such a product (staff orders), the line is priced at the minimum.
+   */
+  amount?: number;
 };
+
+/** The buyer-chosen amount of a line, and the bounds it was accepted under (order_lines.chosen_*). */
+export type ChosenAmount = { amount: number; unit: PriceUnit; min: number; max: number };
 
 /** Placeholder kept in NOT NULL buyer columns of a sealed row. */
 export const SEALED = "[sealed]";
@@ -87,8 +97,18 @@ export type ReserveOrderInput = {
    * all pass it. Aborts with code "email_limit".
    */
   maxOpenOrders?: number | null;
-  /** The shipping rate the buyer picked and its price (0 with free shipping). */
-  shipping?: { name: string; quoteCents: number } | null;
+  /**
+   * The shipping rate the buyer picked and its price (0 with free shipping). `kind` and `rateId` record how it
+   * is delivered (migrations/0054); omitted, the order ships to an address as before.
+   */
+  shipping?: { name: string; quoteCents: number; kind?: "ship" | "pickup" | "locker"; rateId?: number | null } | null;
+  /** Locker or parcel shop id the buyer typed (locker rates). Sealed with the buyer's details; needs `seal`. */
+  locker?: string | null;
+  /**
+   * Pickup code of a pickup order. Sealed with the buyer's details; its blind index goes to pickup_code_idx,
+   * which is unique: a code already in use aborts the batch with StockError code "pickup_code". Needs `seal`.
+   */
+  pickupCode?: string | null;
   /**
    * The VAT of this order's shape (core/vat.ts), stamped on the row so later
    * rate changes never rewrite receipts. Omitted: untaxed (NULL columns).
@@ -96,6 +116,11 @@ export type ReserveOrderInput = {
   vat?: import('./vat.ts').OrderVat | null;
   /** How the order was sold: 'inclusive' prices contained the tax, 'exclusive' it is added on top. */
   vatMode?: 'inclusive' | 'exclusive' | null;
+  /**
+   * A tip (core/pwyw.ts), already priced by the caller, with the cap in percent of the goods after discounts that
+   * it was priced under. Checked again here against that cap; added to total_cents, never taxed.
+   */
+  tip?: { cents: number; maxPct: number } | null;
   /**
    * Seal the buyer fields (src/lib/seal.ts). When given, only `[sealed]`
    * placeholders reach the plain columns; the details go into buyer_pii and
@@ -107,8 +132,9 @@ export type ReserveOrderInput = {
 export type ReservedOrder = {
   id: string;
   status: HoldingStatus;
-  /** After discounts. */
+  /** After discounts, plus the tip. */
   totalCents: number;
+  tipCents: number;
   subtotalCents: number;
   discountCents: number;
   freeShipping: boolean;
@@ -118,6 +144,7 @@ export type ReservedOrder = {
     unitPriceCents: number;
     lineCents: number;
     variantTitle: string | null;
+    chosen: ChosenAmount | null;
   }>;
 };
 
@@ -127,11 +154,14 @@ export type ShopStock = {
   bySlug: Record<string, number | null>;
 };
 
+/** `amount`: a chosen amount was refused; `price_changed`: a product's pay-what-you-want terms moved under the order. */
+export type StockErrorCode = "invalid" | "unavailable" | "discount" | "email_limit" | "amount" | "price_changed" | "pickup_code";
+
 export class StockError extends Error {
-  readonly code: "invalid" | "unavailable" | "discount" | "email_limit";
+  readonly code: StockErrorCode;
   readonly slug?: string;
 
-  constructor(code: "invalid" | "unavailable" | "discount" | "email_limit", message: string, slug?: string) {
+  constructor(code: StockErrorCode, message: string, slug?: string) {
     super(message);
     this.name = "StockError";
     this.code = code;
@@ -265,12 +295,27 @@ async function pricedLines(db: D1Database, lines: readonly ReserveLineInput[]): 
     if (!Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > MAX_LINE_QTY) {
       throw new StockError("invalid", `Quantity for ${line.slug} must be a whole number from 1 to ${MAX_LINE_QTY}.`);
     }
+    // The buyer's own price: only for a pay-what-you-want product, only inside its terms. Never trusted from the
+    // caller: an amount on a fixed-price line is refused, not ignored.
+    if (line.amount !== undefined) {
+      const priced = chosenPrice(product, item.key, line.amount);
+      if (!priced.ok) throw new StockError("amount", priced.error, item.key);
+      return {
+        slug: item.key,
+        quantity: line.quantity,
+        unitPriceCents: priced.unitCents,
+        lineCents: priced.unitCents * line.quantity,
+        variantTitle: item.title,
+        chosen: priced.chosen,
+      };
+    }
     return {
       slug: item.key,
       quantity: line.quantity,
       unitPriceCents: item.priceCents,
       lineCents: item.priceCents * line.quantity,
       variantTitle: item.title,
+      chosen: null,
     };
   });
 }
@@ -307,21 +352,40 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
   const discounts = input.discounts ?? [];
   const extra = (input.extraDiscounts ?? []).filter((d) => d.amountCents > 0);
   const discountCents = Math.min(subtotalCents, [...discounts, ...extra].reduce((n, d) => n + Math.max(0, Math.floor(d.amountCents)), 0));
-  const totalCents = subtotalCents - discountCents;
+  // The tip was priced by the caller (core/placeOrder.ts); it must still fit the cap on these exact goods.
+  const tip = input.tip ?? null;
+  const tipCents = tip ? tip.cents : 0;
+  if (tip) {
+    if (!Number.isSafeInteger(tip.maxPct) || tip.maxPct < TIP_PERCENT_RANGE[0] || tip.maxPct > TIP_PERCENT_RANGE[1]) throw new StockError("invalid", "Bad tip cap.");
+    if (!Number.isSafeInteger(tip.cents) || tip.cents < 0 || tip.cents > tipCap(subtotalCents - discountCents, tip.maxPct)) throw new StockError("amount", "That tip is above what this shop takes.");
+  }
+  const totalCents = subtotalCents - discountCents + tipCents;
   const freeShipping = discounts.some((d) => d.freeShipping);
   const discountTitle = [...extra, ...discounts].filter((d) => d.amountCents > 0).map((d) => d.title).join(", ").slice(0, 200) || null;
   const now = new Date().toISOString();
 
+  const locker = optionalField(input.locker, "Locker or parcel shop", 64);
+  const pickupCode = input.pickupCode ?? null;
+  const shippingKind = input.shipping?.kind ?? "ship";
+  // A locker id or a pickup code is buyer data: it is only ever stored sealed.
+  if ((locker || pickupCode) && !input.seal) throw new StockError("invalid", "A locker id or pickup code needs the customer-data keys.");
+  if (pickupCode && !/^[A-Z0-9]{4,12}$/.test(pickupCode)) throw new StockError("invalid", "Bad pickup code.");
+
   let pii: string | null = null;
   let emailIdx: string | null = null;
+  let pickupIdx: string | null = null;
   let plain = { buyerName, buyerEmail, buyerAddress, buyerCity, buyerPostalCode, buyerPhone, buyerNote };
   if (input.seal) {
     pii = await seal(
       input.seal.sealer,
-      { name: buyerName, email: buyerEmail, address: buyerAddress, city: buyerCity, postalCode: buyerPostalCode, phone: buyerPhone, note: buyerNote },
+      {
+        name: buyerName, email: buyerEmail, address: buyerAddress, city: buyerCity, postalCode: buyerPostalCode, phone: buyerPhone, note: buyerNote,
+        ...(locker ? { locker } : {}), ...(pickupCode ? { pickupCode } : {}),
+      },
       rowAad("orders", input.id),
     );
     emailIdx = await input.seal.indexer(buyerEmail);
+    if (pickupCode) pickupIdx = await input.seal.indexer(`pickup:${pickupCode}`);
     plain = { buyerName: SEALED, buyerEmail: SEALED, buyerAddress: null, buyerCity: null, buyerPostalCode: null, buyerPhone: null, buyerNote: null };
   }
 
@@ -335,8 +399,8 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
            ack_pay_invoiced, ack_read_pay_page, ack_optional,
            created_at, updated_at, receipt_sha256, receipt_expires_at,
            buyer_pii, buyer_email_idx, subtotal_cents, discount_cents, discount_title, free_shipping, shipping_rate, shipping_quote_cents,
-            vat_rate_bps, vat_cents, vat_mode
-         ) VALUES (?1, ?2, ?20, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16, ?17, ?18, ?19, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)`,
+            vat_rate_bps, vat_cents, vat_mode, tip_cents, tip_max_pct, shipping_kind, shipping_rate_id, pickup_code_idx
+         ) VALUES (?1, ?2, ?20, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16, ?17, ?18, ?19, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34)`,
       )
       .bind(
         input.id,
@@ -368,6 +432,11 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
         input.vat?.rateBps ?? null,
         input.vat?.vatCents ?? null,
         input.vat && input.vat.rateBps > 0 ? input.vatMode ?? null : null,
+        tipCents,
+        tip ? tip.maxPct : null,
+        shippingKind,
+        input.shipping?.rateId ?? null,
+        pickupIdx,
       ),
   ];
 
@@ -407,14 +476,10 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
   }
 
   for (const line of lines) {
-    statements.push(
-      db
-        .prepare(
-          `INSERT INTO order_lines (order_id, slug, quantity, unit_price_cents, line_cents, variant_title)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
-        )
-        .bind(input.id, line.slug, line.quantity, line.unitPriceCents, line.lineCents, line.variantTitle),
-    );
+    statements.push(insertLine(db, input.id, line));
+    // The product's terms are read before this batch. If staff changed them meanwhile (turned pay what you want
+    // off, raised the minimum, lowered the maximum, switched the price unit), the whole order rolls back.
+    if (line.chosen) statements.push(pwywGuard(db, line.slug, line.chosen));
   }
 
   for (const line of lines) {
@@ -431,8 +496,14 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
     if (message.includes("discount_unavailable")) {
       throw new StockError("discount", "This discount is no longer available.");
     }
+    if (message.includes("pickup_code_idx")) {
+      throw new StockError("pickup_code", "This pickup code is already in use.");
+    }
     if (message.includes("too_many_open_orders")) {
       throw new StockError("email_limit", "This email already holds the maximum number of unpaid orders.");
+    }
+    if (message.includes("pwyw_changed")) {
+      throw new StockError("price_changed", "The price terms of an item changed while the order was sent.");
     }
     const guard = readGuardFailure(error);
     if (guard.failed) {
@@ -441,7 +512,29 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
     throw error;
   }
 
-  return { id: input.id, status, totalCents, subtotalCents, discountCents, freeShipping, lines };
+  return { id: input.id, status, totalCents, tipCents, subtotalCents, discountCents, freeShipping, lines };
+}
+
+function insertLine(db: D1Database, orderId: string, line: ReservedOrder["lines"][number]): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO order_lines (order_id, slug, quantity, unit_price_cents, line_cents, variant_title, chosen_amount, chosen_unit, chosen_min, chosen_max)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
+    )
+    .bind(orderId, line.slug, line.quantity, line.unitPriceCents, line.lineCents, line.variantTitle,
+      line.chosen?.amount ?? null, line.chosen?.unit ?? null, line.chosen?.min ?? null, line.chosen?.max ?? null);
+}
+
+/** Aborts the batch (pwyw_guard, migrations/0055) unless the product still takes this amount on these terms. */
+function pwywGuard(db: D1Database, key: string, c: ChosenAmount): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO pwyw_guard (sentinel) SELECT 1 WHERE NOT EXISTS (
+         SELECT 1 FROM products WHERE slug = ?1 AND pwyw = 1 AND price_unit = ?2
+           AND MAX(1, price_cents) <= ?3 AND COALESCE(pwyw_max, ?4) >= ?3
+           AND (options = '[]' OR NOT EXISTS (SELECT 1 FROM product_variants WHERE product_slug = ?1)))`,
+    )
+    .bind(splitKey(key).slug, c.unit, c.amount, PWYW_HARD_MAX[c.unit]);
 }
 
 export async function restoreOrder(
@@ -498,19 +591,27 @@ export async function editReservedOrder(
 ): Promise<{ subtotalCents: number; discountCents: number; totalCents: number; lines: ReservedOrder["lines"] }> {
   if (!isOrderId(orderId)) throw new StockError("invalid", "Unknown order.");
   const current = await db
-    .prepare("SELECT status, discount_cents, shipping_quote_cents, vat_rate_bps, vat_mode FROM orders WHERE id = ?1")
+    .prepare("SELECT status, discount_cents, shipping_quote_cents, vat_rate_bps, vat_mode, tip_cents, tip_max_pct FROM orders WHERE id = ?1")
     .bind(orderId)
-    .first<{ status: string; discount_cents: number | null; shipping_quote_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null }>();
+    .first<{ status: string; discount_cents: number | null; shipping_quote_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; tip_cents: number | null; tip_max_pct: number | null }>();
   if (!current || current.status !== "reserved") throw new StockError("invalid", "Only order requests that haven't been invoiced can be edited.");
-  const { results: old } = await db.prepare("SELECT slug, unit_price_cents FROM order_lines WHERE order_id = ?1").bind(orderId).all<{ slug: string; unit_price_cents: number }>();
-  const oldPrice = new Map((old ?? []).map((l) => [l.slug, l.unit_price_cents]));
-  const lines = (await pricedLines(db, next)).map((l) => {
-    const keep = oldPrice.get(l.slug);
-    return keep === undefined ? l : { ...l, unitPriceCents: keep, lineCents: keep * l.quantity };
+  type OldLine = { slug: string; unit_price_cents: number; chosen_amount: number | null; chosen_unit: string | null; chosen_min: number | null; chosen_max: number | null };
+  const { results: old } = await db.prepare("SELECT slug, unit_price_cents, chosen_amount, chosen_unit, chosen_min, chosen_max FROM order_lines WHERE order_id = ?1").bind(orderId).all<OldLine>();
+  const oldLine = new Map((old ?? []).map((l) => [l.slug, l]));
+  // Staff never send a chosen amount: a kept line keeps the buyer's price (and its record), a new one is priced as today.
+  const lines = (await pricedLines(db, next.map((l) => ({ slug: l.slug, quantity: l.quantity })))).map((l) => {
+    const keep = oldLine.get(l.slug);
+    if (!keep) return l;
+    const chosen: ChosenAmount | null = keep.chosen_amount != null && (keep.chosen_unit === "fiat" || keep.chosen_unit === "btc")
+      ? { amount: keep.chosen_amount, unit: keep.chosen_unit, min: keep.chosen_min ?? 1, max: keep.chosen_max ?? PWYW_HARD_MAX[keep.chosen_unit] }
+      : null;
+    return { ...l, unitPriceCents: keep.unit_price_cents, lineCents: keep.unit_price_cents * l.quantity, chosen };
   });
   const subtotalCents = lines.reduce((n, l) => n + l.lineCents, 0);
   const discountCents = Math.min(current.discount_cents ?? 0, subtotalCents);
-  const totalCents = subtotalCents - discountCents;
+  // The buyer's tip stays, but never above its cap on the edited goods.
+  const tipCents = current.tip_max_pct ? Math.min(current.tip_cents ?? 0, tipCap(subtotalCents - discountCents, current.tip_max_pct)) : 0;
+  const totalCents = subtotalCents - discountCents + tipCents;
   // New lines, same rate and mode: restamp the VAT of the edited shape (the
   // invoice stamps it again with the shipping it actually sends).
   const vat = current.vat_mode === 'exclusive'
@@ -529,15 +630,14 @@ export async function editReservedOrder(
   ];
   for (const line of lines) {
     statements.push(
-      db.prepare("INSERT INTO order_lines (order_id, slug, quantity, unit_price_cents, line_cents, variant_title) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
-        .bind(orderId, line.slug, line.quantity, line.unitPriceCents, line.lineCents, line.variantTitle),
+      insertLine(db, orderId, line),
       db.prepare(DECREMENT_SQL).bind(line.quantity, now, line.slug),
       db.prepare(GUARD_SQL).bind(line.slug),
     );
   }
   statements.push(
-    db.prepare("UPDATE orders SET subtotal_cents = ?2, discount_cents = ?3, total_cents = ?4, vat_rate_bps = ?5, vat_cents = ?6 WHERE id = ?1")
-      .bind(orderId, subtotalCents, discountCents, totalCents, vat.rateBps, vat.vatCents),
+    db.prepare("UPDATE orders SET subtotal_cents = ?2, discount_cents = ?3, total_cents = ?4, vat_rate_bps = ?5, vat_cents = ?6, tip_cents = ?7 WHERE id = ?1")
+      .bind(orderId, subtotalCents, discountCents, totalCents, vat.rateBps, vat.vatCents, tipCents),
     db.prepare("UPDATE discount_redemptions SET amount_cents = MIN(amount_cents, ?2) WHERE order_id = ?1").bind(orderId, subtotalCents),
     htmlCacheBump(db),
   );

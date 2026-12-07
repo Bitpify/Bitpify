@@ -89,6 +89,7 @@ export function required(path: string): null | Permission[] | 'owner' {
   // Money, and data that can't be brought back: the owner only, whatever the area permission says.
   // Marking paid without a BTCPay payment lets goods leave for nothing; erasing and deleting are final.
   if (/^\/orders\/[^/]+\/(refund|mark-paid|erase)$/.test(p)) return 'owner';
+  if (/^\/orders\/[^/]+\/refunds\/[^/]+\/release$/.test(p)) return 'owner';
   if (p === '/customers/delete') return 'owner';
   if (under('/orders')) return ['orders'];
   if (under('/subscriptions')) return ['orders'];

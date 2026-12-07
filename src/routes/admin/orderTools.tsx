@@ -17,11 +17,11 @@ import { addOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags'
 import { MAX_TAGS_PER_ORDER, parseOrderTags } from '../../core/orderTags';
 import { appOfShop, noRefundMessage } from '../../lib/paymentApp';
 import type { PaymentApp } from '../../core/paymentApps';
-import { canRefund, issueRefund, listRefunds, refundedCents, type RefundRow } from '../../lib/refunds';
+import { canRefund, isInterruptedRefund, issueRefund, listRefunds, refundedCents, releaseInterruptedRefund, type RefundRow } from '../../lib/refunds';
 import { refundable } from '../../core/refunds';
 import { addEvent, closeOrder, getLines, getOrder, invoiceTotal, ORDER_SELECT } from '../../lib/orders';
 import { openOrders } from '../../lib/pii';
-import { fmtDate, money, parseMoney, str } from '../../lib/util';
+import { chosenAmountText, fmtDate, money, parseMoney, str } from '../../lib/util';
 import { AddressBlock, Banner, Icon, PageHeader, orderAddress } from '../../views/ui';
 import { logAccess, render, who } from './common';
 
@@ -168,6 +168,16 @@ export const RefundsCard = ({ o, rows, owner, app }: { o: OrderView; rows: Refun
           <div class="spread"><b>{money(x.amount_cents)}</b><span class="muted">{fmtDate(x.created_at)}</span></div>
           <div class="muted">{x.note || 'Refund'}{x.created_by ? ` · by ${x.created_by}` : ''}</div>
           {x.view_link ? <div class="subtle">Claim link: <a href={x.view_link} rel="noopener noreferrer" target="_blank">open in BTCPay</a>. Approve the payout there once the buyer enters an address.</div> : null}
+          {isInterruptedRefund(x) ? (
+            <div class="subtle" data-refund-interrupted>
+              Interrupted: this refund was counted, but BTCPay's answer was never recorded. Look for a pull payment named "Refund {o.id}" in BTCPay. If there is one, nothing is lost: send its link to the buyer from BTCPay. If there is none, release this amount so it can be refunded again.
+              {owner ? (
+                <form method="post" action={`/admin/orders/${o.id}/refunds/${x.id}/release`} class="mt-8" data-confirm={`Release ${money(x.amount_cents)}? Only do this if BTCPay has no pull payment for it, or the buyer could be refunded twice.`}>
+                  <button class="btn btn-sm" type="submit">Release this amount</button>
+                </form>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ))}
       {!rows.length ? <p class="muted m-0">No refunds yet.</p> : null}
@@ -194,6 +204,20 @@ r.post('/:id/refund', async (c) => {
   const res = await issueRefund(c.env, c.var.settings, o, { cents: parseMoney(b.amount), note: str(b.note, 300), by: who(c), emailBuyer: !!b.email });
   if (!res.ok) flash(c, 'err', res.error);
   else flash(c, 'ok', `Refund of ${money(res.cents)} created in BTCPay${res.emailed ? ' and the buyer was emailed' : ''}. Approve the payout there once the buyer enters an address.`);
+  return back(c, o.id);
+});
+
+r.post('/:id/refunds/:rid/release', async (c) => {
+  const o = await load(c);
+  if (!o) return c.notFound();
+  const rid = Number(c.req.param('rid'));
+  const row = Number.isSafeInteger(rid) ? (await listRefunds(c.env.DB, o.id)).find((x) => x.id === rid) : undefined;
+  if (!row || !(await releaseInterruptedRefund(c.env.DB, o.id, rid))) {
+    flash(c, 'err', 'Nothing released: only an interrupted refund (no BTCPay answer after 10 minutes) can be released.');
+    return back(c, o.id);
+  }
+  await addEvent(c.env.DB, o.id, 'refund', `Interrupted refund of ${money(row.amount_cents)} released (no BTCPay answer was recorded)`, who(c));
+  flash(c, 'ok', `Released ${money(row.amount_cents)}. It can be refunded again.`);
   return back(c, o.id);
 });
 
@@ -326,13 +350,15 @@ const PrintDoc = ({ o, lines, doc, store, url, contact, seller }: { o: OrderView
           {doc === 'invoice' && o.paid_at ? <div>Paid {fmtDate(o.paid_at, false)}</div> : null}</div>
       </div>
       <div class="cols">
-        <div><h2>{doc === 'slip' ? 'Ship to' : 'Bill and ship to'}</h2>{o.pii_erased_at ? <p>Shipping details erased</p> : <AddressBlock a={a} />}</div>
+        <div><h2>{o.shipping_kind === 'pickup' ? (doc === 'slip' ? 'Pickup for' : 'Bill to') : doc === 'slip' ? 'Ship to' : 'Bill and ship to'}</h2>{o.pii_erased_at ? <p>Shipping details erased</p> : <AddressBlock a={a} />}
+          {o.shipping_kind === 'locker' && o.buyer_locker && !o.pii_erased_at ? <p class="m-0">Locker or parcel shop: <span class="mono">{o.buyer_locker}</span></p> : null}
+          {doc === 'slip' && o.shipping_kind === 'pickup' && o.pickup_code ? <p class="m-0">Pickup code: <b class="mono">{o.pickup_code}</b></p> : null}</div>
         {doc === 'invoice' && seller ? <div class="seller"><h2>Seller</h2>{raw(seller)}</div> : <div><h2>Shipping</h2><p class="m-0">{o.shipping_rate ?? '—'}{o.tracking_number ? <><br /><span class="mono">{o.tracking_number}</span></> : null}</p></div>}
       </div>
       <table>
         <thead><tr>{doc === 'slip' ? <th style="width:28px"></th> : null}<th>Item</th><th>SKU</th><th class="num">Qty</th>{doc === 'invoice' ? <><th class="num">Price</th><th class="num">Total</th></> : null}</tr></thead>
         <tbody>{lines.map((l) => (
-          <tr>{doc === 'slip' ? <td><span class="tick" /></td> : null}<td>{l.name}</td><td class="mono">{l.sku || '—'}</td><td class="num">{l.quantity}</td>
+          <tr>{doc === 'slip' ? <td><span class="tick" /></td> : null}<td>{l.name}{doc === 'invoice' && chosenAmountText(l) ? <div class="muted">Buyer's price: {chosenAmountText(l)} each</div> : null}</td><td class="mono">{l.sku || '—'}</td><td class="num">{l.quantity}</td>
             {doc === 'invoice' ? <><td class="num">{money(l.unit_price_cents)}</td><td class="num">{money(l.line_cents)}</td></> : null}</tr>
         ))}</tbody>
       </table>
@@ -340,11 +366,12 @@ const PrintDoc = ({ o, lines, doc, store, url, contact, seller }: { o: OrderView
         <table class="totals"><tbody>
           <tr><td>Subtotal</td><td class="num">{money(o.subtotal_cents ?? o.total_cents)}</td></tr>
           {o.discount_cents ? <tr><td>Discount{o.discount_title ? ` (${o.discount_title})` : ''}</td><td class="num">−{money(o.discount_cents)}</td></tr> : null}
+          {o.tip_cents ? <tr><td>Tip</td><td class="num">{money(o.tip_cents)}</td></tr> : null}
           <tr><td>Shipping{o.shipping_rate ? ` (${o.shipping_rate})` : ''}</td><td class="num">{o.shipping_cents != null ? money(o.shipping_cents) : 'not quoted yet'}</td></tr>
           {o.vat_rate_bps ? (o.vat_mode === 'exclusive'
             ? <tr><td>VAT ({formatRate(o.vat_rate_bps)}), added at checkout</td><td class="num">{money(o.vat_cents ?? 0)}</td></tr>
             : <>
-              <tr><td>Net excl. VAT</td><td class="num">{money(invoiceTotal(o) - (o.vat_cents ?? 0))}</td></tr>
+              <tr><td>Net excl. VAT{o.tip_cents ? ' and tip' : ''}</td><td class="num">{money(invoiceTotal(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0))}</td></tr>
               <tr><td>VAT included ({formatRate(o.vat_rate_bps)})</td><td class="num">{money(o.vat_cents ?? 0)}</td></tr>
             </>
           ) : null}

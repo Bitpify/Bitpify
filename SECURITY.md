@@ -11,7 +11,7 @@ Bitpify is pre-release and has not had an external security review yet. The thre
 ### Customer data at rest
 
 These fields are **sealed** before they reach D1:
-- buyer name, email, street address, city, postal code, phone, order note;
+- buyer name, email, street address, city, postal code, phone, order note, parcel locker id and pickup code (a pickup code's keyed hash is kept beside it, only to keep codes unique);
 - the same fields in saved addresses, customer profiles, newsletter subscribers, staff notes and subscription delivery addresses.
 
 How sealing works (`src/core/seal.ts`):
@@ -50,7 +50,7 @@ Generate the PII keys with `node scripts/gen-pii-keys.mjs` on your own machine. 
 
 ### Retention
 
-An hourly cron (`src/lib/retention.ts`) erases the buyer's name, address, phone, note and email. The order id, date, products, amounts and country stay as an anonymous sales record. Erasure happens:
+An hourly cron (`src/lib/retention.ts`) erases the buyer's name, address, phone, note, locker id, pickup code (and its hash) and email. The order id, date, products, amounts and country stay as an anonymous sales record. Erasure happens:
 
 - 30 days after delivery, or 60 days after shipping when there is no delivery scan;
 - about an hour after an order is cancelled or expired;

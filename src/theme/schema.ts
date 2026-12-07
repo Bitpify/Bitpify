@@ -90,6 +90,8 @@ export const FONT_REF_RE = /^media:fonts\/[a-f0-9]{16}\.woff2$/;
 const opts = (...pairs: [string, string][]): Opt[] => pairs.map(([value, label]) => ({ value, label }));
 const scheme = (def = 'scheme-1'): Setting => ({ id: 'color_scheme', type: 'color_scheme', label: 'Color scheme', default: def });
 const SIZE = opts(['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']);
+const MOTION = opts(['none', 'None'], ['zoom', 'Zoom in and out as it scrolls'], ['grow', 'Grow into place'], ['drift', 'Drift against the text'], ['float', 'Float gently']);
+const PANEL: Setting = { id: 'panel', type: 'checkbox', label: 'Panel', default: false, info: 'Puts the content in a rounded, bordered panel.' };
 const ALIGN = opts(['left', 'Left'], ['center', 'Center'], ['right', 'Right']);
 
 const TEXT_BLOCKS: BlockSchema[] = [
@@ -149,6 +151,7 @@ export const THEME_SETTINGS: { id: string; name: string; settings: Setting[] }[]
     { id: 'card_style', type: 'select', label: 'Style', options: opts(['card', 'Card'], ['standard', 'Standard']), default: 'card' },
     { id: 'card_radius', type: 'range', label: 'Corner radius', min: 0, max: 32, step: 2, unit: 'px', default: 16 },
     { id: 'card_image_ratio', type: 'select', label: 'Image ratio', options: opts(['square', 'Square'], ['portrait', 'Portrait'], ['landscape', 'Landscape']), default: 'square' },
+    { id: 'card_hover_image', type: 'checkbox', label: 'Show the second picture on hover', default: false, info: 'Cards swap to the product\'s second picture when a visitor points at them. Only on devices with a pointer; the swap is instant for visitors who ask for reduced motion. Products with one picture are unchanged.' },
     { id: 'card_show_btc', type: 'checkbox', label: 'Show the price in the store currency under the BTC price', default: true },
   ] },
   { id: 'cart', name: 'Cart', settings: [
@@ -274,7 +277,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
       { id: 'image_position', type: 'select', label: 'Image placement', options: opts(['left', 'Image first'], ['right', 'Image second']), default: 'left' },
       { id: 'image_width', type: 'select', label: 'Image width', options: SIZE, default: 'medium' },
       { id: 'alignment', type: 'select', label: 'Content alignment', options: ALIGN, default: 'left' },
-      { id: 'motion', type: 'select', label: 'Image motion', options: opts(['none', 'None'], ['zoom', 'Zoom in and out as it scrolls'], ['grow', 'Grow into place'], ['drift', 'Drift against the text'], ['float', 'Float gently']), default: 'none', info: 'Still in the editor and for visitors who ask for reduced motion.' },
+      { id: 'motion', type: 'select', label: 'Image motion', options: MOTION, default: 'none', info: 'Still in the editor and for visitors who ask for reduced motion.' },
       { id: 'chip_label', type: 'text', label: 'Status chip over the image', default: '', max: 40, info: 'A small floating label, like the badges in your admin, e.g. "Paid". Leave empty for none.' },
       { id: 'chip_note', type: 'text', label: 'Status chip small text', default: '', max: 60 },
       { id: 'chip_tone', type: 'select', label: 'Status chip dot color', options: opts(['ok', 'Green'], ['info', 'Blue'], ['warn', 'Yellow'], ['bad', 'Red'], ['neutral', 'Gray']), default: 'ok' },
@@ -288,7 +291,8 @@ export const SECTIONS: Record<string, SectionSchema> = {
       { id: 'heading', type: 'text', label: 'Heading', default: 'Blog posts', max: 120 },
       { id: 'blog', type: 'blog', label: 'Blog', info: 'Write posts in Admin → Online store → Blog posts.' },
       { id: 'count', type: 'range', label: 'Number of posts to show', min: 1, max: 9, step: 1, default: 3 },
-      { id: 'columns', type: 'range', label: 'Columns on desktop', min: 1, max: 4, step: 1, default: 3 },
+      { id: 'layout', type: 'select', label: 'Layout', options: opts(['grid', 'Grid'], ['carousel', 'Carousel: one row that scrolls sideways']), default: 'grid' },
+      { id: 'columns', type: 'range', label: 'Columns on desktop (grid)', min: 1, max: 4, step: 1, default: 3 },
       { id: 'show_image', type: 'checkbox', label: 'Show featured image', default: true },
       { id: 'show_date', type: 'checkbox', label: 'Show date', default: true },
       { id: 'show_author', type: 'checkbox', label: 'Show author', default: false },
@@ -475,6 +479,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
       { id: 'image_front', type: 'image', label: 'Front picture', info: 'A smaller picture laid over the back one, e.g. a detail. Optional.' },
       { id: 'image_front_alt', type: 'text', label: 'Front picture description (alt text)', default: '', max: 160 },
       { id: 'layout', type: 'select', label: 'Pictures', options: opts(['right', 'Right of the text'], ['left', 'Left of the text']), default: 'right' },
+      { id: 'motion', type: 'select', label: 'Picture motion', options: MOTION, default: 'none', info: 'Moves the pictures as a group while visitors scroll. Still in the editor and for visitors who ask for reduced motion.' },
       { id: 'depth', type: 'select', label: 'Depth on scroll', options: opts(['none', 'Off'], ['subtle', 'Subtle'], ['strong', 'Strong']), default: 'subtle', info: 'The layers move at different speeds as visitors scroll. Off for visitors who ask for reduced motion.' },
       scheme('scheme-1'),
     ],
@@ -673,6 +678,12 @@ export const SECTIONS: Record<string, SectionSchema> = {
     ],
   },
 };
+
+// "Panel" is a shared setting: added just before the colour scheme of the content sections that sit on the page width.
+for (const type of ['rich-text', 'featured-products', 'collection-list', 'image-with-text', 'blog-posts', 'multicolumn', 'collapsible-content', 'newsletter', 'feature-grid', 'logo-list', 'stats', 'pricing', 'comparison', 'code']) {
+  const list = SECTIONS[type].settings;
+  list.splice(list.findIndex((x) => x.type === 'color_scheme'), 0, PANEL);
+}
 
 // ── Value coercion ───────────────────────────────────────────────────────
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').slice(0, max) : '');

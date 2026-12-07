@@ -100,6 +100,23 @@ function safeUrl(u) {
     }
   }
   function lineSats(l) { return l.lineSats != null ? l.lineSats : sats(l.lineCents); }
+  // ── Pay what you want (src/core/pwyw.ts) ──────────────────────────────
+  // The buyer's price, in the product's unit: cents of the store currency, or sats. The server checks it again.
+  function parseAmount(text, unit) {
+    var t = String(text || '').trim().replace(',', '.');
+    var re = unit === 'btc' ? /^\d{1,8}(\.\d{1,8})?$/ : /^\d{1,9}(\.\d{1,2})?$/;
+    if (!re.test(t)) return null;
+    var parts = t.split('.'), places = unit === 'btc' ? 8 : 2;
+    var n = Number(parts[0]) * Math.pow(10, places) + Number((parts[1] || '').padEnd(places, '0'));
+    return Number.isSafeInteger(n) ? n : null;
+  }
+  function amountText(n, unit) { return unit === 'btc' ? btcText(n) : fiatText(n); }
+  /** The amount a pay-what-you-want line is priced at: the one chosen if it fits the bounds, else the suggestion or minimum. */
+  function lineAmount(p, amount) {
+    var t = p && p.pwyw;
+    if (!t) return null;
+    return Number.isSafeInteger(amount) && amount >= t.min && amount <= t.max ? amount : (t.suggested != null ? t.suggested : t.min);
+  }
   function totalSats(lines) {
     var t = 0;
     for (var i = 0; i < lines.length; i++) { var x = lineSats(lines[i]); if (x === null) return null; t += x; }
@@ -154,13 +171,24 @@ function safeUrl(u) {
       var qty = Math.min(capFor(l.slug), Math.max(0, Math.floor(l.quantity)));
       // A subscription line keeps its plan; the server checks it and prices the saving.
       var plan = Number.isInteger(l.plan) && l.plan > 0 ? l.plan : null;
-      if (qty > 0) lines.push({ slug: l.slug, name: p.name, variant: p.variant || '', preorder: p.preorder || '', image: p.image, priceCents: p.priceCents, priceSats: p.priceSats != null ? p.priceSats : null, quantity: qty, lineCents: p.priceCents * qty, lineSats: p.priceSats != null ? p.priceSats * qty : null, plan: plan, planLabel: plan ? String(l.planLabel || 'Subscription').slice(0, 80) : '' });
+      // Pay what you want: priced at the buyer's amount (a BTC amount converts at the shop rate for the estimate).
+      var amount = lineAmount(p, l.amount);
+      var priceCents = p.priceCents, priceSats = p.priceSats != null ? p.priceSats : null;
+      if (amount !== null) {
+        if (p.pwyw.unit === 'btc') { priceSats = amount; priceCents = DATA.rate ? Math.round((amount * DATA.rate.perBtc) / 1e6) : 0; }
+        else { priceCents = amount; priceSats = null; }
+        plan = null;
+      }
+      if (qty > 0) lines.push({ slug: l.slug, name: p.name, variant: p.variant || '', preorder: p.preorder || '', image: p.image, priceCents: priceCents, priceSats: priceSats, quantity: qty, lineCents: priceCents * qty, lineSats: priceSats != null ? priceSats * qty : null, plan: plan, planLabel: plan ? String(l.planLabel || 'Subscription').slice(0, 80) : '', amount: amount, amountLabel: amount !== null ? 'Your price: ' + amountText(amount, p.pwyw.unit) + ' each' : '' });
     });
     var total = lines.reduce(function (s, l) { return s + l.lineCents; }, 0);
     return { lines: lines, removed: removed, totalCents: total, totalSats: lines.length ? totalSats(lines) : null };
   }
-  /** `plan`: undefined keeps the line's purchase option; null makes it one-time; {id, label} subscribes. */
-  function setQuantity(slug, qty, plan) {
+  /**
+   * `plan`: undefined keeps the line's purchase option; null makes it one-time; {id, label} subscribes.
+   * `amount`: pay what you want, the buyer's price for one item; undefined keeps the line's amount.
+   */
+  function setQuantity(slug, qty, plan, amount) {
     var old = readLines().find(function (l) { return l.slug === slug; }) || {};
     var lines = readLines().filter(function (l) { return l.slug !== slug; });
     var next = Math.min(capFor(slug), Math.max(0, Math.floor(qty)));
@@ -168,6 +196,8 @@ function safeUrl(u) {
       var line = { slug: slug, quantity: next };
       var keep = plan === undefined ? (old.plan ? { id: old.plan, label: old.planLabel } : null) : plan;
       if (keep && keep.id) { line.plan = keep.id; line.planLabel = keep.label; }
+      var amt = amount === undefined ? old.amount : amount;
+      if (Number.isSafeInteger(amt)) line.amount = amt;
       var at = readLines().findIndex(function (l) { return l.slug === slug; });
       if (at < 0) lines.push(line);
       else lines.splice(Math.min(at, lines.length), 0, line);
@@ -175,17 +205,20 @@ function safeUrl(u) {
     writeLines(lines);
     return next;
   }
-  function addToCart(slug, qty, plan) {
+  function addToCart(slug, qty, plan, amount) {
     var p = DATA.products[slug];
     if (!p || p.stock === 0) return { ok: false, message: 'This piece is not available.' };
-    var current = (readLines().find(function (l) { return l.slug === slug; }) || {}).quantity || 0;
+    var existing = readLines().find(function (l) { return l.slug === slug; }) || {};
+    var current = existing.quantity || 0;
+    // Pay what you want: a cart line has one price for all its items, so a new price applies to the ones already in it.
+    var repriced = current > 0 && Number.isSafeInteger(amount) && Number.isSafeInteger(existing.amount) && amount !== existing.amount;
     var cap = capFor(slug);
     var want = current + Math.max(1, Math.floor(qty || 1));
-    var next = setQuantity(slug, want, plan === undefined ? null : plan);
+    var next = setQuantity(slug, want, plan === undefined ? null : plan, amount);
     if (next > current) track('cart', slug);
     if (next === current) return { ok: true, capped: true, message: 'Already at the limit (' + cap + ').' };
     if (next < want) return { ok: true, capped: true, message: 'Added up to the limit (' + cap + ').' };
-    return { ok: true, message: 'Added to cart.' };
+    return { ok: true, message: repriced ? 'Added to cart. Your price now applies to all ' + next + ' in your cart.' : 'Added to cart.' };
   }
   /** The header badge counts stored lines (other pages may not know every product). */
   function updateBadge() {
@@ -473,6 +506,22 @@ function safeUrl(u) {
       return id > 0 ? { id: id, label: r.getAttribute('data-plan-label') || 'Subscription' } : null;
     };
     var currentKey = function () { return product.getAttribute('data-slug'); };
+    // Pay what you want: the typed price, checked against the bounds (the server checks again). Undefined: not such a product.
+    var pwywBox = product.querySelector('[data-pwyw]');
+    var readAmount = function () {
+      if (!pwywBox) return { ok: true, amount: undefined };
+      var unit = pwywBox.getAttribute('data-pwyw-unit');
+      var min = Number(pwywBox.getAttribute('data-pwyw-min')), max = Number(pwywBox.getAttribute('data-pwyw-max'));
+      var input = document.getElementById('pwyw-amount');
+      var n = parseAmount(input ? input.value : '', unit);
+      var msg = n === null ? (unit === 'btc' ? 'Enter an amount in BTC, like 0.0005.' : 'Enter an amount, like 12.50.')
+        : n < min ? 'The minimum is ' + amountText(min, unit) + '.' : n > max ? 'The most this item takes is ' + amountText(max, unit) + '.' : '';
+      var err = document.getElementById('pwyw-error');
+      if (err) { err.textContent = msg; err.hidden = !msg; }
+      if (input) { if (msg) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid'); }
+      if (msg && input) input.focus();
+      return msg ? { ok: false } : { ok: true, amount: n };
+    };
     product.addEventListener('click', function (e) {
       var step = e.target.closest('[data-step]');
       if (step && qtyInput) {
@@ -482,13 +531,17 @@ function safeUrl(u) {
       var thumb = e.target.closest('.thumb-btn');
       if (thumb) showImage(thumb.getAttribute('data-src'));
       if (e.target.closest('[data-add-to-cart]')) {
-        var r = addToCart(currentKey(), readQty(), selectedPlan());
+        var am = readAmount();
+        if (!am.ok) return;
+        var r = addToCart(currentKey(), readQty(), selectedPlan(), am.amount);
         if (status) status.textContent = r.message + (r.ok ? ' ' : '');
         if (r.ok && drawerEl()) { if (status) status.textContent = r.message; openDrawer(); }
         else if (status && r.ok) { var a = document.createElement('a'); a.href = '/shop/cart'; a.textContent = 'View cart →'; status.appendChild(a); }
       }
       if (e.target.closest('[data-buy-now]')) {
-        var b = addToCart(currentKey(), readQty(), selectedPlan());
+        var bm = readAmount();
+        if (!bm.ok) return;
+        var b = addToCart(currentKey(), readQty(), selectedPlan(), bm.amount);
         if (b.ok) location.assign('/shop/checkout'); else if (status) status.textContent = b.message;
       }
     });
@@ -585,8 +638,9 @@ function safeUrl(u) {
       art.dataset.qty = String(l.quantity);
       frag.querySelector('[data-line-name]').textContent = l.name;
       var vEl = frag.querySelector('[data-line-variant]');
-      if (vEl) { var vt = [l.variant, l.planLabel, l.preorder ? 'Pre-order: ' + l.preorder : ''].filter(Boolean).join(' · '); vEl.textContent = vt; vEl.hidden = !vt; }
+      if (vEl) { var vt = [l.variant, l.planLabel, l.amountLabel, l.preorder ? 'Pre-order: ' + l.preorder : ''].filter(Boolean).join(' · '); vEl.textContent = vt; vEl.hidden = !vt; }
       art.dataset.plan = l.plan ? String(l.plan) : '';
+      art.dataset.amount = l.amount !== null && l.amount !== undefined ? String(l.amount) : '';
       var img = frag.querySelector('[data-line-image]');
       if (l.image) { img.src = l.image; img.alt = l.name; } else img.remove();
       var q = frag.querySelector('[data-line-qty]');
@@ -611,7 +665,12 @@ function safeUrl(u) {
   }
 
   /** One cart line as the API reads it. */
-  function apiLine(l) { return l.plan ? { slug: l.slug, qty: l.quantity, plan: l.plan } : { slug: l.slug, qty: l.quantity }; }
+  function apiLine(l) {
+    var out = { slug: l.slug, qty: l.quantity };
+    if (l.plan) out.plan = l.plan;
+    if (l.amount !== null && l.amount !== undefined) out.amount = l.amount;
+    return out;
+  }
   /** The discount row's label: codes and automatic discounts, the subscription saving, or both. */
   function discountLabel(r) {
     var sub = r.subscriptionCents || 0;
@@ -628,7 +687,7 @@ function safeUrl(u) {
   function previewDiscount(lines, code, extra) {
     var seq = ++previewSeq;
     var body = { lines: lines, code: code || undefined };
-    if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; }
+    if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; if (extra.tip) body.tip = extra.tip; }
     return fetch('/api/cms/discounts/preview', {
       method: 'POST',
       credentials: 'same-origin',
@@ -778,7 +837,7 @@ function safeUrl(u) {
       var frag = tpl.content.cloneNode(true), art = frag.querySelector('[data-line]');
       art.dataset.slug = l.slug; art.dataset.qty = String(l.quantity);
       frag.querySelector('[data-line-name]').textContent = l.name;
-      var v = frag.querySelector('[data-line-variant]'); if (v) { var vt2 = [l.variant, l.planLabel].filter(Boolean).join(' · '); v.textContent = vt2; v.hidden = !vt2; }
+      var v = frag.querySelector('[data-line-variant]'); if (v) { var vt2 = [l.variant, l.planLabel, l.amountLabel].filter(Boolean).join(' · '); v.textContent = vt2; v.hidden = !vt2; }
       var img = frag.querySelector('[data-line-image]'); if (l.image) { img.src = l.image; img.alt = l.name; } else img.remove();
       var qi = frag.querySelector('[data-line-qty-input]'); qi.value = String(l.quantity); qi.max = String(capFor(l.slug)); qi.setAttribute('aria-label', 'Quantity for ' + l.name);
       frag.querySelector('[data-line-total]').textContent = fiat(l.lineCents, l.lineSats);
@@ -884,7 +943,7 @@ function safeUrl(u) {
     var fields = [
       ['buyer.name', 'f-name', 'Name'], ['buyer.email', 'f-email', 'Email'], ['buyer.country', 'f-country', 'Country'],
       ['buyer.address', 'f-address', 'Street address'], ['buyer.city', 'f-city', 'City'],
-      ['buyer.postalCode', 'f-postal', 'Postal code'], ['buyer.phone', 'f-phone', 'Phone'],
+      ['buyer.postalCode', 'f-postal', 'Postal code'], ['buyer.locker', 'f-locker', 'Locker or parcel shop id'], ['buyer.phone', 'f-phone', 'Phone'],
     ];
     try {
       var pre = sessionStorage.getItem('bitpifyPrefillEmail');
@@ -894,9 +953,43 @@ function safeUrl(u) {
     } catch (e) { /* storage off */ }
     // Every item digital (the server says so in the totals preview): no address or phone, no shipping.
     var digitalOnly = false;
-    var SHIP_FIELDS = ['buyer.address', 'buyer.city', 'buyer.postalCode', 'buyer.phone'];
-    // The server renders data-phone="required|optional|off" on the checkout page.
-    var phonePolicy = (checkoutPage && checkoutPage.dataset.phone) || 'required';
+    var SHIP_FIELDS = ['buyer.address', 'buyer.city', 'buyer.postalCode', 'buyer.locker', 'buyer.phone'];
+    var ADDRESS_FIELDS = ['buyer.address', 'buyer.city', 'buyer.postalCode'];
+    // The server renders data-phone="required|optional|off" on the checkout page. The country's shipping zone can
+    // ask for less (the totals preview says so in shipping.phone), never more.
+    var storePhone = (checkoutPage && checkoutPage.dataset.phone) || 'required';
+    var phonePolicy = storePhone;
+    // How the picked rate delivers: 'ship' (street address), 'pickup' (no address) or 'locker' (a locker id instead).
+    var shipKind = 'ship';
+    var lastShipping = null;
+    function applyPhone(p) {
+      phonePolicy = p === 'off' || p === 'optional' || p === 'required' ? p : storePhone;
+      var el = document.getElementById('f-phone');
+      if (!el) return;
+      var box = el.closest('.field');
+      if (box) box.hidden = phonePolicy === 'off';
+      el.required = phonePolicy === 'required';
+      var lab = document.querySelector('label[for="f-phone"]');
+      if (lab) {
+        lab.textContent = phonePolicy === 'optional' ? 'Phone (optional)' : 'Phone';
+        if (phonePolicy === 'required') { var req = document.createElement('span'); req.className = 'req'; req.setAttribute('aria-hidden', 'true'); req.textContent = ' *'; lab.appendChild(req); }
+      }
+      if (phonePolicy !== 'required') setError('f-phone', '');
+    }
+    function applyKind() {
+      var rate = lastShipping && (lastShipping.rates || []).find(function (x) { return x.id === selectedRate(); });
+      shipKind = rate && (rate.kind === 'pickup' || rate.kind === 'locker') ? rate.kind : 'ship';
+      var addr = document.getElementById('address-fields'), locker = document.getElementById('locker-fields'), note = document.getElementById('pickup-note');
+      if (addr) addr.hidden = shipKind !== 'ship';
+      if (locker) locker.hidden = shipKind !== 'locker';
+      if (note) {
+        note.hidden = shipKind !== 'pickup';
+        // Only the area is known before payment; the address is on the order page once it is paid.
+        note.textContent = shipKind === 'pickup' ? 'You collect this order' + (rate.area ? ' in ' + rate.area : '') + '. The exact address and your pickup code are on your order page and in the payment email once the order is paid.' : '';
+      }
+      if (shipKind !== 'ship') ADDRESS_FIELDS.forEach(function (f) { setError(idFor[f], ''); });
+      if (shipKind !== 'locker') setError('f-locker', '');
+    }
     function setDigitalOnly(on) {
       digitalOnly = !!on;
       var box = document.getElementById('ship-fields'), note = document.getElementById('digital-note');
@@ -930,9 +1023,19 @@ function safeUrl(u) {
     }
     function currentLines() {
       return Array.prototype.map.call(document.querySelectorAll('#cart-lines [data-line]'), function (n) {
-        var plan = Number(n.dataset.plan);
-        return plan > 0 ? { slug: n.dataset.slug, qty: Number(n.dataset.qty), plan: plan } : { slug: n.dataset.slug, qty: Number(n.dataset.qty) };
+        var plan = Number(n.dataset.plan), out = { slug: n.dataset.slug, qty: Number(n.dataset.qty) };
+        if (plan > 0) out.plan = plan;
+        if (n.dataset.amount) out.amount = Number(n.dataset.amount);
+        return out;
       });
+    }
+    // Tip (src/core/pwyw.ts): null for none, { percent } or { cents }; 'bad' when the custom amount can't be read.
+    function selectedTip() {
+      var r = document.querySelector('#tip-box input[name="tip"]:checked');
+      if (!r || r.value === 'none') return null;
+      if (r.value.charAt(0) === 'p') return { percent: Number(r.value.slice(1)) };
+      var cents = parseAmount(val('tip-custom'), 'fiat');
+      return cents === null ? 'bad' : { cents: cents };
     }
     /** Same checks as the server; returns { errors } or { payload }. */
     function build() {
@@ -940,7 +1043,9 @@ function safeUrl(u) {
       var errors = [];
       fields.forEach(function (f) {
         if (digitalOnly && SHIP_FIELDS.indexOf(f[0]) >= 0) return;
-        if (f[0] === 'buyer.phone' && phonePolicy !== 'required') return; // optional or not asked (Settings → Checkout text)
+        if (f[0] === 'buyer.phone' && phonePolicy !== 'required') return; // optional or not asked (Settings → Checkout text, or the zone)
+        if (shipKind !== 'ship' && ADDRESS_FIELDS.indexOf(f[0]) >= 0) return; // a pickup or locker asks for no street address
+        if (f[0] === 'buyer.locker' && shipKind !== 'locker') return;
         if (!clean(val(f[1]))) errors.push({ field: f[0], msg: 'This field is required.' });
       });
       if (clean(val('f-email')) && !EMAIL.test(clean(val('f-email')))) errors.push({ field: 'buyer.email', msg: 'Enter a valid email address.' });
@@ -952,17 +1057,21 @@ function safeUrl(u) {
         if (!Number.isInteger(l.qty) || l.qty < 1 || l.qty > DATA.maxPerPiece) errors.push({ field: 'lines', msg: 'Quantity must be between 1 and ' + DATA.maxPerPiece + '.' });
       });
       if (errors.length) return { errors: errors };
-      var buyer = digitalOnly
-        ? { name: clean(val('f-name')), email: clean(val('f-email')), country: clean(val('f-country')) }
-        : {
-          name: clean(val('f-name')), email: clean(val('f-email')), country: clean(val('f-country')), address: clean(val('f-address')),
-          city: clean(val('f-city')), postalCode: clean(val('f-postal')), phone: phonePolicy === 'off' ? '' : clean(val('f-phone')),
-        };
+      var buyer = { name: clean(val('f-name')), email: clean(val('f-email')), country: clean(val('f-country')) };
+      if (!digitalOnly) {
+        // Only what the picked rate needs leaves the browser: no street address for a pickup or a locker.
+        if (shipKind === 'ship') { buyer.address = clean(val('f-address')); buyer.city = clean(val('f-city')); buyer.postalCode = clean(val('f-postal')); }
+        if (shipKind === 'locker') buyer.locker = clean(val('f-locker'));
+        buyer.phone = phonePolicy === 'off' ? '' : clean(val('f-phone'));
+      }
       var note = clean(val('f-note'));
       if (note) buyer.note = note;
       var acks = { payInvoicedAmount: true, readPayPage: true };
       if (checked('f-ack-optional')) acks.optional = true;
       var payload = { lines: lines, buyer: buyer, acks: acks, turnstileToken: token(), website: '' };
+      var tip = selectedTip();
+      if (tip === 'bad') return { errors: [{ field: 'tip', msg: 'Enter the tip as an amount, like 2.00, or pick another option.' }] };
+      if (tip) payload.tip = tip;
       if (appliedCode) payload.discountCode = appliedCode;
       var rate = selectedRate();
       if (rate) payload.shippingRate = rate;
@@ -972,6 +1081,7 @@ function safeUrl(u) {
       var focused = false, missing = [];
       errors.forEach(function (e) {
         if (e.field === 'lines') { show(linesError, e.msg); return; }
+        if (e.field === 'tip') { show(document.getElementById('tip-error'), e.msg); var tc = document.getElementById('tip-custom'); if (tc && !focused) { tc.focus(); focused = true; } return; }
         var id = idFor[e.field];
         if (!id) { show(formError, e.msg); return; }
         setError(id, e.msg);
@@ -1042,9 +1152,12 @@ function safeUrl(u) {
           setCode(''); show(discountError, 'That discount just ran out, so it was removed. Check the new total and send again.');
           return;
         }
+        if (r.status === 409 && r.body.error === 'price_changed') { show(formError, r.body.message || 'The price of an item changed. Check your cart and send again.'); refreshTotals(); return; }
         if (r.status === 409) { lineError(r.body.slug || '', 'That quantity is no longer available.'); return; }
         if (r.status === 400) {
           var f = r.body.field || '';
+          if (f === 'lines.amount') { lineError(r.body.slug || '', (r.body.message || 'Check the price you entered.') + ' Change it on the product page.'); return; }
+          if (f === 'tip') { show(document.getElementById('tip-error'), r.body.message || 'Check the tip.'); refreshTotals(); return; }
           if (f === 'discountCode') { setCode(''); show(discountError, r.body.message || 'This code can’t be used on this order.'); return; }
           if (f === 'shippingRate') { show(document.getElementById('shipping-error'), r.body.message || 'Pick a shipping option.'); refreshTotals(); return; }
           if (f === 'buyer.country' && r.body.message) { setError('f-country', r.body.message); document.getElementById('f-country').focus(); return; }
@@ -1079,7 +1192,9 @@ function safeUrl(u) {
       var dLines = document.getElementById('discount-lines');
       if (!lines.length) { if (dLines) dLines.hidden = true; showFreeShipping(null); return Promise.resolve(); }
       var code = tryCode !== undefined ? tryCode : appliedCode;
-      return previewDiscount(lines, code, { country: clean(val('f-country')), shippingRate: selectedRate() }).then(function (r) {
+      var tip = selectedTip();
+      show(document.getElementById('tip-error'), tip === 'bad' ? 'Enter the tip as an amount, like 2.00.' : '');
+      return previewDiscount(lines, code, { country: clean(val('f-country')), shippingRate: selectedRate(), tip: tip === 'bad' ? null : tip }).then(function (r) {
         if (!r) return;
         if (code && r.codeError) {
           show(discountError, r.codeError);
@@ -1089,8 +1204,12 @@ function safeUrl(u) {
         if (r.subtotalCents === undefined) return;
         setDigitalOnly(r.digitalOnly);
         renderShipping(r.shipping);
-        var on = r.discountCents > 0, ship = r.shippingCents !== null && r.shippingCents !== undefined;
-        if (dLines) dLines.hidden = !on && !ship;
+        var on = r.discountCents > 0, ship = r.shippingCents !== null && r.shippingCents !== undefined, tipOn = r.tipCents > 0;
+        if (dLines) dLines.hidden = !on && !ship && !tipOn;
+        var tipRow = document.getElementById('tip-row');
+        if (tipRow) { tipRow.hidden = !tipOn; if (tipOn) document.getElementById('tip-fiat').textContent = fiat(r.tipCents); }
+        if (r.tipError) show(document.getElementById('tip-error'), r.tipError);
+        (r.lineErrors || []).forEach(function (x) { lineError(x.slug, x.message + ' Change it on the product page.'); });
         document.getElementById('subtotal-fiat').textContent = fiat(r.subtotalCents);
         var dRow = document.getElementById('discount-row');
         if (dRow) dRow.hidden = !on;
@@ -1125,8 +1244,10 @@ function safeUrl(u) {
     }
     function renderShipping(s) {
       var box = document.getElementById('shipping-box'), opts = document.getElementById('shipping-options'), err = document.getElementById('shipping-error');
-      if (!box || !opts) return;
-      if (!s) { box.hidden = true; opts.replaceChildren(); show(err, ''); return; }
+      lastShipping = s || null;
+      applyPhone(s && s.phone);
+      if (!box || !opts) { applyKind(); return; }
+      if (!s) { box.hidden = true; opts.replaceChildren(); show(err, ''); applyKind(); return; }
       box.hidden = false;
       show(err, s.error || '');
       var current = selectedRate();
@@ -1136,14 +1257,31 @@ function safeUrl(u) {
         var input = document.createElement('input'); input.type = 'radio'; input.name = 'shipping-rate'; input.value = String(rate.id);
         input.checked = rate.id === (s.rates.some(function (x) { return x.id === current; }) ? current : s.selected);
         var name = document.createElement('span'); name.className = 'ship-name'; name.textContent = rate.name;
+        if (rate.kind === 'pickup' || rate.kind === 'locker') {
+          var sub = document.createElement('span'); sub.className = 'ship-sub';
+          sub.textContent = rate.kind === 'pickup' ? 'Pickup' + (rate.area ? ' · ' + rate.area : '') : 'Parcel locker or parcel shop';
+          name.appendChild(sub);
+        }
         var price = document.createElement('span'); price.className = 'ship-price'; price.textContent = rate.priceCents ? fiat(rate.priceCents) : 'Free';
         label.appendChild(input); label.appendChild(name); label.appendChild(price); opts.appendChild(label);
       });
+      applyKind();
     }
     var countryEl = document.getElementById('f-country');
     if (countryEl) countryEl.addEventListener('change', function () { setError('f-country', ''); refreshTotals(); });
     var shipOpts = document.getElementById('shipping-options');
-    if (shipOpts) shipOpts.addEventListener('change', function () { show(document.getElementById('shipping-error'), ''); refreshTotals(); });
+    if (shipOpts) shipOpts.addEventListener('change', function () { show(document.getElementById('shipping-error'), ''); applyKind(); refreshTotals(); });
+    var tipBox = document.getElementById('tip-box');
+    if (tipBox) {
+      tipBox.addEventListener('change', function (e) {
+        if (e.target && e.target.name === 'tip') {
+          var cf = document.getElementById('tip-custom-field');
+          if (cf) cf.hidden = e.target.value !== 'custom';
+          if (e.target.value === 'custom') { var ci = document.getElementById('tip-custom'); if (ci) ci.focus(); }
+        }
+        refreshTotals();
+      });
+    }
     function setCode(code) {
       appliedCode = code || '';
       storeCode(appliedCode);
@@ -1248,6 +1386,12 @@ function safeUrl(u) {
             var dn = document.createElement('span'); dn.textContent = 'Discount' + (s.discountTitle ? ' (' + s.discountTitle + ')' : '');
             var dp = document.createElement('span'); dp.textContent = '−' + fiat(s.discountCents);
             dl.appendChild(dn); dl.appendChild(dp); list.appendChild(dl);
+          }
+          if (s.tipCents) {
+            var pl = document.createElement('li');
+            var pn = document.createElement('span'); pn.textContent = 'Tip';
+            var pp = document.createElement('span'); pp.textContent = fiat(s.tipCents);
+            pl.appendChild(pn); pl.appendChild(pp); list.appendChild(pl);
           }
           if (s.tax) {
             var tl = document.createElement('li');

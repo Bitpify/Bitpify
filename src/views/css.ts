@@ -451,6 +451,8 @@ dialog.picker-dialog{width:min(520px,calc(100vw - 32px))}
 .country-list .check{margin:0;padding:3px 0;font-size:13px}.country-list .check[hidden]{display:none}
 .rate-grid{display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr 1fr auto;gap:8px;align-items:center}
 .rate-grid .lbl{margin:0}
+.rate-grid .rate-more{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr 2fr 2fr;gap:8px;margin:-2px 0 10px;padding-bottom:10px;border-bottom:1px dashed var(--border)}
+@media (max-width:700px){.rate-grid .rate-more{grid-template-columns:1fr}}
 @media (max-width:700px){.rate-grid{grid-template-columns:1fr 1fr}}
 .kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-bottom:12px}
 @media (max-width:1300px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}@media (max-width:600px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -524,7 +526,7 @@ body.shop{background:radial-gradient(1200px 500px at 50% -200px,color-mix(in srg
 .p-card{display:flex;flex-direction:column;border:1px solid var(--border);border-radius:16px;background:var(--surface);overflow:hidden;color:var(--text);transition:border-color .15s,transform .15s}
 .p-card:hover{border-color:var(--accent-line);transform:translateY(-2px);color:var(--text)}
 .p-img{position:relative;aspect-ratio:1/1;background:var(--surface-2);display:grid;place-items:center}
-.p-img img{width:100%;height:100%;object-fit:contain}
+.p-img img{width:100%;height:100%;object-fit:contain}.p-img .p-img2{display:none}
 .p-img svg{width:32px;height:32px;color:var(--text-3)}
 .p-sold{position:absolute;top:10px;left:10px;background:rgba(0,0,0,.75);color:var(--text);font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px}
 .p-body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:4px}
@@ -714,6 +716,8 @@ input[aria-invalid=true],textarea[aria-invalid=true]{border-color:var(--bad) !im
 .variant-opt legend{font-size:13px;font-weight:600;color:var(--text);margin-bottom:8px;padding:0}
 .variant-opt legend .muted{font-weight:500}
 .opt-values{display:flex;flex-wrap:wrap;gap:8px}
+.tip-box{border:0;margin:12px 0;padding:0}.tip-box legend{font-size:13px;font-weight:600;margin-bottom:8px;padding:0}.tip-box .field{margin:10px 0 0}.tip-box .hint{margin:8px 0 0}
+.pwyw-field{margin:0 0 14px}.pwyw-field input{max-width:220px}
 .opt-pill{position:relative;cursor:pointer}
 .opt-pill input{position:absolute;opacity:0;width:1px;height:1px}
 .opt-pill span{display:inline-flex;align-items:center;min-height:38px;padding:0 14px;border:1px solid var(--border-2);border-radius:var(--btn-radius,999px);background:var(--bg-2);font-weight:600;font-size:14px;color:var(--text)}
@@ -775,12 +779,14 @@ input[aria-invalid=true],textarea[aria-invalid=true]{border-color:var(--bad) !im
 .pager{display:flex;justify-content:space-between;margin-top:32px}
 .policy-links{display:flex;gap:6px 16px;flex-wrap:wrap;justify-content:center;margin:28px 0 0;padding-top:16px;border-top:1px solid var(--border);font-size:13px}
 .policy-links a{color:var(--text-3)}.policy-links a:hover{color:var(--text)}
-@media (max-width:760px){.t-blog .article-grid{grid-template-columns:1fr !important}}
+@media (max-width:760px){.t-blog .article-grid:not(.car){grid-template-columns:1fr !important}}
 .ship-box{border:0;padding:0;margin:4px 0 14px}.ship-box legend{font-weight:600;margin-bottom:8px;padding:0}
 .ship-options{display:flex;flex-direction:column;gap:8px}
 .ship-opt{display:flex;align-items:center;gap:10px;padding:12px 14px;text-transform:none;letter-spacing:normal;font-size:15px;color:var(--text);border:1px solid var(--border);border-radius:12px;cursor:pointer}
 .ship-opt:has(input:checked){border-color:var(--accent);background:rgba(247,147,26,.06)}
 .ship-opt .ship-name{flex:1}.ship-opt .ship-price{font-weight:600}
+.ship-opt .ship-sub{display:block;font-size:13px;color:var(--text-3)}
+.pickup-code{font-size:18px;font-weight:700;letter-spacing:.12em}
 /* Product reviews (views/reviews.tsx) */
 .stars{display:inline-flex;align-items:center;gap:1px;color:#f5a524;font-size:16px;line-height:1;white-space:nowrap}
 .stars.sm{font-size:13px}

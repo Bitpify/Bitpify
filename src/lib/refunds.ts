@@ -4,7 +4,7 @@
 import { checkRefund, refundable, refundAmountString } from '../core/refunds';
 import { CURRENCY } from '../core/catalog';
 import type { Env, OrderView, Settings } from '../types';
-import { createRefund } from './btcpay';
+import { createRefund, RefundRefused } from './btcpay';
 import { appOfShop, noRefundMessage } from './paymentApp';
 import { refundEmail, sendMail } from './mail';
 import { addEvent, invoiceTotal } from './orders';
@@ -12,10 +12,28 @@ import { money } from './util';
 import { emitWebhook } from './webhooks';
 import { revokeAccess } from './digital';
 
-export type RefundRow = { id: number; amount_cents: number; currency: string; view_link: string; note: string; created_by: string; created_at: number };
+export type RefundRow = { id: number; amount_cents: number; currency: string; pull_payment_id: string; view_link: string; note: string; created_by: string; created_at: number };
 
 export async function listRefunds(db: D1Database, orderId: string): Promise<RefundRow[]> {
-  return (await db.prepare('SELECT id, amount_cents, currency, view_link, note, created_by, created_at FROM order_refunds WHERE order_id = ?1 ORDER BY id').bind(orderId).all<RefundRow>()).results ?? [];
+  return (await db.prepare('SELECT id, amount_cents, currency, pull_payment_id, view_link, note, created_by, created_at FROM order_refunds WHERE order_id = ?1 ORDER BY id').bind(orderId).all<RefundRow>()).results ?? [];
+}
+
+/** How long a refund claim may wait for BTCPay's answer before it counts as interrupted. */
+export const INTERRUPTED_REFUND_MS = 10 * 60 * 1000;
+
+/**
+ * A claim with no pull payment recorded after INTERRUPTED_REFUND_MS: the request died between the claim and BTCPay's
+ * answer (or before its answer was saved). It still counts against what can be refunded, because BTCPay may have created
+ * the refund; it is never cleared on its own. The owner checks BTCPay and releases it by hand (releaseInterruptedRefund).
+ */
+export const isInterruptedRefund = (r: Pick<RefundRow, 'pull_payment_id' | 'created_at'>, now = Date.now()) =>
+  !r.pull_payment_id && now - r.created_at >= INTERRUPTED_REFUND_MS;
+
+/** Deletes an interrupted claim (only one with no pull payment, past the wait). True when one was deleted. */
+export async function releaseInterruptedRefund(db: D1Database, orderId: string, refundId: number, now = Date.now()): Promise<boolean> {
+  const r = await db.prepare(`DELETE FROM order_refunds WHERE id = ?1 AND order_id = ?2 AND pull_payment_id = '' AND created_at <= ?3`)
+    .bind(refundId, orderId, now - INTERRUPTED_REFUND_MS).run();
+  return (r.meta?.changes ?? 0) > 0;
 }
 
 export const refundedCents = (rows: Pick<RefundRow, 'amount_cents'>[]) => rows.reduce((a, r) => a + r.amount_cents, 0);
@@ -34,9 +52,19 @@ export async function issueRefund(
   const app = appOfShop(s, env);
   if (!app.refunds) return { ok: false, error: noRefundMessage(app) };
   if (!canRefund(o)) return { ok: false, error: 'Only a paid order with a BTCPay invoice can be refunded here.' };
+  const total = invoiceTotal(o);
   const prior = refundedCents(await listRefunds(env.DB, o.id));
-  const check = checkRefund(opts.cents, invoiceTotal(o), prior);
+  const check = checkRefund(opts.cents, total, prior);
   if (!check.ok) return check;
+  // Claim the amount before asking BTCPay, in one statement that re-adds every refund already recorded: two refunds
+  // sent at once can never together exceed what the order was invoiced (and paid). The claim is dropped if BTCPay refuses.
+  const claim = await env.DB.prepare(
+    `INSERT INTO order_refunds (order_id, amount_cents, currency, pull_payment_id, view_link, note, created_by, created_at)
+     SELECT ?1, ?2, ?3, '', '', ?4, ?5, ?6
+     WHERE (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1) + ?2 <= ?7
+     RETURNING id`,
+  ).bind(o.id, check.cents, CURRENCY, opts.note.slice(0, 300), opts.by, Date.now(), total).first<{ id: number }>();
+  if (!claim) return { ok: false, error: 'That is more than is left to refund: another refund was recorded meanwhile. Reload the order and check what is left.' };
   let pp: { id: string; viewLink: string };
   try {
     pp = await createRefund(env, o.btcpay_invoice_id!, {
@@ -44,11 +72,19 @@ export async function issueRefund(
     }, opts.fetchImpl);
   } catch (e) {
     const msg = String((e as Error)?.message || e).slice(0, 240);
+    // Only a definite refusal (BTCPay answered 4xx) drops the claim. A timeout, a dropped connection or a 5xx may come
+    // after BTCPay created the pull payment, so the amount stays counted: the order page shows the claim as interrupted
+    // after INTERRUPTED_REFUND_MS, and the owner releases it once BTCPay shows no refund for it.
+    if (!(e instanceof RefundRefused)) {
+      await addEvent(env.DB, o.id, 'refund', `Refund of ${money(check.cents)}: no clear answer from BTCPay (${msg}); the amount stays counted until checked`, opts.by);
+      return { ok: false, error: `No clear answer from BTCPay (${msg}). The ${money(check.cents)} stays counted, because BTCPay may have created the refund. Look for "Refund ${o.id}" under Pull payments in BTCPay. If there is none, release the amount from this order page after 10 minutes.` };
+    }
+    await env.DB.prepare('DELETE FROM order_refunds WHERE id = ?1').bind(claim.id).run();
     return { ok: false, error: /\b40[13]\b/.test(msg) ? `BTCPay refused: its API key may lack the permission to create pull payments (${msg})` : msg };
   }
-  await env.DB.prepare('INSERT INTO order_refunds (order_id, amount_cents, currency, pull_payment_id, view_link, note, created_by, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)')
-    .bind(o.id, check.cents, CURRENCY, pp.id, pp.viewLink, opts.note.slice(0, 300), opts.by, Date.now()).run();
-  await addEvent(env.DB, o.id, 'refund', `Refund of ${money(check.cents)} created in BTCPay (${money(refundable(invoiceTotal(o), prior + check.cents))} left to refund)${opts.note ? ` · ${opts.note}` : ''}`, opts.by);
+  await env.DB.prepare('UPDATE order_refunds SET pull_payment_id = ?2, view_link = ?3 WHERE id = ?1').bind(claim.id, pp.id, pp.viewLink).run();
+  const after = refundedCents(await listRefunds(env.DB, o.id));
+  await addEvent(env.DB, o.id, 'refund', `Refund of ${money(check.cents)} created in BTCPay (${money(refundable(total, after))} left to refund)${opts.note ? ` · ${opts.note}` : ''}`, opts.by);
   await emitWebhook(env, 'order.refunded', o.id, { extra: { refund: { amount_cents: check.cents, currency: CURRENCY } } });
   // A refund closes the order's downloads (staff can reset access on the order page). Keys stay assigned.
   if (await revokeAccess(env.DB, o.id)) await addEvent(env.DB, o.id, 'digital', 'Downloads closed by the refund', opts.by);

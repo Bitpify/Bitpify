@@ -277,6 +277,9 @@ async function renew(env: Env, s: Settings, sub: Subscription, t: number): Promi
   const p = products.get(splitKey(sub.item_key).slug);
   const item = p && p.status === 'active' ? resolveKey(p, sub.item_key) : null;
   if (!p || !item) return pause('stock', 'the item is no longer sold');
+  // Pay what you want (core/pwyw.ts) has no fixed price to renew at, and nobody to choose one: the admin refuses
+  // the two together, so this only catches a product changed by hand.
+  if (p.pwyw) return pause('stock', 'the item is now pay what you want, which can’t renew');
   const addr = await openSubPii(sub);
   if (!addr) return pause('shipping', 'the delivery address is missing');
 
@@ -285,7 +288,10 @@ async function renew(env: Env, s: Settings, sub: Subscription, t: number): Promi
   const [zones, taxRates] = await Promise.all([loadZones(env.DB), loadTaxRates(env.DB)]);
   const quote = quoteShipping(zones, sub.country, lineCents - saveCents, false, sub.quantity * (p.weightG ?? 0));
   if (!quote.ok) return pause('shipping', 'the shop no longer ships to this address');
-  const rate = quote.rates.find((r) => r.name === sub.shipping_rate) ?? quote.rates[0] ?? null;
+  // Renewals ship to the saved address: pickup and locker rates are never used for them (core/placeOrder.ts refuses them for subscriptions).
+  const shipRates = quote.rates.filter((r) => r.kind === 'ship');
+  if (quote.rates.length && !shipRates.length) return pause('shipping', 'the shop no longer ships to this address');
+  const rate = shipRates.find((r) => r.name === sub.shipping_rate) ?? shipRates[0] ?? null;
   const mode = taxMode(s);
   const vat = orderVatForCountry(taxRates, mode, sub.country, [lineCents], saveCents, rate?.priceCents ?? 0);
 

@@ -15,6 +15,8 @@ The rule: the owner edits business settings in the admin; platform and security 
 | Page caching (on/off, how long a copy is kept; off by default, see [html-caching.md](html-caching.md)) | Online store → Preferences | In the admin |
 | Abandoned checkouts (save carts that get an email but no order) | Settings → Checkout text | In the admin |
 | Shipping zones, rates, carriers | Settings → Shipping | In the admin |
+| A rate's delivery: to an address, pickup (area shown before payment; address and instructions shown once paid) or locker / parcel shop | Settings → Shipping → a zone's rates | In the admin |
+| Phone number at checkout per zone (follow the store, optional, not asked; never more than the store) | Settings → Shipping → a zone | In the admin |
 | VAT mode and rates | Settings → Taxes | In the admin |
 | Policies, pages, blog | Settings → Policies, Pages, Blog | In the admin |
 | Email wording | Settings → Email templates | In the admin |
@@ -28,6 +30,8 @@ The rule: the owner edits business settings in the admin; platform and security 
 | Email sender (`MAIL_FROM`) | Settings → Notifications & integrations (owner, password) | In the admin (part 2); the domain must be verified with the mail provider |
 | Optional checkout checkbox, "Why shop with us" points | Settings → Checkout text | In the admin (part 2) |
 | Phone number at checkout (required, optional, not asked) | Settings → Checkout text | In the admin |
+| Tips at checkout (on/off, up to three percentages, custom amount, largest tip) | Settings → Checkout text | In the admin |
+| Pay what you want (minimum, suggested price, maximum) | Products → the product → Pricing | In the admin |
 | Header navigation links | Online store → Themes → menus | In the admin (theme editor) |
 | Custom domain, `PUBLIC_URL`, Turnstile keys | `wrangler.toml` / secrets | Operator action on managed hosting: a domain needs Cloudflare routing and DNS, and Turnstile keys belong to the platform account |
 | Currency | `store.config.ts` | Stays in the file: it cannot change once there are orders |

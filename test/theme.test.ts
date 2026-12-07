@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { defaultTheme } from "../src/theme/defaults.ts";
 import { normalizeTheme, safeUrl, sanitizeCss, SECTIONS, THEME_SETTINGS, LIMITS } from "../src/theme/schema.ts";
-import { themeCss, luminance } from "../src/theme/css.ts";
+import { themeCss, luminance, THEME_CSS } from "../src/theme/css.ts";
 import { FONT_LIBRARY } from "../src/theme/fonts.ts";
 import { existsSync } from "node:fs";
 import { countParts } from "../src/theme/figures.ts";
@@ -404,4 +404,58 @@ test("product reviews: a section after the product, once, drawn only while revie
   assert.deepEqual(up.groups.product.map((n) => n.type), ["product-main", "product-reviews", "product-recommendations"]);
   const removed = clone(up) as any; removed.groups.product = removed.groups.product.filter((n: any) => n.type !== "product-reviews");
   assert.ok(!normalizeTheme(removed, base).groups.product.some((n) => n.type === "product-reviews"));
+});
+
+test("theme editor gaps: showcase motion, blog carousel, section panel, card hover picture", () => {
+  const sec = (t: string, id: string) => SECTIONS[t].settings.find((s) => s.id === id) as any;
+  // Showcase gets the same motion setting as image-with-text, off by default.
+  assert.deepEqual(sec("showcase", "motion").options, sec("image-with-text", "motion").options);
+  assert.equal(sec("showcase", "motion").default, "none");
+  // Blog posts: carousel is an option, the grid stays the default.
+  assert.deepEqual(sec("blog-posts", "layout").options.map((o: any) => o.value), ["grid", "carousel"]);
+  assert.equal(sec("blog-posts", "layout").default, "grid");
+  // Panel: off by default on the content sections, absent from full-bleed ones and the header and footer.
+  for (const t of ["rich-text", "featured-products", "image-with-text", "blog-posts", "newsletter", "multicolumn"]) {
+    assert.equal(sec(t, "panel").type, "checkbox", t);
+    assert.equal(sec(t, "panel").default, false, t);
+  }
+  for (const t of ["header", "footer", "image-banner", "hero", "showcase", "slideshow"]) assert.equal(sec(t, "panel"), undefined, t);
+  // A panel keeps a narrow section's own width cap (newsletter, FAQ, comparison, code, narrow text).
+  const boxRule = THEME_CSS.match(/\.t-section\.has-box>\.t-wrap\{[^}]*\}/);
+  assert.ok(boxRule);
+  assert.doesNotMatch(boxRule[0], /max-width/);
+  // Card hover picture: off by default, so no hover rules for existing shops.
+  assert.equal(base.settings.card_hover_image, false);
+  assert.doesNotMatch(themeCss(base), /p-img2/);
+  const on = clone(base);
+  on.settings.card_hover_image = true;
+  const css = themeCss(normalizeTheme(on, base));
+  assert.match(css, /@media \(hover:hover\)\{\.p-card \.p-img \.p-img2/);
+  assert.match(css, /prefers-reduced-motion:reduce\)\{\.p-card \.p-img \.p-img2\{transition:none/);
+});
+
+test("theme editor gaps: new values are coerced and old themes get the defaults", () => {
+  const t = clone(base);
+  const show = { id: "sh1", type: "showcase", settings: { motion: "grow" }, blocks: [] };
+  const blog = { id: "bl1", type: "blog-posts", settings: { layout: "carousel", panel: true }, blocks: [] };
+  const bad = { id: "bl2", type: "blog-posts", settings: { layout: "sideways", panel: "yes" }, blocks: [] };
+  t.groups.home.push(show as any, blog as any, bad as any);
+  const n = normalizeTheme(t, base);
+  const get = (id: string) => n.groups.home.find((x) => x.id === id)!;
+  assert.equal(get("sh1").settings.motion, "grow");
+  assert.equal(get("bl1").settings.layout, "carousel");
+  assert.equal(get("bl1").settings.panel, true);
+  assert.equal(get("bl2").settings.layout, "grid");
+  assert.equal(get("bl2").settings.panel, false);
+  // A theme saved before these settings existed still validates and picks up the defaults.
+  const old = clone(base);
+  delete (old.settings as any).card_hover_image;
+  assert.equal(normalizeTheme(old, base).settings.card_hover_image, false);
+});
+
+test("theme editor gaps: the showcase clips with overflow:clip and the signup input fills a stacked form", () => {
+  const css = THEME_CSS;
+  assert.match(css, /\.t-show\{[^}]*overflow:clip/);
+  assert.match(css, /\.t-show-back,\.t-show-front\{[^}]*overflow:clip/);
+  assert.match(css, /\.t-signup\{flex-direction:column\}\.t-signup input\{flex:none;width:100%\}/);
 });

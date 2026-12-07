@@ -18,7 +18,9 @@ import { overpaymentThresholdLabel, paymentPolicy, policyCountLabel } from '../c
 import { stockLabel } from '../core/stock';
 import { OPTIONAL_ACK, PAY_INFO_PATH, PHONE_POLICY, REASSURANCE, STORE_NAME, TAGLINE } from '../core/store';
 import { RETENTION } from '../lib/retention';
-import { centsToSats, formatBtc, isRateExpired, type BtcRate } from '../lib/btcRate';
+import { centsToSats, formatBtc, isRateExpired, satsToInput, type BtcRate } from '../lib/btcRate';
+import { centsToInput } from '../lib/util';
+import { PWYW_HARD_MAX, type PwywTerms, type TipSettings } from '../core/pwyw';
 import { Icon } from './ui';
 import type { SearchResult } from '../core/search';
 import { MAX_QUERY } from '../core/search';
@@ -36,7 +38,7 @@ export type ShopData = {
   rate: BtcRate | null;
   invoiceHours: number;
   /** By stock key: a slug, or `<slug>:<variant id>` for each variant. */
-  products: Record<string, { name: string; variant: string | null; options: string[] | null; product: string; priceCents: number; wasCents?: number; /** Exact price in sats when the product is priced in BTC. */ priceSats?: number; wasSats?: number; image: string; stock: number | null; preorder?: string }>;
+  products: Record<string, { name: string; variant: string | null; options: string[] | null; product: string; priceCents: number; wasCents?: number; /** Exact price in sats when the product is priced in BTC. */ priceSats?: number; wasSats?: number; image: string; stock: number | null; preorder?: string; /** Pay what you want (core/pwyw.ts): the bounds and suggestion, in the product's price unit. The server checks them again. */ pwyw?: PwywTerms }>;
 };
 
 export function shopData(products: readonly Product[], stock: Record<string, number | null>, rate: BtcRate | null): ShopData {
@@ -48,7 +50,7 @@ export function shopData(products: readonly Product[], stock: Record<string, num
     // A BTC-priced product without a rate can't be bought, so the browser doesn't get it.
     products: Object.fromEntries(products.filter((p) => !p.unpriced).flatMap((p): [string, ShopData['products'][string]][] => (p.variants.length
       ? p.variants.map((v) => [v.key, { name: p.name, variant: v.title, options: v.options, product: p.slug, priceCents: v.priceCents, ...(v.priceSats !== null ? { priceSats: v.priceSats } : {}), ...(saleOf(v.priceCents, v.compareAtCents) ? { wasCents: v.compareAtCents!, ...(v.compareAtSats !== null ? { wasSats: v.compareAtSats } : {}) } : {}), image: productImageUrl(v.image ?? p.image), stock: stock[v.key] ?? null, ...(p.preorderNote ? { preorder: p.preorderNote } : {}) }])
-      : [[p.slug, { name: p.name, variant: null, options: null, product: p.slug, priceCents: p.priceCents, ...(p.priceSats !== null ? { priceSats: p.priceSats } : {}), ...(saleOf(p.priceCents, p.compareAtCents) ? { wasCents: p.compareAtCents!, ...(p.compareAtSats !== null ? { wasSats: p.compareAtSats } : {}) } : {}), image: productImageUrl(p.image), stock: stock[p.slug] ?? null, ...(p.preorderNote ? { preorder: p.preorderNote } : {}) }]]))),
+      : [[p.slug, { name: p.name, variant: null, options: null, product: p.slug, priceCents: p.priceCents, ...(p.priceSats !== null ? { priceSats: p.priceSats } : {}), ...(saleOf(p.priceCents, p.compareAtCents) ? { wasCents: p.compareAtCents!, ...(p.compareAtSats !== null ? { wasSats: p.compareAtSats } : {}) } : {}), image: productImageUrl(p.image), stock: stock[p.slug] ?? null, ...(p.preorderNote ? { preorder: p.preorderNote } : {}), ...(p.pwyw ? { pwyw: p.pwyw } : {}) }]]))),
   };
 }
 
@@ -105,11 +107,12 @@ export const ProductCard: FC<{ p: Product; stock: number | null; rate: BtcRate |
   <a class="p-card" href={`/shop/${p.slug}`}>
     <div class="p-img">
       {p.image ? <img src={productImageUrl(p.image)} srcset={imageSrcSet(productImageUrl(p.image)) || undefined} sizes={SIZES.card} alt="" loading={eager ? 'eager' : 'lazy'} decoding={eager ? undefined : 'async'} /> : <Icon name="image" />}
+      {p.images[1] ? <img class="p-img2" src={productImageUrl(p.images[1])} srcset={imageSrcSet(productImageUrl(p.images[1])) || undefined} sizes={SIZES.card} alt="" aria-hidden="true" loading="lazy" decoding="async" /> : null}
       {stock !== null && stock <= 0 ? <span class="p-sold">Sold out</span> : p.preorderNote ? <span class="p-pre">Pre-order</span> : !p.variants.length && saleOf(p.priceCents, p.compareAtCents) ? <span class="p-pre p-sale">Sale</span> : null}
     </div>
     <div class="p-body">
       <h3>{p.name}</h3>
-      <Price cents={p.minPriceCents} sats={minSats(p)} unpriced={p.unpriced} rate={rate} from={p.minPriceCents !== p.maxPriceCents || (minSats(p) !== null && p.variants.some((x) => x.priceSats !== minSats(p)))} wasSats={p.variants.length ? null : p.compareAtSats} was={p.variants.length ? null : saleOf(p.priceCents, p.compareAtCents)?.wasCents} sale={!p.variants.length && !!saleOf(p.priceCents, p.compareAtCents)} />
+      <Price cents={p.minPriceCents} sats={minSats(p)} unpriced={p.unpriced} rate={rate} from={!!p.pwyw || p.minPriceCents !== p.maxPriceCents || (minSats(p) !== null && p.variants.some((x) => x.priceSats !== minSats(p)))} wasSats={p.variants.length ? null : p.compareAtSats} was={p.variants.length ? null : saleOf(p.priceCents, p.compareAtCents)?.wasCents} sale={!p.variants.length && !!saleOf(p.priceCents, p.compareAtCents)} />
       {p.rating ? <Stars r={p.rating} small /> : null}
       {p.mintage ? <span class="p-meta">Limited to {p.mintage.toLocaleString('en-US')}</span> : null}
     </div>
@@ -202,6 +205,23 @@ export const CollectionsPage: FC<{ items: { c: Collection; count: number; image:
 
 // ── Product ─────────────────────────────────────────────────────────────
 
+/** An amount in a price unit's minor units, as typed in the field: "12.50" or "0.0005". */
+const amountInput = (t: Pick<PwywTerms, 'unit'>, n: number) => (t.unit === 'btc' ? satsToInput(n) : centsToInput(n));
+const amountText = (t: Pick<PwywTerms, 'unit'>, n: number) => (t.unit === 'btc' ? formatBtc(n) : formatMoney(n));
+
+/**
+ * Pay what you want (core/pwyw.ts): the buyer types their price, prefilled with the suggestion (or the minimum).
+ * shop.js checks the bounds for a quick answer and sends the amount with the line; the server prices it.
+ */
+const PwywField: FC<{ t: PwywTerms }> = ({ t }) => (
+  <div class="field pwyw-field" data-pwyw data-pwyw-unit={t.unit} data-pwyw-min={String(t.min)} data-pwyw-max={String(t.max)}>
+    <label for="pwyw-amount">Name your price{t.unit === 'btc' ? ' (BTC)' : ` (${CURRENCY})`}</label>
+    <input id="pwyw-amount" type="text" inputmode="decimal" autocomplete="off" value={amountInput(t, t.suggested ?? t.min)} aria-describedby="pwyw-hint pwyw-error" />
+    <p class="hint" id="pwyw-hint">Pay what you want: at least {amountText(t, t.min)}{t.max < PWYW_HARD_MAX[t.unit] ? `, up to ${amountText(t, t.max)}` : ''} for each item.{t.suggested !== null ? ` Suggested: ${amountText(t, t.suggested)}.` : ''}</p>
+    <p class="field-error" id="pwyw-error" role="alert" hidden></p>
+  </div>
+);
+
 /**
  * The variant a product page opens on: ?variant=<id> if it exists, else the
  * first one in stock, else the first.
@@ -241,7 +261,7 @@ export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>;
           {p.vendor ? <p class="p-vendor">{p.vendor}</p> : null}
           <h1>{p.name}</h1>
           {p.rating ? <a class="p-rating" href="#reviews"><Stars r={p.rating} /></a> : null}
-          <div id="product-price"><Price cents={v ? v.priceCents : p.priceCents} sats={v ? v.priceSats : p.priceSats} wasSats={v ? v.compareAtSats : p.compareAtSats} unpriced={p.unpriced} rate={rate} size="product" note sale was={saleOf(v ? v.priceCents : p.priceCents, v ? v.compareAtCents : p.compareAtCents)?.wasCents} /></div>
+          <div id="product-price"><Price cents={v ? v.priceCents : p.priceCents} sats={v ? v.priceSats : p.priceSats} wasSats={v ? v.compareAtSats : p.compareAtSats} unpriced={p.unpriced} rate={rate} size="product" note from={!!p.pwyw} sale={!p.pwyw} was={p.pwyw ? null : saleOf(v ? v.priceCents : p.priceCents, v ? v.compareAtCents : p.compareAtCents)?.wasCents} /></div>
           <StockBadge qty={stock} />
           {allSoldOut ? (
             <p class="muted">Sold out. Join the newsletter at the bottom of the page to hear about restocks.</p>
@@ -270,6 +290,7 @@ export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>;
                   <p class="hint">Subscribe and we email a Bitcoin invoice before each delivery. Pause, skip or cancel any time from your account.{signedIn ? null : <> Subscribing needs an account: <a href={`/account/login?next=/shop/${p.slug}`}>sign in</a> or <a href="/account/register">create one</a>.</>}</p>
                 </fieldset>
               ) : null}
+              {p.pwyw && !p.unpriced ? <PwywField t={p.pwyw} /> : null}
               <div class="qty-row">
                 <label for="qty">Quantity</label>
                 <div class="stepper">
@@ -452,7 +473,30 @@ const CountrySelect: FC<{ countries: { code: string; name: string }[] }> = ({ co
   </div>
 );
 
-export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paymentsReady?: boolean; saveCheckout?: boolean; reminder?: boolean; contact: string; policies?: { path: string; title: string }[]; countries?: { code: string; name: string }[] | null }> = ({ siteKey, turnstileSkipped, paymentsReady = true, saveCheckout = false, reminder = false, contact, policies = [], countries = null }) => (
+/**
+ * Tips at checkout (core/pwyw.ts), when the shop turned them on: no tip by default, the offered percentages, and a
+ * custom amount. shop.js sends the choice with the totals preview and the order; the server prices it.
+ */
+const TipBox: FC<{ t: TipSettings }> = ({ t }) => (
+  <fieldset class="tip-box" id="tip-box">
+    <legend>Add a tip</legend>
+    <div class="opt-values">
+      <label class="opt-pill"><input type="radio" name="tip" value="none" checked /><span>No tip</span></label>
+      {t.percents.map((p) => <label class="opt-pill"><input type="radio" name="tip" value={`p${p}`} /><span>{p}%</span></label>)}
+      {t.custom ? <label class="opt-pill"><input type="radio" name="tip" value="custom" /><span>Other amount</span></label> : null}
+    </div>
+    {t.custom ? (
+      <div class="field" id="tip-custom-field" hidden>
+        <label for="tip-custom">Tip ({CURRENCY})</label>
+        <input id="tip-custom" type="text" inputmode="decimal" autocomplete="off" placeholder="2.00" aria-describedby="tip-error" />
+      </div>
+    ) : null}
+    <p class="hint">Optional. A percentage is of the items after discounts; a tip can be up to {t.maxPercent}% of them. It is added to the invoice, with no tax or shipping on it.</p>
+    <p class="field-error" id="tip-error" role="alert" hidden></p>
+  </fieldset>
+);
+
+export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paymentsReady?: boolean; saveCheckout?: boolean; reminder?: boolean; contact: string; policies?: { path: string; title: string }[]; countries?: { code: string; name: string }[] | null; tips?: TipSettings | null }> = ({ siteKey, turnstileSkipped, paymentsReady = true, saveCheckout = false, reminder = false, contact, policies = [], countries = null, tips = null }) => (
   <section class="section" data-page="checkout" data-turnstile={siteKey ? 'on' : turnstileSkipped ? 'skip' : 'off'} data-payments={paymentsReady ? 'on' : 'off'} data-abandoned={saveCheckout ? 'on' : 'off'} data-phone={PHONE_POLICY}>
     <header class="sf-head">
       <p class="kicker">{STORE_NAME}</p>
@@ -479,9 +523,11 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
             <p class="field-error" id="discount-error" role="alert" hidden></p>
             <p class="discount-tag" id="discount-tag" hidden><span id="discount-tag-code"></span><button type="button" class="link-btn" id="discount-remove" aria-label="Remove the discount code">Remove</button></p>
           </div>
+          {tips?.enabled ? <TipBox t={tips} /> : null}
           <div class="sub-lines" id="discount-lines" hidden>
             <div class="spread"><span class="muted">Subtotal</span><span id="subtotal-fiat"></span></div>
             <div class="spread discount-line" id="discount-row"><span class="muted" id="discount-label">Discount</span><span id="discount-fiat"></span></div>
+            <div class="spread" id="tip-row" hidden><span class="muted">Tip</span><span id="tip-fiat"></span></div>
             <div class="spread" id="shipping-row" hidden><span class="muted" id="shipping-label">Shipping</span><span id="shipping-fiat"></span></div>
             <div class="spread" id="tax-row" hidden><span class="muted" id="tax-label">Includes VAT</span><span id="tax-fiat"></span></div>
           </div>
@@ -505,11 +551,19 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
           {countries ? <CountrySelect countries={countries} /> : <Field id="f-country" label="Country" name="country" auto="country-name" />}
           {/* Hidden by shop.js when every item is digital: nothing ships, so no address or phone is asked for. */}
           <div id="ship-fields" class="fields">
-            <Field id="f-address" label="Street address" name="address" auto="street-address" />
-            <div class="row">
-              <Field id="f-city" label="City" name="city" auto="address-level2" />
-              <Field id="f-postal" label="Postal code" name="postalCode" auto="postal-code" />
+            {/* The shipping option picks which of these are asked (shop.js): an address, a locker id, or nothing for a pickup. */}
+            <div id="address-fields" class="fields">
+              <Field id="f-address" label="Street address" name="address" auto="street-address" />
+              <div class="row">
+                <Field id="f-city" label="City" name="city" auto="address-level2" />
+                <Field id="f-postal" label="Postal code" name="postalCode" auto="postal-code" />
+              </div>
             </div>
+            <div id="locker-fields" class="fields" hidden>
+              <Field id="f-locker" label="Locker or parcel shop id" name="locker" auto="off" />
+              <p class="hint" style="margin-top:-8px">The id of the parcel locker or parcel shop where you collect the parcel. We need no street address.</p>
+            </div>
+            <p class="hint" id="pickup-note" hidden></p>
             {PHONE_POLICY !== 'off' ? <Field id="f-phone" label={PHONE_POLICY === 'optional' ? 'Phone (optional)' : 'Phone'} name="phone" type="tel" auto="tel" optional={PHONE_POLICY === 'optional'} /> : null}
           </div>
           <p class="hint" id="digital-note" hidden>Everything in your cart is a download, so there is nothing to ship. Your download links arrive by email once the payment confirms.</p>

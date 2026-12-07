@@ -4,12 +4,13 @@
 import type { Env, OrderLine, OrderView, Settings } from '../types';
 import { invoiceRateHoldSentence, paymentPolicy } from './site';
 import { devMailAllowed } from './devmode';
-import { money, trackingUrl, CARRIERS } from './util';
+import { chosenAmountText, money, trackingUrl, CARRIERS } from './util';
 import { formatRate } from '../core/vat';
 import { MAIL } from '../core/liveMail';
 import { parseCustom, templateBody, templateSubject, type TemplateKey } from '../core/emailTemplates';
 import { PAYMENT_INFO_URL } from '../core/store';
 import { explorerUrl, txidList } from './txid';
+import type { PickupView } from './pickup';
 
 export const esc = (s: string) =>
   String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
@@ -75,10 +76,13 @@ const btn = (href: string, label: string) =>
 
 function itemsTable(o: OrderView, lines: OrderLine[]) {
   const rows = lines
-    .map((l) => `<tr><td style="padding:6px 0">${esc(l.name)} × ${l.quantity}</td><td align="right">${money(l.line_cents)}</td></tr>`)
+    .map((l) => `<tr><td style="padding:6px 0">${esc(l.name)} × ${l.quantity}${l.chosen_amount != null ? `<br><span style="color:#71717a">Your price: ${esc(chosenAmountText(l) ?? '')} each</span>` : ''}</td><td align="right">${money(l.line_cents)}</td></tr>`)
     .join('');
   const disc = o.discount_cents
     ? `<tr><td style="padding-top:10px;color:#71717a">Discount${o.discount_title ? ` (${esc(o.discount_title)})` : ''}</td><td align="right" style="padding-top:10px">−${money(o.discount_cents)}</td></tr>`
+    : '';
+  const tip = o.tip_cents
+    ? `<tr><td style="padding-top:10px;color:#71717a">Tip</td><td align="right" style="padding-top:10px">${money(o.tip_cents)}</td></tr>`
     : '';
   const ship = o.shipping_cents != null
     ? `<tr><td style="padding-top:10px;color:#71717a">Shipping</td><td align="right" style="padding-top:10px">${money(o.shipping_cents)}</td></tr>`
@@ -88,7 +92,7 @@ function itemsTable(o: OrderView, lines: OrderLine[]) {
       ? `<tr><td style="padding-top:10px;color:#71717a">VAT (${esc(formatRate(o.vat_rate_bps))}), added at checkout</td><td align="right" style="padding-top:10px">${money(o.vat_cents ?? 0)}</td></tr>`
       : `<tr><td style="padding-top:10px;color:#71717a">Includes ${esc(formatRate(o.vat_rate_bps))} VAT</td><td align="right" style="padding-top:10px">${money(o.vat_cents ?? 0)}</td></tr>`
     : '';
-  return `<table width="100%" style="font-size:14px;border-collapse:collapse">${rows}${disc}${ship}${vat}
+  return `<table width="100%" style="font-size:14px;border-collapse:collapse">${rows}${disc}${tip}${ship}${vat}
 <tr><td style="font-weight:700;padding-top:6px">Total</td><td align="right" style="font-weight:700;padding-top:6px">${money(o.total_cents + (o.shipping_cents ?? 0))}</td></tr></table>${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>Pre-order:</b> ${esc(o.preorder_note)}. We ship when it is ready.</p>` : ''}`;
 }
 
@@ -249,18 +253,33 @@ export function refundEmail(s: Settings, o: OrderView, amount: string, claimLink
   };
 }
 
-export function orderPaidEmail(s: Settings, o: OrderView, lines: OrderLine[], link: string, digital?: DigitalBlock | null, digitalOnly = false): Omit<Mail, 'to'> {
+/**
+ * A paid pickup order's collection details (lib/pickup.ts pickupFor, revealed only once paid): where, how, and the
+ * code to give at pickup. Nothing here is ever put in an email sent before the payment.
+ */
+export function pickupParts(p: PickupView): { html: string; text: string } {
+  const where = p.address ?? `Write to us and we'll tell you where to collect it.`;
+  const html = `<div style="background:#f4f4f5;border-radius:8px;padding:12px 14px;margin:12px 0;font-size:14px">
+<div style="font-weight:700;margin-bottom:6px">Pickup${p.area ? ` · ${esc(p.area)}` : ''}</div>
+<div>${esc(where)}</div>${p.instructions ? `<div style="margin-top:6px;white-space:pre-wrap">${esc(p.instructions)}</div>` : ''}
+${p.code ? `<div style="margin-top:10px">Your pickup code: <b style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:18px;letter-spacing:.12em">${esc(p.code)}</b></div>` : ''}</div>`;
+  const text = [`Pickup${p.area ? `: ${p.area}` : ''}`, where, p.instructions ?? '', p.code ? `Your pickup code: ${p.code}` : ''].filter(Boolean).join('\n');
+  return { html, text };
+}
+
+export function orderPaidEmail(s: Settings, o: OrderView, lines: OrderLine[], link: string, digital?: DigitalBlock | null, digitalOnly = false, pickup?: PickupView | null): Omit<Mail, 'to'> {
   const t = tpl(s, 'paid', vOrder(s, o));
   const d = digital?.items.length ? digitalParts(digital) : null;
-  const next = digitalOnly ? 'Your downloads are ready.' : d ? 'Your downloads are ready. We\'ll email tracking when the rest ships.' : 'We\'ll email tracking when it ships.';
+  const pk = pickup?.revealed ? pickupParts(pickup) : null;
+  const next = digitalOnly ? 'Your downloads are ready.' : pk ? 'Collect it with your pickup code once we tell you it is ready.' : d ? 'Your downloads are ready. We\'ll email tracking when the rest ships.' : 'We\'ll email tracking when it ships.';
   // Only with an explorer link set by the owner (Settings → Payments); without one the email says nothing about the transaction.
   const tx = txidList(o.payment_txids).map((id) => ({ id, url: explorerUrl(s.txid_explorer, id) })).filter((x) => x.url);
   const txHtml = tx.length ? `<p style="color:#71717a;font-size:13px">${tx.length > 1 ? 'Transactions' : 'Transaction'}: ${tx.map((x) => `<a href="${esc(x.url)}">${x.id.slice(0, 12)}…${x.id.slice(-8)}</a>`).join(', ')}</p>` : '';
   const txText = tx.length ? `\n${tx.length > 1 ? 'Transactions' : 'Transaction'}: ${tx.map((x) => x.url).join(' ')}` : '';
   return {
     subject: t.subject,
-    html: shell(s, 'Thank you — your payment is confirmed', `${t.html}${d ? d.html : ''}${itemsTable(o, lines)}${txHtml}${btn(link, 'View order status')}`),
-    text: `${t.custom ? `${t.text}\n\n` : ''}Order ${o.id} is paid. ${next}${d ? `\n\n${d.text}` : ''}${txText}\nStatus: ${link}`,
+    html: shell(s, 'Thank you — your payment is confirmed', `${t.html}${pk ? pk.html : ''}${d ? d.html : ''}${itemsTable(o, lines)}${txHtml}${btn(link, 'View order status')}`),
+    text: `${t.custom ? `${t.text}\n\n` : ''}Order ${o.id} is paid. ${next}${pk ? `\n\n${pk.text}` : ''}${d ? `\n\n${d.text}` : ''}${txText}\nStatus: ${link}`,
   };
 }
 
@@ -319,6 +338,16 @@ export function downloadsEmail(s: Settings, o: OrderView, d: DigitalBlock, link:
     subject: `Your downloads for order ${o.id}`,
     html: shell(s, '', `${parts.html}${btn(link, 'View order')}`),
     text: `Downloads for order ${o.id}:\n\n${parts.text}\n\nOrder: ${link}`,
+  };
+}
+
+/** A paid pickup order is ready to collect (staff: Orders → Ready for pickup). Sent only for a paid order. */
+export function pickupReadyEmail(s: Settings, o: OrderView, p: PickupView, link: string): Omit<Mail, 'to'> {
+  const parts = pickupParts(p);
+  return {
+    subject: `Order ${o.id} is ready for pickup`,
+    html: shell(s, 'Your order is ready for pickup', `<p>Order ${esc(o.id)} is waiting for you. Bring your pickup code.</p>${parts.html}${btn(link, 'View order')}`),
+    text: `Order ${o.id} is ready for pickup. Bring your pickup code.\n\n${parts.text}\n\nOrder: ${link}`,
   };
 }
 

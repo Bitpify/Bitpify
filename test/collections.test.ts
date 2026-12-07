@@ -8,7 +8,7 @@ import type { Product } from "../src/core/catalog.ts";
 
 const product = (slug: string, over: Partial<Product> = {}): Product => ({
   slug, name: slug.replace(/-/g, " "), priceCents: 1000, description: "", status: "active", sortKey: 0, mintage: null, weightG: null, specs: [], images: [], image: null,
-  tags: [], productType: "", seoTitle: "", seoDescription: "", preorderNote: "", vendor: "", compareAtCents: null, costCents: null, barcode: "", options: [], variants: [], minPriceCents: 1000, maxPriceCents: 1000, createdAt: 0, updatedAt: 0, priceUnit: "fiat", unpriced: false, priceSats: null, compareAtSats: null, kind: "physical", downloadDays: 30, downloadLimit: 5, licenseKeys: false, ...over,
+  tags: [], productType: "", seoTitle: "", seoDescription: "", preorderNote: "", vendor: "", compareAtCents: null, costCents: null, barcode: "", options: [], variants: [], minPriceCents: 1000, maxPriceCents: 1000, createdAt: 0, updatedAt: 0, priceUnit: "fiat", unpriced: false, priceSats: null, compareAtSats: null, kind: "physical", downloadDays: 30, downloadLimit: 5, licenseKeys: false, pwyw: null, perBtc: null, ...over,
 });
 const bar = product("silver-bar", { tags: ["silver", "bars"], productType: "Bar", minPriceCents: 5900, mintage: 500, createdAt: 2 });
 const chip = product("gold-chip", { tags: ["gold"], productType: "Chip", minPriceCents: 24900, mintage: 100, createdAt: 3 });

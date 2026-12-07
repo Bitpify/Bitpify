@@ -12,12 +12,13 @@ import { localDevOrderIpLimit, skipTurnstile } from '../lib/devmode';
 import { checkoutOpen } from '../lib/autoInvoice';
 import { cleanLines, completeCheckout, isCheckoutToken, saveCheckout } from '../lib/checkouts';
 import { clientIp, isEmail, now, str } from '../lib/util';
-import { INDEX_CHECK } from '../core/store';
+import { INDEX_CHECK, PHONE_POLICY, type PhonePolicy } from '../core/store';
 import { pickDiscounts, claimIpSlot, placeOrder, subscriptionSavings } from '../core/placeOrder';
-import { getProducts, splitKey, STOCK_KEY_RE } from '../core/catalog';
+import { chosenPrice, getProducts, splitKey, STOCK_KEY_RE } from '../core/catalog';
+import { parseTipChoice, priceTip, tipSettings } from '../core/pwyw';
 import { CODE_RE, normalizeCode } from '../core/discounts';
 import { readOrderSummary } from '../core/orderSummary';
-import { quoteShipping } from '../core/shipping';
+import { defaultRate, quoteShipping, zonePhonePolicy, type QuoteRate } from '../core/shipping';
 import { allDigital } from '../core/digital';
 import { formatRate, loadTaxRates, orderVatForCountry, taxMode } from '../core/vat';
 import { cleanHit, recordHit } from '../core/analytics';
@@ -151,9 +152,15 @@ api.post('/discounts/preview', async (c) => {
   }
   let body: any;
   try { body = await c.req.json(); } catch { return c.json({ error: 'invalid' }, 400); }
-  const lines = Array.isArray(body?.lines) ? body.lines.slice(0, 20).flatMap((l: any) =>
-    typeof l?.slug === 'string' && STOCK_KEY_RE.test(l.slug) && Number.isInteger(l?.qty) && l.qty > 0 && l.qty <= 200
-      ? [Number.isInteger(l?.plan) && l.plan > 0 ? { slug: l.slug, quantity: l.qty, plan: l.plan } : { slug: l.slug, quantity: l.qty }] : []) : [];
+  const lines: { slug: string; quantity: number; plan?: number; amount?: number }[] = Array.isArray(body?.lines) ? body.lines.slice(0, 20).flatMap((l: any) => {
+    if (!(typeof l?.slug === 'string' && STOCK_KEY_RE.test(l.slug) && Number.isInteger(l?.qty) && l.qty > 0 && l.qty <= 200)) return [];
+    const out: { slug: string; quantity: number; plan?: number; amount?: number } = { slug: l.slug, quantity: l.qty };
+    if (Number.isInteger(l?.plan) && l.plan > 0) out.plan = l.plan;
+    // Pay what you want: the amount is checked against the product below, exactly as at checkout.
+    if (l?.amount != null) out.amount = Number.isSafeInteger(l.amount) ? l.amount : -1;
+    return [out];
+  }) : [];
+  const tipChoice = parseTipChoice(body?.tip);
   const code = body?.code ? normalizeCode(body.code) : null;
   if (code && !CODE_RE.test(code)) return c.json({ error: 'invalid', codeError: 'This code isn’t valid.' }, 400);
   const ipKeyD = await ipKey(c, 'discount');
@@ -163,6 +170,14 @@ api.post('/discounts/preview', async (c) => {
   }
   const products = [...(await getProducts(c.env.DB, lines.map((l: { slug: string }) => l.slug))).values()].filter((p) => p.status === 'active');
   const kindOf = (key: string) => products.find((p) => p.slug === splitKey(key).slug);
+  // A pay-what-you-want line with no amount, or one outside the product's terms, is left out of the totals and named.
+  const lineErrors = lines.flatMap((l) => {
+    const p = kindOf(l.slug);
+    if (!p || (!p.pwyw && l.amount === undefined)) return [];
+    if (p.pwyw && l.amount === undefined) return [{ slug: l.slug, message: 'Enter the amount you want to pay.' }];
+    const priced = chosenPrice(p, l.slug, l.amount);
+    return priced.ok ? [] : [{ slug: l.slug, message: priced.error }];
+  });
   const weightG = lines.reduce((n: number, l: { slug: string; quantity: number }) => { const p = kindOf(l.slug); return n + l.quantity * (p?.kind === 'digital' ? 0 : p?.weightG ?? 0); }, 0);
   // Every line digital: the checkout asks for no address and quotes no shipping (core/placeOrder.ts).
   const digitalOnly = allDigital(lines.map((l: { slug: string }) => kindOf(l.slug)?.kind));
@@ -170,17 +185,29 @@ api.post('/discounts/preview', async (c) => {
   // "Subscribe and save" stacks after codes and automatic discounts, as at checkout.
   const subs = await subscriptionSavings(c.env.DB, new Map(products.map((p) => [p.slug, p])), lines);
   const r = { ...picked, discountCents: Math.min(picked.subtotalCents, picked.discountCents + subs.cents) };
+  // Tip on the goods after discounts, priced as checkout prices it.
+  const tips = tipSettings(c.var.settings);
+  const tipped = tipChoice === 'invalid' ? { ok: false as const, error: 'That tip is not offered.' } : priceTip(tips, r.subtotalCents - r.discountCents, tipChoice);
+  const tipCents = tipped.ok ? tipped.cents : 0;
   if (code && r.codeError === 'This code isn’t valid.') await c.env.DB.prepare('INSERT INTO cms_login_attempts(key, at) VALUES (?1, ?2)').bind(ipKeyD, now()).run();
   const amount = r.applied.find((a) => !a.freeShipping);
   // Shipping options, when the checkout knows the country.
   const country = typeof body?.country === 'string' ? body.country.slice(0, 80) : '';
-  let shipping: { rates: { id: number; name: string; priceCents: number }[]; selected: number | null; error: string | null } | null = null;
+  // Each rate says how it delivers (kind) and, for a pickup, its public area. Never the pickup address:
+  // quoteShipping cannot return it (core/shipping.ts), so no checkout response can carry it.
+  // `phone` is the phone rule in this country's zone (the store-wide setting, made less strict by the zone).
+  let shipping: { rates: QuoteRate[]; selected: number | null; error: string | null; phone: PhonePolicy } | null = null;
   if (country.trim() && !digitalOnly) {
-    const q = quoteShipping(await shippingZones(c.env.DB, c.var.settings), country, r.subtotalCents - r.discountCents, r.freeShipping, weightG);
+    let q = quoteShipping(await shippingZones(c.env.DB, c.var.settings), country, r.subtotalCents - r.discountCents, r.freeShipping, weightG);
+    // A subscription ships to the address each renewal: pickup and locker rates are not offered with one (core/placeOrder.ts refuses them too).
+    if (q.ok && lines.some((l: { plan?: number }) => l.plan != null)) {
+      const rates = q.rates.filter((x) => x.kind === 'ship');
+      q = rates.length || !q.rates.length ? { ...q, rates } : { ok: false, code: q.code, error: 'Subscriptions are delivered to an address, and no delivery option fits this order. Email us and we’ll quote it.' };
+    }
     const want = Number.isInteger(body?.shippingRate) ? body.shippingRate : null;
     shipping = q.ok
-      ? { rates: q.rates, selected: q.rates.find((x) => x.id === want)?.id ?? q.rates[0]?.id ?? null, error: null }
-      : { rates: [], selected: null, error: q.error };
+      ? { rates: q.rates, selected: q.rates.find((x) => x.id === want)?.id ?? defaultRate(q.rates)?.id ?? q.rates[0]?.id ?? null, error: null, phone: zonePhonePolicy(PHONE_POLICY, q.zone?.phone) }
+      : { rates: [], selected: null, error: q.error, phone: PHONE_POLICY };
   }
   const shippingCents = shipping?.rates.find((x) => x.id === shipping!.selected)?.priceCents ?? null;
   // VAT of the buyer's country, under the shop's mode. Inclusive prices
@@ -191,8 +218,9 @@ api.post('/discounts/preview', async (c) => {
     : { rateBps: 0, vatCents: 0, netCents: 0 };
   return c.json({
     shipping, shippingCents, digitalOnly,
-    grandTotalCents: r.subtotalCents - r.discountCents + (shippingCents ?? 0) + (mode === 'exclusive' ? vat.vatCents : 0),
-    subtotalCents: r.subtotalCents, discountCents: r.discountCents, totalCents: r.subtotalCents - r.discountCents,
+    grandTotalCents: r.subtotalCents - r.discountCents + tipCents + (shippingCents ?? 0) + (mode === 'exclusive' ? vat.vatCents : 0),
+    subtotalCents: r.subtotalCents, discountCents: r.discountCents, totalCents: r.subtotalCents - r.discountCents + tipCents,
+    tipCents, tipError: tipped.ok ? null : tipped.error, lineErrors,
     tax: vat.rateBps > 0 ? { rate: formatRate(vat.rateBps), vatCents: vat.vatCents, added: mode === 'exclusive' } : null,
     subscriptionCents: subs.cents, subscriptionError: subs.bad ? 'A subscription option in your cart isn’t available any more.' : null,
     title: amount?.discount.title ?? null, freeShipping: r.freeShipping,

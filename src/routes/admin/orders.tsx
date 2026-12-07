@@ -14,7 +14,9 @@ import { flash } from '../../lib/auth';
 import { btcpayReady, retryAutoInvoice } from '../../lib/autoInvoice';
 import { appOfShop } from '../../lib/paymentApp';
 import { invoiceAdminUrl } from '../../lib/btcpay';
-import { downloadsEmail, orderShippedEmail, sendMail, type DigitalBlock } from '../../lib/mail';
+import { downloadsEmail, orderShippedEmail, pickupReadyEmail, sendMail, type DigitalBlock } from '../../lib/mail';
+import { pickupFor, pickupForStaff } from '../../lib/pickup';
+import { normalizePickupCode, pickupCodeIndexInput, PICKUP_CODE_RE } from '../../core/shipping';
 import {
   addEvent, awaitingApproval, canSendInvoice, closeOrder, declineOrder, emailInvoice, erasePii, getLines, getOrder, invoiceTotal, markPaid, ORDER_SELECT, orderLink,
   refreshFromBtcpay, sendInvoice, updateMeta,
@@ -22,7 +24,7 @@ import {
 import { defaultShipping } from '../../lib/settings';
 import { createOrderId, loadProducts, paymentPolicy, productImageUrl, readAllStock, reserveOrder, StockError } from '../../lib/site';
 import { hasLiveTracking, refreshTracking } from '../../lib/tracking';
-import { CARRIERS, centsToInput, fmtDate, isEmail, money, now, parseMoney, str, trackingUrl } from '../../lib/util';
+import { CARRIERS, centsToInput, chosenAmountText, fmtDate, isEmail, money, now, parseMoney, str, trackingUrl } from '../../lib/util';
 import { AddressBlock, Banner, EmptyState, FulBadge, Icon, PageHeader, Pager, PayBadge, ProductBadge, orderAddress, Amount } from '../../views/ui';
 import { eidx, openOrders, orderSealKeys, sealOrderPii } from '../../lib/pii';
 import { DEFAULT_COUNTRY, OPTIONAL_ACK } from '../../core/store';
@@ -91,9 +93,10 @@ r.get('/', async (c) => {
   const onView = views.find((v) => v.tab === tab[0] && v.tag === tag);
   const qs = `${tag ? `&tag=${encodeURIComponent(tag)}` : ''}${q ? `&q=${encodeURIComponent(q)}` : ''}`;
   if (q) {
-    // Buyer details are sealed: search by order id, tracking number or an exact email (its blind index).
-    where.push("(o.id LIKE ? ESCAPE '\\' OR m.tracking_number = ? OR o.buyer_email_idx = ?)");
-    binds.push(like(q), q, isEmail(q) ? await eidx(q) : '-');
+    // Buyer details are sealed: search by order id, tracking number, an exact email or a pickup code (their blind indexes).
+    where.push("(o.id LIKE ? ESCAPE '\\' OR m.tracking_number = ? OR o.buyer_email_idx = ? OR o.pickup_code_idx = ?)");
+    const code = normalizePickupCode(q);
+    binds.push(like(q), q, isEmail(q) ? await eidx(q) : '-', PICKUP_CODE_RE.test(code) ? await eidx(pickupCodeIndexInput(code)) : '-');
   }
   const { results } = await c.env.DB.prepare(`${ORDER_SELECT} WHERE ${where.join(' AND ')} ORDER BY o.created_at DESC LIMIT ? OFFSET ?`)
     .bind(...binds, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE).all<OrderView>();
@@ -151,7 +154,7 @@ r.get('/export.csv', async (c) => {
     : c.env.DB.prepare(`${ORDER_SELECT} ORDER BY o.created_at`)).all<OrderView>();
   await openOrders(results);
   const cols = ['id', 'created_at', 'status', 'flag', 'buyer_name', 'buyer_email', 'buyer_country', 'subtotal_cents', 'discount_cents', 'discount_title', 'total_cents', 'shipping_cents',
-    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number'] as const;
+    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind', 'tip_cents'] as const;
   const q = (v: any) => {
     let s = String(v ?? '');
     if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
@@ -306,11 +309,12 @@ r.get('/:id', async (c) => {
   const nameOf = (slug: string) => lines.find((l) => l.slug === slug)?.name ?? slug;
   // Invoice shipping: what staff set, else free, else the rate the buyer picked, else the zone's cheapest rate.
   const zoneQuote = o.shipping_cents == null && !o.free_shipping && o.shipping_quote_cents == null
-    ? quoteShipping(await shippingZones(c.env.DB, s), o.buyer_country ?? '', o.total_cents, false, lines.reduce((a, l) => a + l.quantity * (l.weightG ?? 0), 0)) : null;
+    ? quoteShipping(await shippingZones(c.env.DB, s), o.buyer_country ?? '', o.total_cents - (o.tip_cents ?? 0), false, lines.reduce((a, l) => a + l.quantity * (l.weightG ?? 0), 0)) : null;
   const returns = await loadReturns(c, o.id);
   const returnRequests = await loadReturnRequests(c, o.id);
   const refunds = await loadRefunds(c, o.id);
   const orderTags = await loadOrderTags(c, o.id);
+  const pickup = await pickupForStaff(c.env.DB, o);
   const shipDefault = o.shipping_cents ?? (o.free_shipping ? 0 : o.shipping_quote_cents ?? (zoneQuote?.ok ? zoneQuote.rates[0]?.priceCents : undefined) ?? defaultShipping(s, o.buyer_country));
   return render(c, o.id, 'orders', (
     <div class="page">
@@ -333,13 +337,34 @@ r.get('/:id', async (c) => {
               {lines.map((l) => (
                 <div class="line">
                   {l.image ? <img class="thumb" src={productImageUrl(l.image)} alt="" /> : <div class="thumb"><Icon name="tag" /></div>}
-                  <div class="flex-1"><div class="fw-6">{l.name}{l.digital ? <> <span class="badge b-info plain">Digital</span></> : null}</div><div class="muted mono">{l.slug}</div></div>
+                  <div class="flex-1"><div class="fw-6">{l.name}{l.digital ? <> <span class="badge b-info plain">Digital</span></> : null}</div><div class="muted mono">{l.slug}</div>{chosenAmountText(l) ? <div class="subtle">Pay what you want: the buyer chose {chosenAmountText(l)} each</div> : null}</div>
                   <div class="muted"><Amount cents={l.unit_price_cents} /> × {l.quantity}</div>
                   <div style="min-width:80px;text-align:right"><Amount cents={l.line_cents} /></div>
                 </div>
               ))}
             </div>
-            {o.status === 'paid' ? (
+            {pickup && (o.status === 'paid' || o.status === 'shipped') ? (
+              <div class="card-section">
+                <h3 class="mb-8">Pickup</h3>
+                <dl class="kv">
+                  <dt>Pickup code</dt><dd>{o.pickup_code ? <code class="pickup-code">{o.pickup_code}</code> : <span class="muted">Erased</span>}</dd>
+                  <dt>Status</dt><dd>{o.status === 'paid' ? 'To prepare' : o.delivered_at ? `Picked up ${fmtDate(o.delivered_at)}` : `Ready since ${fmtDate(o.shipped_at ?? 0)}`}</dd>
+                </dl>
+                <p class="hint">Hand the order over only to someone who gives this code. You can also find the order by typing the code in the Orders search.</p>
+                {o.status === 'paid' ? (
+                  <form method="post" action={`/admin/orders/${o.id}/pickup-ready`} class="spread mt-8">
+                    <label class="check"><input type="checkbox" name="notify" value="1" checked /> Email the buyer that it is ready</label>
+                    <button class="btn btn-primary" type="submit">Ready for pickup</button>
+                  </form>
+                ) : (
+                  <div class="hstack mt-8">
+                    {!o.delivered_at ? <form class="inline" method="post" action={`/admin/orders/${o.id}/delivered`}><button class="btn btn-primary" type="submit">Mark as picked up</button></form> : null}
+                    <form class="inline" method="post" action={`/admin/orders/${o.id}/unship`} data-confirm="Set the order back to paid, not yet ready for pickup?"><button class="btn btn-plain" type="submit">Undo</button></form>
+                  </div>
+                )}
+              </div>
+            ) : null}
+            {o.status === 'paid' && !pickup ? (
               <form method="post" action={`/admin/orders/${o.id}/ship`} class="card-section">
                 <h3 class="mb-12">{shipments.length ? 'Ship the rest' : 'Ship this order'}</h3>
                 {shipLines.length < lines.length ? <p class="muted mt-0">Digital items are delivered by download; only the items below ship.</p> : null}
@@ -405,10 +430,11 @@ r.get('/:id', async (c) => {
             <div class="totals">
               <span class="muted">Items</span><span><Amount cents={o.subtotal_cents ?? o.total_cents} /></span>
               {o.discount_cents ? <><span class="muted">Discount{o.discount_title ? ` (${o.discount_title})` : ''}</span><span><Amount prefix="−" cents={o.discount_cents} /></span></> : null}
+              {o.tip_cents ? <><span class="muted">Tip from the buyer</span><span><Amount cents={o.tip_cents} /></span></> : null}
               <span class="muted">Shipping{o.shipping_rate ? ` (${o.shipping_rate})` : ''}{o.free_shipping ? ' (free shipping discount)' : ''}</span><span>{o.shipping_cents != null ? <Amount cents={o.shipping_cents} /> : o.shipping_quote_cents != null ? <><Amount cents={o.shipping_quote_cents} /> <span class="subtle">picked at checkout</span></> : 'not quoted yet'}</span>
               {o.vat_rate_bps ? (o.vat_mode === 'exclusive'
                 ? <><span class="muted">VAT ({formatRate(o.vat_rate_bps)})</span><span><Amount cents={o.vat_cents ?? 0} /></span></>
-                : <><span class="muted">Net excl. VAT</span><span><Amount cents={invoiceTotal(o) - (o.vat_cents ?? 0)} /></span>
+                : <><span class="muted">Net excl. VAT{o.tip_cents ? ' and tip' : ''}</span><span><Amount cents={invoiceTotal(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0)} /></span>
                    <span class="muted">VAT included ({formatRate(o.vat_rate_bps)})</span><span><Amount cents={o.vat_cents ?? 0} /></span></>
               ) : null}
               <span class="grand">Invoice total</span><span class="grand"><Amount cents={invoiceTotal(o)} /></span>
@@ -514,10 +540,24 @@ r.get('/:id', async (c) => {
             {o.pii_erased_at ? <div class="fw-6">Erased buyer</div> : <a href={`/admin/customers/view?k=${o.buyer_email_idx ?? ""}`} style="font-weight:600">{o.buyer_name}</a>}
             <div class="muted">{prior?.n ?? 0} paid order{prior?.n === 1 ? '' : 's'} · {account ? (account.email_verified_at ? 'has account' : 'account (unverified)') : 'no account'}</div>
             <div class="card-section"><h3 class="mb-4">Contact</h3>{o.pii_erased_at ? <span class="muted">Erased</span> : <a href={`mailto:${o.buyer_email}`}>{o.buyer_email}</a>}</div>
-            <div class="card-section">
-              <div class="spread mb-4"><h3>Shipping address</h3>{!o.pii_erased_at ? <a href={`/admin/orders/${o.id}/address`} style="font-size:13px">Edit</a> : null}</div>
-              {o.pii_erased_at ? <p class="muted">Erased {fmtDate(o.pii_erased_at, false)}</p> : <AddressBlock a={orderAddress(o)} />}
-            </div>
+            {pickup ? (
+              <div class="card-section">
+                <h3 class="mb-4">Pickup</h3>
+                <div class="muted">{o.shipping_rate}{pickup.area ? ` · ${pickup.area}` : ''}</div>
+                <div>{pickup.address ?? <span class="muted">The pickup rate was deleted or changed: the buyer is told to ask you where to collect it.</span>}</div>
+                {pickup.instructions ? <div class="muted" style="white-space:pre-wrap">{pickup.instructions}</div> : null}
+                {o.pickup_code ? <div class="mt-8">Pickup code <code class="pickup-code">{o.pickup_code}</code></div> : null}
+                <p class="hint">The buyer sees the address and the pickup code only once the order is paid.</p>
+                {!o.pii_erased_at ? <div class="spread mt-8"><span>{o.buyer_name}{o.buyer_phone ? <span class="muted"> · {o.buyer_phone}</span> : null}</span><a href={`/admin/orders/${o.id}/address`} style="font-size:13px">Edit</a></div> : <p class="muted">Erased {fmtDate(o.pii_erased_at, false)}</p>}
+              </div>
+            ) : (
+              <div class="card-section">
+                <div class="spread mb-4"><h3>{o.shipping_kind === 'locker' ? 'Locker or parcel shop' : 'Shipping address'}</h3>{!o.pii_erased_at ? <a href={`/admin/orders/${o.id}/address`} style="font-size:13px">Edit</a> : null}</div>
+                {o.pii_erased_at ? <p class="muted">Erased {fmtDate(o.pii_erased_at, false)}</p> : o.shipping_kind === 'locker' ? (
+                  <div style="line-height:1.6"><div>{o.buyer_name}</div><div class="mono">{o.buyer_locker || '—'}</div><div>{o.buyer_country}</div>{o.buyer_phone ? <div class="muted">{o.buyer_phone}</div> : null}</div>
+                ) : <AddressBlock a={orderAddress(o)} />}
+              </div>
+            )}
           </div>
           <div class="card">
             <h2 class="mb-12">More actions</h2>
@@ -660,6 +700,7 @@ r.post('/:id/ship', async (c) => {
   const tracking = str(f.tracking, 40).replace(/\s+/g, '');
   if (!tracking) { flash(c, 'err', 'Enter a tracking number.'); return back(c, o.id); }
   if (o.status !== 'paid') { flash(c, 'err', 'Only paid orders can be shipped.'); return back(c, o.id); }
+  if (o.shipping_kind === 'pickup') { flash(c, 'err', 'A pickup order is not shipped: use Ready for pickup.'); return back(c, o.id); }
   const db = c.env.DB;
   const lines = physicalLines(await getLines(db, o.id));
   // `qty_<n>` fields (n = the line's position among the lines that ship) put only some items in this parcel; none means everything that is left.
@@ -686,6 +727,29 @@ r.post('/:id/ship', async (c) => {
   if (plan.completes) await emitWebhook(c.env, 'order.shipped', o.id, { ctx: c.executionCtx });
   if (plan.completes && hasLiveTracking(carrier)) c.executionCtx.waitUntil(refreshTracking(c.env, [(await getOrder(db, o.id))!]));
   flash(c, 'ok', plan.completes ? 'Marked as shipped.' : `Parcel saved. ${count} item${count === 1 ? '' : 's'} shipped, the rest is still to ship.`);
+  return back(c, o.id);
+});
+
+/** A paid pickup order is ready to collect: the "shipped" state without tracking (lib/orders.ts fulfillmentBadge). */
+r.post('/:id/pickup-ready', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  if (o.shipping_kind !== 'pickup' || o.status !== 'paid') { flash(c, 'err', 'Only a paid pickup order can be made ready for pickup.'); return back(c, o.id); }
+  const f = await c.req.parseBody();
+  const db = c.env.DB;
+  const res = await db.prepare("UPDATE orders SET status = 'shipped', updated_at = ? WHERE id = ? AND status = 'paid'").bind(new Date().toISOString(), o.id).run();
+  if (!res.meta.changes) { flash(c, 'err', 'Only a paid pickup order can be made ready for pickup.'); return back(c, o.id); }
+  await updateMeta(db, o.id, { shipped_at: now(), delivered_at: null });
+  await addEvent(db, o.id, 'fulfillment', 'Ready for pickup', who(c));
+  const after = (await getOrder(db, o.id))!;
+  if (f.notify && !after.pii_erased_at) {
+    const p = await pickupFor(db, after);
+    if (p) {
+      const m = await sendMail(c.env, { to: after.buyer_email, ...pickupReadyEmail(c.var.settings, after, p, await orderLink(c.env, o.id)) });
+      await addEvent(db, o.id, 'email', m.ok ? 'Ready-for-pickup email sent to the buyer' : `Ready-for-pickup email failed: ${m.error}`);
+    }
+  }
+  await emitWebhook(c.env, 'order.shipped', o.id, { ctx: c.executionCtx });
+  flash(c, 'ok', 'Marked ready for pickup.');
   return back(c, o.id);
 });
 
@@ -727,7 +791,7 @@ r.post('/:id/delivered', async (c) => {
   const o = await load(c); if (!o) return c.notFound();
   if (o.status === 'shipped') {
     await updateMeta(c.env.DB, o.id, { delivered_at: now() });
-    await addEvent(c.env.DB, o.id, 'fulfillment', 'Marked as delivered', who(c));
+    await addEvent(c.env.DB, o.id, 'fulfillment', o.shipping_kind === 'pickup' ? 'Picked up' : 'Marked as delivered', who(c));
   }
   return back(c, o.id);
 });
@@ -772,18 +836,26 @@ r.get('/:id/address', async (c) => {
   if (!o.pii_erased_at) await logAccess(c, 'Viewed shipping address', o.id);
   return render(c, `Address · ${o.id}`, 'orders', (
     <form class="page-narrow" method="post" action={`/admin/orders/${o.id}/address`}>
-      <PageHeader title="Shipping address" sub={o.id} back={`/admin/orders/${o.id}`} />
+      <PageHeader title={o.shipping_kind === 'pickup' ? 'Buyer details' : 'Shipping address'} sub={o.id} back={`/admin/orders/${o.id}`} />
       <div class="card">
         <div class="row">
           <div class="field"><label for="name-2">Name</label><input id="name-2" type="text" name="name" required maxlength={200} value={o.buyer_name} /></div>
           <div class="field"><label for="phone-2">Phone</label><input id="phone-2" type="tel" name="phone" maxlength={40} value={o.buyer_phone ?? ''} /></div>
         </div>
-        <div class="field"><label for="street-address-carrier-branch-2">Street address / carrier branch</label><input id="street-address-carrier-branch-2" type="text" name="address" maxlength={300} value={o.buyer_address ?? ''} /></div>
-        <div class="row3">
-          <div class="field"><label for="city-2">City</label><input id="city-2" type="text" name="city" maxlength={80} value={o.buyer_city ?? ''} /></div>
-          <div class="field"><label for="postal-code-2">Postal code</label><input id="postal-code-2" type="text" name="postal" maxlength={20} value={o.buyer_postal_code ?? ''} /></div>
+        {o.shipping_kind === 'locker' ? <div class="field"><label for="locker-2">Locker or parcel shop id</label><input id="locker-2" type="text" name="locker" maxlength={64} value={o.buyer_locker ?? ''} /></div> : null}
+        {/* A pickup or locker order collects no street address, so there is none to edit. */}
+        {o.shipping_kind === 'pickup' || o.shipping_kind === 'locker' ? (
           <div class="field"><label for="country-2">Country</label><input id="country-2" type="text" name="country" required maxlength={80} value={o.buyer_country} /></div>
-        </div>
+        ) : (
+          <>
+            <div class="field"><label for="street-address-carrier-branch-2">Street address / carrier branch</label><input id="street-address-carrier-branch-2" type="text" name="address" maxlength={300} value={o.buyer_address ?? ''} /></div>
+            <div class="row3">
+              <div class="field"><label for="city-2">City</label><input id="city-2" type="text" name="city" maxlength={80} value={o.buyer_city ?? ''} /></div>
+              <div class="field"><label for="postal-code-2">Postal code</label><input id="postal-code-2" type="text" name="postal" maxlength={20} value={o.buyer_postal_code ?? ''} /></div>
+              <div class="field"><label for="country-2">Country</label><input id="country-2" type="text" name="country" required maxlength={80} value={o.buyer_country} /></div>
+            </div>
+          </>
+        )}
         <button class="btn btn-primary" type="submit">Save</button>
       </div>
     </form>
@@ -796,9 +868,12 @@ r.post('/:id/address', async (c) => {
   const name = str(f.name, 200), country = str(f.country, 80);
   if (!name || !country) { flash(c, 'err', 'Name and country are required.'); return c.redirect(`/admin/orders/${o.id}/address`, 303); }
   if (o.pii_erased_at) { flash(c, 'err', 'This order\'s details were erased.'); return back(c, o.id); }
+  const street = o.shipping_kind !== 'pickup' && o.shipping_kind !== 'locker'; // pickup and locker orders keep no street address
   const { pii, idx } = await sealOrderPii(o.id, {
-    name, email: o.buyer_email, phone: str(f.phone, 40) || null, address: str(f.address, 300) || null,
-    city: str(f.city, 80) || null, postalCode: str(f.postal, 20) || null, note: o.buyer_note,
+    name, email: o.buyer_email, phone: str(f.phone, 40) || null, address: street ? str(f.address, 300) || null : null,
+    city: street ? str(f.city, 80) || null : null, postalCode: street ? str(f.postal, 20) || null : null, note: o.buyer_note,
+    // Kept through the edit: the pickup code never changes, and a locker id only from its own field.
+    ...(o.shipping_kind === 'locker' ? { locker: str(f.locker, 64) || null } : {}), ...(o.pickup_code ? { pickupCode: o.pickup_code } : {}),
   });
   await c.env.DB.prepare(
     `UPDATE orders SET buyer_pii = ?, buyer_email_idx = ?, buyer_name = '[sealed]', buyer_email = '[sealed]', buyer_phone = NULL, buyer_address = NULL,

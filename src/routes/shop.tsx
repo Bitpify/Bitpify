@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { tipSettings } from '../core/pwyw';
 import { Hono } from 'hono';
 import { planLabel, type Plan } from '../core/subscriptions';
 import type { Context } from 'hono';
@@ -207,7 +208,7 @@ shop.get('/shop/checkout', async (c) => {
   const reminder = c.var.settings.abandoned_checkouts ? await abandonedReminder(c.env.DB) : null;
   const skipped = skipTurnstile(c.env, c.req.url, c.req.header('host'));
   return page(c, 'Checkout', <>
-    <CheckoutPage siteKey={siteKey} turnstileSkipped={skipped} paymentsReady={checkoutOpen(c.env)} saveCheckout={!!c.var.settings.abandoned_checkouts} reminder={!!reminder} contact={c.var.settings.contact_email} policies={c.var.policies} countries={zones.length ? shippableCountries(zones) : null} />
+    <CheckoutPage siteKey={siteKey} turnstileSkipped={skipped} paymentsReady={checkoutOpen(c.env)} saveCheckout={!!c.var.settings.abandoned_checkouts} reminder={!!reminder} contact={c.var.settings.contact_email} policies={c.var.policies} countries={zones.length ? shippableCountries(zones) : null} tips={tipSettings(c.var.settings)} />
     <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
   </>, { noindex: true, active: 'cart' });
 });
@@ -296,7 +297,7 @@ async function productPage(c: Context<AppEnv>, attempt?: ReviewAttempt, status =
   const ctx: RenderCtx = d ? await templateCtx(c, d, 'product') : { theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor };
   const { results: planRows } = await db.prepare('SELECT * FROM subscription_plans WHERE product_slug = ?1 AND active = 1 ORDER BY interval DESC, interval_count, id').bind(p.slug).all<Plan>();
   const plans = planRows.map((x) => ({ id: x.id, label: planLabel(x), discountPct: x.discount_pct }));
-  const main = <ProductPage p={p} stock={stock.bySlug} rate={rate} variant={c.req.query('variant')} layout={layout} plans={plans} signedIn={!!c.var.customer?.email_verified_at} />;
+  const main = <ProductPage p={p} stock={stock.bySlug} rate={rate} variant={c.req.query('variant')} layout={layout} plans={p.pwyw ? [] : plans} signedIn={!!c.var.customer?.email_verified_at} />;
   // Automatic related products (core/related.ts): from the full catalog, with their own stock.
   const catalog = d ? d.products : await loadProducts(db, { status: 'active' });
   const relStock = d ? stock.bySlug : (await readShopStock(db, catalog)).bySlug;
@@ -443,7 +444,12 @@ shop.get('/shop/recover/:token', async (c) => {
   const notFound = () => page(c, 'Cart link', <div class="section narrow card empty"><b>This link has expired</b><p class="muted">Your cart may have been ordered already, or the link is older than 30 days.</p><a href="/shop">Back to the shop →</a></div>, { noindex: true });
   if (!row) return notFound();
   const priced = await priceLines(c.env.DB, JSON.parse(row.lines) as CheckoutLine[]);
-  const lines = priced.lines.filter((l) => l.available).map((l) => (l.plan ? { slug: l.slug, quantity: l.quantity, plan: l.plan, planLabel: l.planLabel } : { slug: l.slug, quantity: l.quantity }));
+  const lines = priced.lines.filter((l) => l.available).map((l) => ({
+    slug: l.slug, quantity: l.quantity,
+    ...(l.plan ? { plan: l.plan, planLabel: l.planLabel } : {}),
+    // Pay what you want: the amount the shopper chose comes back with the cart (checked again at checkout).
+    ...(l.amount !== undefined ? { amount: l.amount } : {}),
+  }));
   if (!lines.length) return notFound();
   const token = await adoptCheckout(c.env.DB, row.id);
   const pii = await openCheckoutPii(row);

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
-import { getProducts, resolveKey, splitKey, STOCK_KEY_RE, type Product } from "./catalog.ts";
+import { chosenPrice, getProducts, resolveKey, splitKey, STOCK_KEY_RE, type Product } from "./catalog.ts";
+import { parseTipChoice, priceTip, tipSettings, type TipChoice } from "./pwyw.ts";
 import { cartLines, chooseDiscounts, CODE_RE, loadLiveDiscounts, loadUsage, normalizeCode, type Applied } from "./discounts.ts";
-import { loadZones, quoteShipping } from "./shipping.ts";
+import { defaultRate, loadZones, newPickupCode, quoteShipping, zonePhonePolicy, type QuoteRate } from "./shipping.ts";
 import { loadTaxRates, orderVatForCountry, taxMode, type OrderVat } from "./vat.ts";
 import { loadSettings } from "../lib/settings.ts";
 import { LIMITS } from "./orderLimits.ts";
@@ -42,7 +43,7 @@ export type WaitUntil = WaitUntilCtx;
 /** Distinct products in one order. */
 const MAX_LINES = 20;
 
-type FieldError = { error: "invalid"; field: string };
+type FieldError = { error: "invalid"; field: string; slug?: string };
 
 function invalid(field: string): FieldError {
   return { error: "invalid", field };
@@ -64,8 +65,13 @@ function isFieldError(value: unknown): value is FieldError {
 
 export type ParsedOrder = {
   honeypot: boolean;
-  /** `plan`: a subscription plan id (core/subscriptions.ts); absent = one-time purchase. */
-  lines: Array<{ slug: string; quantity: number; plan?: number }>;
+  /**
+   * `plan`: a subscription plan id (core/subscriptions.ts); absent = one-time purchase.
+   * `amount`: pay what you want (core/pwyw.ts), the buyer's price for one item in the product's price unit.
+   */
+  lines: Array<{ slug: string; quantity: number; plan?: number; amount?: number }>;
+  /** A tip the buyer picked (core/pwyw.ts), priced by the server; null for none. */
+  tip: TipChoice | null;
   buyerName: string;
   buyerEmail: string;
   buyerCountry: string;
@@ -75,6 +81,8 @@ export type ParsedOrder = {
   buyerPostalCode: string | null;
   buyerPhone: string | null;
   buyerNote: string | null;
+  /** Locker or parcel shop id, for a locker rate (core/shipping.ts). Dropped for any other rate. */
+  buyerLocker: string | null;
   ackOptional: boolean;
   turnstileToken: string;
   /** Normalized (uppercase) discount code, or null. */
@@ -99,10 +107,12 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
       buyerPostalCode: "",
       buyerPhone: null,
       buyerNote: null,
+      buyerLocker: null,
       ackOptional: false,
       turnstileToken: "",
       discountCode: null,
       shippingRate: null,
+      tip: null,
     };
   }
 
@@ -118,7 +128,8 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
   const buyerPostalCode = textField(buyerRecord.postalCode, "buyer.postalCode", 20, false);
   const buyerPhone = textField(buyerRecord.phone, "buyer.phone", 40, false);
   const buyerNote = textField(buyerRecord.note, "buyer.note", 1000, false);
-  for (const value of [buyerName, buyerEmail, buyerCountry, buyerAddress, buyerCity, buyerPostalCode, buyerPhone, buyerNote]) {
+  const buyerLocker = textField(buyerRecord.locker, "buyer.locker", 64, false);
+  for (const value of [buyerName, buyerEmail, buyerCountry, buyerAddress, buyerCity, buyerPostalCode, buyerPhone, buyerNote, buyerLocker]) {
     if (isFieldError(value)) return value;
   }
   if (typeof buyerEmail !== "string" || !EMAIL_RE.test(buyerEmail) || buyerEmail.split("@")[1]?.split(".").pop()!.length < 2) {
@@ -143,8 +154,16 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
     seen.add(row.slug);
     if (!Number.isInteger(row.qty) || (row.qty as number) < 1 || (row.qty as number) > LIMITS.maxPerPiece) return invalid("lines.qty");
     if (row.plan != null && (!Number.isInteger(row.plan) || (row.plan as number) < 1)) return invalid("lines.plan");
-    lines.push(row.plan != null ? { slug: row.slug, quantity: row.qty as number, plan: row.plan as number } : { slug: row.slug, quantity: row.qty as number });
+    // A chosen amount is a whole number of minor units; its bounds are the product's (checked in placeOrder and reserveOrder).
+    if (row.amount != null && (typeof row.amount !== "number" || !Number.isSafeInteger(row.amount) || row.amount < 0)) return { error: "invalid", field: "lines.amount", slug: row.slug };
+    const out: ParsedOrder["lines"][number] = { slug: row.slug, quantity: row.qty as number };
+    if (row.plan != null) out.plan = row.plan as number;
+    if (row.amount != null) out.amount = row.amount as number;
+    lines.push(out);
   }
+
+  const tip = parseTipChoice(record.tip);
+  if (tip === "invalid") return invalid("tip");
 
   let discountCode: string | null = null;
   if (record.discountCode != null && record.discountCode !== "") {
@@ -173,11 +192,25 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
     buyerPostalCode: buyerPostalCode as string | null,
     buyerPhone: buyerPhone as string | null,
     buyerNote: buyerNote as string | null,
+    buyerLocker: buyerLocker as string | null,
     ackOptional: ackRecord.optional === true,
     turnstileToken,
     discountCode,
     shippingRate,
+    tip,
   };
+}
+
+/**
+ * The store-currency price of one item of a line: the buyer's chosen amount on a pay-what-you-want product
+ * (core/pwyw.ts), otherwise the catalog price. Null when the line can't be priced (unknown, or a refused amount).
+ */
+export function unitPriceOf(p: Product | undefined, l: { slug: string; amount?: number }): { cents: number; chosen: boolean } | null {
+  const item = p ? resolveKey(p, l.slug) : null;
+  if (!p || !item) return null;
+  if (l.amount === undefined) return p.pwyw ? null : { cents: item.priceCents, chosen: false };
+  const priced = chosenPrice(p, l.slug, l.amount);
+  return priced.ok ? { cents: priced.unitCents, chosen: true } : null;
 }
 
 /**
@@ -188,23 +221,24 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
 export async function pickDiscounts(
   db: import("@cloudflare/workers-types").D1Database,
   products: Product[],
-  lines: Array<{ slug: string; quantity: number }>,
+  lines: Array<{ slug: string; quantity: number; amount?: number }>,
   code: string | null,
   emailIdx: string | null,
 ): Promise<{ applied: Applied[]; codeError: string | null; subtotalCents: number; discountCents: number; freeShipping: boolean; lineCents: number[] }> {
   const bySlug = new Map(products.map((p) => [p.slug, p]));
   const priced = lines.flatMap((l) => {
-    const p = bySlug.get(splitKey(l.slug).slug);
-    const item = p ? resolveKey(p, l.slug) : null;
-    return item ? [{ slug: item.key, quantity: l.quantity, unitPriceCents: item.priceCents }] : [];
+    const price = unitPriceOf(bySlug.get(splitKey(l.slug).slug), l);
+    return price ? [{ slug: l.slug, quantity: l.quantity, unitPriceCents: price.cents, chosen: price.chosen }] : [];
   });
   const subtotalCents = priced.reduce((n, l) => n + l.unitPriceCents * l.quantity, 0);
   const lineCents = priced.map((l) => l.unitPriceCents * l.quantity);
   const live = await loadLiveDiscounts(db);
   if (!live.length) return { applied: [], codeError: code ? "This code isn’t valid." : null, subtotalCents, discountCents: 0, freeShipping: false, lineCents };
+  // A price the buyer named is not discounted again: those lines neither count towards a discount nor receive one.
+  // Free shipping still applies to the order.
   const [usage, cart] = await Promise.all([
     loadUsage(db, live.map((d) => d.id), emailIdx),
-    cartLines(db, priced, products, live),
+    cartLines(db, priced.filter((l) => !l.chosen), products, live),
   ]);
   const r = chooseDiscounts(live, code, cart, Date.now(), usage);
   const applied = [r.amount, r.shipping].filter((x): x is Applied => !!x);
@@ -276,6 +310,8 @@ export async function placeOrder(input: {
   autoInvoice?: boolean;
   /** The signed-in shopper, if any. Subscription lines need a verified account. */
   customer?: { id: string; verified: boolean } | null;
+  /** Overrides the pickup code generator (tests: forcing a collision). */
+  newPickupCode?: () => string;
 }): Promise<Response> {
   if (input.request.method !== "POST") return json(405, { error: "method_not_allowed" });
   if (!isSameOrigin(input.request)) return json(403, { error: "bad_origin" });
@@ -324,16 +360,23 @@ export async function placeOrder(input: {
   });
   if (unknown) return json(400, { error: "invalid", field: "lines.slug", slug: unknown.slug });
 
+  // Pay what you want (core/pwyw.ts): such a line needs the buyer's amount, inside the product's terms; any other
+  // line must not carry one. A subscription can't be pay what you want (a renewal has nobody to choose its amount).
+  for (const l of parsed.lines) {
+    const p = products.get(splitKey(l.slug).slug)!;
+    if (p.pwyw && l.plan != null) return json(400, { error: "invalid", field: "lines.plan", slug: l.slug, message: "A pay-what-you-want item can’t be a subscription. Buy it once." });
+    if (p.pwyw && l.amount === undefined) return json(400, { error: "invalid", field: "lines.amount", slug: l.slug, message: "Enter the amount you want to pay." });
+    if (l.amount !== undefined) {
+      const priced = chosenPrice(p, l.slug, l.amount);
+      if (!priced.ok) return json(400, { error: "invalid", field: "lines.amount", slug: l.slug, message: priced.error });
+    }
+  }
+
   // Digital-only orders ship nothing: no address, phone or shipping rate is asked for or kept.
+  // Which other fields are needed depends on the shipping rate, so they are checked once it is known (below).
   const digitalOnly = allDigital(parsed.lines.map((l) => products.get(splitKey(l.slug).slug)?.kind));
   if (digitalOnly) {
-    parsed.buyerAddress = null; parsed.buyerCity = null; parsed.buyerPostalCode = null; parsed.buyerPhone = null;
-  } else {
-    // The phone follows Settings → Checkout text: required (default), optional, or not asked and never kept.
-    if (PHONE_POLICY === "off") parsed.buyerPhone = null;
-    const missing = ([["buyer.address", parsed.buyerAddress], ["buyer.city", parsed.buyerCity], ["buyer.postalCode", parsed.buyerPostalCode], ["buyer.phone", PHONE_POLICY === "required" ? parsed.buyerPhone : "-"]] as const)
-      .find(([, v]) => !v);
-    if (missing) return json(400, invalid(missing[0]));
+    parsed.buyerAddress = null; parsed.buyerCity = null; parsed.buyerPostalCode = null; parsed.buyerPhone = null; parsed.buyerLocker = null;
   }
 
   // Subscription lines: a verified account (renewal invoices go to its email),
@@ -378,18 +421,39 @@ export async function placeOrder(input: {
   // Codes and automatic discounts first, then the subscription saving; never below zero.
   const discountCents = Math.min(picked.subtotalCents, picked.discountCents + planCents);
 
+  // Tip: priced here from the goods after discounts, never taken as a total from the browser.
+  const [zones, taxRates, taxSettings] = await Promise.all([loadZones(db), loadTaxRates(db), loadSettings(db)]);
+  const tips = tipSettings(taxSettings);
+  const tip = priceTip(tips, picked.subtotalCents - discountCents, parsed.tip);
+  if (!tip.ok) return json(400, { error: "invalid", field: "tip", message: tip.error });
+
   // Shipping: the zone for the country, and the rate picked (or the cheapest).
   // Weight brackets count the products' weight; an unweighed product is 0 g.
-  const [zones, taxRates, taxSettings] = await Promise.all([loadZones(db), loadTaxRates(db), loadSettings(db)]);
   // Digital products weigh nothing; a digital-only order has no shipping at all.
   const weightG = parsed.lines.reduce((n, l) => { const p = products.get(splitKey(l.slug).slug); return n + l.quantity * (p?.kind === "digital" ? 0 : p?.weightG ?? 0); }, 0);
-  let rate: { id: number; name: string; priceCents: number } | null = null;
+  let rate: QuoteRate | null = null;
   if (!digitalOnly) {
     const quote = quoteShipping(zones, parsed.buyerCountry, picked.subtotalCents - discountCents, picked.freeShipping, weightG);
     if (!quote.ok) return json(400, { error: "invalid", field: "buyer.country", message: quote.error });
-    const pickedRate = parsed.shippingRate === null ? quote.rates[0] ?? null : quote.rates.find((r) => r.id === parsed.shippingRate);
+    // No rate picked: the cheapest that ships to an address. A pickup or locker rate is only ever used when the buyer picked it.
+    const pickedRate = parsed.shippingRate === null ? (quote.rates.length ? defaultRate(quote.rates) ?? undefined : null) : quote.rates.find((r) => r.id === parsed.shippingRate);
     if (pickedRate === undefined) return json(400, { error: "invalid", field: "shippingRate", message: "That shipping option isn’t available for this order. Pick another." });
     rate = pickedRate;
+    if (rate && rate.kind !== "ship" && planLines.length) {
+      return json(400, { error: "invalid", field: "shippingRate", message: "Pickup and parcel locker options can’t be used for a subscription yet. Pick a delivery to your address." });
+    }
+    // Only what this rate needs is kept. A pickup collects no address; a locker takes its id instead of a street address.
+    const kind = rate?.kind ?? "ship";
+    if (kind !== "ship") { parsed.buyerAddress = null; parsed.buyerCity = null; parsed.buyerPostalCode = null; }
+    if (kind !== "locker") parsed.buyerLocker = null;
+    // The phone follows Settings → Checkout text (required by default, optional, or not asked and never kept), made less strict by the zone.
+    const phone = zonePhonePolicy(PHONE_POLICY, quote.zone?.phone);
+    if (phone === "off") parsed.buyerPhone = null;
+    const need: (readonly [string, string | null])[] = kind === "ship"
+      ? [["buyer.address", parsed.buyerAddress], ["buyer.city", parsed.buyerCity], ["buyer.postalCode", parsed.buyerPostalCode]]
+      : kind === "locker" ? [["buyer.locker", parsed.buyerLocker]] : [];
+    const missing = [...need, ["buyer.phone", phone === "required" ? parsed.buyerPhone : "-"] as const].find(([, v]) => !v);
+    if (missing) return json(400, invalid(missing[0]));
   }
 
   // VAT: the buyer's country's rate under the shop's mode. Inclusive prices
@@ -408,38 +472,52 @@ export async function placeOrder(input: {
     if (ipSlot == null) return json(429, { error: "rate_limited" });
   }
   let reserved;
+  const pickupCode = input.newPickupCode ?? newPickupCode;
+  // A pickup code is unique among the orders that still have one (orders_pickup_code). A clash is very unlikely
+  // (29^6 codes); when it happens the batch is rolled back and the order is reserved again with a new code.
+  const reserve = () => reserveOrder(db, {
+    id: createOrderId(),
+    receiptSha256,
+    receiptExpiresAt: receiptExpiresAt(),
+    lines: parsed.lines,
+    buyerName: parsed.buyerName,
+    buyerEmail: parsed.buyerEmail,
+    buyerCountry: parsed.buyerCountry,
+    buyerAddress: parsed.buyerAddress,
+    buyerCity: parsed.buyerCity,
+    buyerPostalCode: parsed.buyerPostalCode,
+    buyerPhone: parsed.buyerPhone,
+    buyerNote: parsed.buyerNote,
+    ackPayInvoiced: true,
+    ackReadPayPage: true,
+    ackOptional: parsed.ackOptional,
+    status: "reserved",
+    seal: sealKeys,
+    // Enforced again inside the reservation batch: the count above can be
+    // raced by concurrent checkouts from many IPs.
+    maxOpenOrders: LIMITS.maxOpenOrdersPerEmail,
+    discounts: picked.applied.map((a) => ({
+      id: a.discount.id, amountCents: a.amountCents, freeShipping: a.freeShipping, title: a.discount.title,
+      usageLimit: a.discount.usageLimit, oncePerCustomer: a.discount.oncePerCustomer,
+    })),
+    extraDiscounts: planCents > 0 ? [{ title: "Subscribe and save", amountCents: planCents }] : [],
+    emailIdx,
+    shipping: rate ? { name: rate.name, quoteCents: rate.priceCents, kind: rate.kind, rateId: rate.id } : null,
+    locker: parsed.buyerLocker,
+    pickupCode: rate?.kind === "pickup" ? pickupCode() : null,
+    vat,
+    vatMode: vat.rateBps > 0 && mode !== 'off' ? mode : null,
+    tip: tip.cents > 0 ? { cents: tip.cents, maxPct: tips.maxPercent } : null,
+  });
   try {
-    reserved = await reserveOrder(db, {
-      id: createOrderId(),
-      receiptSha256,
-      receiptExpiresAt: receiptExpiresAt(),
-      lines: parsed.lines,
-      buyerName: parsed.buyerName,
-      buyerEmail: parsed.buyerEmail,
-      buyerCountry: parsed.buyerCountry,
-      buyerAddress: parsed.buyerAddress,
-      buyerCity: parsed.buyerCity,
-      buyerPostalCode: parsed.buyerPostalCode,
-      buyerPhone: parsed.buyerPhone,
-      buyerNote: parsed.buyerNote,
-      ackPayInvoiced: true,
-      ackReadPayPage: true,
-      ackOptional: parsed.ackOptional,
-      status: "reserved",
-      seal: sealKeys,
-      // Enforced again inside the reservation batch: the count above can be
-      // raced by concurrent checkouts from many IPs.
-      maxOpenOrders: LIMITS.maxOpenOrdersPerEmail,
-      discounts: picked.applied.map((a) => ({
-        id: a.discount.id, amountCents: a.amountCents, freeShipping: a.freeShipping, title: a.discount.title,
-        usageLimit: a.discount.usageLimit, oncePerCustomer: a.discount.oncePerCustomer,
-      })),
-      extraDiscounts: planCents > 0 ? [{ title: "Subscribe and save", amountCents: planCents }] : [],
-      emailIdx,
-      shipping: rate ? { name: rate.name, quoteCents: rate.priceCents } : null,
-      vat,
-      vatMode: vat.rateBps > 0 && mode !== 'off' ? mode : null,
-    });
+    for (let attempt = 1; ; attempt++) {
+      try {
+        reserved = await reserve();
+        break;
+      } catch (error) {
+        if (!(error instanceof StockError && error.code === "pickup_code") || attempt >= 5) throw error;
+      }
+    }
   } catch (error) {
     if (ipSlot != null) await db.prepare("DELETE FROM cms_login_attempts WHERE rowid = ?1").bind(ipSlot).run();
     if (error instanceof StockError && error.code === "unavailable") {
@@ -453,6 +531,12 @@ export async function placeOrder(input: {
     }
     if (error instanceof StockError && error.code === "email_limit") {
       return json(429, { error: "too_many_open_orders" });
+    }
+    if (error instanceof StockError && error.code === "amount") {
+      return json(400, { error: "invalid", field: error.slug ? "lines.amount" : "tip", slug: error.slug, message: error.message });
+    }
+    if (error instanceof StockError && error.code === "price_changed") {
+      return json(409, { error: "price_changed", message: "The price of an item changed while you were checking out. Check it and send again." });
     }
     console.warn("order reserve failed");
     return json(500, { error: "server_error" });
