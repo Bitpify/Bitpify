@@ -51,16 +51,33 @@ async function fetchRate(fetchImpl: typeof fetch = fetch): Promise<BtcRate | nul
   }
 }
 
-export async function getBtcRate(waitUntil?: (p: Promise<unknown>) => void): Promise<BtcRate | null> {
-  const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
-  const key = new Request(CACHE_KEY);
-  let cached: (BtcRate & { cachedAt: number }) | null = null;
+const rateCache = () => (globalThis as { caches?: { default?: Cache } }).caches?.default;
+
+async function readCached(cache: Cache | undefined, key: Request): Promise<(BtcRate & { cachedAt: number }) | null> {
   try {
     const hit = cache ? await cache.match(key) : undefined;
-    if (hit) cached = (await hit.json()) as BtcRate & { cachedAt: number };
+    return hit ? ((await hit.json()) as BtcRate & { cachedAt: number }) : null;
   } catch {
-    cached = null;
+    return null;
   }
+}
+
+/**
+ * Until when the cached rate is served without a refresh (ms since epoch): 0 when the entry is stale or expired,
+ * null when there is none. Reads the cache only, never the network. The storefront HTML cache (lib/htmlCache.ts)
+ * keeps a page no longer than this, so a cached page never shows a rate the rate cache itself would refresh.
+ */
+export async function rateFreshUntil(now = Date.now()): Promise<number | null> {
+  const cached = await readCached(rateCache(), new Request(CACHE_KEY));
+  if (!cached) return null;
+  if (typeof cached.cachedAt !== 'number' || !Number.isFinite(cached.cachedAt) || isRateExpired(cached, now)) return 0;
+  return Math.max(0, Math.min(cached.cachedAt + FRESH_MS, Date.parse(cached.fetchedAt) + invoiceExpiryMs()));
+}
+
+export async function getBtcRate(waitUntil?: (p: Promise<unknown>) => void): Promise<BtcRate | null> {
+  const cache = rateCache();
+  const key = new Request(CACHE_KEY);
+  const cached = await readCached(cache, key);
   const store = async (rate: BtcRate) => {
     if (!cache) return;
     const body = JSON.stringify({ ...rate, cachedAt: Date.now() });

@@ -26,6 +26,7 @@ import { claimEnabled, twoStepRequired, verifyClaimToken } from '../../lib/manag
 import { isEmail, money, now, publicUrl, SHOP_TZ, str } from '../../lib/util';
 import { Amount, amountText, AuthLayout, Banner, Flash, Icon, PageHeader, ProductBadge } from '../../views/ui';
 import { getBtcRate, setDisplayRate } from '../../lib/btcRate';
+import { bumpHtmlCache } from '../../core/htmlCacheVersion';
 import type { Child } from 'hono/jsx';
 import { BREACHED_MESSAGE, passwordBreached } from '../../lib/pwned';
 import { mailConfigured, resetEmail, securityNoticeEmail, sendMail } from '../../lib/mail';
@@ -76,6 +77,17 @@ admin.use('*', async (c, next) => {
   await next();
 });
 admin.use('*', loadAdmin);
+// Any change a signed-in staff member makes (products, collections, pages, posts, theme, settings, stock, reviews…)
+// gets a new storefront cache version, so cached pages show it at once (core/htmlCacheVersion.ts). Every POST counts,
+// not a list of routes, so a new admin route cannot forget it. The theme editor's preview frame and its draft autosave
+// change nothing public (publishing does), so they keep the cache.
+admin.use('*', async (c, next) => {
+  await next();
+  // A request refused by the permission check (401, 403) ran nothing, so it keeps the cache. Any other status still
+  // bumps: a handler that failed part-way may have written something.
+  if (c.req.method === 'GET' || c.req.method === 'HEAD' || !c.var.admin || c.res.status === 401 || c.res.status === 403 || c.req.path.startsWith('/admin/theme/frame') || c.req.path === '/admin/theme/draft') return;
+  await bumpHtmlCache(c.env.DB).catch(() => console.error('storefront cache version not bumped'));
+});
 // Admin amounts show in BTC at the shop's current rate (views/ui.tsx <Amount>).
 admin.use('*', async (c, next) => {
   if (c.req.method === 'GET') setDisplayRate(await getBtcRate((p) => { try { c.executionCtx.waitUntil(p); } catch { /* no ctx in tests */ } }).catch(() => null));

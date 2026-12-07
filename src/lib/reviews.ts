@@ -14,6 +14,7 @@ import { keySlugSql } from '../core/catalog';
 import { randomId } from '../core/digital';
 import { now } from './util';
 import { emitEvent } from './webhooks';
+import { htmlCacheBump } from '../core/htmlCacheVersion';
 
 export const reviewsOn = (s: Pick<Settings, 'reviews_enabled'> | null | undefined) => !!s && Number(s.reviews_enabled) === 1;
 
@@ -91,10 +92,14 @@ export async function submitReview(db: D1Database, o: { slug: string; input: Rev
   const v = o.input;
   if (existing) {
     if (!o.replace) return { ok: false, error: 'There is already a review of this product from this email address.' };
-    await db.prepare(
-      `UPDATE product_reviews SET rating = ?2, title = ?3, body = ?4, display_name = ?5, order_id = ?6, verified = ?7, status = 'pending',
-         reply = '', reply_at = NULL, updated_at = ?8, moderated_at = NULL, moderated_by = NULL WHERE id = ?1`,
-    ).bind(existing.id, v.rating, v.title, v.body, displayName(v.name), o.orderId, o.orderId ? 1 : 0, t).run();
+    // Back to pending hides a published review, so cached product pages must stop showing it (core/htmlCacheVersion.ts).
+    await db.batch([
+      db.prepare(
+        `UPDATE product_reviews SET rating = ?2, title = ?3, body = ?4, display_name = ?5, order_id = ?6, verified = ?7, status = 'pending',
+           reply = '', reply_at = NULL, updated_at = ?8, moderated_at = NULL, moderated_by = NULL WHERE id = ?1`,
+      ).bind(existing.id, v.rating, v.title, v.body, displayName(v.name), o.orderId, o.orderId ? 1 : 0, t),
+      htmlCacheBump(db),
+    ]);
     return { ok: true, id: existing.id, updated: true };
   }
   const id = randomId();
@@ -123,10 +128,11 @@ export async function deleteReview(db: D1Database, id: string): Promise<boolean>
   return ((await db.prepare('DELETE FROM product_reviews WHERE id = ?1').bind(id).run()).meta.changes ?? 0) > 0;
 }
 
-/** The customer asked for erasure (account deleted): their reviews go, text and all. */
+/** The customer asked for erasure (account deleted): their reviews go, text and all, and cached pages stop showing them. */
 export async function eraseReviewsOf(db: D1Database, emailIdx: string): Promise<number> {
   if (!emailIdx) return 0;
-  return (await db.prepare('DELETE FROM product_reviews WHERE email_idx = ?1').bind(emailIdx).run()).meta.changes ?? 0;
+  const [del] = await db.batch([db.prepare('DELETE FROM product_reviews WHERE email_idx = ?1').bind(emailIdx), htmlCacheBump(db)]);
+  return del.meta.changes ?? 0;
 }
 
 export async function pendingCount(db: D1Database): Promise<number> {

@@ -31,7 +31,7 @@ import { previewOf, setPreviewApp } from './theme/preview';
 
 import { CSP } from './lib/csp';
 import { withSecrets } from './lib/secrets';
-import { stylesheet } from './views/assets';
+import { STORE_CSS_URL, stylesheet } from './views/assets';
 import { sendOrderEmails } from './lib/orderEmails';
 import { runSubscriptions } from './lib/subscriptions';
 import { click, resendWebhook, runAutomations } from './lib/email';
@@ -40,6 +40,8 @@ import { deliverDueWebhooks } from './lib/webhooks';
 import { findRedirect } from './core/redirects';
 import { storefrontLock } from './lib/storefrontLock';
 import { storeSuspended, suspendedStore } from './lib/managed';
+import { htmlCache } from './lib/htmlCache';
+import { rateFreshUntil } from './lib/btcRate';
 
 // Serves the whole shop host: storefront (/, /shop…), /account*, /admin*,
 // /api/cms/*. Static files in public/ are served before the Worker runs.
@@ -91,6 +93,21 @@ app.use('*', async (c, next) => {
   c.set('settings', await loadSettings(c.env.DB));
   // Once per isolate: the first call copies store.config.ts into D1, later calls await that same promise (core/catalog.ts).
   await seedCatalog(c.env.DB);
+  await next();
+});
+
+// Storefront HTML caching, off by default (lib/htmlCache.ts, docs/html-caching.md). After the settings, before the
+// theme and every page's own reads, so a cached page costs only the configuration and settings reads above. It wraps
+// everything registered below, so the copy it stores carries their headers.
+app.use('*', htmlCache({
+  cache: () => (globalThis as { caches?: { default?: Cache } }).caches?.default,
+  build: (c) => `${STORE_CSS_URL}:${c.env.CORE_VERSION ?? ''}`,
+  suspended: (c) => storeSuspended(c.env),
+  editor: (c) => !!previewOf(c.req.raw),
+  rateFreshUntil: () => rateFreshUntil(),
+}));
+
+app.use('*', async (c, next) => {
   // Storefront pages render with the live theme, or with the editor's theme
   // when the admin's theme editor renders them as a preview (routes/admin/theme.tsx).
   const preview = previewOf(c.req.raw);
