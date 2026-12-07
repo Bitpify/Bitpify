@@ -85,7 +85,7 @@ test('every cookie name in the code starts with bp_, so the cookie check above c
   assert.equal(calls, 7, 'number of setCookie calls in src/');
 });
 
-test('every stock write outside the admin also bumps the cache version', () => {
+test('every stock or review write outside the admin also bumps the cache version', () => {
   const files: string[] = [];
   const walk = (d: string) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else if (/\.tsx?$/.test(f)) files.push(p); } };
   walk('src');
@@ -93,13 +93,14 @@ test('every stock write outside the admin also bumps the cache version', () => {
     // The admin bumps once per change (routes/admin/index.tsx); product CSV import runs only from the admin.
     if (f.startsWith('src/routes/admin/') || f === 'src/core/productCsv.ts') continue;
     const src = readFileSync(f, 'utf8');
-    if (/UPDATE stock\b|DELETE FROM stock\b/.test(src)) assert.match(src, /htmlCacheBump\(/, f);
+    // Reviews show on product pages: a shopper editing one (back to pending) or deleting their account hides it.
+    if (/UPDATE stock\b|DELETE FROM stock\b|(UPDATE|DELETE FROM) product_reviews\b/.test(src)) assert.match(src, /htmlCacheBump\(/, f);
   }
 });
 
 test('the admin bumps the version on every signed-in change', () => {
   const src = readFileSync('src/routes/admin/index.tsx', 'utf8');
-  assert.match(src, /admin\.use\('\*', loadAdmin\);\n[\s\S]{0,600}bumpHtmlCache\(c\.env\.DB\)/);
+  assert.match(src, /admin\.use\('\*', loadAdmin\);\n[\s\S]{0,800}bumpHtmlCache\(c\.env\.DB\)/);
 });
 
 // ── Which responses may be stored ────────────────────────────────────────

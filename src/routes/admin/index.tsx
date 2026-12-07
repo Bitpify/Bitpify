@@ -79,10 +79,11 @@ admin.use('*', async (c, next) => {
 admin.use('*', loadAdmin);
 // Any change a signed-in staff member makes (products, collections, pages, posts, theme, settings, stock, reviews…)
 // gets a new storefront cache version, so cached pages show it at once (core/htmlCacheVersion.ts). Every POST counts,
-// not a list of routes, so a new admin route cannot forget it. The theme editor's preview frame changes nothing.
+// not a list of routes, so a new admin route cannot forget it. The theme editor's preview frame and its draft autosave
+// change nothing public (publishing does), so they keep the cache.
 admin.use('*', async (c, next) => {
   await next();
-  if (c.req.method === 'GET' || c.req.method === 'HEAD' || !c.var.admin || c.req.path.startsWith('/admin/theme/frame')) return;
+  if (c.req.method === 'GET' || c.req.method === 'HEAD' || !c.var.admin || c.req.path.startsWith('/admin/theme/frame') || c.req.path === '/admin/theme/draft') return;
   await bumpHtmlCache(c.env.DB).catch(() => console.error('storefront cache version not bumped'));
 });
 // Admin amounts show in BTC at the shop's current rate (views/ui.tsx <Amount>).

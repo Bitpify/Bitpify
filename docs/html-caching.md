@@ -24,7 +24,7 @@ Only an anonymous `GET` that returns `200` HTML, for these paths:
 | Home | `/` |
 | Shop and collections | `/shop`, `/collections`, `/collections/<handle>` |
 | Product | `/shop/<slug>` |
-| Content pages, policies, how paying works | `/pages/<handle>`, `/policies/<path>`, `/pay-with-bitcoin` |
+| Content pages, policies, how paying works | `/pages/<handle>`, `/policies/<name>` (one segment), `/pay-with-bitcoin` |
 | Blog index and posts | `/blogs/<blog>`, `/blogs/<blog>/<post>` |
 
 Query parameters: only `page`, `sort`, `available`, `variant`, `tag` and `reviews`, each at most once. Any other parameter (`?next=`, `?template=`, `?review=sent`, tracking tags…) means the page is rendered and not cached. The path may contain only plain characters (`A–Z a–z 0–9 - . _ ~ /`), no percent-escapes, dot segments or double slashes, so the path checked is the path the router sees. A shop whose handles use other characters simply does not cache those pages.
@@ -54,11 +54,12 @@ Bitpify has no language or currency switch per visitor; if one is added, it must
 
 `html_cache_version` is a random value in `cms_settings`, read with the other settings on every request. A new value means no page cached before it is looked up again.
 
-- **Every admin change.** Any non-`GET` request to `/admin` by a signed-in staff member writes a new version after it runs (`routes/admin/index.tsx`). That covers products, collections, pages, posts, theme publish, settings, stock, reviews and anything added later. The theme editor's preview frame is the one exception: it changes nothing.
+- **Every admin change.** Any non-`GET` request to `/admin` by a signed-in staff member writes a new version after it runs (`routes/admin/index.tsx`). That covers products, collections, pages, posts, theme publish, settings, stock, reviews and anything added later. The theme editor's preview frame and its draft autosave are the exceptions: they change nothing a visitor sees until the theme is published.
 - **Stock moves outside the admin.** Placing an order, cancelling or expiring an unpaid one (whether staff, the payment app or the cron does it), editing an order request, recording a restocked return and cancelling a paid order with restock all write a new version in the same D1 batch as the stock change (`core/stock.ts`, `lib/orders.ts`). A test fails if a file outside the admin writes stock without it.
+- **Reviews changed outside the admin.** A shopper rewriting their review (it goes back to the queue and off the product page) or deleting their account (their reviews are erased) writes a new version in the same batch (`lib/reviews.ts`). The same test covers files that change `product_reviews`.
 - **Turning caching off** needs no version: the setting is read on every request, and with it off the Worker neither looks up nor stores.
 
-Not covered, by design, and bounded by the TTL: anything that changes by the clock alone, such as a blog post scheduled to go live at a set time, appears up to one TTL late.
+Not covered, by design, and bounded by the TTL: anything that changes by the clock alone, such as a blog post scheduled to go live at a set time or an automatic discount that starts or ends at a set time, appears up to one TTL late.
 
 ## BTC prices
 
