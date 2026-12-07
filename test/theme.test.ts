@@ -420,14 +420,18 @@ test("theme editor gaps: showcase motion, blog carousel, section panel, card hov
     assert.equal(sec(t, "panel").default, false, t);
   }
   for (const t of ["header", "footer", "image-banner", "hero", "showcase", "slideshow"]) assert.equal(sec(t, "panel"), undefined, t);
+  // A panel keeps a narrow section's own width cap (newsletter, FAQ, comparison, code, narrow text).
+  const boxRule = THEME_CSS.match(/\.t-section\.has-box>\.t-wrap\{[^}]*\}/);
+  assert.ok(boxRule);
+  assert.doesNotMatch(boxRule[0], /max-width/);
   // Card hover picture: off by default, so no hover rules for existing shops.
   assert.equal(base.settings.card_hover_image, false);
   assert.doesNotMatch(themeCss(base), /p-img2/);
   const on = clone(base);
   on.settings.card_hover_image = true;
   const css = themeCss(normalizeTheme(on, base));
-  assert.match(css, /@media \(hover:hover\)\{\.p-card \.p-img2/);
-  assert.match(css, /prefers-reduced-motion:reduce\)\{\.p-card \.p-img2\{transition:none/);
+  assert.match(css, /@media \(hover:hover\)\{\.p-card \.p-img \.p-img2/);
+  assert.match(css, /prefers-reduced-motion:reduce\)\{\.p-card \.p-img \.p-img2\{transition:none/);
 });
 
 test("theme editor gaps: new values are coerced and old themes get the defaults", () => {

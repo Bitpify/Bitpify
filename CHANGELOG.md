@@ -7,7 +7,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 ### Added: theme editor gaps
 - **Layered showcase**: a "Picture motion" setting with the same choices as Image with text (none, zoom, grow, drift, float), none by default. The section now clips with `overflow: clip` instead of `hidden`, so scroll-linked animations on the pictures are no longer stopped.
 - **Blog posts**: a "Layout" setting, Grid (the default) or Carousel: one row of posts that scrolls sideways, snaps to each post, can be scrolled with the keyboard, and never moves on its own.
-- **Panel**: a "Panel" box on the content sections (rich text, featured products, collection list, image with text, blog posts, multicolumn, collapsible content, email signup, feature grid, logo list, stats, pricing, comparison, code). It puts the content in a rounded, bordered panel. Off by default.
+- **Panel**: a "Panel" box on the content sections (rich text, featured products, collection list, image with text, blog posts, multicolumn, collapsible content, email signup, feature grid, logo list, stats, pricing, comparison, code). It puts the content in a rounded, bordered panel and keeps the section's own width (a newsletter or FAQ stays narrow). Off by default.
 - **Product cards**: a theme setting "Show the second picture on hover", off by default. It uses the product's second picture, only on devices with a pointer, and swaps instantly for visitors who ask for reduced motion. Products with one picture are unchanged.
 - **Email signup**: the email field is now full width when the form stacks on narrow screens.
 - No migration.

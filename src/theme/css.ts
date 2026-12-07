@@ -94,7 +94,7 @@ export function themeCss(theme: Theme): string {
     `body.shop{${vars}}`,
     `.p-sold{${badge}}`,
     hover, cards,
-    s.card_hover_image ? '@media (hover:hover){.p-card .p-img2{display:block;position:absolute;inset:0;background:var(--surface-2);opacity:0;transition:opacity .3s}.p-card:hover .p-img2,.p-card:focus-visible .p-img2{opacity:1}}@media (prefers-reduced-motion:reduce){.p-card .p-img2{transition:none}}' : '',
+    s.card_hover_image ? '@media (hover:hover){.p-card .p-img .p-img2{display:block;position:absolute;inset:0;background:var(--surface-2);opacity:0;transition:opacity .3s}.p-card:hover .p-img .p-img2,.p-card:focus-visible .p-img .p-img2{opacity:1}}@media (prefers-reduced-motion:reduce){.p-card .p-img .p-img2{transition:none}}' : '',
     s.card_show_btc ? '' : '.p-card .price-sub{display:none}',
     s.reveal_on_scroll ? '' : '.t-reveal{opacity:1!important;transform:none!important}',
     checkoutCss(theme),
@@ -295,7 +295,7 @@ html:not(.js) .t-announce-items > :first-child{display:block}
 .t-signup input{flex:1;height:44px}
 .t-signup .btn{height:44px}
 /* Section panel: a rounded, bordered box behind the content. Off unless the section's "Panel" box is ticked. */
-.t-section.has-box>.t-wrap{background:var(--surface);border:1px solid var(--border);border-radius:calc(var(--container-radius) + 4px);padding:clamp(24px,4vw,48px);width:calc(100% - 40px);max-width:calc(var(--page-width) - 40px)}
+.t-section.has-box>.t-wrap{background:var(--surface);border:1px solid var(--border);border-radius:calc(var(--container-radius) + 4px);padding:clamp(24px,4vw,48px);width:calc(100% - 40px)}
 /* Blog posts as one row of cards that scrolls sideways and snaps; the scroller takes keyboard focus. */
 .t-blog .article-grid.car{display:flex;gap:22px;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;padding-bottom:10px}
 .t-blog .article-grid.car>.article-card{flex:0 0 min(320px,82%);scroll-snap-align:start}
