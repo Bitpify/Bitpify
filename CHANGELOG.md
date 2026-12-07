@@ -4,6 +4,9 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Fixed
+- **Tests**: the end-to-end runner waits for its report to be written before it exits. In CI the report was cut off at 64 KiB, which hid the summary line and any failed check after that point, so a red run showed no cause.
+
 ### Added: privacy shipping kit (pickup, parcel lockers, phone per zone)
 - **Pickup rates.** In Settings → Shipping a rate can be *Pickup*, with an area, a pickup address and optional instructions. Before payment the buyer sees only the area you write ("De Pijp, Amsterdam"). Once the order is paid, the address and instructions are on the buyer's order page (the signed order link) and in the payment email. Before that they are in no storefront page, API or checkout response, webhook, order export, abandoned-checkout email or structured data: the zones and quotes the checkout reads never load them, and only the paid order page and the paid email read them.
 - **Pickup orders collect no street address** (one sent anyway is dropped) and get a six-character pickup code, unique per order. The buyer sees it once the order is paid; staff see it on the order page and can find the order by typing the code in the Orders search. The code is sealed with the buyer's details; only its keyed hash is stored, to keep codes unique.
