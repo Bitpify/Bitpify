@@ -4,6 +4,9 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Fixed
+- **Tests**: the end-to-end runner waits for its report to be written before it exits. In CI the report was cut off at 64 KiB, which hid the summary line and any failed check after that point, so a red run showed no cause.
+
 ### Added: privacy shipping kit (pickup, parcel lockers, phone per zone)
 - **Pickup rates.** In Settings → Shipping a rate can be *Pickup*, with an area, a pickup address and optional instructions. Before payment the buyer sees only the area you write ("De Pijp, Amsterdam"). Once the order is paid, the address and instructions are on the buyer's order page (the signed order link) and in the payment email. Before that they are in no storefront page, API or checkout response, webhook, order export, abandoned-checkout email or structured data: the zones and quotes the checkout reads never load them, and only the paid order page and the paid email read them.
 - **Pickup orders collect no street address** (one sent anyway is dropped) and get a six-character pickup code, unique per order. The buyer sees it once the order is paid; staff see it on the order page and can find the order by typing the code in the Orders search. The code is sealed with the buyer's details; only its keyed hash is stored, to keep codes unique.
@@ -15,6 +18,14 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 - **Erasure.** The pickup code and the locker id are erased with the rest of the buyer's data, on the existing schedule (30 days after pickup or delivery, 60 after "ready" without a pickup, an hour after an unpaid order closes, or by hand).
 - **Migration 0054** adds columns with defaults that keep today's behaviour: `shipping_rates.kind`, `pickup_area`, `pickup_address`, `pickup_instructions`; `shipping_zones.phone`; `orders.shipping_kind`, `shipping_rate_id`, `pickup_code_idx` (with a unique index where set). It is additive and applies with `wrangler d1 migrations apply`; run it before deploying this code. Nothing is backfilled: existing rates ship to an address, existing zones follow the store setting.
 - Not in this change: staff-created orders (Create order) stay address orders. A pickup order whose rate is later deleted tells the buyer to ask the shop where to collect it.
+
+### Added: theme editor gaps
+- **Layered showcase**: a "Picture motion" setting with the same choices as Image with text (none, zoom, grow, drift, float), none by default. The section now clips with `overflow: clip` instead of `hidden`, so scroll-linked animations on the pictures are no longer stopped.
+- **Blog posts**: a "Layout" setting, Grid (the default) or Carousel: one row of posts that scrolls sideways, snaps to each post, can be scrolled with the keyboard, and never moves on its own.
+- **Panel**: a "Panel" box on the content sections (rich text, featured products, collection list, image with text, blog posts, multicolumn, collapsible content, email signup, feature grid, logo list, stats, pricing, comparison, code). It puts the content in a rounded, bordered panel and keeps the section's own width (a newsletter or FAQ stays narrow). Off by default.
+- **Product cards**: a theme setting "Show the second picture on hover", off by default. It uses the product's second picture, only on devices with a pointer, and swaps instantly for visitors who ask for reduced motion. Products with one picture are unchanged.
+- **Email signup**: the email field is now full width when the form stacks on narrow screens.
+- No migration.
 
 ### Added: pay what you want, and tips at checkout (both off by default)
 - **Pay what you want.** Products → a product → Pricing → *Pay what you want*. The price becomes the minimum; a suggested price (what the product page starts with) and a maximum are optional. The product page asks "Name your price", prefilled with the suggestion. Works for products priced in the store currency and in BTC: a BTC-priced product takes the amount in BTC, records the sats the buyer chose, and is invoiced at the rate of the moment like any BTC-priced product. Product cards show "From" the minimum.

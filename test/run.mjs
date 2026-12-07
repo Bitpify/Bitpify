@@ -4000,6 +4000,6 @@ console.log('Privacy shipping kit');
   await admin.post(`/admin/settings/shipping/${nl.id}/delete`, {});
 }
 
-console.log(out.join('\n'));
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+// Exit only once stdout has drained: in CI stdout is a pipe, and process.exit() right after a large
+// console.log cut the report at the pipe buffer (64 KiB), hiding the summary and every later ✘ line.
+process.stdout.write(`${out.join('\n')}\n\n${pass} passed, ${fail} failed\n`, () => process.exit(fail ? 1 : 0));
