@@ -3649,6 +3649,181 @@ console.log('Online store password');
   ok(!(await admin.get('/admin')).text.includes('Your online store is password protected'), 'the admin banner is gone');
 }
 
+console.log('Privacy shipping kit');
+{
+  // A pickup rate whose address must not show anywhere before the order is paid.
+  const ADDR = 'Courtyard 9, Hidden Lane 42';
+  const HOW = 'Knock at the blue side door';
+  const AREA = 'De Pijp, Amsterdam';
+  let x;
+  sql(`UPDATE stock SET qty = 100 WHERE slug = '${WHITE}'`);
+  // Turns abandoned checkouts on and the store-wide phone back to required (the form's default).
+  await admin.post('/admin/settings/checkout-text', { checkout_ack: '', abandoned_checkouts: '1' });
+  const kRate = (i, kind, name, price, extra = {}) => ({ ...zRate(i, name, price), [`rate_kind_${i}`]: kind, [`rate_area_${i}`]: extra.area ?? '', [`rate_address_${i}`]: extra.address ?? '', [`rate_instructions_${i}`]: extra.instructions ?? '' });
+  x = await admin.post('/admin/settings/shipping/new', { name: 'Netherlands', scope: 'list', countries: ['NL'], phone: 'off', ...kRate(0, 'pickup', 'Collect', '0', { address: ADDR }) });
+  ok(x.text.includes('a pickup needs an area'), 'kit: a pickup rate needs a public area');
+  x = await admin.post('/admin/settings/shipping/new', { name: 'Netherlands', scope: 'list', countries: ['NL'], phone: 'off', ...kRate(0, 'pickup', 'Collect', '0', { area: AREA }) });
+  ok(x.text.includes('a pickup needs the pickup address'), 'kit: and the pickup address');
+  x = await admin.post('/admin/settings/shipping/new', { name: 'Netherlands', scope: 'list', countries: ['NL'], phone: 'off',
+    ...kRate(0, 'ship', 'Standard NL', '9'), ...kRate(1, 'pickup', 'Collect in Amsterdam', '0', { area: AREA, address: ADDR, instructions: HOW }), ...kRate(2, 'locker', 'Parcel locker NL', '3', { area: 'not kept', address: 'not kept' }) });
+  const nl = one("SELECT * FROM shipping_zones WHERE name = 'Netherlands'");
+  const nlRates = sql(`SELECT id, name, kind, pickup_area, pickup_address, pickup_instructions FROM shipping_rates WHERE zone_id = ${nl?.id} ORDER BY position`);
+  ok(x.loc === '/admin/settings/shipping' && nl.phone === 'off' && nlRates.map((r) => r.kind).join() === 'ship,pickup,locker' && nlRates[1].pickup_address === ADDR && nlRates[2].pickup_address === '' && nlRates[2].pickup_area === '', 'kit: a zone with a pickup, a locker and its own phone rule is saved; only a pickup keeps an address', JSON.stringify(nlRates));
+  const [shipR, pickR, lockR] = nlRates.map((r) => r.id);
+  x = await admin.get(`/admin/settings/shipping/${nl.id}`);
+  ok(x.text.includes(`value="${ADDR}"`) && /<option value="off" selected/.test(x.text), 'kit: the zone form shows the pickup address and the zone phone rule to staff');
+  x = await admin.get('/admin/settings/shipping');
+  ok(x.text.includes(`Pickup · ${AREA}`) && x.text.includes('Phone not asked') && !x.text.includes(ADDR), 'kit: the zone list names the area, not the address');
+  const axeZone = await axeScan(admin, `/admin/settings/shipping/${nl.id}`); ok(!axeZone, 'axe: zone form with pickup fields', axeZone);
+
+  // Storefront HTML and structured data, before anything is paid.
+  for (const p of ['/', '/shop', `/shop/${WHITE}`, '/shop/cart', '/shop/checkout', '/sitemap.xml', '/pay-with-bitcoin', '/search?q=silver']) {
+    const t = (await visitor.get(p)).text;
+    ok(!t.includes(ADDR) && !t.includes(HOW), `kit: ${p} never shows the pickup address`);
+  }
+  x = await visitor.get('/shop/checkout');
+  ok(x.text.includes('id="f-locker"') && x.text.includes('id="pickup-note"') && x.text.includes('id="address-fields"'), 'kit: checkout has the locker field and the pickup note, switched by the shipping option');
+  // The totals preview (cart and checkout API).
+  const prev = await visitor.req('POST', '/api/cms/discounts/preview', { json: { lines: [{ slug: WHITE, qty: 1 }], country: 'Netherlands' }, origin: W });
+  const pj = JSON.parse(prev.text);
+  ok(!prev.text.includes(ADDR) && !prev.text.includes(HOW) && pj.shipping.rates.some((r) => r.kind === 'pickup' && r.area === AREA) && pj.shipping.rates.some((r) => r.kind === 'locker'), 'kit: the checkout preview names the pickup area and the locker option, never the address', prev.text.slice(0, 400));
+  ok(pj.shipping.selected === shipR && pj.shipping.phone === 'off', 'kit: by default it picks the rate that ships, and says the zone asks no phone');
+  ok(JSON.parse((await visitor.req('POST', '/api/cms/discounts/preview', { json: { lines: [{ slug: WHITE, qty: 1 }], country: 'Germany' }, origin: W })).text).shipping.phone === 'required', 'kit: another zone follows the store setting');
+  // The checkout script: the shipping option decides which fields are asked, and what leaves the browser.
+  {
+    const { JSDOM: KDOM, VirtualConsole: KVC } = await import('jsdom');
+    const page = await visitor.get('/shop/checkout');
+    const kd = new KDOM(page.text, { url: `${W}/shop/checkout`, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: new KVC() });
+    const kw = kd.window, k$ = kw.document;
+    let sentOrder = null;
+    kw.fetch = async (u, init = {}) => {
+      const path = String(u).replace(W, '');
+      // jsdom has no fetch: a small stand-in that forwards to the Worker, and keeps the order to look at instead of sending it.
+      const reply = (status, text) => ({ ok: status < 300, status, json: async () => JSON.parse(text), text: async () => text });
+      if (path === '/api/cms/orders') { sentOrder = JSON.parse(init.body); return reply(400, JSON.stringify({ error: 'invalid', field: 'body' })); }
+      const res = await fetch(W + path, { method: init.method ?? 'GET', headers: { 'content-type': 'application/json', origin: W }, body: init.body });
+      return reply(res.status, await res.text());
+    };
+    kw.localStorage.setItem('bitpifyCart', JSON.stringify({ lines: [{ slug: WHITE, quantity: 1 }] }));
+    kw.eval(fs.readFileSync(new URL('../public/js/shop.js', import.meta.url), 'utf8'));
+    const until = async (cond) => { for (let i = 0; i < 50 && !cond(); i++) await sleep(50); return cond(); };
+    const sel = k$.getElementById('f-country'); sel.value = 'Netherlands'; sel.dispatchEvent(new kw.Event('change', { bubbles: true }));
+    const radios = () => [...k$.querySelectorAll('#shipping-options input[name="shipping-rate"]')];
+    await until(() => radios().length === 3);
+    const phoneBox = () => k$.getElementById('f-phone')?.closest('.field');
+    ok(radios().length === 3 && k$.getElementById('shipping-options').textContent.includes(`Pickup · ${AREA}`) && phoneBox()?.hidden === true && !k$.getElementById('address-fields').hidden, 'kit (script): the Netherlands options show, the pickup with its area; the zone hides the phone; shipping asks for the address');
+    const pick = radios().find((x) => Number(x.value) === pickR); pick.checked = true; pick.dispatchEvent(new kw.Event('change', { bubbles: true }));
+    await sleep(200);
+    ok(k$.getElementById('address-fields').hidden && k$.getElementById('locker-fields').hidden && !k$.getElementById('pickup-note').hidden && k$.getElementById('pickup-note').textContent.includes(AREA) && !k$.body.innerHTML.includes(ADDR), 'kit (script): a pickup hides the address fields and names only the area');
+    for (const [id, v] of [['f-name', 'Noor Example'], ['f-email', 'kit.script@example.com'], ['f-address', 'Damrak 3'], ['f-city', 'Amsterdam'], ['f-postal', '1012'], ['f-phone', '+31 20 1']]) k$.getElementById(id).value = v;
+    k$.getElementById('f-ack-pay').checked = true; k$.getElementById('f-ack-read').checked = true;
+    k$.getElementById('order-form').dispatchEvent(new kw.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => sentOrder);
+    ok(sentOrder && sentOrder.shippingRate === pickR && !('address' in sentOrder.buyer) && !('city' in sentOrder.buyer) && !('postalCode' in sentOrder.buyer) && sentOrder.buyer.phone === '', 'kit (script): a pickup order sends no street address and no phone', JSON.stringify(sentOrder));
+    const lock = radios().find((x) => Number(x.value) === lockR); lock.checked = true; lock.dispatchEvent(new kw.Event('change', { bubbles: true }));
+    await sleep(200);
+    ok(k$.getElementById('address-fields').hidden && !k$.getElementById('locker-fields').hidden && k$.getElementById('pickup-note').hidden, 'kit (script): a locker asks for the locker id instead of the address');
+    sentOrder = null;
+    k$.getElementById('order-form').dispatchEvent(new kw.Event('submit', { bubbles: true, cancelable: true }));
+    await sleep(200);
+    ok(!sentOrder && !k$.getElementById('f-locker-error').hidden, 'kit (script): without a locker id the form is not sent');
+    k$.getElementById('f-locker').value = 'LOCK-AMS-0001';
+    k$.getElementById('order-form').dispatchEvent(new kw.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => sentOrder);
+    ok(sentOrder?.buyer.locker === 'LOCK-AMS-0001' && !('address' in sentOrder.buyer), 'kit (script): a locker order sends the id, not the address');
+    sel.value = 'Germany'; sel.dispatchEvent(new kw.Event('change', { bubbles: true }));
+    await until(() => radios().length && !radios().some((x) => Number(x.value) === pickR));
+    await sleep(100);
+    ok(phoneBox()?.hidden === false && k$.getElementById('f-phone').required && !k$.getElementById('address-fields').hidden, 'kit (script): back in a zone that follows the store, the phone is required again and the address is asked');
+    kw.close();
+  }
+  // A webhook endpoint, to see what it would be sent.
+  await admin.post('/admin/settings/webhooks/new', { url: 'https://hooks.example.com/kit', current: 'correct horse battery' });
+  const logBefore = fs.readFileSync(LOG, 'utf8').length;
+  const nlBuyer = (email, over = {}) => ({ name: 'Noor Example', email, country: 'Netherlands', ...over });
+  // Pickup order: no phone (the zone asks none), a street address sent anyway is dropped.
+  x = await checkout(shopOrder({ lines: [{ slug: WHITE, qty: 1 }], buyer: nlBuyer('kit.pickup@example.com', { address: 'Damrak 1', city: 'Amsterdam', postalCode: '1012' }), shippingRate: pickR }));
+  const pk = JSON.parse(x.text);
+  const pko = order(pk.orderId);
+  ok(x.status === 201 && pko.shipping_kind === 'pickup' && pko.shipping_rate_id === pickR && /^[0-9a-f]{64}$/.test(pko.pickup_code_idx) && !x.text.includes(ADDR), 'kit: a pickup order is placed without a phone, the response says nothing of the address', x.text.slice(0, 300));
+  ok(!JSON.stringify(sql(`SELECT * FROM orders WHERE id = '${pk.orderId}'`)).includes('Damrak') && !JSON.stringify(sql(`SELECT * FROM orders WHERE id = '${pk.orderId}'`)).includes(ADDR), 'kit: the order row holds neither the address sent nor the pickup address');
+  x = await visitor.get(`/api/cms/orders/${pk.orderId}/summary?t=${encodeURIComponent(pk.receiptToken)}`);
+  ok(x.status === 200 && !x.text.includes(ADDR), 'kit: the order summary API does not show it');
+  const guest = guestLinkFor(pk.orderId);
+  x = await new Browser().get(guest);
+  ok(x.status === 200 && x.text.includes(AREA) && x.text.includes('appear here, and in the payment email, once the order is paid') && !x.text.includes(ADDR) && !x.text.includes(HOW) && !x.text.includes('pickup-code'), 'kit: before payment the order page shows only the area');
+  // Staff see the code and the address on the order page; exports and webhooks get neither.
+  x = await admin.get(`/admin/orders/${pk.orderId}`);
+  const code = (x.text.match(/class="pickup-code">([A-Z0-9]{6})</) || [])[1];
+  ok(!!code && x.text.includes(ADDR) && x.text.includes('The buyer sees the address and the pickup code only once the order is paid'), 'kit: staff see the pickup address and the code on the order page');
+  x = await admin.get(`/admin/orders/export.csv?ids=${pk.orderId}`);
+  ok(x.status === 200 && x.text.includes(',pickup,') && !x.text.includes(ADDR) && !x.text.includes(code), 'kit: the order export has the delivery kind, not the address or code');
+  x = await admin.get('/admin/orders/export.csv');
+  ok(!x.text.includes(ADDR) && !x.text.includes(code), 'kit: nor does the full export');
+  ok(!sql('SELECT payload FROM webhook_deliveries').some((d) => d.payload.includes(ADDR) || d.payload.includes(code)) && sql("SELECT 1 x FROM webhook_deliveries WHERE event = 'order.created'").length > 0, 'kit: order.created is queued without the address or code');
+  // Abandoned checkout and its recovery email.
+  const ktok = 'tok' + crypto.randomBytes(24).toString('base64url');
+  await new Browser().req('POST', '/api/cms/checkouts', { json: { token: ktok, email: 'kit.leaver@example.com', name: 'Kit Leaver', country: 'Netherlands', lines: [{ slug: WHITE, qty: 1 }] } });
+  const kck = one(`SELECT id FROM checkouts WHERE email_idx = '${idx('kit.leaver@example.com')}'`);
+  sql(`UPDATE checkouts SET updated_at = updated_at - 2 * 3600 * 1000 WHERE id = '${kck?.id}'`);
+  x = await admin.follow(await admin.post(`/admin/orders/abandoned/${kck?.id}/email`, {}));
+  ok(!!kck && x.text.includes('Recovery email sent'), 'kit: an abandoned checkout to the pickup zone gets its recovery email');
+  await fetch(`${W}/__scheduled?cron=*+*+*+*+*`); await sleep(1500);
+  const mailBefore = fs.readFileSync(LOG, 'utf8').slice(logBefore);
+  ok(!mailBefore.includes(ADDR) && !mailBefore.includes(HOW) && !mailBefore.includes(code), 'kit: no email or log line before payment carries the address, instructions or code');
+  // Staff can find the order by its code.
+  x = await admin.get(`/admin/orders?q=${code.toLowerCase()}`);
+  ok(x.text.includes(pk.orderId), 'kit: the Orders search finds an order by its pickup code');
+
+  // Paid: the address, instructions and code appear on the signed link and in the payment email.
+  await admin.post(`/admin/orders/${pk.orderId}/mark-paid`, {});
+  ok(order(pk.orderId).status === 'paid', 'kit: the pickup order is paid');
+  x = await new Browser().get(guest);
+  ok(x.text.includes(ADDR) && x.text.includes(HOW) && x.text.includes(`class="pickup-code">${code}<`) && x.text.includes('We are preparing your order for pickup') && x.text.includes('Preparing for pickup'), 'kit: once paid the order page shows the address, instructions, code and status');
+  const paidMail = fs.readFileSync(LOG, 'utf8').slice(logBefore);
+  ok(paidMail.includes(ADDR) && paidMail.includes(`Your pickup code: ${code}`), 'kit: the payment email carries the address and the code');
+  ok(!sql('SELECT payload FROM webhook_deliveries').some((d) => d.payload.includes(ADDR) || d.payload.includes(code)), 'kit: order.paid is sent without them too');
+  // Fulfilment reuses shipped / delivered: ready for pickup, then picked up.
+  x = await admin.get(`/admin/orders/${pk.orderId}`);
+  ok(x.text.includes('Ready for pickup') && !x.text.includes('Mark as shipped'), 'kit: a paid pickup order offers "Ready for pickup" instead of shipping');
+  await admin.post(`/admin/orders/${pk.orderId}/pickup-ready`, { notify: '1' });
+  ok(order(pk.orderId).status === 'shipped' && /subject="Order [^"]+ is ready for pickup"/.test(fs.readFileSync(LOG, 'utf8').slice(logBefore)), 'kit: ready for pickup = shipped without tracking, and the buyer is emailed');
+  x = await new Browser().get(guest);
+  ok(x.text.includes('Your order is waiting for you') && x.text.includes(code), 'kit: the order page says it is ready, with the code');
+  await admin.post(`/admin/orders/${pk.orderId}/delivered`, {});
+  x = await new Browser().get(guest);
+  ok(!!order(pk.orderId).delivered_at && x.text.includes('Picked up') && !x.text.includes(`class="pickup-code"`), 'kit: picked up = delivered; the code is no longer shown');
+
+  // Locker: the id replaces the street address, and is sealed.
+  x = await checkout(shopOrder({ lines: [{ slug: WHITE, qty: 1 }], buyer: nlBuyer('kit.locker@example.com'), shippingRate: lockR }));
+  ok(x.status === 400 && JSON.parse(x.text).field === 'buyer.locker', 'kit: a locker rate needs the locker id');
+  x = await checkout(shopOrder({ lines: [{ slug: WHITE, qty: 1 }], buyer: nlBuyer('kit.locker@example.com', { locker: 'LOCK-AMS-7731' }), shippingRate: lockR }));
+  const lk = JSON.parse(x.text).orderId;
+  ok(x.status === 201 && order(lk).shipping_kind === 'locker' && !JSON.stringify(sql(`SELECT * FROM orders WHERE id = '${lk}'`)).includes('LOCK-AMS-7731'), 'kit: a locker order is placed; the id is not stored in the clear', x.text.slice(0, 200));
+  ok((await admin.get(`/admin/orders/${lk}`)).text.includes('LOCK-AMS-7731'), 'kit: staff see the locker id');
+  x = await new Browser().get(guestLinkFor(lk));
+  ok(x.text.includes('Locker or parcel shop') && !x.text.includes('LOCK-AMS-7731'), 'kit: a forwarded order link does not show the locker id');
+
+  // Zone phone rule: Netherlands asks none, Germany still requires one.
+  x = await checkout(shopOrder({ lines: [{ slug: WHITE, qty: 1 }], buyer: nlBuyer('kit.phone@example.com', { address: 'Damrak 2', city: 'Amsterdam', postalCode: '1012', phone: '+31 20 0' }), shippingRate: shipR }));
+  const ph = JSON.parse(x.text).orderId;
+  ok(x.status === 201 && !(await admin.get(`/admin/orders/${ph}`)).text.includes('+31 20 0'), 'kit: in a zone that asks no phone, one sent anyway is not kept');
+  x = await checkout(shopOrder({ lines: [{ slug: WHITE, qty: 1 }], buyer: { ...shopOrder().buyer, email: 'kit.de@example.com', phone: undefined } }));
+  ok(x.status === 400 && JSON.parse(x.text).field === 'buyer.phone', 'kit: in a zone without its own rule the store setting still requires one');
+
+  // Retention: 30 days after pickup the code and the locker id go with the rest of the buyer's data.
+  sql(`UPDATE cms_order_meta SET delivered_at = delivered_at - 31 * 86400000 WHERE order_id = '${pk.orderId}'`);
+  sql(`UPDATE orders SET status = 'shipped' WHERE id = '${lk}'; INSERT OR IGNORE INTO cms_order_meta(order_id, source, updated_at) VALUES ('${lk}', 'web', 0); UPDATE cms_order_meta SET shipped_at = 1, delivered_at = 1 WHERE order_id = '${lk}'`);
+  await fetch(`${W}/__scheduled?cron=23+*+*+*+*`); await sleep(1500);
+  const er = sql(`SELECT o.id, o.buyer_pii, o.pickup_code_idx, m.pii_erased_at FROM orders o JOIN cms_order_meta m ON m.order_id = o.id WHERE o.id IN ('${pk.orderId}', '${lk}')`);
+  ok(er.length === 2 && er.every((o) => o.buyer_pii === null && o.pickup_code_idx === null && o.pii_erased_at), 'kit: retention erases the pickup code and the locker id with the buyer data', JSON.stringify(er));
+  x = await new Browser().get(guest);
+  ok(!x.text.includes(code) && x.text.includes(AREA), 'kit: after erasure the order page keeps the area, not the code');
+  ok(!(await admin.get(`/admin/orders/${lk}`)).text.includes('LOCK-AMS-7731'), 'kit: nor does staff see the locker id any more');
+  await admin.post(`/admin/settings/webhooks/${sql('SELECT id FROM webhook_endpoints')[0]?.id}/delete`, {});
+  await admin.post(`/admin/settings/shipping/${nl.id}/delete`, {});
+}
+
 console.log(out.join('\n'));
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

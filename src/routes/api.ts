@@ -12,12 +12,12 @@ import { localDevOrderIpLimit, skipTurnstile } from '../lib/devmode';
 import { checkoutOpen } from '../lib/autoInvoice';
 import { cleanLines, completeCheckout, isCheckoutToken, saveCheckout } from '../lib/checkouts';
 import { clientIp, isEmail, now, str } from '../lib/util';
-import { INDEX_CHECK } from '../core/store';
+import { INDEX_CHECK, PHONE_POLICY, type PhonePolicy } from '../core/store';
 import { pickDiscounts, claimIpSlot, placeOrder, subscriptionSavings } from '../core/placeOrder';
 import { getProducts, splitKey, STOCK_KEY_RE } from '../core/catalog';
 import { CODE_RE, normalizeCode } from '../core/discounts';
 import { readOrderSummary } from '../core/orderSummary';
-import { quoteShipping } from '../core/shipping';
+import { defaultRate, quoteShipping, zonePhonePolicy, type QuoteRate } from '../core/shipping';
 import { allDigital } from '../core/digital';
 import { formatRate, loadTaxRates, orderVatForCountry, taxMode } from '../core/vat';
 import { cleanHit, recordHit } from '../core/analytics';
@@ -174,13 +174,16 @@ api.post('/discounts/preview', async (c) => {
   const amount = r.applied.find((a) => !a.freeShipping);
   // Shipping options, when the checkout knows the country.
   const country = typeof body?.country === 'string' ? body.country.slice(0, 80) : '';
-  let shipping: { rates: { id: number; name: string; priceCents: number }[]; selected: number | null; error: string | null } | null = null;
+  // Each rate says how it delivers (kind) and, for a pickup, its public area. Never the pickup address:
+  // quoteShipping cannot return it (core/shipping.ts), so no checkout response can carry it.
+  // `phone` is the phone rule in this country's zone (the store-wide setting, made less strict by the zone).
+  let shipping: { rates: QuoteRate[]; selected: number | null; error: string | null; phone: PhonePolicy } | null = null;
   if (country.trim() && !digitalOnly) {
     const q = quoteShipping(await shippingZones(c.env.DB, c.var.settings), country, r.subtotalCents - r.discountCents, r.freeShipping, weightG);
     const want = Number.isInteger(body?.shippingRate) ? body.shippingRate : null;
     shipping = q.ok
-      ? { rates: q.rates, selected: q.rates.find((x) => x.id === want)?.id ?? q.rates[0]?.id ?? null, error: null }
-      : { rates: [], selected: null, error: q.error };
+      ? { rates: q.rates, selected: q.rates.find((x) => x.id === want)?.id ?? defaultRate(q.rates)?.id ?? q.rates[0]?.id ?? null, error: null, phone: zonePhonePolicy(PHONE_POLICY, q.zone?.phone) }
+      : { rates: [], selected: null, error: q.error, phone: PHONE_POLICY };
   }
   const shippingCents = shipping?.rates.find((x) => x.id === shipping!.selected)?.priceCents ?? null;
   // VAT of the buyer's country, under the shop's mode. Inclusive prices

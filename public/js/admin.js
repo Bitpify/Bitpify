@@ -362,6 +362,7 @@ document.addEventListener('change',function(e){
 document.addEventListener('change',function(e){
   if(e.target.name==='countries'){var n=document.querySelectorAll('input[name=countries]:checked').length;var c=document.querySelector('[data-country-count]');if(c)c.textContent=n}
   if(e.target.name==='scope'){var p=document.getElementById('country-picker');if(p)p.hidden=e.target.value==='rest'}
+  if(e.target.name&&e.target.name.indexOf('rate_kind_')===0){var box=e.target.closest('[data-rate-more]');if(box)box.querySelectorAll('[data-pickup-only]').forEach(function(x){x.hidden=e.target.value!=='pickup'})}
 });
 
   // ── Analytics charts: hover tooltips ────────────────────────────────────
