@@ -155,7 +155,7 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 
 **🚚 Shipping and taxes**
 
-- Shipping zones with flat, free-over and weight-based rates
+- Shipping zones with flat, free-over and weight-based rates; pickup (address shown only once paid) and parcel locker rates; a phone rule per zone
 - Tracking links for any carrier, live status for Nova Poshta, DHL, InPost and Ukrposhta
 - VAT per country: not charged, included in prices, or added at checkout
 - Order limits per item, per email and per IP
@@ -556,7 +556,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0053_invoice_hold)
+migrations/          D1 schema (0001_shop … 0054_privacy_shipping)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules
@@ -576,7 +576,6 @@ Bitpify **1.0** is feature-complete for a small shop, reviewed internally (inclu
 
 **Planned**
 
-- [ ] Privacy shipping kit: a pickup rate whose address is shown only after payment, with a pickup code
 - [ ] An HTML caching policy for the storefront, backorders, price breaks, product modifiers, pay-what-you-want and pre-order deposits
 - [ ] Universal Commerce Protocol (UCP), starting with a read-only catalog, so AI shopping agents can find products
 - [ ] Gift cards, after a legal check of how stored value is treated

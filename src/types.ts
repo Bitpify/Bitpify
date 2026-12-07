@@ -131,6 +131,10 @@ export interface SiteOrder {
   vat_cents: number | null;
   /** How it was sold: 'inclusive' prices contained the tax, 'exclusive' it was added; NULL untaxed/old. */
   vat_mode: string | null;
+  /** How it is delivered (migrations/0054): to an address, picked up from the shop, or to a parcel locker. */
+  shipping_kind: 'ship' | 'pickup' | 'locker';
+  /** The shipping rate it was placed with; NULL on older orders. A pickup order reads its pickup details from it once paid. */
+  shipping_rate_id: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -194,6 +198,9 @@ export type OrderView = SiteOrder & { [K in Exclude<keyof OrderMeta, 'order_id'>
   parcels?: number;
   /** Comma-joined staff tags (order_tags). */
   tag_list?: string | null;
+  /** In memory only, opened from buyer_pii (lib/pii.ts): the locker or parcel shop id, and the pickup code. */
+  buyer_locker?: string | null;
+  pickup_code?: string | null;
 };
 
 export interface OrderLine {

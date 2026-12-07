@@ -13,6 +13,7 @@ import { AddressBlock, FulBadge, Icon, orderAddress, PayBadge } from './ui';
 import type { DigitalBlock } from '../lib/mail';
 import { formatBytes } from '../core/digital';
 import { explorerUrl, txidList } from '../lib/txid';
+import type { PickupView } from '../lib/pickup';
 
 /** The order's downloads and license keys (lib/digital.ts digitalBlock). */
 export const DownloadsCard: FC<{ d: DigitalBlock; paid: boolean; contact: string }> = ({ d, paid, contact }) => (
@@ -64,7 +65,36 @@ export function maskEmail(email: string): string {
  * expiring) show only city and country and a masked email: a forwarded or
  * leaked link must not reveal a home address.
  */
-export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings; full?: boolean; parcels?: ShipmentRow[]; digital?: DigitalBlock | null; reviewLinks?: { name: string; url: string }[] }> = ({ o, lines, s, full = false, parcels = [], digital = null, reviewLinks = [] }) => {
+/**
+ * A pickup order's card (lib/pickup.ts pickupFor). Before payment only the area: the address, instructions and the
+ * pickup code are in `p` only once the order is paid, so this view cannot show them earlier.
+ */
+export const PickupCard: FC<{ o: OrderView; p: PickupView; contact: string }> = ({ o, p, contact }) => {
+  const closed = o.status === 'cancelled' || o.status === 'expired';
+  const title = closed ? 'Pickup' : !p.revealed ? 'Pickup after payment' : o.status === 'paid' ? 'We are preparing your order for pickup'
+    : o.delivered_at ? 'Picked up' : 'Ready for pickup';
+  return (
+    <div class="card" id="pickup">
+      <div class="card-h"><h2 class="hstack"><Icon name="store" /> {title}</h2></div>
+      {p.area ? <p class="m-0"><span class="muted">Area:</span> {p.area}</p> : null}
+      {!p.revealed ? (
+        <p class="muted" style="margin:6px 0 0">{closed ? 'This order was not paid, so there is nothing to collect.' : 'The pickup address and your pickup code appear here, and in the payment email, once the order is paid.'}</p>
+      ) : (
+        <>
+          {o.status === 'paid' ? <p class="muted" style="margin:6px 0 0">We'll email you when it is ready. Please wait for that email before you come.</p> : null}
+          {o.status === 'shipped' && !o.delivered_at ? <p class="muted" style="margin:6px 0 0">Your order is waiting for you. Bring your pickup code.</p> : null}
+          <dl class="kv" style="margin-top:10px">
+            <dt>Address</dt><dd>{p.address ?? `Write to ${contact} and we'll tell you where to collect it.`}</dd>
+            {p.instructions ? <><dt>Instructions</dt><dd style="white-space:pre-wrap">{p.instructions}</dd></> : null}
+            {p.code && !o.delivered_at ? <><dt>Pickup code</dt><dd><code class="pickup-code">{p.code}</code></dd></> : null}
+          </dl>
+        </>
+      )}
+    </div>
+  );
+};
+
+export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings; full?: boolean; parcels?: ShipmentRow[]; digital?: DigitalBlock | null; reviewLinks?: { name: string; url: string }[]; pickup?: PickupView | null }> = ({ o, lines, s, full = false, parcels = [], digital = null, reviewLinks = [], pickup = null }) => {
   const email = o.pii_erased_at ? '' : full ? o.buyer_email : maskEmail(o.buyer_email);
   const policy = paymentPolicy;
   const invoiced = o.status !== 'reserved' && !awaitingApproval(o);
@@ -75,6 +105,8 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
   const tUrl = trackingUrl(o.tracking_carrier ?? '', o.tracking_number ?? '');
   const txids = txidList(o.payment_txids);
   const digitalOnly = o.delivery === 'digital' || (lines.length > 0 && lines.every((l) => l.digital));
+  const isPickup = !digitalOnly && o.shipping_kind === 'pickup';
+  const isLocker = !digitalOnly && o.shipping_kind === 'locker';
   return (
     <div class="stack">
       <div class="spread">
@@ -92,14 +124,15 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
           <div class="st done">Requested</div>
           <div class={`st ${invoiced ? 'done' : ''}`}>Invoiced</div>
           <div class={`st ${paid ? 'done' : ''}`}>Paid</div>
-          {digitalOnly ? null : <div class={`st ${shipped ? 'done' : ''}`}>Shipped</div>}
-          <div class={`st ${delivered ? 'done' : ''}`}>{digitalOnly ? 'Downloads ready' : 'Delivered'}</div>
+          {digitalOnly ? null : <div class={`st ${shipped ? 'done' : ''}`}>{isPickup ? 'Ready for pickup' : 'Shipped'}</div>}
+          <div class={`st ${delivered ? 'done' : ''}`}>{digitalOnly ? 'Downloads ready' : isPickup ? 'Picked up' : 'Delivered'}</div>
         </div>
       )}
 
       {o.status === 'reserved' ? (
         <div class="card"><h2>Order request received</h2><p class="muted" style="margin:4px 0 0">Your items are reserved. We'll email an on-chain Bitcoin invoice with the shipping cost included.</p></div>
       ) : null}
+      {isPickup && pickup ? <PickupCard o={o} p={pickup} contact={s.contact_email} /> : null}
       {o.status === 'awaiting_payment' && awaitingApproval(o) && o.flag !== 'invoice_expired' && o.flag !== 'needs_attention' ? (
         <div class="card"><h2>Waiting for the shop to confirm</h2><p class="muted" style="margin:4px 0 0">Your items are reserved. We'll email you the invoice with the final amount, shipping included, as soon as the order is confirmed. Nothing to pay yet.</p></div>
       ) : null}
@@ -204,11 +237,19 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
           </div>
         </div>
         <div class="card">
-          <h2 style="margin-bottom:8px">{digitalOnly ? 'Delivery' : 'Shipping to'}</h2>
+          <h2 style="margin-bottom:8px">{digitalOnly || isPickup || isLocker ? 'Delivery' : 'Shipping to'}</h2>
           {digitalOnly ? (
             <p class="muted">Digital: nothing ships. Downloads and keys are on this page and in your email.</p>
+          ) : isPickup ? (
+            <p class="m-0">Pickup{o.shipping_rate ? ` (${o.shipping_rate})` : ''}{pickup?.area ? `, ${pickup.area}` : ''}. No address was collected.</p>
           ) : o.pii_erased_at ? (
             <p class="muted">Shipping details and email removed after delivery.</p>
+          ) : isLocker ? (
+            <div style="line-height:1.6">
+              <div>Locker or parcel shop{o.shipping_rate ? ` (${o.shipping_rate})` : ''}</div>
+              {full ? <div class="mono">{o.buyer_locker}</div> : <p class="muted" style="margin:6px 0 0;font-size:13px">Sign in to see which.</p>}
+              <div>{o.buyer_country}</div>
+            </div>
           ) : full ? (
             <AddressBlock a={orderAddress(o)} />
           ) : (

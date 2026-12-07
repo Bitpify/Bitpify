@@ -14,6 +14,8 @@ The rule: the owner edits business settings in the admin; platform and security 
 | Password protection (on/off, the store password, the message on the password page) | Online store → Preferences | In the admin |
 | Abandoned checkouts (save carts that get an email but no order) | Settings → Checkout text | In the admin |
 | Shipping zones, rates, carriers | Settings → Shipping | In the admin |
+| A rate's delivery: to an address, pickup (area shown before payment; address and instructions shown once paid) or locker / parcel shop | Settings → Shipping → a zone's rates | In the admin |
+| Phone number at checkout per zone (follow the store, optional, not asked; never more than the store) | Settings → Shipping → a zone | In the admin |
 | VAT mode and rates | Settings → Taxes | In the admin |
 | Policies, pages, blog | Settings → Policies, Pages, Blog | In the admin |
 | Email wording | Settings → Email templates | In the admin |

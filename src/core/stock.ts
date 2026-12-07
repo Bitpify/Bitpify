@@ -86,8 +86,18 @@ export type ReserveOrderInput = {
    * all pass it. Aborts with code "email_limit".
    */
   maxOpenOrders?: number | null;
-  /** The shipping rate the buyer picked and its price (0 with free shipping). */
-  shipping?: { name: string; quoteCents: number } | null;
+  /**
+   * The shipping rate the buyer picked and its price (0 with free shipping). `kind` and `rateId` record how it
+   * is delivered (migrations/0054); omitted, the order ships to an address as before.
+   */
+  shipping?: { name: string; quoteCents: number; kind?: "ship" | "pickup" | "locker"; rateId?: number | null } | null;
+  /** Locker or parcel shop id the buyer typed (locker rates). Sealed with the buyer's details; needs `seal`. */
+  locker?: string | null;
+  /**
+   * Pickup code of a pickup order. Sealed with the buyer's details; its blind index goes to pickup_code_idx,
+   * which is unique: a code already in use aborts the batch with StockError code "pickup_code". Needs `seal`.
+   */
+  pickupCode?: string | null;
   /**
    * The VAT of this order's shape (core/vat.ts), stamped on the row so later
    * rate changes never rewrite receipts. Omitted: untaxed (NULL columns).
@@ -127,10 +137,10 @@ export type ShopStock = {
 };
 
 export class StockError extends Error {
-  readonly code: "invalid" | "unavailable" | "discount" | "email_limit";
+  readonly code: "invalid" | "unavailable" | "discount" | "email_limit" | "pickup_code";
   readonly slug?: string;
 
-  constructor(code: "invalid" | "unavailable" | "discount" | "email_limit", message: string, slug?: string) {
+  constructor(code: "invalid" | "unavailable" | "discount" | "email_limit" | "pickup_code", message: string, slug?: string) {
     super(message);
     this.name = "StockError";
     this.code = code;
@@ -311,16 +321,28 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
   const discountTitle = [...extra, ...discounts].filter((d) => d.amountCents > 0).map((d) => d.title).join(", ").slice(0, 200) || null;
   const now = new Date().toISOString();
 
+  const locker = optionalField(input.locker, "Locker or parcel shop", 64);
+  const pickupCode = input.pickupCode ?? null;
+  const shippingKind = input.shipping?.kind ?? "ship";
+  // A locker id or a pickup code is buyer data: it is only ever stored sealed.
+  if ((locker || pickupCode) && !input.seal) throw new StockError("invalid", "A locker id or pickup code needs the customer-data keys.");
+  if (pickupCode && !/^[A-Z0-9]{4,12}$/.test(pickupCode)) throw new StockError("invalid", "Bad pickup code.");
+
   let pii: string | null = null;
   let emailIdx: string | null = null;
+  let pickupIdx: string | null = null;
   let plain = { buyerName, buyerEmail, buyerAddress, buyerCity, buyerPostalCode, buyerPhone, buyerNote };
   if (input.seal) {
     pii = await seal(
       input.seal.sealer,
-      { name: buyerName, email: buyerEmail, address: buyerAddress, city: buyerCity, postalCode: buyerPostalCode, phone: buyerPhone, note: buyerNote },
+      {
+        name: buyerName, email: buyerEmail, address: buyerAddress, city: buyerCity, postalCode: buyerPostalCode, phone: buyerPhone, note: buyerNote,
+        ...(locker ? { locker } : {}), ...(pickupCode ? { pickupCode } : {}),
+      },
       rowAad("orders", input.id),
     );
     emailIdx = await input.seal.indexer(buyerEmail);
+    if (pickupCode) pickupIdx = await input.seal.indexer(`pickup:${pickupCode}`);
     plain = { buyerName: SEALED, buyerEmail: SEALED, buyerAddress: null, buyerCity: null, buyerPostalCode: null, buyerPhone: null, buyerNote: null };
   }
 
@@ -334,8 +356,8 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
            ack_pay_invoiced, ack_read_pay_page, ack_optional,
            created_at, updated_at, receipt_sha256, receipt_expires_at,
            buyer_pii, buyer_email_idx, subtotal_cents, discount_cents, discount_title, free_shipping, shipping_rate, shipping_quote_cents,
-            vat_rate_bps, vat_cents, vat_mode
-         ) VALUES (?1, ?2, ?20, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16, ?17, ?18, ?19, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)`,
+            vat_rate_bps, vat_cents, vat_mode, shipping_kind, shipping_rate_id, pickup_code_idx
+         ) VALUES (?1, ?2, ?20, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16, ?17, ?18, ?19, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)`,
       )
       .bind(
         input.id,
@@ -367,6 +389,9 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
         input.vat?.rateBps ?? null,
         input.vat?.vatCents ?? null,
         input.vat && input.vat.rateBps > 0 ? input.vatMode ?? null : null,
+        shippingKind,
+        input.shipping?.rateId ?? null,
+        pickupIdx,
       ),
   ];
 
@@ -427,6 +452,9 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
     const message = String(error instanceof Error ? error.message : error);
     if (message.includes("discount_unavailable")) {
       throw new StockError("discount", "This discount is no longer available.");
+    }
+    if (message.includes("pickup_code_idx")) {
+      throw new StockError("pickup_code", "This pickup code is already in use.");
     }
     if (message.includes("too_many_open_orders")) {
       throw new StockError("email_limit", "This email already holds the maximum number of unpaid orders.");

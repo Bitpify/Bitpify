@@ -92,7 +92,7 @@ export const PayBadge: FC<{ o: Pick<OrderView, 'status' | 'flag'> & Partial<Pick
   const [l, c] = paymentBadge(o);
   return <span class={`badge ${c}`}>{l}</span>;
 };
-export const FulBadge: FC<{ o: Pick<OrderView, 'status' | 'delivered_at'> & { parcels?: number } }> = ({ o }) => {
+export const FulBadge: FC<{ o: Pick<OrderView, 'status' | 'delivered_at'> & { parcels?: number; shipping_kind?: string | null } }> = ({ o }) => {
   const b = fulfillmentBadge(o);
   return b ? <span class={`badge ${b[1]}`}>{b[0]}</span> : null;
 };
