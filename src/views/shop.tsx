@@ -87,7 +87,7 @@ export const Price: FC<{ cents: number; sats?: number | null; rate: BtcRate | nu
       <span class="price-line">
         {sale ? <s class="price-was" data-price-was hidden={!wasText}>{wasText ? <><span class="sr-only">{t('Regular price')} </span>{wasText}</> : null}</s> : null}
         <span class="price-main" data-price-main>{from ? t('From') + ' ' : ''}{sale && wasText ? <span class="sr-only">{t('Sale price')} </span> : null}{main}</span>
-        {sale ? <span class="sale-pill" data-sale-pill hidden={!was}>{was ? `Save ${saleOf(cents, was)?.percentOff ?? 0}%` : ''}</span> : null}
+        {sale ? <span class="sale-pill" data-sale-pill hidden={!was}>{was ? t('Save {percent}%', { percent: saleOf(cents, was)?.percentOff ?? 0 }) : ''}</span> : null}
       </span>
       <span class="price-sub" data-price-sub hidden={!sub}>{sub}</span>
       {note && btc && exact == null ? <span class="price-note">{estimateNote()}</span> : null}
@@ -176,7 +176,7 @@ export const ShopIndexPage: FC<{
     <form class="facets" method="get" data-autosubmit>
       <label class="check"><input type="checkbox" name="available" value="1" checked={available} /> {t('In stock only')}</label>
       <span class="muted">{total !== undefined && total !== count ? t('{n} of {total} products', { n: count, total }) : count === 1 ? t('1 product') : t('{n} products', { n: count })}</span>
-      <label class="facet-sort">Sort by
+      <label class="facet-sort">{t('Sort by')}
         <select name="sort">{SORT_OPTIONS.map((o) => <option value={o.value} selected={o.value === sort}>{t(o.label)}</option>)}</select>
       </label>
       <noscript><button class="btn" type="submit">{t('Apply')}</button></noscript>
@@ -548,22 +548,22 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
       <form id="order-form" class="card" novalidate>
         <h2>{t('Your details')}</h2>
         <div class="fields">
-          <Field id="f-name" label="Name" name="name" auto="name" />
-          <Field id="f-email" label="Email" name="email" type="email" auto="email" mode="email" />
+          <Field id="f-name" label={t('Name')} name="name" auto="name" />
+          <Field id="f-email" label={t('Email')} name="email" type="email" auto="email" mode="email" />
           {saveCheckout ? <p class="hint" id="f-email-saved" style="margin-top:-8px">{reminder ? t('We save your cart with this email for 30 days, so you can come back to it, and may send you one reminder.') : t('We save your cart with this email for 30 days, so you can come back to it.')}</p> : null}
-          {countries ? <CountrySelect countries={countries} /> : <Field id="f-country" label="Country" name="country" auto="country-name" />}
+          {countries ? <CountrySelect countries={countries} /> : <Field id="f-country" label={t('Country')} name="country" auto="country-name" />}
           {/* Hidden by shop.js when every item is digital: nothing ships, so no address or phone is asked for. */}
           <div id="ship-fields" class="fields">
             {/* The shipping option picks which of these are asked (shop.js): an address, a locker id, or nothing for a pickup. */}
             <div id="address-fields" class="fields">
-              <Field id="f-address" label="Street address" name="address" auto="street-address" />
+              <Field id="f-address" label={t('Street address')} name="address" auto="street-address" />
               <div class="row">
-                <Field id="f-city" label="City" name="city" auto="address-level2" />
-                <Field id="f-postal" label="Postal code" name="postalCode" auto="postal-code" />
+                <Field id="f-city" label={t('City')} name="city" auto="address-level2" />
+                <Field id="f-postal" label={t('Postal code')} name="postalCode" auto="postal-code" />
               </div>
             </div>
             <div id="locker-fields" class="fields" hidden>
-              <Field id="f-locker" label="Locker or parcel shop id" name="locker" auto="off" />
+              <Field id="f-locker" label={t('Locker or parcel shop id')} name="locker" auto="off" />
               <p class="hint" style="margin-top:-8px">{t('The id of the parcel locker or parcel shop where you collect the parcel. We need no street address.')}</p>
             </div>
             <p class="hint" id="pickup-note" hidden></p>

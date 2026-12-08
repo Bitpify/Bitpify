@@ -29,7 +29,11 @@ function safeUrl(u) {
     var out = Object.prototype.hasOwnProperty.call(I18N, text) ? I18N[text] : text;
     return vars ? out.replace(/\{(\w+)\}/g, function (m, k) { return Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m; }) : out;
   }
-  var LANG_PREFIX = document.documentElement.getAttribute('data-lang-prefix') || '';
+  // The prefix is one of these fixed values, never the attribute's own text (it goes into links and location).
+  var LANG_CODES = ['de', 'en', 'es', 'fr', 'it', 'pt', 'uk'];
+  var LANG_PREFIX = '';
+  var langAttr = document.documentElement.getAttribute('data-lang-prefix');
+  LANG_CODES.forEach(function (code) { if (langAttr === '/' + code) LANG_PREFIX = '/' + code; });
   var NUM_LOCALE = document.documentElement.getAttribute('data-number-locale') || 'en-US';
   function here(path) { return LANG_PREFIX + path; }
   function removedText(names) {
@@ -1138,7 +1142,7 @@ function safeUrl(u) {
       var built = build();
       if (built.honeypot) return;
       if (built.errors) { showErrors(built.errors); return; }
-      if (turnstileMode === 'on' && !built.payload.turnstileToken) { show(document.getElementById('turnstile-error'), 'The check failed. Please retry it.'); return; }
+      if (turnstileMode === 'on' && !built.payload.turnstileToken) { show(document.getElementById('turnstile-error'), tr('The check failed. Please retry it.')); return; }
       if (turnstileMode === 'off') { if (unavailable) unavailable.hidden = false; return; }
       setLoading(true);
       fetch('/api/cms/orders', {
@@ -1172,9 +1176,9 @@ function safeUrl(u) {
         if (r.status === 400) {
           var f = r.body.field || '';
           if (f === 'lines.amount') { lineError(r.body.slug || '', (r.body.message || tr('Check the price you entered.')) + ' ' + tr('Change it on the product page.')); return; }
-          if (f === 'tip') { show(document.getElementById('tip-error'), r.body.message || 'Check the tip.'); refreshTotals(); return; }
+          if (f === 'tip') { show(document.getElementById('tip-error'), r.body.message || tr('Check the tip.')); refreshTotals(); return; }
           if (f === 'discountCode') { setCode(''); show(discountError, r.body.message || tr('This code can’t be used on this order.')); return; }
-          if (f === 'shippingRate') { show(document.getElementById('shipping-error'), r.body.message || 'Pick a shipping option.'); refreshTotals(); return; }
+          if (f === 'shippingRate') { show(document.getElementById('shipping-error'), r.body.message || tr('Pick a shipping option.')); refreshTotals(); return; }
           if (f === 'buyer.country' && r.body.message) { setError('f-country', r.body.message); document.getElementById('f-country').focus(); return; }
           if (f.indexOf('lines') === 0) lineError(r.body.slug || '', tr('This piece is no longer for sale. Remove it from your cart.'));
           else if (idFor[f]) setError(idFor[f], tr('Please check this field.'));
@@ -1183,11 +1187,11 @@ function safeUrl(u) {
         }
         if (r.status === 403 && r.body.error === 'subscription_needs_account') {
           show(formError, tr('Subscriptions need an account, so we can email each renewal invoice. Sign in or create an account, then check out again.'));
-          var signIn = document.createElement('a'); signIn.href = '/account/login?next=/shop/checkout'; signIn.textContent = ' Sign in →'; formError.appendChild(signIn);
+          var signIn = document.createElement('a'); signIn.href = here('/account/login') + '?next=' + encodeURIComponent(here('/shop/checkout')); signIn.textContent = ' ' + tr('Sign in →'); formError.appendChild(signIn);
           return;
         }
         if (r.status === 400 && r.body.field === 'lines.plan') { lineError(r.body.slug || '', r.body.message || tr('That subscription option isn’t available any more.')); return; }
-        if (r.status === 403) { show(document.getElementById('turnstile-error') || formError, 'The check failed. Please retry it.'); if (window.turnstile) window.turnstile.reset(); return; }
+        if (r.status === 403) { show(document.getElementById('turnstile-error') || formError, tr('The check failed. Please retry it.')); if (window.turnstile) window.turnstile.reset(); return; }
         if (r.status === 429 && r.body.error === 'rate_limited') { show(formError, tr('Too many orders from this connection in the last hour. Please try again later, or email us.')); return; }
         if (r.status === 429) { show(formError, tr('You already have orders waiting for an invoice or payment. Pay or cancel one first, or email us.')); return; }
         if (r.status === 503 && r.body.error === 'payments_not_connected') { var closed = document.getElementById('not-taking-orders'); if (closed) closed.hidden = false; paymentsClosed = true; return; }

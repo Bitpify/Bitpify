@@ -33,6 +33,7 @@ if (!existsSync(config)) fail(`no wrangler.toml, wrangler.jsonc or wrangler.json
 let w;
 try { w = readConfig(config, readFileSync(config, 'utf8')); } catch (e) { fail(`could not read ${config}: ${e.message}`); }
 if (!w.database) fail(`no D1 database bound as DB in ${config}.`);
+if (!w.nodejsCompat) say(`Warning:   ${config} does not set compatibility_flags = ["nodejs_compat"]. Bitpify needs it from 1.4.0: add it before you deploy, or the build stops.`);
 const url = opt('--url')?.replace(/\/+$/, '') ?? w.url;
 const code = JSON.parse(readFileSync('package.json', 'utf8')).version;
 

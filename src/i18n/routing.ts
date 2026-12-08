@@ -13,6 +13,16 @@ const LOCAL = /^\/(?:|shop|collections|search|pages|blogs|policies|pay-with-bitc
 /** A storefront path. Never `//host` or `/\host`: browsers read those as another site. */
 export const localizable = (href: string) => !/^\/[/\\]/.test(href) && LOCAL.test(href);
 
+/**
+ * Pages listed for search engines in every language (hreflang, sitemap). Not yet: the shop's own pages, blog and
+ * policies (their text is not translated until content translations arrive, so each language would be a duplicate),
+ * and the customer account, password and review pages (never listed).
+ */
+export const listedInLanguages = (path: string) => localizable(path) && !/^\/(?:pages|blogs|policies|account|password|reviews)(?:[/?#]|$)/.test(path);
+
+/** Pages whose text is English only for now (the account, password and review pages): they render in English, with `lang="en"`, under any prefix. */
+export const englishOnly = (path: string) => /^\/(?:account|password|reviews)(?:[/?#]|$)/.test(path);
+
 /** `/fr/shop` → `{ lang: 'fr', rest: '/shop' }`, `/fr` → rest `/`; null when the first segment is not a language code. */
 export function splitLangPath(path: string): { lang: Lang; rest: string } | null {
   const m = /^\/([a-z]{2})(\/.*)?$/.exec(path);

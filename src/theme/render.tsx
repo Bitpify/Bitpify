@@ -188,7 +188,7 @@ const Slideshow: SectionFC = ({ n, ctx, index }) => {
         </div>
       ) : null}
       {many && s.autoplay ? <button type="button" class="t-ss-btn t-ss-pause" data-ss-pause aria-label={t('Pause slideshow')} aria-pressed="false"><span class="t-ss-bars" aria-hidden="true"></span></button> : null}
-      {many && s.show_dots ? <div class="t-ss-dots" data-ss-dots>{slides.map((_, i) => <button type="button" class="t-ss-dot" data-ss-dot={String(i)} aria-label={`Go to slide ${i + 1}`}></button>)}</div> : null}
+      {many && s.show_dots ? <div class="t-ss-dots" data-ss-dots>{slides.map((_, i) => <button type="button" class="t-ss-dot" data-ss-dot={String(i)} aria-label={t('Go to slide {n}', { n: i + 1 })}></button>)}</div> : null}
     </div>
   ));
 };
@@ -273,7 +273,7 @@ const ProductReviews: SectionFC = ({ n, ctx }) => {
     <div class="t-wrap reviews" id="reviews">
       <div class="t-head">
         {s.heading ? <h2 class="t-heading">{s.heading}</h2> : null}
-        {r.rating ? <div class="reviews-sum"><span class="reviews-avg">{roundRating(r.rating.avg).toFixed(1)}</span><Stars r={r.rating} count={false} /><span class="muted">{r.rating.count} review{r.rating.count === 1 ? '' : 's'}</span></div> : null}
+        {r.rating ? <div class="reviews-sum"><span class="reviews-avg">{roundRating(r.rating.avg).toFixed(1)}</span><Stars r={r.rating} count={false} /><span class="muted">{r.rating.count === 1 ? t('1 review') : t('{n} reviews', { n: r.rating.count })}</span></div> : null}
       </div>
       {r.sent ? <p class="notice" role="status">{t('Thank you! Your review will appear once the shop has read it.')}</p> : null}
       {r.list.length ? (

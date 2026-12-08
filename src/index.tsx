@@ -43,7 +43,7 @@ import { storeSuspended, suspendedStore } from './lib/managed';
 import ucp, { isUcpCall } from './routes/ucp';
 import { htmlCache } from './lib/htmlCache';
 import { shopLanguages, t, withLang, type Lang } from './i18n/index.ts';
-import { alternates, localizable, localizeAbsolute, localizeHref, prefixFor, splitLangPath, switcherHtml } from './i18n/routing.ts';
+import { alternates, englishOnly, listedInLanguages, localizable, localizeAbsolute, localizeHref, prefixFor, splitLangPath, switcherHtml } from './i18n/routing.ts';
 import { localizeHtml } from './i18n/rewrite.ts';
 import { escapeHtml } from './core/markdown';
 import { rateFreshUntil } from './lib/btcRate';
@@ -113,12 +113,18 @@ app.use('*', async (c, next) => {
   if (asked) {
     const search = new URL(c.req.url).search;
     if (asked === def && localizable(path) && c.req.method === 'GET') return c.redirect(path + search, 301);
-    if (asked === def || !others.includes(asked) || !localizable(path)) return c.text('Not found', 404, { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    // Not a page in a language that is on (/de/… on a shop without German, /fr/admin): route the address as it was
+    // typed, so the redirects manager (a link from a previous shop) and the usual 404 page still answer it.
+    if (asked === def || !others.includes(asked) || !localizable(path)) {
+      let ctx: typeof c.executionCtx | undefined;
+      try { ctx = c.executionCtx; } catch { /* none in some test runners */ }
+      return app.fetch(originalOf.get(c.req.raw) ?? c.req.raw, c.env, ctx);
+    }
   }
   if (!asked && BACK_OFFICE.test(path)) return next();
   const lang = asked ?? def;
   c.set('lang', lang);
-  await withLang(lang, () => next());
+  await withLang(englishOnly(path) ? 'en' : lang, () => next());
   if (!asked && !others.length) return;
   const prefix = prefixFor(lang, def);
   const res = c.res;
@@ -136,7 +142,7 @@ app.use('*', async (c, next) => {
   // Pages write canonical links from the shop's configured address (core/store.ts), so alternates use it too.
   const base = SHOP_URL;
   const multi = others.length > 0;
-  const head = multi && res.status === 200 && !/^\/(?:account|password)(?:\/|$)/.test(path)
+  const head = multi && res.status === 200 && listedInLanguages(path)
     ? alternates(base, path, def, others).map((a) => `<link rel="alternate" hreflang="${a.lang}" href="${escapeHtml(a.href)}">`).join('')
     : '';
   const switcher = multi && c.var.settings.language_switcher && !c.var.themeEditor
@@ -336,6 +342,7 @@ setPreviewApp(app);
 
 // /<code>/… → the same route without the prefix; the language travels with the new request (checked in the middleware above).
 const prefixedLang = new WeakMap<Request, Lang>();
+const originalOf = new WeakMap<Request, Request>();
 function fetchWithLang(req: Request, env: Env, ctx: ExecutionContext) {
   const url = new URL(req.url);
   const split = splitLangPath(url.pathname);
@@ -343,6 +350,7 @@ function fetchWithLang(req: Request, env: Env, ctx: ExecutionContext) {
   url.pathname = split.rest;
   const inner = new Request(url, req);
   prefixedLang.set(inner, split.lang);
+  originalOf.set(inner, req);
   return app.fetch(inner, env, ctx);
 }
 

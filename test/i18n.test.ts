@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { AVAILABLE, CATALOGUES, clientStrings, currentLang, numberLocale, shopLanguages, t, tj, withLang } from "../src/i18n/index.ts";
+import { AVAILABLE, CATALOGUES, LANG_CODES, clientStrings, currentLang, numberLocale, shopLanguages, t, tj, withLang } from "../src/i18n/index.ts";
 import { CLIENT_KEYS } from "../src/i18n/client.ts";
 import { alternates, localizable, localizeAbsolute, localizeHref, prefixFor, splitLangPath, switcherHtml } from "../src/i18n/routing.ts";
 
@@ -135,4 +135,10 @@ test("switcherHtml marks the current language and escapes the path", () => {
   assert.match(html, /<a aria-current="true" lang="fr">Français<\/a>/);
   assert.match(html, /href="\/shop\?q=&quot;&gt;&lt;x&gt;" hreflang="en" lang="en">English<\/a>/);
   assert.doesNotMatch(html, /"><x>/);
+});
+
+test("shop.js knows every language code (its link prefix comes only from this list)", () => {
+  const m = /var LANG_CODES = \[([^\]]*)\]/.exec(shopJs);
+  assert.ok(m, "LANG_CODES list in shop.js");
+  assert.deepEqual(m[1].split(",").map((x) => x.trim().replace(/'/g, "")).sort(), [...LANG_CODES].sort());
 });

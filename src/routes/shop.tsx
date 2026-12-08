@@ -21,7 +21,7 @@ import { claimIpSlot } from '../core/placeOrder';
 import { clientIp } from '../lib/util';
 import { escapeHtml } from '../core/markdown';
 import { shopLanguages } from '../i18n/index.ts';
-import { alternates } from '../i18n/routing.ts';
+import { alternates, listedInLanguages } from '../i18n/routing.ts';
 import { grantStorefrontPass, hasStorefrontPass, passwordMatches, safeNext, storefrontPassword } from '../lib/storefrontLock';
 import { PasswordPage } from '../views/password';
 import { abandonedReminder } from '../lib/email';
@@ -509,7 +509,7 @@ shop.get('/sitemap.xml', async (c) => {
   // With more than one language: every page in every language, each entry listing the others (hreflang).
   const { def, others } = shopLanguages(c.var.settings);
   const entry = (u: string) => {
-    if (!others.length) return `  <url><loc>${SHOP_URL}${u}</loc></url>`;
+    if (!others.length || !listedInLanguages(u)) return `  <url><loc>${SHOP_URL}${u}</loc></url>`;
     const alt = alternates(SHOP_URL, u, def, others);
     const links = alt.map((a) => `<xhtml:link rel="alternate" hreflang="${a.lang}" href="${escapeHtml(a.href)}"/>`).join('');
     return alt.filter((a) => a.lang !== 'x-default').map((a) => `  <url><loc>${escapeHtml(a.href)}</loc>${links}</url>`).join('\n');

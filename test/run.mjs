@@ -4147,13 +4147,21 @@ console.log('Languages (src/i18n)');
     ok((x.status === 404 || x.status === 400) && !x.loc, `${p}: no redirect to another site`, `${x.status} ${x.loc}`);
   }
   for (const p of ['/fr/admin', '/fr/api/cms/me', '/fr/media/x.webp', '/fr/health', '/de/shop', '/xx/shop']) ok((await v.get(p)).status === 404, `${p}: not found`);
+  await admin.post('/admin/redirects/new', { from: '/de/products/old-bar', to: '/shop/silver-bar-1oz', status: '301' });
+  await admin.post('/admin/redirects/new', { from: '/fr/products/old-bar', to: '/shop/silver-bar-1oz', status: '301' });
+  x = await v.get('/de/products/old-bar');
+  ok(x.status === 301 && x.loc === '/shop/silver-bar-1oz', 'a redirect from a previous shop under a language code that is not on still works', `${x.status} ${x.loc}`);
+  x = await v.get('/fr/products/old-bar');
+  ok(x.status === 301 && x.loc === '/shop/silver-bar-1oz', 'and under one that is on, for an address that is not a store page', `${x.status} ${x.loc}`);
+  sql("DELETE FROM redirects WHERE from_path IN ('/de/products/old-bar', '/fr/products/old-bar')");
   x = await v.get('/fr/account');
   ok(x.status >= 300 && x.status < 400 && x.loc?.startsWith('/fr/account/login'), 'a redirect keeps the language', `${x.status} ${x.loc}`);
   x = await v.get('/fr/account/login');
-  ok(x.status === 200 && x.text.includes('<html lang="fr"') && !x.text.includes('rel="alternate" hreflang='), 'account pages are prefixed but not listed for search engines');
+  ok(x.status === 200 && x.text.includes('<html lang="en"') && x.text.includes('data-lang-prefix="/fr"') && x.text.includes('href="/fr/shop"') && !x.text.includes('rel="alternate" hreflang='), 'account pages keep the prefix in their links, show in English until they are translated, and are not listed for search engines');
   x = await v.get('/fr/search?q=silver');
   ok(x.status === 200 && x.text.includes('Rechercher'), 'search works under the prefix');
   x = await v.get('/sitemap.xml');
+  ok(!/<loc>[^<]*\/fr\/(?:pages|blogs|policies)\//.test(x.text), 'the shop’s own pages, blog and policies are listed once until they can be translated');
   ok(x.text.includes('xmlns:xhtml=') && x.text.includes('/fr/shop/silver-bar-1oz') && /<xhtml:link rel="alternate" hreflang="fr" href="[^"]*\/fr\/shop\/silver-bar-1oz"\/>/.test(x.text), 'the sitemap lists each page in each language with alternates');
   // Cached pages are kept per language.
   const HC = 'x-bitpify-cache';

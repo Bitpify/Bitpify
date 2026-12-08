@@ -128,7 +128,7 @@ export const Toast: FC<{ f: import('../lib/auth').Flash | null }> = ({ f }) => {
       <div class={`toast banner banner-${f.kind}`} role={f.kind === 'err' ? 'alert' : 'status'} data-toast={f.kind} data-field={f.field} tabindex={-1}>
         <ToneIcon tone={f.kind} />
         <span class="toast-msg">{f.msg}{f.cta ? <> <a class="banner-cta" href={f.cta.href}>{f.cta.label}</a></> : null}</span>
-        <button type="button" class="toast-x" data-toast-close aria-label="Dismiss message">×</button>
+        <button type="button" class="toast-x" data-toast-close aria-label={t('Dismiss message')}>×</button>
       </div>
     </div>
   );
@@ -139,7 +139,7 @@ export const Banner: FC<{ tone: 'ok' | 'err' | 'warn' | 'info'; id?: string; tit
   <div class={`notice notice-${tone}`} role={tone === 'err' ? 'alert' : 'status'} data-notice={id}>
     <ToneIcon tone={tone} />
     <div class="notice-body">{title ? <b>{title}</b> : null}{title && children ? ' ' : null}{children}</div>
-    {id ? <button type="button" class="toast-x" data-notice-close aria-label="Dismiss">×</button> : null}
+    {id ? <button type="button" class="toast-x" data-notice-close aria-label={t('Dismiss')}>×</button> : null}
   </div>
 );
 
