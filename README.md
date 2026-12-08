@@ -89,31 +89,55 @@ Open <http://127.0.0.1:8787> for the shop. The admin is at <http://127.0.0.1:878
 
 Everything below ships in the box and is covered by the test suite. [CHANGELOG.md](CHANGELOG.md) has the detail behind each line.
 
+> [!NOTE]
+> **New in 1.4:** sell in up to seven languages (off until you turn one on), each at its own addresses, with your content translated by hand or drafted by Google Cloud Translation. 1.4.1 adds a monthly limit on those drafts. See [docs/i18n.md](docs/i18n.md) and the [CHANGELOG](CHANGELOG.md).
+
 <table>
 <tr>
 <td width="50%" valign="top">
 
 **🛍️ Storefront**
 
-- Home, shop grid, collection pages, product pages, blog and pages
-- Store search across products, collections, pages and posts
-- Cart page or slide-in drawer, with a discount code box
+- Home, shop grid, collections, product pages, blog and pages
+- Search across products, collections, pages and posts
+- Cart page or slide-in drawer, with discount codes
 - Prices in BTC first with your currency underneath, or fixed BTC prices
-- Server-rendered, with canonical links, structured data, a sitemap and a redirects manager
-- Optional page caching for anonymous visitors (off by default; [docs/html-caching.md](docs/html-caching.md))
-- An optional read-only catalog for AI shopping agents, using the Universal Commerce Protocol (UCP; off by default; [docs/ucp.md](docs/ucp.md))
-- Sell in more than one language: each language gets its own addresses (`/fr/shop`), with hreflang links, a sitemap per language and a switcher. Translate your own products, collections, pages, blog and policies with a Translate button on each, by hand or with Google Cloud Translation (optional, your own key; drafts are marked until approved). French, German, Spanish, Portuguese, Italian and Ukrainian are in as beta, drafted by Claude and awaiting a native speaker's review. Emails go out in the shopper's language (off by default; [docs/i18n.md](docs/i18n.md))
+- A password page while you build
 
 </td>
 <td width="50%" valign="top">
 
 **🎨 Theme editor**
 
-- Live visual editor with desktop, mobile and full-screen preview
-- Drafts stay private until you publish, and every version can be restored
-- Colour schemes, 26 self-hosted fonts and a styled cart and checkout
-- Sections for shops and for sites that explain: hero, slideshow, video, FAQ, pricing, stats, timeline and more
-- Built-in themes (Shop and Launch), plus a password page while you build
+- Live editor with desktop, mobile and full-screen preview
+- Private drafts; every published version can be restored
+- Colour schemes, 26 self-hosted fonts, a styled cart and checkout
+- Sections: hero, slideshow, video, FAQ, pricing, stats, timeline and more
+- Built-in themes: Shop and Launch
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**🌍 Languages**
+
+- English plus French, German, Spanish, Portuguese, Italian and Ukrainian, off until you turn one on
+- The six are beta: drafted by Claude, awaiting a native speaker's review
+- Each language at its own addresses (`/fr/shop`); emails in the shopper's language
+- Translate products, collections, pages, blog and policies
+- Optional Google Cloud Translation drafts, with a monthly limit · [docs/i18n.md](docs/i18n.md)
+
+</td>
+<td width="50%" valign="top">
+
+**🔎 Search engines and discovery**
+
+- Server-rendered pages with canonical links and structured data
+- A sitemap and hreflang links for every language
+- Search titles and descriptions per product, collection, page and post
+- A redirects manager, and optional page caching ([docs](docs/html-caching.md))
+- Optional read-only catalog for AI shopping agents, UCP ([docs](docs/ucp.md))
 
 </td>
 </tr>
@@ -122,23 +146,22 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 
 **📦 Catalog and inventory**
 
-- Up to 3 options per product, each variant with its own price, stock, SKU and photo
-- Digital products: file downloads with limits, and licence keys
-- Pre-orders, compare-at price, cost per item, barcode and vendor
+- Up to 3 options per product; each variant has its own price, stock, SKU and photo
+- Digital products: download limits and licence keys
+- Pre-orders, pay what you want, compare-at price and cost per item
 - Collections by hand or by rule (tag, type, price, stock)
-- Available and Committed stock per variant, CSV import and export
+- Available and Committed stock, CSV import and export
 
 </td>
 <td width="50%" valign="top">
 
 **₿ Bitcoin payments**
 
-- On-chain payments to your own BTCPay Server, with the invoice created at checkout
-- Stock is held while the invoice is open and released if it expires
-- Payment issues: underpaid, overpaid, paid twice or paid late, each with a one-click fix
-- Refunds as BTCPay pull payments, from the order page
-- The on-chain transaction id is kept with each paid order; show it to buyers with an explorer link of your choice (off by default)
-- The connection is edited in Settings and tested before it is saved
+- On-chain to your own OpenTill or BTCPay Server, connected and tested in Settings
+- Stock held while the invoice is open, released if it expires
+- Underpaid, overpaid, paid twice or late: a one-click fix each
+- Refunds from the order page (BTCPay pull payments; OpenTill: from your wallet)
+- Transaction id kept per order, with an optional explorer link
 
 </td>
 </tr>
@@ -147,7 +170,7 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 
 **🧾 Orders and fulfilment**
 
-- Payment and fulfilment badges, tabs, tags, saved views and bulk actions
+- Badges, tabs, tags, saved views and bulk actions
 - Draft orders, and edit a request before you invoice it
 - Partial shipments, tracking per parcel, packing slips and invoices
 - Returns with restock and refund
@@ -158,12 +181,11 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 
 **🚚 Shipping and taxes**
 
-- Shipping zones with flat, free-over and weight-based rates; pickup (address shown only once paid) and parcel locker rates; a phone rule per zone
-- Tracking links for any carrier, live status for Nova Poshta, DHL, InPost and Ukrposhta
-- VAT per country: not charged, included in prices, or added at checkout
-- Order limits per item, per email and per IP
-- Carts of only digital products ask for no address and no shipping
-- Phone number at checkout: required, optional or not asked at all
+- Zones with flat, free-over and weight-based rates
+- Pickup (address shown once paid) and parcel lockers
+- Live tracking for Nova Poshta, DHL, InPost and Ukrposhta; links for any carrier
+- VAT per country: none, included or added at checkout
+- Phone rule per zone; digital-only carts skip the address
 
 </td>
 </tr>
@@ -172,11 +194,11 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 
 **👤 Customers and accounts**
 
-- Shoppers sign in with a password or an emailed code, with optional two-step sign-in
-- Order history, tracking, buy again, return requests and saved addresses
-- Shoppers can download all their data or delete their account
-- Customer list with private notes and tags, saved segments, CSV import and export
-- Product reviews with verified-buyer badges and moderation, off until you turn them on
+- Sign in with a password or an emailed code, optional two-step
+- Order history, tracking, buy again, returns and saved addresses
+- Shoppers can download their data or delete their account
+- Customer notes, tags, saved segments, CSV import and export
+- Product reviews with verified buyers and moderation (off by default)
 
 </td>
 <td width="50%" valign="top">
@@ -184,9 +206,9 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 **💌 Selling and marketing**
 
 - Discount codes and automatic discounts: amount off, buy X get Y, free shipping
-- Subscribe and save: every renewal is a new order with its own Bitcoin invoice
-- Bitpify Email: campaigns from blocks, scheduling, welcome and win-back automations
-- Click counts per link with no open pixel, and bounces unsubscribe automatically
+- Subscribe and save: every renewal gets its own Bitcoin invoice
+- Bitpify Email: block-built campaigns, scheduling and automations
+- Click counts with no open pixel; bounces unsubscribe automatically
 - Abandoned-checkout recovery, by hand or automatically
 
 </td>
@@ -196,22 +218,22 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 
 **🔐 Security and privacy**
 
-- Names, emails, addresses and phones sealed with X25519 and AES-256-GCM before they reach D1
-- Erased 30 days after delivery; every view or export is written to an access log
-- Cloudflare Access, passkeys or authenticator codes, and breach-checked passwords
+- Names, emails, addresses and phones sealed (X25519, AES-256-GCM)
+- Erased 30 days after delivery; every view or export is logged
+- Cloudflare Access, passkeys or authenticator codes, breach-checked passwords
 - A strict content security policy with no inline scripts
-- Fails closed: missing keys mean a 503, not a half-working shop
+- Order limits per item, email and IP; fails closed without its keys
 
 </td>
 <td width="50%" valign="top">
 
 **🧰 Team and operations**
 
-- Staff with per-area access (none, view only or can edit); cost per item is its own permission, and refunds, marking paid and erasing stay with the owner
+- Staff access per area; money actions stay with the owner
 - An owner-only activity log of every change
-- Home and Analytics: visitors, sales in BTC, conversion, funnel and top products, with no cookies
-- Signed webhooks for orders, payment issues, subscriptions and reviews, and alerts on ntfy or Telegram
-- Managed-hosting switches: owner claim link, forced two-step sign-in, suspend and a health check
+- Analytics with no cookies: visitors, sales in BTC, funnel, top products
+- Signed webhooks, and alerts on ntfy or Telegram
+- Managed-hosting switches: claim link, forced two-step, suspend, health check
 
 </td>
 </tr>
