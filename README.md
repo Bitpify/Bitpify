@@ -518,7 +518,7 @@ npx wrangler d1 migrations apply bitpify --remote # applies only the new migrati
 npx wrangler deploy
 ```
 
-`upgrade:check` only reads. It shows the version running at your `PUBLIC_URL` (the `CORE_VERSION` variable, if you set it), the migrations that `migrations apply` will run, and the release notes you are crossing. It exits with 1 if the database is ahead of your checkout or a migration says it needs a manual step, and with 2 if it could not check. `--local` checks the `wrangler dev` database; `--config` and `--url` point it elsewhere.
+`upgrade:check` only reads. It shows the version running at your `PUBLIC_URL` (the `CORE_VERSION` variable, if you set it), the migrations that `migrations apply` will run, and the release notes you are crossing. It exits with 1 if the database is ahead of your checkout or a migration says it needs a manual step, and with 2 if it could not check. It reads `wrangler.toml`, or `wrangler.jsonc` on a copy made with the Deploy to Cloudflare button, and works on Windows too. `--local` checks the `wrangler dev` database; `--config` and `--url` point it elsewhere (a `wrangler.jsonc` usually has no `PUBLIC_URL`: pass `--url`).
 
 Migrations run before the deploy. So far they only add tables and columns, so the running version keeps working until the new one replaces it; the changelog says so if a release ever breaks that.
 

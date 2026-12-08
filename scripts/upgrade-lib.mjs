@@ -4,7 +4,7 @@
 // Pure helpers for scripts/upgrade-check.mjs (tested in test/upgrade-check.test.ts). No I/O here.
 
 /** A migration that needs more than `wrangler d1 migrations apply` says so in a header line: `-- upgrade: <what to do>`. */
-export const MARKER = /^--\s*upgrade:\s*(.+)$/gim;
+export const MARKER = /^--[ \t]*upgrade:[ \t]*(.*)$/gim;
 
 const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -15,9 +15,49 @@ export function readWrangler(text) {
   const db = blocks.find((b) => field(b, 'binding') === 'DB');
   const database = db ? field(db, 'database_name') : undefined;
   const dir = (db && field(db, 'migrations_dir')) || 'migrations';
+  const table = (db && field(db, 'migrations_table')) || 'd1_migrations';
   const url = text.match(/^\s*PUBLIC_URL\s*=\s*"(https?:\/\/[^"]+)"/m)?.[1];
-  return { database: database && NAME.test(database) ? database : undefined, migrationsDir: dir, url: url?.replace(/\/+$/, '') };
+  return clean(database, dir, table, url);
 }
+
+const clean = (database, dir, table, url) => ({
+  database: typeof database === 'string' && NAME.test(database) ? database : undefined,
+  migrationsDir: typeof dir === 'string' && dir ? dir : 'migrations',
+  migrationsTable: typeof table === 'string' && NAME.test(table) ? table : 'd1_migrations',
+  url: typeof url === 'string' && /^https?:\/\//.test(url) ? url.replace(/\/+$/, '') : undefined,
+});
+
+/** JSON with comments and trailing commas, as wrangler.jsonc allows. Strings are kept as they are (a URL's // too). */
+export function parseJsonc(text) {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j;
+    } else if (ch === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+      out += '\n';
+    } else if (ch === '/' && text[i + 1] === '*') {
+      i = text.indexOf('*/', i + 2);
+      if (i < 0) break;
+      i++;
+    } else out += ch;
+  }
+  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+}
+
+/** The same fields from wrangler.jsonc or wrangler.json (the Deploy to Cloudflare template ships wrangler.jsonc). */
+export function readWranglerJson(text) {
+  const j = parseJsonc(text);
+  const db = Array.isArray(j?.d1_databases) ? j.d1_databases.find((d) => d?.binding === 'DB') : undefined;
+  return clean(db?.database_name, db?.migrations_dir, db?.migrations_table, j?.vars?.PUBLIC_URL);
+}
+
+/** Pick the reader by file name. */
+export const readConfig = (name, text) => (/\.jsonc?$/i.test(name) ? readWranglerJson(text) : readWrangler(text));
 
 /** Migration files in apply order. */
 export const migrationFiles = (names) => names.filter((n) => /^\d{4}_[A-Za-z0-9_-]+\.sql$/.test(n)).sort();
@@ -33,17 +73,18 @@ export function plan(files, applied) {
 }
 
 /** The `-- upgrade:` lines of one migration file. */
-export const manualSteps = (sql) => [...sql.matchAll(MARKER)].map((m) => m[1].trim());
+export const manualSteps = (sql) => [...sql.matchAll(MARKER)].map((m) => m[1].trim() || 'a manual step: read this migration\'s header');
 
 const parse = (v) => {
-  const m = String(v ?? '').trim().replace(/^v/, '').match(/^(\d+)\.(\d+)\.(\d+)/);
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  const m = String(v ?? '').trim().replace(/^v/, '').match(/^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?/);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] ? 0 : 1] : null;
 };
 /** -1, 0 or 1; null when either is not a x.y.z version (CORE_VERSION is free text: a commit is fine). */
 export function compare(a, b) {
   const x = parse(a), y = parse(b);
   if (!x || !y) return null;
-  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+  // A pre-release (1.3.0-rc.1) comes before its release; two pre-releases of one version compare equal.
+  for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
   return 0;
 }
 

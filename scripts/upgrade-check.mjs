@@ -11,19 +11,21 @@
 //   npm run upgrade:check -- --local           # the local `wrangler dev` database
 //   npm run upgrade:check -- --config wrangler.prod.toml --url https://shop.example.com
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { changelogBetween, compare, manualSteps, migrationFiles, plan, readWrangler, rowsOf } from './upgrade-lib.mjs';
+import { dirname, join } from 'node:path';
+import { changelogBetween, compare, manualSteps, migrationFiles, plan, readConfig, rowsOf } from './upgrade-lib.mjs';
 
 const args = process.argv.slice(2);
 const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
 const local = args.includes('--local');
-const config = opt('--config') ?? 'wrangler.toml';
+const config = opt('--config') ?? ['wrangler.toml', 'wrangler.jsonc', 'wrangler.json'].find((f) => existsSync(f)) ?? 'wrangler.toml';
 const say = (s = '') => process.stdout.write(`${s}\n`);
 const fail = (s) => { process.stderr.write(`upgrade:check: ${s}\n`); process.exit(2); };
 
-if (!existsSync(config)) fail(`${config} not found. Run this in your Bitpify folder, or pass --config <file>.`);
-const w = readWrangler(readFileSync(config, 'utf8'));
+if (!existsSync(config)) fail(`no wrangler.toml, wrangler.jsonc or wrangler.json here. Run this in your Bitpify folder, or pass --config <file>.`);
+let w;
+try { w = readConfig(config, readFileSync(config, 'utf8')); } catch (e) { fail(`could not read ${config}: ${e.message}`); }
 if (!w.database) fail(`no D1 database bound as DB in ${config}.`);
 const url = opt('--url')?.replace(/\/+$/, '') ?? w.url;
 const code = JSON.parse(readFileSync('package.json', 'utf8')).version;
@@ -33,7 +35,9 @@ let deployed = null;
 if (!local && url && /^https?:\/\//.test(url)) {
   try {
     const r = await fetch(`${url}/health`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10_000) });
-    deployed = (await r.json().catch(() => ({}))).version ?? null;
+    const v = (await r.json().catch(() => ({}))).version;
+    // Free text the host set: keep it printable and short.
+    deployed = typeof v === 'string' ? v.replace(/[^\x20-\x7e]/g, '').slice(0, 80) || null : null;
     say(`Deployed:  ${deployed ?? 'unknown (CORE_VERSION is not set)'} at ${url}`);
   } catch (e) {
     say(`Deployed:  unknown (${url}/health did not answer: ${e.message})`);
@@ -44,15 +48,18 @@ say(`This code: ${code}`);
 // 2. What `migrations apply` will run. d1_migrations is wrangler's own table; it does not exist on a new database.
 let applied = [];
 try {
-  const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-  const out = execFileSync(npx, ['wrangler', 'd1', 'execute', w.database, local ? '--local' : '--remote', '--config', config, '--json', '--command', 'SELECT name FROM d1_migrations ORDER BY id'],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' });
+  // Wrangler's own JS run by this node, with no shell in between: every argument arrives as it is, on Windows too.
+  const req = createRequire(join(process.cwd(), 'package.json'));
+  const bin = join(dirname(req.resolve('wrangler/package.json')), 'bin', 'wrangler.js');
+  const out = execFileSync(process.execPath, [bin, 'd1', 'execute', w.database, local ? '--local' : '--remote', '--config', config, '--json', '--command', `SELECT name FROM ${w.migrationsTable} ORDER BY id`],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 });
   applied = rowsOf(JSON.parse(out.slice(out.indexOf('[')))).map((r) => r.name).filter((n) => typeof n === 'string');
 } catch (e) {
   const msg = `${e.stdout ?? ''}${e.stderr ?? ''}${e.message ?? ''}`;
-  if (!/no such table: d1_migrations/i.test(msg)) fail(`could not read the applied migrations from ${w.database}${local ? ' (local)' : ''}.\n${msg.trim().split('\n').slice(-5).join('\n')}`);
+  if (!new RegExp(`no such table: ${w.migrationsTable}`, 'i').test(msg)) fail(`could not read the applied migrations from ${w.database}${local ? ' (local)' : ''}.\n${msg.trim().split('\n').slice(-5).join('\n')}`);
 }
-const files = migrationFiles(readdirSync(w.migrationsDir));
+let files;
+try { files = migrationFiles(readdirSync(w.migrationsDir)); } catch { fail(`the migrations folder ${w.migrationsDir} was not found. Run this in your Bitpify folder.`); }
 const { pending, unknown } = plan(files, applied);
 
 let refuse = false;

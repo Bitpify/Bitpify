@@ -7,15 +7,21 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 // @ts-ignore: a plain .mjs script with no type declarations
-import { changelogBetween, compare, manualSteps, migrationFiles, plan, readWrangler, rowsOf } from "../scripts/upgrade-lib.mjs";
+import { changelogBetween, compare, manualSteps, migrationFiles, plan, readConfig, readWrangler, rowsOf } from "../scripts/upgrade-lib.mjs";
 
 test("reads the DB binding and PUBLIC_URL from wrangler.toml", () => {
   const w = readWrangler(readFileSync("wrangler.example.toml", "utf8"));
-  assert.deepEqual(w, { database: "bitpify", migrationsDir: "migrations", url: "https://shop.example.com" });
+  assert.deepEqual(w, { database: "bitpify", migrationsDir: "migrations", migrationsTable: "d1_migrations", url: "https://shop.example.com" });
   const two = `[[d1_databases]]\nbinding = "OTHER"\ndatabase_name = "x"\n\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "my-shop"\n[vars]\nPUBLIC_URL = "https://a.example.com/"\n`;
-  assert.deepEqual(readWrangler(two), { database: "my-shop", migrationsDir: "migrations", url: "https://a.example.com" });
+  assert.deepEqual(readWrangler(two), { database: "my-shop", migrationsDir: "migrations", migrationsTable: "d1_migrations", url: "https://a.example.com" });
   assert.equal(readWrangler(`[[d1_databases]]\nbinding = "DB"\ndatabase_name = "x; rm -rf /"\n`).database, undefined, "a name that isn't a plain name is refused");
   assert.equal(readWrangler("").database, undefined);
+});
+
+test("reads the Deploy to Cloudflare template's wrangler.jsonc", () => {
+  assert.deepEqual(readConfig("wrangler.jsonc", readFileSync("deploy/wrangler.jsonc", "utf8")), { database: "bitpify", migrationsDir: "migrations", migrationsTable: "d1_migrations", url: undefined });
+  const j = `{ // c\n "vars": { "PUBLIC_URL": "https://b.example.com/", }, /* block */\n "d1_databases": [{ "binding": "DB", "database_name": "s-shop", "migrations_table": "mig", },],\n}`;
+  assert.deepEqual(readConfig("x.jsonc", j), { database: "s-shop", migrationsDir: "migrations", migrationsTable: "mig", url: "https://b.example.com" }, "comments, trailing commas, // inside a string");
 });
 
 test("plans the pending migrations and spots a database ahead of the code", () => {
@@ -29,6 +35,7 @@ test("plans the pending migrations and spots a database ahead of the code", () =
 test("finds manual steps, and no shipped migration has one (the 1.x promise)", () => {
   assert.deepEqual(manualSteps("-- upgrade: run x first\n-- Upgrade:  then y \nSELECT 1; -- upgrade: not a header? still a line start only\n"), ["run x first", "then y"]);
   assert.deepEqual(manualSteps("-- Upgrading notes are fine\nALTER TABLE t ADD c;"), []);
+  assert.deepEqual(manualSteps("-- upgrade:\nALTER TABLE t ADD c;"), ["a manual step: read this migration's header"], "a bare marker still stops, without taking the next line");
   for (const f of migrationFiles(readdirSync("migrations")))
     assert.deepEqual(manualSteps(readFileSync(`migrations/${f}`, "utf8")), [], `${f} needs a manual step: that only comes with a new major version`);
 });
@@ -39,6 +46,8 @@ test("compares versions and picks the CHANGELOG sections crossed", () => {
   assert.equal(compare("1.2.0", "1.2.0"), 0);
   assert.equal(compare("abc1234", "1.2.0"), null, "a commit as CORE_VERSION");
   assert.equal(compare(null, "1.2.0"), null);
+  assert.equal(compare("1.3.0-rc.1", "1.3.0"), -1, "a pre-release comes before its release");
+  assert.equal(compare("1.3.0", "1.3.0-rc.1"), 1);
   const log = "# Changelog\n\n## Unreleased\n\nx\n\n## 1.2.0 — 2026-12-08\n\nb\n\n## 1.1.0 — 2026-12-07\n\na\n\n## 1.0.0\n\nz\n";
   assert.deepEqual(changelogBetween(log, "1.0.0", "1.2.0").map((p: string) => p.split("\n")[0]), ["## 1.2.0 — 2026-12-08", "## 1.1.0 — 2026-12-07"]);
   assert.deepEqual(changelogBetween(log, "1.2.0", "1.2.0"), []);
