@@ -333,6 +333,8 @@ export interface Settings {
   language_switcher: number;
   /** 1 = the storefront shows a machine translation only once someone has approved or edited it (core/translations.ts). */
   machine_translation_approval: number;
+  /** Characters a month the owner lets machine translation send (core/translations.ts); 0 = no limit. Default 500k, Google's free allowance. */
+  machine_translation_monthly_chars: number;
   /** 1 = save checkouts that get an email but no order (Orders → Abandoned checkouts, lib/checkouts.ts). */
   abandoned_checkouts: number;
   /** Phone number at checkout for orders that ship: 'required' (default), 'optional', or 'off' (not asked, never kept). core/store.ts PHONE_POLICY. */

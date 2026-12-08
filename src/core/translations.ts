@@ -211,3 +211,33 @@ export async function langTranslations(db: D1Database, lang: Lang): Promise<Map<
   }
   return out;
 }
+
+// ── Machine translation budget (migrations/0057) ─────────────────────────
+
+/** The usage row's key: the calendar month in UTC, 'YYYY-MM'. */
+export const usageMonth = (at = Date.now()) => new Date(at).toISOString().slice(0, 7);
+
+/** Characters sent to the provider this month. */
+export async function machineUsage(db: D1Database, month = usageMonth()): Promise<number> {
+  return (await db.prepare('SELECT chars FROM machine_translation_usage WHERE month = ?1').bind(month).first<{ chars: number }>())?.chars ?? 0;
+}
+
+/**
+ * Reserves `n` characters of this month's budget before a request is sent: false (nothing reserved) when that would
+ * pass `budget`. One conditional UPDATE, so two presses at once can never both squeeze past the limit. `budget` 0 or
+ * less means no limit; the characters are still counted.
+ */
+export async function reserveMachineChars(db: D1Database, n: number, budget: number, month = usageMonth()): Promise<boolean> {
+  if (!(n > 0)) return true;
+  const res = await db.batch([
+    db.prepare('INSERT INTO machine_translation_usage (month, chars) VALUES (?1, 0) ON CONFLICT (month) DO NOTHING').bind(month),
+    db.prepare('UPDATE machine_translation_usage SET chars = chars + ?2 WHERE month = ?1 AND (?3 <= 0 OR chars + ?2 <= ?3)').bind(month, n, budget),
+  ]);
+  return (res[1]?.meta?.changes ?? 0) === 1;
+}
+
+/** Gives back characters reserved for a request that failed (the provider bills only what it translated). */
+export async function releaseMachineChars(db: D1Database, n: number, month: string): Promise<void> {
+  if (!(n > 0)) return;
+  await db.prepare('UPDATE machine_translation_usage SET chars = MAX(0, chars - ?2) WHERE month = ?1').bind(month, n).run();
+}

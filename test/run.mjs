@@ -4194,6 +4194,19 @@ console.log('Languages (src/i18n)');
   await v.get(`/fr${P}`); ok((await v.get(`/fr${P}`)).headers.get('x-bitpify-cache') === 'hit', 'the French page is cached');
   await admin.post('/admin/products/silver-bar-1oz/translate', { lang: 'fr', name: 'Lingot fin 1 oz' });
   ok((await v.get(`/fr${P}`)).text.includes('Lingot fin 1 oz'), 'a saved translation shows at once, cache or not');
+  // 1.4.1: the switcher never links to another site, and a POST under a language that is off is a plain 404.
+  for (const evil of ['//evil.example/x', '/%5Cevil.example']) {
+    x = await v.get(evil);
+    const nav = x.text.split('<nav class="lang-switch"')[1] ?? '';
+    ok(nav.includes('href="/fr/"') && !/href="[^"]*evil\.example/.test(x.text), `the switcher on ${evil} links to each language's home page, not to that address`);
+  }
+  x = await v.post('/de/account/login', { email: 'a@example.com', password: 'x' });
+  ok(x.status === 404, 'a POST under a language that is off answers 404');
+  // The monthly machine translation limit: the owner's, set on Translate missing text.
+  x = await admin.follow(await admin.post('/admin/theme/translate/limit', { machine_translation_monthly_chars: '12000' }));
+  ok(one("SELECT value v FROM cms_settings WHERE key = 'machine_translation_monthly_chars'")?.v === '12000' && x.text.includes('Limit saved') && !!one("SELECT 1 x FROM cms_activity WHERE what = 'Machine translation limit: 12000 characters a month'"), 'the owner sets the monthly machine translation limit (logged)');
+  x = await admin.follow(await admin.post('/admin/theme/translate/limit', { machine_translation_monthly_chars: '-5' }));
+  ok(one("SELECT value v FROM cms_settings WHERE key = 'machine_translation_monthly_chars'")?.v === '12000' && x.text.includes('Enter a whole number'), 'a bad limit is refused');
   sql("UPDATE cms_settings SET value = '0' WHERE key = 'html_cache'");
   x = await admin.post('/admin/products/silver-bar-1oz/translate', { lang: 'fr', name: '' });
   ok(one("SELECT value v FROM translations WHERE entity = 'product' AND entity_id = 'silver-bar-1oz' AND lang = 'fr' AND field = 'name'")?.v === 'Lingot fin 1 oz' && (await admin.follow(x)).text.includes('Nothing to save'), 'a form with no fields changes nothing and says so');
