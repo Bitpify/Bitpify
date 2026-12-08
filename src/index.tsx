@@ -124,7 +124,7 @@ app.use('*', async (c, next) => {
   if (!asked && BACK_OFFICE.test(path)) return next();
   const lang = asked ?? def;
   c.set('lang', lang);
-  await withLang(lang, () => next());
+  await withLang(lang, () => next(), lang === def ? null : lang);
   if (!asked && !others.length) return;
   const prefix = prefixFor(lang, def);
   const res = c.res;

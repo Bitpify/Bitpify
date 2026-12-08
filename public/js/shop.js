@@ -1087,7 +1087,7 @@ function safeUrl(u) {
       if (note) buyer.note = note;
       var acks = { payInvoicedAmount: true, readPayPage: true };
       if (checked('f-ack-optional')) acks.optional = true;
-      var payload = { lines: lines, buyer: buyer, acks: acks, turnstileToken: token(), website: '' };
+      var payload = { lines: lines, buyer: buyer, acks: acks, turnstileToken: token(), website: '', lang: document.documentElement.lang || '' };
       var tip = selectedTip();
       if (tip === 'bad') return { errors: [{ field: 'tip', msg: tr('Enter the tip as an amount, like 2.00, or pick another option.') }] };
       if (tip) payload.tip = tip;

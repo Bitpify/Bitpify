@@ -14,11 +14,11 @@ const LOCAL = /^\/(?:|shop|collections|search|pages|blogs|policies|pay-with-bitc
 export const localizable = (href: string) => !/^\/[/\\]/.test(href) && LOCAL.test(href);
 
 /**
- * Pages listed for search engines in every language (hreflang, sitemap). Not yet: the shop's own pages, blog and
- * policies (their text is not translated until content translations arrive, so each language would be a duplicate),
- * and the customer account, password and review pages (never listed).
+ * Pages listed for search engines in every language (hreflang, sitemap): every storefront page except the customer
+ * account, password and review pages. The shop's own pages, blog and policies are translated in the admin
+ * (core/translations.ts); a field with no translation shows the default language's text.
  */
-export const listedInLanguages = (path: string) => localizable(path) && !/^\/(?:pages|blogs|policies|account|password|reviews)(?:[/?#]|$)/.test(path);
+export const listedInLanguages = (path: string) => localizable(path) && !/^\/(?:account|password|reviews)(?:[/?#]|$)/.test(path);
 
 /** `/fr/shop` → `{ lang: 'fr', rest: '/shop' }`, `/fr` → rest `/`; null when the first segment is not a language code. */
 export function splitLangPath(path: string): { lang: Lang; rest: string } | null {

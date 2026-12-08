@@ -226,7 +226,7 @@ r.get('/preferences', async (c) => {
         </Annotated>
       </form>
       <form method="post" action="/admin/theme/preferences/languages">
-        <Annotated id="languages" title="Languages" about="Sell in more than one language. The default language keeps your current addresses; each other language gets its own, like /fr/shop, with links between them for search engines and a switcher for shoppers. Shop text that Bitpify writes (buttons, cart, checkout) comes translated; translating your products and pages comes in a later release.">
+        <Annotated id="languages" title="Languages" about="Sell in more than one language. The default language keeps your current addresses; each other language gets its own, like /fr/shop, with links between them for search engines and a switcher for shoppers. Shop text that Bitpify writes (buttons, cart, checkout) comes translated. Translate your own products, collections, pages, blog and policies with the Translate button on each one's page.">
           <div class="card">
             <div class="field">
               <label for="lang-default">Default language</label>

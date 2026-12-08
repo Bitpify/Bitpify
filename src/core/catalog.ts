@@ -11,6 +11,7 @@ import type { ProductSpec } from './config.ts';
 import type { ProductKind } from './digital.ts';
 import { checkAmount, termsOf, type PwywTerms } from './pwyw.ts';
 import { numberLocale } from '../i18n/index.ts';
+import { localize, localizeOne } from './translations.ts';
 
 type D1Database = import('@cloudflare/workers-types').D1Database;
 
@@ -45,6 +46,8 @@ export type PriceUnit = 'fiat' | 'btc';
 export type Product = {
   slug: string;
   name: string;
+  /** Set when `name` is a translation (core/translations.ts): the name in the default language, for collection rules. */
+  sourceName?: string;
   /**
    * 'fiat': prices are set in the store currency. 'btc': prices are set in
    * BTC (sats in priceSats / compareAtSats) and priceCents is the store-currency
@@ -348,6 +351,8 @@ export async function withBtcPrices(products: Product[], perBtc?: number | null)
   return products;
 }
 
+// On a storefront page in another language than the default, names and descriptions come back translated (core/translations.ts).
+const bySlug = (p: Product) => p.slug;
 const byDisplayOrder = (a: Product, b: Product) => a.sortKey - b.sortKey || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0);
 
 /** Every product (any status), in display order. */
@@ -356,13 +361,13 @@ export async function loadProducts(db: D1Database, opts: { status?: ProductStatu
     ? db.prepare('SELECT * FROM products WHERE status = ?1').bind(opts.status)
     : db.prepare('SELECT * FROM products');
   const { results } = await stmt.all<ProductRow>();
-  return withBtcPrices(await withVariants(db, (results ?? []).map(rowToProduct).sort(byDisplayOrder)));
+  return localize(db, 'product', await withBtcPrices(await withVariants(db, (results ?? []).map(rowToProduct).sort(byDisplayOrder))), bySlug);
 }
 
 export async function getProduct(db: D1Database, slug: string): Promise<Product | null> {
   if (!SLUG_RE.test(slug)) return null;
   const row = await db.prepare('SELECT * FROM products WHERE slug = ?1').bind(slug).first<ProductRow>();
-  return row ? (await withBtcPrices(await withVariants(db, [rowToProduct(row)])))[0] : null;
+  return row ? localizeOne(db, 'product', (await withBtcPrices(await withVariants(db, [rowToProduct(row)])))[0], bySlug) : null;
 }
 
 /** Products by slug, for the given slugs only. */
@@ -373,7 +378,7 @@ export async function getProducts(db: D1Database, slugs: readonly string[]): Pro
     .prepare(`SELECT * FROM products WHERE slug IN (${wanted.map((_, i) => `?${i + 1}`).join(', ')})`)
     .bind(...wanted)
     .all<ProductRow>();
-  const list = await withBtcPrices(await withVariants(db, (results ?? []).map(rowToProduct)));
+  const list = await localize(db, 'product', await withBtcPrices(await withVariants(db, (results ?? []).map(rowToProduct))), bySlug);
   return new Map(list.map((p) => [p.slug, p]));
 }
 

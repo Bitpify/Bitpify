@@ -1135,9 +1135,10 @@ const shopOrder = (over = {}) => ({
   acks: { payInvoicedAmount: true, readPayPage: true },
   turnstileToken: '', website: '', ...over,
 });
-r = await checkout(shopOrder({ lines: [{ slug: 'test-coin', qty: 2, priceCents: 1 }] }));
+r = await checkout(shopOrder({ lines: [{ slug: 'test-coin', qty: 2, priceCents: 1 }], lang: 'fr' }));
 const placed = JSON.parse(r.text);
 const so = placed.orderId ? order(placed.orderId) : null;
+ok(so?.lang === 'fr', 'the order keeps the language of the checkout page', so?.lang);
 ok(r.status === 201 && so && so.total_cents === 2600 && so.status === 'awaiting_payment' && so.shipping_cents === 2500 && so.btcpay_invoice_id && placed.checkoutUrl && so.buyer_name === '[sealed]' && so.currency === 'EUR', 'checkout: order priced from the products table, buyer sealed, BTCPay invoice opened', r.text);
 ok(qty('test-coin') === 3, 'checkout holds the stock');
 r = await visitor.get(`/api/cms/orders/${placed.orderId}/summary?t=${encodeURIComponent(placed.receiptToken)}`);
@@ -4163,7 +4164,6 @@ console.log('Languages (src/i18n)');
   x = await v.get('/fr/search?q=silver');
   ok(x.status === 200 && x.text.includes('Rechercher'), 'search works under the prefix');
   x = await v.get('/sitemap.xml');
-  ok(!/<loc>[^<]*\/fr\/(?:pages|blogs|policies)\//.test(x.text), 'the shop’s own pages, blog and policies are listed once until they can be translated');
   ok(x.text.includes('xmlns:xhtml=') && x.text.includes('/fr/shop/silver-bar-1oz') && /<xhtml:link rel="alternate" hreflang="fr" href="[^"]*\/fr\/shop\/silver-bar-1oz"\/>/.test(x.text), 'the sitemap lists each page in each language with alternates');
   // Cached pages are kept per language.
   const HC = 'x-bitpify-cache';
@@ -4175,11 +4175,36 @@ console.log('Languages (src/i18n)');
   // Checkout still posts to the API, unprefixed.
   x = await v.get('/fr/shop/checkout');
   ok(x.status === 200 && x.text.includes('Envoyer la demande de commande') && x.text.includes('href="/fr/shop/cart"'), 'checkout is in French and its links keep the language');
+  // Content translations (core/translations.ts, routes/admin/translations.tsx).
+  x = await admin.get('/admin/products/silver-bar-1oz');
+  ok(x.text.includes('href="/admin/products/silver-bar-1oz/translate"'), 'the product page has a Translate button while a second language is on');
+  x = await admin.get('/admin/products/silver-bar-1oz/translate');
+  ok(x.status === 200 && x.text.includes('Translate: ') && x.text.includes('name="lang" value="fr"'), 'the Translate page opens on French');
+  x = await admin.post('/admin/products/silver-bar-1oz/translate', { lang: 'fr', name: 'Lingot en argent 1 oz', description: 'Une once en argent fin.' });
+  ok(x.status === 303 && one("SELECT value v FROM translations WHERE entity = 'product' AND entity_id = 'silver-bar-1oz' AND lang = 'fr' AND field = 'name'")?.v === 'Lingot en argent 1 oz', 'the owner saves a French name and description');
+  ok(!!one("SELECT 1 x FROM cms_activity WHERE what = 'product translated: silver-bar-1oz (fr)'"), 'the translation is logged');
+  x = await admin.post('/admin/products/silver-bar-1oz/translate', { lang: 'de', name: 'Silberbarren' });
+  ok(!one("SELECT 1 x FROM translations WHERE lang = 'de'"), 'a language that is not on cannot be saved');
+  ok((await admin.get('/admin/products/no-such-product/translate')).status === 404, 'an unknown product has no Translate page');
+  x = await v.get(`/fr${P}`);
+  ok(x.text.includes('Lingot en argent 1 oz') && x.text.includes('Une once en argent fin.'), 'the French product page shows the translation');
+  ok(!(await v.get(P)).text.includes('Lingot'), 'the English page keeps the original');
+  ok((await v.get('/fr/search?q=lingot')).text.includes('Lingot en argent 1 oz'), 'French search finds the translated name');
+  await admin.post('/admin/pages/new', { title: 'About us', handle: 'about-tr', body: 'We sell silver.', status: 'published' });
+  await admin.post('/admin/pages/about-tr/translate', { lang: 'fr', title: 'Qui sommes-nous', body: 'Nous vendons de l argent.' });
+  x = await v.get('/fr/pages/about-tr');
+  ok(x.status === 200 && x.text.includes('Qui sommes-nous') && x.text.includes('Nous vendons de l argent.') && /hreflang="fr" href="[^"]*\/fr\/pages\/about-tr"/.test(x.text), 'a translated page shows in French and lists its alternates');
+  ok(/<loc>[^<]*\/fr\/pages\/about-tr<\/loc>/.test((await v.get('/sitemap.xml')).text), 'the shop’s own pages are in the sitemap once per language');
+  x = await admin.post('/admin/pages/about-tr/translate', { lang: 'fr', title: '', body: '' });
+  ok(!one("SELECT 1 x FROM translations WHERE entity = 'page' AND entity_id = 'about-tr'") && (await v.get('/fr/pages/about-tr')).text.includes('About us'), 'emptied, the page falls back to English');
+  await admin.post('/admin/pages/about-tr/delete', {});
   await admin.post('/admin/theme/preferences/languages', { default_language: 'en', languages: ['fr'] });
   ok(!(await v.get(`/fr${P}`)).text.includes('lang-switch'), 'the switcher can be turned off');
   await admin.post('/admin/theme/preferences/languages', { default_language: 'en', language_switcher: '1' });
   x = await v.get(`/fr${P}`);
   ok(x.status === 404 && !(await v.get(P)).text.includes('hreflang='), 'turned off, the French addresses answer not found and the alternates go');
+  ok(!(await admin.get('/admin/products/silver-bar-1oz')).text.includes('/translate"'), 'with one language, no Translate button');
+  sql("DELETE FROM translations");
 }
 
 // Exit only once stdout has drained: in CI stdout is a pipe, and process.exit() right after a large
