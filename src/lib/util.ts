@@ -7,7 +7,7 @@ import storeConfig from 'bitpify-store-config';
 import { CURRENCY } from '../core/catalog';
 import { SHOP_TZ } from '../core/store';
 import { fromTzInput as fromTz, toTzInput as toTz } from '../core/time';
-import { numberLocale } from '../i18n/index.ts';
+import { dateLocale, numberLocale } from '../i18n/index.ts';
 
 export { SHOP_TZ };
 /** Shop-zone wrappers. Callers that omit the zone get `store.timeZone` (UTC if unset). */
@@ -45,7 +45,7 @@ export function centsToInput(c: number | null | undefined): string {
 export function fmtDate(ms: number | null | undefined, withTime = true): string {
   if (!ms) return '—';
   const d = new Date(ms);
-  return d.toLocaleString('en-GB', {
+  return d.toLocaleString(dateLocale(), {
     day: '2-digit', month: 'short', year: 'numeric',
     ...(withTime ? { hour: '2-digit', minute: '2-digit' } : {}),
     timeZone: SHOP_TZ,

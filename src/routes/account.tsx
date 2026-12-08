@@ -36,6 +36,7 @@ import { notifyOwner } from '../core/notify';
 import { BREACHED_MESSAGE, passwordBreached } from '../lib/pwned';
 import { act, cancelForCustomer, openSubPii, payRenewal, schedule, withItems, type SubAction, type Subscription } from '../lib/subscriptions';
 import { SubBadge } from '../views/subscriptions';
+import { t, tj } from '../i18n/index.ts';
 
 const acc = new Hono<AppEnv>();
 
@@ -58,19 +59,19 @@ const AccountShell = (p: { active: string; c: Context<AppEnv>; children: any }) 
     <div class="acc">
       <aside>
         <div style="margin-bottom:14px">
-          <div style="font-weight:700">{cu.first_name || cu.last_name ? `${cu.first_name} ${cu.last_name}` : 'My account'}</div>
+          <div style="font-weight:700">{cu.first_name || cu.last_name ? `${cu.first_name} ${cu.last_name}` : t('My account')}</div>
           <div class="muted" style="font-size:13px;word-break:break-all">{cu.email}</div>
         </div>
         <nav class="acc-nav">
-          {items.map(([k, href, label]) => <a href={href} class={p.active === k ? 'on' : ''}>{label}</a>)}
+          {items.map(([k, href, label]) => <a href={href} class={p.active === k ? 'on' : ''}>{t(label)}</a>)}
         </nav>
-        <form method="post" action="/account/logout" style="margin-top:10px"><button class="btn btn-plain" type="submit">Log out</button></form>
+        <form method="post" action="/account/logout" style="margin-top:10px"><button class="btn btn-plain" type="submit">{t('Log out')}</button></form>
       </aside>
       <section>
         {!cu.email_verified_at ? (
           <div class="banner spread">
-            <span>Confirm your email to see your orders. We sent a link to {cu.email}.</span>
-            <form method="post" action="/account/verify/resend"><button class="btn" type="submit">Resend link</button></form>
+            <span>{t('Confirm your email to see your orders. We sent a link to {email}.', { email: cu.email })}</span>
+            <form method="post" action="/account/verify/resend"><button class="btn" type="submit">{t('Resend link')}</button></form>
           </div>
         ) : null}
         {p.children}
@@ -90,27 +91,27 @@ async function securityNotice(c: Context<AppEnv>, cu: Pick<Customer, 'email'>, w
   try { c.executionCtx.waitUntil(send); } catch { await send; }
 }
 
-const MAIL_DOWN = "We couldn't send the email right now. Please try again later.";
+const MAIL_DOWN = 'We couldn’t send the email right now. Please try again later.';
 
 // ── Register / login ─────────────────────────────────────────────────────
 acc.get('/account/register', async (c) => {
   if (c.var.customer) return c.redirect('/account');
-  return page(c, 'Create account', (
+  return page(c, t('Create account'), (
     <div class="page-narrow" style="max-width:440px">
       <form method="post" action="/account/register" class="card">
         <div class="row">
-          <div class="field"><label for="first-name">First name</label><input id="first-name" type="text" name="first_name" autocomplete="given-name" /></div>
-          <div class="field"><label for="last-name">Last name</label><input id="last-name" type="text" name="last_name" autocomplete="family-name" /></div>
+          <div class="field"><label for="first-name">{t('First name')}</label><input id="first-name" type="text" name="first_name" autocomplete="given-name" /></div>
+          <div class="field"><label for="last-name">{t('Last name')}</label><input id="last-name" type="text" name="last_name" autocomplete="family-name" /></div>
         </div>
-        <div class="field"><label for="email">Email</label><input id="email" type="email" name="email" required autocomplete="email" /></div>
-        <div class="field"><label for="password">Password</label><input id="password" type="password" name="password" required minlength={10} autocomplete="new-password" /><span class="hint">At least 10 characters.</span></div>
-        <label class="check" style="margin-bottom:14px"><input type="checkbox" name="newsletter" value="1" /> Email me about drops and restocks</label>
+        <div class="field"><label for="email">{t('Email')}</label><input id="email" type="email" name="email" required autocomplete="email" /></div>
+        <div class="field"><label for="password">{t('Password')}</label><input id="password" type="password" name="password" required minlength={10} autocomplete="new-password" /><span class="hint">{t('At least 10 characters.')}</span></div>
+        <label class="check" style="margin-bottom:14px"><input type="checkbox" name="newsletter" value="1" /> {t('Email me about drops and restocks')}</label>
         {c.env.PUBLIC_TURNSTILE_SITE_KEY ? <div class="cf-turnstile" data-sitekey={c.env.PUBLIC_TURNSTILE_SITE_KEY} data-theme="dark" style="margin-bottom:12px"></div> : null}
-        <button class="btn btn-primary btn-lg btn-block" type="submit">Create account</button>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">{t('Create account')}</button>
       </form>
-      <p class="muted" style="text-align:center;margin-top:14px">Already have an account? <a href="/account/login">Sign in</a></p>
+      <p class="muted" style="text-align:center;margin-top:14px">{t('Already have an account?')} <a href="/account/login">{t('Sign in')}</a></p>
     </div>
-  ), { intro: 'Follow your orders and parcels, and save your shipping details for checkout.' });
+  ), { intro: t('Follow your orders and parcels, and save your shipping details for checkout.') });
 });
 
 acc.post('/account/register', async (c) => {
@@ -118,15 +119,15 @@ acc.post('/account/register', async (c) => {
   const email = str(f.email, 254).toLowerCase();
   const password = typeof f.password === 'string' ? f.password : '';
   const back = () => c.redirect('/account/register', 303);
-  if (!(await verifyTurnstile(c, f['cf-turnstile-response'] as string))) { flash(c, 'err', 'Bot check failed — try again.'); return back(); }
-  if (!isEmail(email)) { flash(c, 'err', 'Please enter a valid email.'); return back(); }
-  if (password.length < 10 || password.length > 200) { flash(c, 'err', 'Password must be at least 10 characters.'); return back(); }
-  if (await passwordBreached(c, password)) { flash(c, 'err', BREACHED_MESSAGE); return back(); }
+  if (!(await verifyTurnstile(c, f['cf-turnstile-response'] as string))) { flash(c, 'err', t('Bot check failed — try again.')); return back(); }
+  if (!isEmail(email)) { flash(c, 'err', t('Please enter a valid email.')); return back(); }
+  if (password.length < 10 || password.length > 200) { flash(c, 'err', t('Password must be at least 10 characters.')); return back(); }
+  if (await passwordBreached(c, password)) { flash(c, 'err', t(BREACHED_MESSAGE)); return back(); }
   // Same answer whether or not the email is registered (no account
   // enumeration): either way the person is told to check their inbox, and the
   // inbox gets a confirmation link or an "you already have an account" note.
   // Nobody is signed in here; the confirmation link (with the password) signs the new owner in.
-  if (await tooManyAttempts(c, 'reg', email)) { flash(c, 'err', 'Too many attempts — try again in 15 minutes.'); return back(); }
+  if (await tooManyAttempts(c, 'reg', email)) { flash(c, 'err', t('Too many attempts — try again in 15 minutes.')); return back(); }
   await recordFailure(c, 'reg', email);
   const key = await eidx(email);
   const ex = await c.env.DB.prepare('SELECT id FROM cms_customers WHERE email = ?').bind(key).first<{ id: string }>();
@@ -136,14 +137,14 @@ acc.post('/account/register', async (c) => {
     sent = (await sendMail(c.env, { to: email, ...accountExistsEmail(c.var.settings, publicUrl(c, '/account/login'), publicUrl(c, '/account/reset')) })).ok;
   } else {
     const id = newId();
-    const t = now();
+    const at = now();
     const pii = await sealCustomer(id, { email, first_name: str(f.first_name, 60), last_name: str(f.last_name, 60), phone: '' });
     await c.env.DB.prepare("INSERT INTO cms_customers(id, email, password_hash, first_name, last_name, created_at, updated_at, pii) VALUES (?,?,?,'','',?,?,?)")
-      .bind(id, key, await hashPassword(password, c.env.PASSWORD_PEPPER), t, t, pii).run();
+      .bind(id, key, await hashPassword(password, c.env.PASSWORD_PEPPER), at, at, pii).run();
     sent = await sendVerification(c, { id, email });
   }
   if (f.newsletter) await subscribe(c.env, c.var.settings, email, 'register', false);
-  flash(c, sent ? 'ok' : 'err', sent ? 'Check your inbox: we sent you a link to finish setting up your account.' : MAIL_DOWN);
+  flash(c, sent ? 'ok' : 'err', sent ? t('Check your inbox: we sent you a link to finish setting up your account.') : t(MAIL_DOWN));
   return c.redirect('/account/login', 303);
 });
 
@@ -151,21 +152,21 @@ acc.get('/account/login', async (c) => {
   if (c.var.customer) return c.redirect(safeNext(c.req.query('next')));
   const next = safeNext(c.req.query('next'));
   const botCheck = await botCheckNeeded(c, 'cust', '');
-  return page(c, 'Sign in', (
+  return page(c, t('Sign in'), (
     <div class="page-narrow" style="max-width:420px">
       <form method="post" action={`/account/login?next=${encodeURIComponent(next)}`} class="card">
-        <div class="field"><label for="email-2">Email</label><input id="email-2" type="email" name="email" required autocomplete="email" /></div>
+        <div class="field"><label for="email-2">{t('Email')}</label><input id="email-2" type="email" name="email" required autocomplete="email" /></div>
         <div class="field">
-          <div class="spread"><label for="login-password">Password</label><a href="/account/reset" style="font-size:13px">Forgot password?</a></div>
+          <div class="spread"><label for="login-password">{t('Password')}</label><a href="/account/reset" style="font-size:13px">{t('Forgot password?')}</a></div>
           <input id="login-password" type="password" name="password" required autocomplete="current-password" />
         </div>
         {botCheck ? <div class="cf-turnstile" data-sitekey={c.env.PUBLIC_TURNSTILE_SITE_KEY} data-theme="dark" style="margin-bottom:12px"></div> : null}
-        <button class="btn btn-primary btn-lg btn-block" type="submit">Sign in</button>
-        <p class="hint" style="text-align:center;margin:12px 0 0"><a href={`/account/login/email?next=${encodeURIComponent(next)}`}>Email me a sign-in code instead</a></p>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">{t('Sign in')}</button>
+        <p class="hint" style="text-align:center;margin:12px 0 0"><a href={`/account/login/email?next=${encodeURIComponent(next)}`}>{t('Email me a sign-in code instead')}</a></p>
       </form>
-      <p class="muted" style="text-align:center;margin-top:14px">New here? <a href="/account/register">Create an account</a></p>
+      <p class="muted" style="text-align:center;margin-top:14px">{t('New here?')} <a href="/account/register">{t('Create an account')}</a></p>
     </div>
-  ), { intro: 'Your orders, parcel tracking and saved shipping details.' });
+  ), { intro: t('Your orders, parcel tracking and saved shipping details.') });
 });
 
 acc.post('/account/login', async (c) => {
@@ -174,18 +175,18 @@ acc.post('/account/login', async (c) => {
   const password = typeof f.password === 'string' ? f.password.slice(0, 200) : '';
   const next = safeNext(c.req.query('next'));
   if (await tooManyAttempts(c, 'cust', email)) {
-    flash(c, 'err', 'Too many attempts. Wait 15 minutes or reset your password.');
+    flash(c, 'err', t('Too many attempts. Wait 15 minutes or reset your password.'));
     return c.redirect('/account/login', 303);
   }
   if (await botCheckNeeded(c, 'cust', email) && !(await verifyTurnstile(c, f['cf-turnstile-response'] as string))) {
-    flash(c, 'err', 'Please complete the bot check and try again.');
+    flash(c, 'err', t('Please complete the bot check and try again.'));
     return c.redirect(`/account/login?next=${encodeURIComponent(next)}`, 303);
   }
   const cu = await c.env.DB.prepare('SELECT * FROM cms_customers WHERE email = ?').bind(await eidx(email)).first<Customer>();
   const ok = await verifyPassword(password, cu?.password_hash ?? DUMMY_HASH, c.env.PASSWORD_PEPPER);
   if (!cu || !ok) {
     await recordFailure(c, 'cust', email);
-    flash(c, 'err', 'Wrong email or password.');
+    flash(c, 'err', t('Wrong email or password.'));
     return c.redirect(`/account/login?next=${encodeURIComponent(next)}`, 303);
   }
   await clearFailures(c, 'cust', email);
@@ -216,16 +217,16 @@ function sixDigits(): string {
 acc.get('/account/login/email', async (c) => {
   if (c.var.customer) return c.redirect('/account');
   const next = safeNext(c.req.query('next'));
-  return page(c, 'Sign in with a code', (
+  return page(c, t('Sign in with a code'), (
     <div class="page-narrow" style="max-width:420px">
       <form method="post" action={`/account/login/email?next=${encodeURIComponent(next)}`} class="card">
-        <div class="field"><label for="email-otp">Email</label><input id="email-otp" type="email" name="email" required autocomplete="email" /></div>
+        <div class="field"><label for="email-otp">{t('Email')}</label><input id="email-otp" type="email" name="email" required autocomplete="email" /></div>
         {c.env.PUBLIC_TURNSTILE_SITE_KEY ? <div class="cf-turnstile" data-sitekey={c.env.PUBLIC_TURNSTILE_SITE_KEY} data-theme="dark" style="margin-bottom:12px"></div> : null}
-        <button class="btn btn-primary btn-lg btn-block" type="submit">Email me a code</button>
-        <p class="hint" style="text-align:center;margin:12px 0 0"><a href={`/account/login?next=${encodeURIComponent(next)}`}>Sign in with your password</a></p>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">{t('Email me a code')}</button>
+        <p class="hint" style="text-align:center;margin:12px 0 0"><a href={`/account/login?next=${encodeURIComponent(next)}`}>{t('Sign in with your password')}</a></p>
       </form>
     </div>
-  ), { intro: 'No password needed: we email you a 6-digit code.' });
+  ), { intro: t('No password needed: we email you a 6-digit code.') });
 });
 
 acc.post('/account/login/email', async (c) => {
@@ -233,12 +234,12 @@ acc.post('/account/login/email', async (c) => {
   const email = str(f.email, 254).toLowerCase();
   const next = safeNext(c.req.query('next'));
   if (!(await verifyTurnstile(c, f['cf-turnstile-response'] as string))) {
-    flash(c, 'err', 'Bot check failed — try again.');
+    flash(c, 'err', t('Bot check failed — try again.'));
     return c.redirect(`/account/login/email?next=${encodeURIComponent(next)}`, 303);
   }
-  if (!isEmail(email)) { flash(c, 'err', 'Enter a valid email.'); return c.redirect(`/account/login/email?next=${encodeURIComponent(next)}`, 303); }
+  if (!isEmail(email)) { flash(c, 'err', t('Enter a valid email.')); return c.redirect(`/account/login/email?next=${encodeURIComponent(next)}`, 303); }
   if (await tooManyAttempts(c, 'custcodereq', email)) {
-    flash(c, 'err', 'Too many codes asked for. Wait 15 minutes.');
+    flash(c, 'err', t('Too many codes asked for. Wait 15 minutes.'));
     return c.redirect(`/account/login/email?next=${encodeURIComponent(next)}`, 303);
   }
   await recordFailure(c, 'custcodereq', email); // counts towards the request throttle: 6 codes per 15 minutes
@@ -259,16 +260,16 @@ acc.post('/account/login/email', async (c) => {
 acc.get('/account/login/email/code', async (c) => {
   const next = safeNext(c.req.query('next'));
   if (!(await peekToken(c.env.DB, 'cust_email_code', getCookie(c, codeCookie(c)) ?? ''))) return c.redirect(`/account/login/email?next=${encodeURIComponent(next)}`);
-  return page(c, 'Enter your code', (
+  return page(c, t('Enter your code'), (
     <div class="page-narrow" style="max-width:420px">
       <form method="post" action={`/account/login/email/code?next=${encodeURIComponent(next)}`} class="card" autocomplete="off">
-        <p class="muted" style="margin-top:0">If that email has an account, a 6-digit code is on its way. It works for 10 minutes, in this browser.</p>
-        <div class="field"><label for="email-code">Code</label><input id="email-code" type="text" class="mono" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength={7} placeholder="123 456" required /></div>
-        <button class="btn btn-primary btn-lg btn-block" type="submit">Sign in</button>
-        <p class="hint" style="margin-top:12px">No email? Check spam, or <a href={`/account/login/email?next=${encodeURIComponent(next)}`}>ask for a new code</a>.</p>
+        <p class="muted" style="margin-top:0">{t('If that email has an account, a 6-digit code is on its way. It works for 10 minutes, in this browser.')}</p>
+        <div class="field"><label for="email-code">{t('Code')}</label><input id="email-code" type="text" class="mono" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength={7} placeholder="123 456" required /></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">{t('Sign in')}</button>
+        <p class="hint" style="margin-top:12px">{tj('No email? Check spam, or {link}.', { link: <a href={`/account/login/email?next=${encodeURIComponent(next)}`}>{t('ask for a new code')}</a> })}</p>
       </form>
     </div>
-  ), { intro: 'Check your inbox.' });
+  ), { intro: t('Check your inbox.') });
 });
 
 acc.post('/account/login/email/code', async (c) => {
@@ -277,11 +278,11 @@ acc.post('/account/login/email/code', async (c) => {
   const start = `/account/login/email?next=${encodeURIComponent(next)}`;
   const token = getCookie(c, codeCookie(c)) ?? '';
   const subject = await peekToken(c.env.DB, 'cust_email_code', token);
-  if (!subject) { flash(c, 'err', 'That code expired. Ask for a new one.'); return c.redirect(start, 303); }
+  if (!subject) { flash(c, 'err', t('That code expired. Ask for a new one.')); return c.redirect(start, 303); }
   const tkey = (await sha256Hex(token)).slice(0, 32);
   if (await tooManyAttempts(c, 'custcode', tkey)) {
     await consumeToken(c.env.DB, 'cust_email_code', token); // burnt: a new code is needed
-    flash(c, 'err', 'Too many wrong codes. Ask for a new one.');
+    flash(c, 'err', t('Too many wrong codes. Ask for a new one.'));
     return c.redirect(start, 303);
   }
   const code = str((await c.req.parseBody()).code, 12).replace(/\s/g, '');
@@ -289,10 +290,10 @@ acc.post('/account/login/email/code', async (c) => {
   const right = /^\d{6}$/.test(code) && id !== 'none' && timingSafeEqual(await sha256Hex(`${token}:${code}`), hash ?? '');
   if (!right) {
     await recordFailure(c, 'custcode', tkey);
-    flash(c, 'err', 'That code is not right. Check the latest email.');
+    flash(c, 'err', t('That code is not right. Check the latest email.'));
     return c.redirect(back, 303);
   }
-  if ((await consumeToken(c.env.DB, 'cust_email_code', token)) !== subject) { flash(c, 'err', 'That code expired. Ask for a new one.'); return c.redirect(start, 303); }
+  if ((await consumeToken(c.env.DB, 'cust_email_code', token)) !== subject) { flash(c, 'err', t('That code expired. Ask for a new one.')); return c.redirect(start, 303); }
   deleteCookie(c, codeCookie(c), { path: '/account', secure: secure(c) });
   await clearFailures(c, 'custcode', tkey);
   // Reaching the inbox proves the address.
@@ -310,26 +311,26 @@ acc.get('/account/login/code', async (c) => {
   const id = await peekToken(c.env.DB, 'cust_2fa', getPendingCust2fa(c));
   if (!id || !(await hasTotp(c.env.DB, id, 'customer'))) return c.redirect('/account/login');
   const next = safeNext(c.req.query('next'));
-  return page(c, 'Enter your code', (
+  return page(c, t('Enter your code'), (
     <div class="page-narrow" style="max-width:420px">
       <form method="post" action={`/account/login/code?next=${encodeURIComponent(next)}`} class="card" autocomplete="off">
-        <p class="muted" style="margin-top:0">Your password was correct. Open your authenticator app and type the 6-digit code.</p>
-        <div class="field"><label for="code-2">6-digit code</label><input id="code-2" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength={20} required autofocus /></div>
-        <button class="btn btn-primary btn-lg btn-block" type="submit">Continue</button>
-        <p class="hint" style="margin-top:12px">Lost your phone? Type one of your recovery codes instead (like <span class="mono">abcde-fghij</span>). Each works once.</p>
-        <p class="hint"><a href="/account/login">Start over</a></p>
+        <p class="muted" style="margin-top:0">{t('Your password was correct. Open your authenticator app and type the 6-digit code.')}</p>
+        <div class="field"><label for="code-2">{t('6-digit code')}</label><input id="code-2" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength={20} required autofocus /></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">{t('Continue')}</button>
+        <p class="hint" style="margin-top:12px">{tj('Lost your phone? Type one of your recovery codes instead (like {example}). Each works once.', { example: <span class="mono">abcde-fghij</span> })}</p>
+        <p class="hint"><a href="/account/login">{t('Start over')}</a></p>
       </form>
     </div>
-  ), { intro: 'One more step to sign in.' });
+  ), { intro: t('One more step to sign in.') });
 });
 
 acc.post('/account/login/code', async (c) => {
   const next = safeNext(c.req.query('next'));
   const token = getPendingCust2fa(c);
   const id = await peekToken(c.env.DB, 'cust_2fa', token);
-  if (!id) { flash(c, 'err', 'Sign-in expired. Start over.'); return c.redirect('/account/login', 303); }
+  if (!id) { flash(c, 'err', t('Sign-in expired. Start over.')); return c.redirect('/account/login', 303); }
   const back = `/account/login/code?next=${encodeURIComponent(next)}`;
-  if (await tooManyAttempts(c, 'cust2fa', id)) { flash(c, 'err', 'Too many attempts. Wait 15 minutes.'); return c.redirect(back, 303); }
+  if (await tooManyAttempts(c, 'cust2fa', id)) { flash(c, 'err', t('Too many attempts. Wait 15 minutes.')); return c.redirect(back, 303); }
   const code = str((await c.req.parseBody()).code, 20);
   const isCode = /^\d{3}\s?\d{3}$/.test(code.trim());
   const ok = isCode
@@ -337,14 +338,14 @@ acc.post('/account/login/code', async (c) => {
     : await useRecoveryCode(c.env.DB, id, code, 'customer');
   if (!ok) {
     await recordFailure(c, 'cust2fa', id);
-    flash(c, 'err', 'That code was not accepted.');
+    flash(c, 'err', t('That code was not accepted.'));
     return c.redirect(back, 303);
   }
-  if ((await consumeToken(c.env.DB, 'cust_2fa', token)) !== id) { flash(c, 'err', 'Sign-in expired. Start over.'); return c.redirect('/account/login', 303); }
+  if ((await consumeToken(c.env.DB, 'cust_2fa', token)) !== id) { flash(c, 'err', t('Sign-in expired. Start over.')); return c.redirect('/account/login', 303); }
   clearPendingCust2fa(c);
   await clearFailures(c, 'cust2fa', id);
   await startSession(c, 'customer', id);
-  if (!isCode) flash(c, 'ok', `Signed in with a recovery code. ${await recoveryLeft(c.env.DB, id, 'customer')} left: make new ones in Profile & security.`);
+  if (!isCode) flash(c, 'ok', t('Signed in with a recovery code. {n} left: make new ones in Profile & security.', { n: await recoveryLeft(c.env.DB, id, 'customer') }));
   return c.redirect(next, 303);
 });
 
@@ -373,12 +374,12 @@ async function confirmEmail(c: Context<AppEnv>, token: string, id: string) {
   ]);
   // With two-step sign-in on, the password alone must not open a session: they sign in normally, with their code.
   if (c.var.customer?.id !== id && !(await hasTotp(c.env.DB, id, 'customer'))) await startSession(c, 'customer', id);
-  flash(c, 'ok', 'Email confirmed — orders placed with this email now show in your account.');
+  flash(c, 'ok', t('Email confirmed — orders placed with this email now show in your account.'));
   return true;
 }
 
 const verifyExpired = (c: Context<AppEnv>) => {
-  flash(c, 'err', 'That confirmation link is invalid or expired.');
+  flash(c, 'err', t('That confirmation link is invalid or expired.'));
   return c.redirect('/account', 303);
 };
 
@@ -391,16 +392,16 @@ acc.get('/account/verify', async (c) => {
     return c.redirect('/account', 303);
   }
   // Mail scanners open links too; nothing is used up until the form is sent.
-  return page(c, 'Confirm your email', (
+  return page(c, t('Confirm your email'), (
     <div class="page-narrow" style="max-width:420px">
       <form method="post" action="/account/verify" class="card">
         <input type="hidden" name="t" value={token} />
-        <div class="field"><label for="password-2">Password</label><input id="password-2" type="password" name="password" required autocomplete="current-password" /><span class="hint">The one you chose when you signed up.</span></div>
-        <button class="btn btn-primary btn-block" type="submit">Confirm email</button>
-        <p class="hint" style="margin-top:12px">Didn't create an account? You can ignore the email. If it's your address and you want an account, <a href="/account/reset">reset the password</a> instead.</p>
+        <div class="field"><label for="password-2">{t('Password')}</label><input id="password-2" type="password" name="password" required autocomplete="current-password" /><span class="hint">{t('The one you chose when you signed up.')}</span></div>
+        <button class="btn btn-primary btn-block" type="submit">{t('Confirm email')}</button>
+        <p class="hint" style="margin-top:12px">{tj('Didn\'t create an account? You can ignore the email. If it\'s your address and you want an account, {link} instead.', { link: <a href="/account/reset">{t('reset the password')}</a> })}</p>
       </form>
     </div>
-  ), { intro: 'Enter your password to confirm this email address.' });
+  ), { intro: t('Enter your password to confirm this email address.') });
 });
 
 acc.post('/account/verify', async (c) => {
@@ -410,11 +411,11 @@ acc.post('/account/verify', async (c) => {
   const id = await peekToken(c.env.DB, 'verify', token);
   if (!id) return verifyExpired(c);
   const back = () => c.redirect(`/account/verify?t=${encodeURIComponent(token)}`, 303);
-  if (await tooManyAttempts(c, 'verify', id)) { flash(c, 'err', 'Too many attempts. Wait 15 minutes or reset your password.'); return back(); }
+  if (await tooManyAttempts(c, 'verify', id)) { flash(c, 'err', t('Too many attempts. Wait 15 minutes or reset your password.')); return back(); }
   const cu = await c.env.DB.prepare('SELECT password_hash FROM cms_customers WHERE id = ?').bind(id).first<{ password_hash: string }>();
   if (!(await verifyPassword(password, cu?.password_hash ?? DUMMY_HASH, c.env.PASSWORD_PEPPER)) || !cu) {
     await recordFailure(c, 'verify', id);
-    flash(c, 'err', 'That password is not right for this account.');
+    flash(c, 'err', t('That password is not right for this account.'));
     return back();
   }
   await clearFailures(c, 'verify', id);
@@ -428,22 +429,22 @@ acc.post('/account/verify/resend', requireCustomer, async (c) => {
     const recent = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM cms_tokens WHERE kind = 'verify' AND subject = ? AND expires_at > ?")
       .bind(cu.id, now() + 47 * 3600_000).first<{ n: number }>();
     if (!recent?.n && !(await sendVerification(c, cu))) {
-      flash(c, 'err', MAIL_DOWN);
+      flash(c, 'err', t(MAIL_DOWN));
       return c.redirect('/account', 303);
     }
   }
-  flash(c, 'ok', 'Confirmation link sent (check spam too).');
+  flash(c, 'ok', t('Confirmation link sent (check spam too).'));
   return c.redirect('/account', 303);
 });
 
 // ── Password reset ───────────────────────────────────────────────────────
 acc.get('/account/reset', (c) =>
-  page(c, 'Reset password', (
+  page(c, t('Reset password'), (
     <div class="page-narrow" style="max-width:420px">
       <form method="post" action="/account/reset" class="card">
-        <div class="field"><label for="email-3">Email</label><input id="email-3" type="email" name="email" required autocomplete="email" /></div>
+        <div class="field"><label for="email-3">{t('Email')}</label><input id="email-3" type="email" name="email" required autocomplete="email" /></div>
         {c.env.PUBLIC_TURNSTILE_SITE_KEY ? <div class="cf-turnstile" data-sitekey={c.env.PUBLIC_TURNSTILE_SITE_KEY} data-theme="dark" style="margin-bottom:12px"></div> : null}
-        <button class="btn btn-primary btn-block" type="submit">Send reset link</button>
+        <button class="btn btn-primary btn-block" type="submit">{t('Send reset link')}</button>
       </form>
     </div>
   ), { intro: "We'll email you a link to choose a new password." }),
@@ -453,7 +454,7 @@ acc.post('/account/reset', async (c) => {
   const f = await c.req.parseBody();
   const email = str(f.email, 254).toLowerCase();
   if (!(await verifyTurnstile(c, f['cf-turnstile-response'] as string))) {
-    flash(c, 'err', 'Bot check failed — try again.');
+    flash(c, 'err', t('Bot check failed — try again.'));
     return c.redirect('/account/reset', 303);
   }
   if (isEmail(email) && !(await tooManyAttempts(c, 'reset', email))) {
@@ -467,21 +468,21 @@ acc.post('/account/reset', async (c) => {
       try { c.executionCtx.waitUntil(send); } catch { await send; }
     }
   }
-  flash(c, 'ok', 'If that email has an account, a reset link is on its way.');
+  flash(c, 'ok', t('If that email has an account, a reset link is on its way.'));
   return c.redirect('/account/login', 303);
 });
 
 acc.get('/account/reset/:token', async (c) => {
   const token = c.req.param('token');
   if (!(await peekToken(c.env.DB, 'reset', token))) {
-    flash(c, 'err', 'That reset link is invalid or expired.');
+    flash(c, 'err', t('That reset link is invalid or expired.'));
     return c.redirect('/account/reset', 303);
   }
-  return page(c, 'Choose a new password', (
+  return page(c, t('Choose a new password'), (
     <div class="page-narrow" style="max-width:420px">
       <form method="post" action={`/account/reset/${token}`} class="card">
-        <div class="field"><label for="new-password">New password</label><input id="new-password" type="password" name="password" required minlength={10} autocomplete="new-password" /></div>
-        <button class="btn btn-primary btn-block" type="submit">Save password</button>
+        <div class="field"><label for="new-password">{t('New password')}</label><input id="new-password" type="password" name="password" required minlength={10} autocomplete="new-password" /></div>
+        <button class="btn btn-primary btn-block" type="submit">{t('Save password')}</button>
       </form>
     </div>
   ));
@@ -492,23 +493,23 @@ acc.post('/account/reset/:token', async (c) => {
   const password = typeof f.password === 'string' ? f.password : '';
   const token = c.req.param('token');
   if (password.length < 10 || password.length > 200) {
-    flash(c, 'err', 'Password must be at least 10 characters.');
+    flash(c, 'err', t('Password must be at least 10 characters.'));
     return c.redirect(`/account/reset/${token}`, 303);
   }
-  if (await passwordBreached(c, password)) { flash(c, 'err', BREACHED_MESSAGE); return c.redirect(`/account/reset/${token}`, 303); }
+  if (await passwordBreached(c, password)) { flash(c, 'err', t(BREACHED_MESSAGE)); return c.redirect(`/account/reset/${token}`, 303); }
   const id = await consumeToken(c.env.DB, 'reset', token);
-  if (!id) { flash(c, 'err', 'That reset link is invalid or expired.'); return c.redirect('/account/reset', 303); }
+  if (!id) { flash(c, 'err', t('That reset link is invalid or expired.')); return c.redirect('/account/reset', 303); }
   // Receiving the reset email proves the address, so it also verifies it.
   await c.env.DB.prepare('UPDATE cms_customers SET password_hash = ?, email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?')
     .bind(await hashPassword(password, c.env.PASSWORD_PEPPER), now(), now(), id).run();
   await revokeAllSessions(c.env.DB, 'customer', id);
   // Reaching the inbox is not the second factor: with two-step sign-in on, sign in again with the new password and a code.
   if (await hasTotp(c.env.DB, id, 'customer')) {
-    flash(c, 'ok', 'Password updated. Sign in with your new password and a code from your authenticator app.');
+    flash(c, 'ok', t('Password updated. Sign in with your new password and a code from your authenticator app.'));
     return c.redirect('/account/login', 303);
   }
   await startSession(c, 'customer', id);
-  flash(c, 'ok', 'Password updated. You are signed in.');
+  flash(c, 'ok', t('Password updated. You are signed in.'));
   return c.redirect('/account', 303);
 });
 
@@ -553,18 +554,18 @@ acc.get('/account', requireCustomer, async (c) => {
   const orders = list.results;
   const base = `/account${list.filter === 'all' ? '' : `?show=${list.filter}`}`;
   const sep = base.includes('?') ? '&' : '?';
-  return page(c, 'My account', (
+  return page(c, t('My account'), (
     <AccountShell active="orders" c={c}>
-      <h1 style="margin-bottom:14px">Orders</h1>
+      <h1 style="margin-bottom:14px">{t('Orders')}</h1>
       {cu.email_verified_at ? (
-        <nav aria-label="Filter orders" style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
-          {ORDER_FILTERS.map((f) => <a class="btn" href={f[0] === 'all' ? '/account' : `/account?show=${f[0]}`} aria-current={f[0] === list.filter ? 'page' : undefined} style={f[0] === list.filter ? 'font-weight:700' : ''}>{f[1]}</a>)}
+        <nav aria-label={t('Filter orders')} style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+          {ORDER_FILTERS.map((f) => <a class="btn" href={f[0] === 'all' ? '/account' : `/account?show=${f[0]}`} aria-current={f[0] === list.filter ? 'page' : undefined} style={f[0] === list.filter ? 'font-weight:700' : ''}>{t(f[1])}</a>)}
         </nav>
       ) : null}
       {orders.length ? (
         <div class="card card-flush">
           <table class="tbl">
-            <thead><tr><th>Order</th><th>Date</th><th>Payment</th><th>Delivery</th><th class="num">Total</th></tr></thead>
+            <thead><tr><th>{t('Order')}</th><th>{t('Date')}</th><th>{t('Payment')}</th><th>{t('Delivery')}</th><th class="num">{t('Total')}</th></tr></thead>
             <tbody>
               {orders.map((o) => (
                 <tr>
@@ -579,16 +580,16 @@ acc.get('/account', requireCustomer, async (c) => {
           </table>
         </div>
       ) : (
-        <div class="card empty"><b>{cu.email_verified_at ? (list.filter === 'all' && pg === 1 ? 'No orders yet' : 'No orders here') : 'Confirm your email to see orders'}</b><a href="/shop">Browse the shop →</a></div>
+        <div class="card empty"><b>{cu.email_verified_at ? (list.filter === 'all' && pg === 1 ? t('No orders yet') : t('No orders here')) : t('Confirm your email to see orders')}</b><a href="/shop">{t('Browse the shop →')}</a></div>
       )}
       {pg > 1 || list.hasNext ? (
         <div class="pager" style="display:flex;gap:8px;margin-top:12px">
-          {pg > 1 ? <a class="btn" href={`${base}${sep}page=${pg - 1}`}>← Newer</a> : null}
-          {list.hasNext ? <a class="btn" href={`${base}${sep}page=${pg + 1}`}>Older →</a> : null}
+          {pg > 1 ? <a class="btn" href={`${base}${sep}page=${pg - 1}`}>{t('← Newer')}</a> : null}
+          {list.hasNext ? <a class="btn" href={`${base}${sep}page=${pg + 1}`}>{t('Older →')}</a> : null}
         </div>
       ) : null}
     </AccountShell>
-  ), { heading: 'My account' });
+  ), { heading: t('My account') });
 });
 
 acc.get('/account/orders/:id', requireCustomer, async (c) => {
@@ -598,19 +599,19 @@ acc.get('/account/orders/:id', requireCustomer, async (c) => {
   o = await refreshFromBtcpay(c.env, c.var.settings, o);
   o = await maybeRefreshTracking(c.env, o);
   const again = await buyAgainLines(c.env.DB, o.id);
-  return page(c, `Order ${o.id}`, (
+  return page(c, t('Order {id}', { id: o.id }), (
     <AccountShell active="orders" c={c}>
-      <a href="/account" class="muted">← All orders</a>
+      <a href="/account" class="muted">{t('← All orders')}</a>
       {again.add.length ? (
         <div style="margin-top:10px">
-          <button class="btn" type="button" data-buy-again={again.add.map((l) => `${l.key}~${l.qty}`).join(',')} data-max={String(LIMITS.maxPerPiece)}>Buy again</button>
-          {again.skipped ? <span class="muted" style="margin-left:10px">{again.skipped === 1 ? '1 item is' : `${again.skipped} items are`} no longer available and will be left out.</span> : null}
+          <button class="btn" type="button" data-buy-again={again.add.map((l) => `${l.key}~${l.qty}`).join(',')} data-max={String(LIMITS.maxPerPiece)}>{t('Buy again')}</button>
+          {again.skipped ? <span class="muted" style="margin-left:10px">{again.skipped === 1 ? t('1 item is no longer available and will be left out.') : t('{n} items are no longer available and will be left out.', { n: again.skipped })}</span> : null}
         </div>
       ) : null}
       <div style="margin-top:10px"><OrderStatusView o={o} lines={await getLines(c.env.DB, o.id)} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'owner')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} full /></div>
       {o.status === 'shipped' && o.delivery !== 'digital' && (o.shipping_kind !== 'pickup' || o.delivered_at) ? await ReturnRequest(c, o.id) : null}
     </AccountShell>
-  ), { heading: 'My account' });
+  ), { heading: t('My account') });
 });
 
 // ── Return requests (Shopify customer accounts: "Request return" on the order) ──
@@ -619,15 +620,15 @@ const REQUEST_REASONS: [string, string][] = [['damaged', 'It arrived damaged'], 
 
 async function ReturnRequest(c: Context<AppEnv>, orderId: string) {
   const open = await c.env.DB.prepare("SELECT reason, created_at FROM return_requests WHERE order_id = ?1 AND status = 'open'").bind(orderId).first<{ reason: string; created_at: number }>();
-  if (open) return <div class="card" style="margin-top:16px"><h2 style="margin-top:0">Return requested</h2><p class="muted m-0">You asked on {fmtDate(open.created_at, false)}. The shop will reply by email.</p></div>;
+  if (open) return <div class="card" style="margin-top:16px"><h2 style="margin-top:0">{t('Return requested')}</h2><p class="muted m-0">{t('You asked on {date}. The shop will reply by email.', { date: fmtDate(open.created_at, false) })}</p></div>;
   return (
     <details class="card" style="margin-top:16px">
-      <summary class="fw-6" style="cursor:pointer">Request a return</summary>
+      <summary class="fw-6" style="cursor:pointer">{t('Request a return')}</summary>
       <form method="post" action={`/account/orders/${orderId}/return`} style="margin-top:12px">
-        <div class="field"><label for="rr-reason">Reason</label><select id="rr-reason" name="reason" required>{REQUEST_REASONS.map(([v, l]) => <option value={v}>{l}</option>)}</select></div>
-        <div class="field"><label for="rr-note">Details (optional)</label><textarea id="rr-note" name="note" rows={3} maxlength={500}></textarea></div>
-        <button class="btn btn-primary" type="submit">Send request</button>
-        <p class="hint">The shop reviews it and replies by email. Refunds are paid back in bitcoin.</p>
+        <div class="field"><label for="rr-reason">{t('Reason')}</label><select id="rr-reason" name="reason" required>{REQUEST_REASONS.map(([v, l]) => <option value={v}>{t(l)}</option>)}</select></div>
+        <div class="field"><label for="rr-note">{t('Details (optional)')}</label><textarea id="rr-note" name="note" rows={3} maxlength={500}></textarea></div>
+        <button class="btn btn-primary" type="submit">{t('Send request')}</button>
+        <p class="hint">{t('The shop reviews it and replies by email. Refunds are paid back in bitcoin.')}</p>
       </form>
     </details>
   );
@@ -638,11 +639,11 @@ acc.post('/account/orders/:id/return', requireCustomer, async (c) => {
   const o = await getOrder(c.env.DB, c.req.param('id'));
   if (!o || !ownsOrder(o, cu)) return c.notFound();
   const back = `/account/orders/${o.id}`;
-  if (o.status !== 'shipped' || o.delivery === 'digital') { flash(c, 'err', 'A return can be asked for once the order has shipped.'); return c.redirect(back, 303); }
-  if (await tooManyAttempts(c, 'returnreq', cu.id)) { flash(c, 'err', 'Too many requests. Try again later.'); return c.redirect(back, 303); }
+  if (o.status !== 'shipped' || o.delivery === 'digital') { flash(c, 'err', t('A return can be asked for once the order has shipped.')); return c.redirect(back, 303); }
+  if (await tooManyAttempts(c, 'returnreq', cu.id)) { flash(c, 'err', t('Too many requests. Try again later.')); return c.redirect(back, 303); }
   const f = await c.req.parseBody();
   const reason = REQUEST_REASONS.find(([v]) => v === f.reason)?.[0];
-  if (!reason) { flash(c, 'err', 'Pick a reason.'); return c.redirect(back, 303); }
+  if (!reason) { flash(c, 'err', t('Pick a reason.')); return c.redirect(back, 303); }
   const note = str(f.note, 500);
   await recordFailure(c, 'returnreq', cu.id);
   const r = await c.env.DB.prepare(
@@ -652,7 +653,7 @@ acc.post('/account/orders/:id/return', requireCustomer, async (c) => {
     await addEvent(c.env.DB, o.id, 'return', `The buyer asked for a return: ${REQUEST_REASONS.find(([v]) => v === reason)![1].toLowerCase()}`);
     try { await notifyOwner(c.env, { title: `↩️ Return requested: ${o.id}`, body: REQUEST_REASONS.find(([v]) => v === reason)![1] }, { ctx: c.executionCtx }); } catch { /* no ctx in tests */ }
   }
-  flash(c, 'ok', 'Return requested. The shop will reply by email.');
+  flash(c, 'ok', t('Return requested. The shop will reply by email.'));
   return c.redirect(back, 303);
 });
 
@@ -673,19 +674,19 @@ acc.get('/account/order/:id', async (c) => {
   o = await maybeRefreshTracking(c.env, o);
   c.header('referrer-policy', 'no-referrer');
   const cu = c.var.customer;
-  return page(c, `Order ${o.id}`, (
+  return page(c, t('Order {id}', { id: o.id }), (
     <div class="page">
       <OrderStatusView o={o} lines={await getLines(c.env.DB, o.id)} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'guest')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} />
       {!cu && !o.pii_erased_at ? (
         <div class="card" style="margin-top:16px">
           <div class="spread">
-            <div><h2>Follow all your orders in one place</h2><div class="muted">Create an account with the email you ordered with to see order history and save your shipping details.</div></div>
-            <a class="btn" href="/account/register">Create account</a>
+            <div><h2>{t('Follow all your orders in one place')}</h2><div class="muted">{t('Create an account with the email you ordered with to see order history and save your shipping details.')}</div></div>
+            <a class="btn" href="/account/register">{t('Create account')}</a>
           </div>
         </div>
       ) : null}
     </div>
-  ), { heading: 'Order status', intro: 'Bookmark this page — it updates as your order moves.' });
+  ), { heading: t('Order status'), intro: t('Bookmark this page — it updates as your order moves.') });
 });
 
 // ── Addresses ────────────────────────────────────────────────────────────
@@ -694,19 +695,19 @@ const AddressForm = (p: { a?: Partial<Address>; action: string; submit: string }
   return (
     <form method="post" action={p.action} class="card">
       <div class="row">
-        <div class="field"><label for="full-name">Full name</label><input id="full-name" type="text" name="name" required maxlength={200} value={a.name ?? ''} autocomplete="name" /></div>
-        {PHONE_POLICY !== 'off' ? <div class="field"><label for="phone">{PHONE_POLICY === 'optional' ? 'Phone (optional)' : 'Phone'}</label><input id="phone" type="tel" name="phone" required={PHONE_POLICY === 'required'} maxlength={40} value={a.phone ?? ''} placeholder="+380…" autocomplete="tel" /></div> : null}
+        <div class="field"><label for="full-name">{t('Full name')}</label><input id="full-name" type="text" name="name" required maxlength={200} value={a.name ?? ''} autocomplete="name" /></div>
+        {PHONE_POLICY !== 'off' ? <div class="field"><label for="phone">{PHONE_POLICY === 'optional' ? t('Phone (optional)') : t('Phone')}</label><input id="phone" type="tel" name="phone" required={PHONE_POLICY === 'required'} maxlength={40} value={a.phone ?? ''} placeholder="+380…" autocomplete="tel" /></div> : null}
       </div>
       <div class="field">
-        <label>Street address <span class="subtle">— or carrier branch / parcel locker</span></label>
-        <input type="text" name="address" required maxlength={300} value={a.address ?? ''} autocomplete="street-address" placeholder="e.g. Bahnhofstrasse 1, or pickup point №12" />
+        <label>{t('Street address')} <span class="subtle">{t('— or carrier branch / parcel locker')}</span></label>
+        <input type="text" name="address" required maxlength={300} value={a.address ?? ''} autocomplete="street-address" placeholder={t('e.g. Bahnhofstrasse 1, or pickup point №12')} />
       </div>
       <div class="row3">
-        <div class="field"><label for="city">City</label><input id="city" type="text" name="city" required maxlength={80} value={a.city ?? ''} autocomplete="address-level2" /></div>
-        <div class="field"><label for="postal-code">Postal code</label><input id="postal-code" type="text" name="postal_code" required maxlength={20} value={a.postal_code ?? ''} autocomplete="postal-code" /></div>
-        <div class="field"><label for="country">Country</label><input id="country" type="text" name="country" required maxlength={80} value={a.country ?? DEFAULT_COUNTRY} autocomplete="country-name" /></div>
+        <div class="field"><label for="city">{t('City')}</label><input id="city" type="text" name="city" required maxlength={80} value={a.city ?? ''} autocomplete="address-level2" /></div>
+        <div class="field"><label for="postal-code">{t('Postal code')}</label><input id="postal-code" type="text" name="postal_code" required maxlength={20} value={a.postal_code ?? ''} autocomplete="postal-code" /></div>
+        <div class="field"><label for="country">{t('Country')}</label><input id="country" type="text" name="country" required maxlength={80} value={a.country ?? DEFAULT_COUNTRY} autocomplete="country-name" /></div>
       </div>
-      <label class="check" style="margin-bottom:14px"><input type="checkbox" name="is_default" value="1" checked={!!a.is_default} /> Use at checkout by default</label>
+      <label class="check" style="margin-bottom:14px"><input type="checkbox" name="is_default" value="1" checked={!!a.is_default} /> {t('Use at checkout by default')}</label>
       <button class="btn btn-primary" type="submit">{p.submit}</button>
     </form>
   );
@@ -718,29 +719,29 @@ acc.get('/account/addresses', requireCustomer, async (c) => {
   for (const a of results) await openAddress(a);
   const ed = results.find((a) => a.id === c.req.query('edit'));
   const adding = !!c.req.query('new');
-  return page(c, 'Addresses', (
+  return page(c, t('Addresses'), (
     <AccountShell active="addresses" c={c}>
-      <div class="spread" style="margin-bottom:6px"><h1>Shipping details</h1>{!adding && !ed ? <a class="btn" href="/account/addresses?new=1">Add address</a> : null}</div>
-      <p class="muted" style="margin-bottom:14px">Your default address is filled in for you at checkout when you're signed in.</p>
+      <div class="spread" style="margin-bottom:6px"><h1>{t('Shipping details')}</h1>{!adding && !ed ? <a class="btn" href="/account/addresses?new=1">{t('Add address')}</a> : null}</div>
+      <p class="muted" style="margin-bottom:14px">{t('Your default address is filled in for you at checkout when you\'re signed in.')}</p>
       {adding ? <div style="margin-bottom:16px"><AddressForm action="/account/addresses" submit="Save address" a={{ is_default: results.length ? 0 : 1, name: `${cu.first_name} ${cu.last_name}`.trim(), phone: cu.phone }} /></div> : null}
       {ed ? <div style="margin-bottom:16px"><AddressForm a={ed} action={`/account/addresses/${ed.id}`} submit="Update address" /></div> : null}
       {results.length ? (
         <div class="addr-grid">
           {results.map((a) => (
             <div class="card">
-              {a.is_default ? <div style="margin-bottom:8px"><span class="badge b-accent">Default</span></div> : null}
+              {a.is_default ? <div style="margin-bottom:8px"><span class="badge b-accent">{t('Default')}</span></div> : null}
               <AddressBlock a={a} />
               <hr />
               <div class="hstack">
-                <a class="btn" href={`/account/addresses?edit=${a.id}`}>Edit</a>
-                <form class="inline" method="post" action={`/account/addresses/${a.id}/delete`}><button class="btn btn-plain" type="submit">Delete</button></form>
+                <a class="btn" href={`/account/addresses?edit=${a.id}`}>{t('Edit')}</a>
+                <form class="inline" method="post" action={`/account/addresses/${a.id}/delete`}><button class="btn btn-plain" type="submit">{t('Delete')}</button></form>
               </div>
             </div>
           ))}
         </div>
-      ) : !adding ? <div class="card empty"><b>No saved addresses</b>Save one and checkout fills it in for you.</div> : null}
+      ) : !adding ? <div class="card empty"><b>{t('No saved addresses')}</b>{t('Save one and checkout fills it in for you.')}</div> : null}
     </AccountShell>
-  ), { heading: 'My account' });
+  ), { heading: t('My account') });
 });
 
 async function saveAddress(c: Context<AppEnv>, id: string | null) {
@@ -751,7 +752,7 @@ async function saveAddress(c: Context<AppEnv>, id: string | null) {
     city: str(f.city, 80), postal_code: str(f.postal_code, 20), country: str(f.country, 80),
   };
   if (!a.name || (PHONE_POLICY === 'required' && !a.phone) || !a.address || !a.city || !a.postal_code || !a.country) {
-    flash(c, 'err', PHONE_POLICY === 'required' ? 'Name, phone, address, city, postal code and country are all required (same as checkout).' : 'Name, address, city, postal code and country are all required (same as checkout).');
+    flash(c, 'err', PHONE_POLICY === 'required' ? t('Name, phone, address, city, postal code and country are all required (same as checkout).') : t('Name, address, city, postal code and country are all required (same as checkout).'));
     return c.redirect(id ? `/account/addresses?edit=${id}` : '/account/addresses?new=1', 303);
   }
   const count = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM cms_addresses WHERE customer_id = ?').bind(cu.id).first<{ n: number }>();
@@ -770,7 +771,7 @@ async function saveAddress(c: Context<AppEnv>, id: string | null) {
     ).bind(aid, cu.id, makeDefault, now(), await sealAddress(aid, a)));
   }
   await c.env.DB.batch(stmts);
-  flash(c, 'ok', 'Address saved.');
+  flash(c, 'ok', t('Address saved.'));
   return c.redirect('/account/addresses', 303);
 }
 
@@ -778,7 +779,7 @@ acc.post('/account/addresses', requireCustomer, (c) => saveAddress(c, null));
 acc.post('/account/addresses/:id', requireCustomer, (c) => saveAddress(c, c.req.param('id')));
 acc.post('/account/addresses/:id/delete', requireCustomer, async (c) => {
   await c.env.DB.prepare('DELETE FROM cms_addresses WHERE id = ? AND customer_id = ?').bind(c.req.param('id'), c.var.customer!.id).run();
-  flash(c, 'ok', 'Address deleted.');
+  flash(c, 'ok', t('Address deleted.'));
   return c.redirect('/account/addresses', 303);
 });
 
@@ -787,73 +788,73 @@ acc.get('/account/profile', requireCustomer, async (c) => {
   const cu = c.var.customer!;
   const totpOn = await hasTotp(c.env.DB, cu.id, 'customer');
   const codesLeft = totpOn ? await recoveryLeft(c.env.DB, cu.id, 'customer') : 0;
-  return page(c, 'Profile', (
+  return page(c, t('Profile'), (
     <AccountShell active="profile" c={c}>
       <h1 style="margin-bottom:14px">Profile & security</h1>
       <form method="post" action="/account/profile" class="card">
-        <h2 style="margin-bottom:12px">Details</h2>
+        <h2 style="margin-bottom:12px">{t('Details')}</h2>
         <div class="row">
-          <div class="field"><label for="first-name-2">First name</label><input id="first-name-2" type="text" name="first_name" value={cu.first_name} /></div>
-          <div class="field"><label for="last-name-2">Last name</label><input id="last-name-2" type="text" name="last_name" value={cu.last_name} /></div>
+          <div class="field"><label for="first-name-2">{t('First name')}</label><input id="first-name-2" type="text" name="first_name" value={cu.first_name} /></div>
+          <div class="field"><label for="last-name-2">{t('Last name')}</label><input id="last-name-2" type="text" name="last_name" value={cu.last_name} /></div>
         </div>
         <div class="row">
-          <div class="field"><label for="email-4">Email</label><input id="email-4" type="email" value={cu.email} disabled /><span class="hint">Change it in the box below.</span></div>
-          <div class="field"><label for="phone-2">Phone</label><input id="phone-2" type="tel" name="phone" value={cu.phone} /></div>
+          <div class="field"><label for="email-4">{t('Email')}</label><input id="email-4" type="email" value={cu.email} disabled /><span class="hint">{t('Change it in the box below.')}</span></div>
+          <div class="field"><label for="phone-2">{t('Phone')}</label><input id="phone-2" type="tel" name="phone" value={cu.phone} /></div>
         </div>
-        <button class="btn btn-primary" type="submit">Save</button>
+        <button class="btn btn-primary" type="submit">{t('Save')}</button>
       </form>
       <form method="post" action="/account/email" class="card">
-        <h2 style="margin-bottom:12px">Change email</h2>
+        <h2 style="margin-bottom:12px">{t('Change email')}</h2>
         <div class="row">
-          <div class="field"><label for="new-email">New email</label><input id="new-email" type="email" name="email" required maxlength={254} autocomplete="email" /></div>
-          <div class="field"><label for="email-password">Current password</label><input id="email-password" type="password" name="current" required autocomplete="current-password" /></div>
+          <div class="field"><label for="new-email">{t('New email')}</label><input id="new-email" type="email" name="email" required maxlength={254} autocomplete="email" /></div>
+          <div class="field"><label for="email-password">{t('Current password')}</label><input id="email-password" type="password" name="current" required autocomplete="current-password" /></div>
         </div>
-        <button class="btn" type="submit">Send confirmation link</button>
-        <span class="hint" style="margin-left:10px">We email a link to the new address; nothing changes until you open it. Your orders and addresses stay with the account.</span>
+        <button class="btn" type="submit">{t('Send confirmation link')}</button>
+        <span class="hint" style="margin-left:10px">{t('We email a link to the new address; nothing changes until you open it. Your orders and addresses stay with the account.')}</span>
       </form>
       <form method="post" action="/account/password" class="card">
-        <h2 style="margin-bottom:12px">Change password</h2>
+        <h2 style="margin-bottom:12px">{t('Change password')}</h2>
         <div class="row">
-          <div class="field"><label for="current-password">Current password</label><input id="current-password" type="password" name="current" required autocomplete="current-password" /></div>
-          <div class="field"><label for="new-password-2">New password</label><input id="new-password-2" type="password" name="password" required minlength={10} autocomplete="new-password" /></div>
+          <div class="field"><label for="current-password">{t('Current password')}</label><input id="current-password" type="password" name="current" required autocomplete="current-password" /></div>
+          <div class="field"><label for="new-password-2">{t('New password')}</label><input id="new-password-2" type="password" name="password" required minlength={10} autocomplete="new-password" /></div>
         </div>
-        <button class="btn" type="submit">Update password</button>
-        <span class="hint" style="margin-left:10px">Signs you out on other devices.</span>
+        <button class="btn" type="submit">{t('Update password')}</button>
+        <span class="hint" style="margin-left:10px">{t('Signs you out on other devices.')}</span>
       </form>
       <div class="card">
         <div class="spread" style="margin-bottom:8px">
-          <h2 style="margin:0">Two-step sign-in</h2>
-          {totpOn ? <span class="badge b-ok">On</span> : <span class="badge">Off</span>}
+          <h2 style="margin:0">{t('Two-step sign-in')}</h2>
+          {totpOn ? <span class="badge b-ok">{t('On')}</span> : <span class="badge">{t('Off')}</span>}
         </div>
-        <p class="muted" style="margin-top:0">Ask for a 6-digit code from an authenticator app (Google Authenticator, 1Password, Authy…) after your password, so a stolen password alone can't open your account. Keep your recovery codes safe for a lost phone.</p>
+        <p class="muted" style="margin-top:0">{t('Ask for a 6-digit code from an authenticator app (Google Authenticator, 1Password, Authy…) after your password, so a stolen password alone can\'t open your account. Keep your recovery codes safe for a lost phone.')}</p>
         {totpOn ? (
           <>
-            <p style="margin-top:0">{codesLeft ? <><b>{codesLeft}</b> recovery code{codesLeft === 1 ? '' : 's'} left.</> : <b>No recovery codes left.</b>}</p>
+            <p style="margin-top:0">{codesLeft ? <b>{codesLeft === 1 ? t('1 recovery code left.') : t('{n} recovery codes left.', { n: codesLeft })}</b> : <b>{t('No recovery codes left.')}</b>}</p>
             <form method="post" action="/account/totp/recovery" class="row" style="align-items:flex-end">
-              <div class="field"><label for="pw-recovery">Password</label><input id="pw-recovery" type="password" name="current" required autocomplete="current-password" /></div>
-              <div class="field"><button class="btn" type="submit">Get new recovery codes</button></div>
+              <div class="field"><label for="pw-recovery">{t('Password')}</label><input id="pw-recovery" type="password" name="current" required autocomplete="current-password" /></div>
+              <div class="field"><button class="btn" type="submit">{t('Get new recovery codes')}</button></div>
             </form>
             <form method="post" action="/account/totp/disable" class="row" style="align-items:flex-end" data-confirm="Turn off two-step sign-in? Your password alone will open the account.">
-              <div class="field"><label for="pw-off">Password</label><input id="pw-off" type="password" name="current" required autocomplete="current-password" /></div>
-              <div class="field"><button class="btn btn-critical" type="submit">Turn off</button></div>
+              <div class="field"><label for="pw-off">{t('Password')}</label><input id="pw-off" type="password" name="current" required autocomplete="current-password" /></div>
+              <div class="field"><button class="btn btn-critical" type="submit">{t('Turn off')}</button></div>
             </form>
           </>
-        ) : <a class="btn" href="/account/totp/setup">Set up an authenticator app</a>}
+        ) : <a class="btn" href="/account/totp/setup">{t('Set up an authenticator app')}</a>}
       </div>
       <form method="post" action="/account/data" class="card">
-        <h2 style="margin-bottom:12px">Download my data</h2>
-        <p class="muted" style="margin-top:0">A file with your account details, saved addresses, orders and newsletter status.</p>
-        <div class="field" style="max-width:320px"><label for="data-password">Current password</label><input id="data-password" type="password" name="current" required autocomplete="current-password" /></div>
-        <button class="btn" type="submit">Download (JSON)</button>
+        <h2 style="margin-bottom:12px">{t('Download my data')}</h2>
+        <p class="muted" style="margin-top:0">{t('A file with your account details, saved addresses, orders and newsletter status.')}</p>
+        <div class="field" style="max-width:320px"><label for="data-password">{t('Current password')}</label><input id="data-password" type="password" name="current" required autocomplete="current-password" /></div>
+        <button class="btn" type="submit">{t('Download (JSON)')}</button>
       </form>
       <form method="post" action="/account/delete" class="card" data-confirm="Delete your account? Saved addresses are removed and subscriptions are cancelled. Finished orders lose your name, address and email now; orders still on their way keep them until delivery, then they are erased too.">
-        <h2 style="margin-bottom:6px">Delete account</h2>
-        <p class="muted">Removes your login, saved addresses and newsletter subscription. Order records we must keep for accounting stay.</p>
-        <div class="field" style="max-width:320px"><label for="password-3">Password</label><input id="password-3" type="password" name="current" required /></div>
-        <button class="btn btn-critical" type="submit">Delete my account</button>
+        <h2 style="margin-bottom:6px">{t('Delete account')}</h2>
+        <p class="muted">{t('Removes your login, saved addresses and newsletter subscription. Order records we must keep for accounting stay.')}</p>
+        <div class="field" style="max-width:320px"><label for="password-3">{t('Password')}</label><input id="password-3" type="password" name="current" required /></div>
+        <button class="btn btn-critical" type="submit">{t('Delete my account')}</button>
       </form>
     </AccountShell>
-  ), { heading: 'My account' });
+  ), { heading: t('My account') });
 });
 
 acc.post('/account/profile', requireCustomer, async (c) => {
@@ -862,17 +863,17 @@ acc.post('/account/profile', requireCustomer, async (c) => {
   const pii = await sealCustomer(cu.id, { email: cu.email, first_name: str(f.first_name, 60), last_name: str(f.last_name, 60), phone: str(f.phone, 30) });
   await c.env.DB.prepare("UPDATE cms_customers SET pii = ?, first_name = '', last_name = '', phone = '', updated_at = ? WHERE id = ?")
     .bind(pii, now(), cu.id).run();
-  flash(c, 'ok', 'Profile saved.');
+  flash(c, 'ok', t('Profile saved.'));
   return c.redirect('/account/profile', 303);
 });
 
 /** The current password, checked with the same throttle as sign-in, before a password change or account deletion. */
 async function reauth(c: Context<AppEnv>, current: unknown): Promise<string | null> {
   const cu = c.var.customer!;
-  if (await tooManyAttempts(c, 'custpw', cu.id)) return 'Too many attempts. Wait 15 minutes or reset your password.';
+  if (await tooManyAttempts(c, 'custpw', cu.id)) return t('Too many attempts. Wait 15 minutes or reset your password.');
   if (!(await verifyPassword(String(current || '').slice(0, 200), cu.password_hash, c.env.PASSWORD_PEPPER))) {
     await recordFailure(c, 'custpw', cu.id);
-    return 'Current password is wrong.';
+    return t('Current password is wrong.');
   }
   await clearFailures(c, 'custpw', cu.id);
   return null;
@@ -884,13 +885,13 @@ acc.post('/account/password', requireCustomer, async (c) => {
   const pw = typeof f.password === 'string' ? f.password : '';
   const err = await reauth(c, f.current);
   if (err) { flash(c, 'err', err); return c.redirect('/account/profile', 303); }
-  if (pw.length < 10 || pw.length > 200) { flash(c, 'err', 'New password must be at least 10 characters.'); return c.redirect('/account/profile', 303); }
-  if (await passwordBreached(c, pw)) { flash(c, 'err', BREACHED_MESSAGE); return c.redirect('/account/profile', 303); }
+  if (pw.length < 10 || pw.length > 200) { flash(c, 'err', t('New password must be at least 10 characters.')); return c.redirect('/account/profile', 303); }
+  if (await passwordBreached(c, pw)) { flash(c, 'err', t(BREACHED_MESSAGE)); return c.redirect('/account/profile', 303); }
   await c.env.DB.prepare('UPDATE cms_customers SET password_hash = ?, updated_at = ? WHERE id = ?').bind(await hashPassword(pw, c.env.PASSWORD_PEPPER), now(), cu.id).run();
   await revokeAllSessions(c.env.DB, 'customer', cu.id);
   await startSession(c, 'customer', cu.id);
   await securityNotice(c, cu, 'The password for your account was changed.');
-  flash(c, 'ok', 'Password updated.');
+  flash(c, 'ok', t('Password updated.'));
   return c.redirect('/account/profile', 303);
 });
 
@@ -904,9 +905,9 @@ acc.post('/account/email', requireCustomer, async (c) => {
   const err = await reauth(c, f.current);
   if (err) { flash(c, 'err', err); return back(); }
   const email = str(f.email, 254).toLowerCase();
-  if (!isEmail(email)) { flash(c, 'err', 'Please enter a valid email.'); return back(); }
-  if (email === cu.email.toLowerCase()) { flash(c, 'err', 'That is already your email.'); return back(); }
-  if (await tooManyAttempts(c, 'emailchg', cu.id)) { flash(c, 'err', 'Too many requests. Try again in 15 minutes.'); return back(); }
+  if (!isEmail(email)) { flash(c, 'err', t('Please enter a valid email.')); return back(); }
+  if (email === cu.email.toLowerCase()) { flash(c, 'err', t('That is already your email.')); return back(); }
+  if (await tooManyAttempts(c, 'emailchg', cu.id)) { flash(c, 'err', t('Too many requests. Try again in 15 minutes.')); return back(); }
   await recordFailure(c, 'emailchg', cu.id);
   const key = await eidx(email);
   const taken = await c.env.DB.prepare('SELECT id FROM cms_customers WHERE email = ?').bind(key).first<{ id: string }>();
@@ -922,12 +923,12 @@ acc.post('/account/email', requireCustomer, async (c) => {
     sent = (await sendMail(c.env, { to: email, ...emailChangeEmail(c.var.settings, publicUrl(c, `/account/email/confirm?t=${token}`)) })).ok;
   }
   if (sent) await securityNotice(c, cu, 'A change of the email address on your account was requested. Nothing changes until the new address is confirmed.');
-  flash(c, sent ? 'ok' : 'err', sent ? 'If that address can be used, a confirmation link is on its way. It is valid for 24 hours.' : MAIL_DOWN);
+  flash(c, sent ? 'ok' : 'err', sent ? t('If that address can be used, a confirmation link is on its way. It is valid for 24 hours.') : t(MAIL_DOWN));
   return back();
 });
 
 const emailLinkBad = (c: Context<AppEnv>) => {
-  flash(c, 'err', 'That link is invalid, expired, or belongs to another account. Request the change again from your profile.');
+  flash(c, 'err', t('That link is invalid, expired, or belongs to another account. Request the change again from your profile.'));
   return c.redirect('/account/profile', 303);
 };
 
@@ -941,16 +942,16 @@ acc.get('/account/email/confirm', async (c) => {
   const row = await c.env.DB.prepare('SELECT pii FROM cms_email_change WHERE customer_id = ?').bind(id).first<{ pii: string }>();
   if (!row) return emailLinkBad(c);
   const next = (await openRow<{ email: string }>('cms_email_change', id, row.pii)).email;
-  return page(c, 'Confirm new email', (
+  return page(c, t('Confirm new email'), (
     <div class="page-narrow" style="max-width:440px">
       <form method="post" action="/account/email/confirm" class="card">
         <input type="hidden" name="t" value={token} />
-        <p style="margin-top:0">Change the email on your account from <b>{c.var.customer.email}</b> to <b>{next}</b>?</p>
-        <p class="hint">You will sign in with the new address from now on, and you will be signed out on other devices.</p>
-        <button class="btn btn-primary btn-block" type="submit">Confirm change</button>
+        <p style="margin-top:0">{tj('Change the email on your account from {old} to {new}?', { old: <b>{c.var.customer.email}</b>, new: <b>{next}</b> })}</p>
+        <p class="hint">{t('You will sign in with the new address from now on, and you will be signed out on other devices.')}</p>
+        <button class="btn btn-primary btn-block" type="submit">{t('Confirm change')}</button>
       </form>
     </div>
-  ), { intro: 'One last step.' });
+  ), { intro: t('One last step.') });
 });
 
 acc.post('/account/email/confirm', requireCustomer, async (c) => {
@@ -963,25 +964,25 @@ acc.post('/account/email/confirm', requireCustomer, async (c) => {
   const next = (await openRow<{ email: string }>('cms_email_change', cu.id, row.pii)).email;
   if (await c.env.DB.prepare('SELECT id FROM cms_customers WHERE email = ?').bind(row.new_key).first()) {
     await c.env.DB.prepare('DELETE FROM cms_email_change WHERE customer_id = ?').bind(cu.id).run();
-    flash(c, 'err', 'That address is now used by another account, so it can not be taken.');
+    flash(c, 'err', t('That address is now used by another account, so it can not be taken.'));
     return c.redirect('/account/profile', 303);
   }
-  const t = now();
+  const at = now();
   const pii = await sealCustomer(cu.id, { email: next, first_name: cu.first_name, last_name: cu.last_name, phone: cu.phone });
   const stmts = [
     // Keep the order history: orders placed under the old address join the account before the address changes.
     ...(cu.email_verified_at ? [
-      c.env.DB.prepare("INSERT OR IGNORE INTO cms_order_meta(order_id, source, updated_at) SELECT id, 'web', ?1 FROM orders WHERE buyer_email_idx = ?2").bind(t, cu.email_key),
+      c.env.DB.prepare("INSERT OR IGNORE INTO cms_order_meta(order_id, source, updated_at) SELECT id, 'web', ?1 FROM orders WHERE buyer_email_idx = ?2").bind(at, cu.email_key),
       c.env.DB.prepare('UPDATE cms_order_meta SET customer_id = ?1 WHERE customer_id IS NULL AND order_id IN (SELECT id FROM orders WHERE buyer_email_idx = ?2)').bind(cu.id, cu.email_key),
     ] : []),
-    c.env.DB.prepare("UPDATE cms_customers SET email = ?, pii = ?, first_name = '', last_name = '', phone = '', email_verified_at = ?, updated_at = ? WHERE id = ?").bind(row.new_key, pii, t, t, cu.id),
+    c.env.DB.prepare("UPDATE cms_customers SET email = ?, pii = ?, first_name = '', last_name = '', phone = '', email_verified_at = ?, updated_at = ? WHERE id = ?").bind(row.new_key, pii, at, at, cu.id),
     c.env.DB.prepare('DELETE FROM cms_email_change WHERE customer_id = ?').bind(cu.id),
   ];
   await c.env.DB.batch(stmts);
   await revokeAllSessions(c.env.DB, 'customer', cu.id);
   await startSession(c, 'customer', cu.id);
   await securityNotice(c, cu, `The email address on your account was changed to ${next.replace(/^(.).*(@.*)$/, '$1•••$2')}. You will sign in with the new address from now on.`);
-  flash(c, 'ok', 'Email changed. Sign in with the new address from now on.');
+  flash(c, 'ok', t('Email changed. Sign in with the new address from now on.'));
   return c.redirect('/account/profile', 303);
 });
 
@@ -990,10 +991,10 @@ const RecoveryList = ({ c, codes, heading }: { c: Context<AppEnv>; codes: string
   <AccountShell active="profile" c={c}>
     <h1 style="margin-bottom:14px">{heading}</h1>
     <div class="card">
-      <p style="margin-top:0"><b>Save these codes now.</b> Each one signs you in once if you can't use your authenticator app, and they are not shown again. Keep them in a password manager or print them and store them safely.</p>
+      <p style="margin-top:0"><b>{t('Save these codes now.')}</b> {t('Each one signs you in once if you can\'t use your authenticator app, and they are not shown again. Keep them in a password manager or print them and store them safely.')}</p>
       <ol class="mono" style="columns:2;column-gap:32px;line-height:2;padding-left:24px;font-size:16px">{codes.map((x) => <li>{x}</li>)}</ol>
-      <p class="hint">Anyone who has a code and your password can sign in as you.</p>
-      <a class="btn btn-primary" href="/account/profile">I saved them</a>
+      <p class="hint">{t('Anyone who has a code and your password can sign in as you.')}</p>
+      <a class="btn btn-primary" href="/account/profile">{t('I saved them')}</a>
     </div>
   </AccountShell>
 );
@@ -1001,34 +1002,34 @@ const RecoveryList = ({ c, codes, heading }: { c: Context<AppEnv>; codes: string
 acc.get('/account/totp/setup', requireCustomer, async (c) => {
   const cu = c.var.customer!;
   if (await hasTotp(c.env.DB, cu.id, 'customer')) return c.redirect('/account/profile', 303);
-  if (!c.env.PASSWORD_PEPPER) { flash(c, 'err', 'Two-step sign-in is not available on this shop right now.'); return c.redirect('/account/profile', 303); }
+  if (!c.env.PASSWORD_PEPPER) { flash(c, 'err', t('Two-step sign-in is not available on this shop right now.')); return c.redirect('/account/profile', 303); }
   const secret = (await pendingTotpSecret(c.env.DB, c.env.PASSWORD_PEPPER, cu.id, 'customer')) ?? (await beginTotp(c.env.DB, c.env.PASSWORD_PEPPER, cu.id, 'customer'));
   const uri = otpauthUri(secret, c.var.settings.store_name || STORE_NAME, cu.email);
   c.header('Cache-Control', 'no-store');
-  return page(c, 'Two-step sign-in', (
+  return page(c, t('Two-step sign-in'), (
     <AccountShell active="profile" c={c}>
-      <h1 style="margin-bottom:14px">Set up two-step sign-in</h1>
+      <h1 style="margin-bottom:14px">{t('Set up two-step sign-in')}</h1>
       <div class="card">
         <ol style="padding-left:20px;margin:0 0 16px">
-          <li style="margin-bottom:14px"><b>Install an authenticator app</b> on your phone, such as Google Authenticator, 1Password, Authy or Duo Mobile.</li>
-          <li style="margin-bottom:14px"><b>Scan this code</b> with the app, or type the key under it.
-            <div style="width:200px;max-width:100%;margin:10px 0;border-radius:8px;overflow:hidden;background:#fff">{raw(qrSvg(uri, 'Authenticator app setup code').replace('<svg ', '<svg style="display:block;width:100%;height:auto" '))}</div>
-            <div class="hint">Can't scan? Enter this key by hand (time-based, 6 digits):</div>
+          <li style="margin-bottom:14px">{tj('{step} on your phone, such as Google Authenticator, 1Password, Authy or Duo Mobile.', { step: <b>{t('Install an authenticator app')}</b> })}</li>
+          <li style="margin-bottom:14px">{tj('{step} with the app, or type the key under it.', { step: <b>{t('Scan this code')}</b> })}
+            <div style="width:200px;max-width:100%;margin:10px 0;border-radius:8px;overflow:hidden;background:#fff">{raw(qrSvg(uri, t('Authenticator app setup code')).replace('<svg ', '<svg style="display:block;width:100%;height:auto" '))}</div>
+            <div class="hint">{t('Can\'t scan? Enter this key by hand (time-based, 6 digits):')}</div>
             <div class="mono" style="letter-spacing:.06em;font-size:15px;word-break:break-all">{groupSecret(secret)}</div>
           </li>
-          <li><b>Enter the 6-digit code</b> the app shows, and your password.</li>
+          <li>{tj('{step} the app shows, and your password.', { step: <b>{t('Enter the 6-digit code')}</b> })}</li>
         </ol>
         <form method="post" action="/account/totp/enable" autocomplete="off">
           <div class="row">
-            <div class="field"><label for="totp-code">Code from the app</label><input id="totp-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength={7} required /></div>
-            <div class="field"><label for="totp-pw">Password</label><input id="totp-pw" type="password" name="current" required autocomplete="current-password" /></div>
+            <div class="field"><label for="totp-code">{t('Code from the app')}</label><input id="totp-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength={7} required /></div>
+            <div class="field"><label for="totp-pw">{t('Password')}</label><input id="totp-pw" type="password" name="current" required autocomplete="current-password" /></div>
           </div>
-          <button class="btn btn-primary" type="submit">Turn on</button>
-          <a class="btn btn-plain" href="/account/profile">Cancel</a>
+          <button class="btn btn-primary" type="submit">{t('Turn on')}</button>
+          <a class="btn btn-plain" href="/account/profile">{t('Cancel')}</a>
         </form>
       </div>
     </AccountShell>
-  ), { heading: 'My account' });
+  ), { heading: t('My account') });
 });
 
 acc.post('/account/totp/enable', requireCustomer, async (c) => {
@@ -1036,17 +1037,17 @@ acc.post('/account/totp/enable', requireCustomer, async (c) => {
   const f = await c.req.parseBody();
   const err = await reauth(c, f.current);
   if (err) { flash(c, 'err', err); return c.redirect('/account/totp/setup', 303); }
-  if (await tooManyAttempts(c, 'custtotp', cu.id)) { flash(c, 'err', 'Too many attempts. Wait 15 minutes.'); return c.redirect('/account/totp/setup', 303); }
+  if (await tooManyAttempts(c, 'custtotp', cu.id)) { flash(c, 'err', t('Too many attempts. Wait 15 minutes.')); return c.redirect('/account/totp/setup', 303); }
   if (!c.env.PASSWORD_PEPPER || !(await confirmTotp(c.env.DB, c.env.PASSWORD_PEPPER, cu.id, str(f.code, 12), 'customer'))) {
     await recordFailure(c, 'custtotp', cu.id);
-    flash(c, 'err', 'That code is not right. Check the app and try again (the phone clock must be on automatic time).');
+    flash(c, 'err', t('That code is not right. Check the app and try again (the phone clock must be on automatic time).'));
     return c.redirect('/account/totp/setup', 303);
   }
   await clearFailures(c, 'custtotp', cu.id);
   const codes = await issueRecoveryCodes(c.env.DB, cu.id, 'customer');
   await securityNotice(c, cu, 'Two-step sign-in was turned on for your account.');
   c.header('Cache-Control', 'no-store');
-  return page(c, 'Recovery codes', <RecoveryList c={c} codes={codes} heading="Two-step sign-in is on" />, { heading: 'My account' });
+  return page(c, t('Recovery codes'), <RecoveryList c={c} codes={codes} heading={t('Two-step sign-in is on')} />, { heading: t('My account') });
 });
 
 acc.post('/account/totp/recovery', requireCustomer, async (c) => {
@@ -1057,7 +1058,7 @@ acc.post('/account/totp/recovery', requireCustomer, async (c) => {
   const codes = await issueRecoveryCodes(c.env.DB, cu.id, 'customer');
   await securityNotice(c, cu, 'New recovery codes were made for your account. The old ones no longer work.');
   c.header('Cache-Control', 'no-store');
-  return page(c, 'Recovery codes', <RecoveryList c={c} codes={codes} heading="Your new recovery codes" />, { heading: 'My account' });
+  return page(c, t('Recovery codes'), <RecoveryList c={c} codes={codes} heading={t('Your new recovery codes')} />, { heading: t('My account') });
 });
 
 acc.post('/account/totp/disable', requireCustomer, async (c) => {
@@ -1066,7 +1067,7 @@ acc.post('/account/totp/disable', requireCustomer, async (c) => {
   if (err) { flash(c, 'err', err); return c.redirect('/account/profile', 303); }
   await removeTotp(c.env.DB, cu.id, 'customer');
   await securityNotice(c, cu, 'Two-step sign-in was turned off for your account.');
-  flash(c, 'ok', 'Two-step sign-in turned off.');
+  flash(c, 'ok', t('Two-step sign-in turned off.'));
   return c.redirect('/account/profile', 303);
 });
 
@@ -1129,7 +1130,7 @@ acc.post('/account/delete', requireCustomer, async (c) => {
     c.env.DB.prepare('UPDATE cms_order_meta SET customer_id = NULL WHERE customer_id = ?').bind(cu.id),
   ]);
   await endSession(c, 'customer');
-  flash(c, 'ok', 'Your account was deleted.');
+  flash(c, 'ok', t('Your account was deleted.'));
   return c.redirect('/account/login', 303);
 });
 
@@ -1146,10 +1147,10 @@ acc.get('/account/subscriptions', requireCustomer, async (c) => {
     "SELECT * FROM subscriptions WHERE customer_id = ? ORDER BY status = 'cancelled', created_at DESC LIMIT 100",
   ).bind(cu.id).all<Subscription>();
   const subs = await withItems(c.env, results);
-  return page(c, 'Subscriptions', (
+  return page(c, t('Subscriptions'), (
     <AccountShell active="subscriptions" c={c}>
-      <h1 style="margin-bottom:6px">Subscriptions</h1>
-      <p class="muted" style="margin-bottom:14px">Each delivery is a new order. We email you a Bitcoin invoice when it's due; nothing is charged automatically.</p>
+      <h1 style="margin-bottom:6px">{t('Subscriptions')}</h1>
+      <p class="muted" style="margin-bottom:14px">{t('Each delivery is a new order. We email you a Bitcoin invoice when it\'s due; nothing is charged automatically.')}</p>
       {subs.length ? (
         <div class="stack-12">
           {subs.map((x) => {
@@ -1164,18 +1165,18 @@ acc.get('/account/subscriptions', requireCustomer, async (c) => {
                   <SubBadge status={x.status} reason={x.pause_reason} />
                 </div>
                 {x.status === 'active' && x.next_at ? (
-                  <p style="margin-top:10px">{x.skip_next ? <>Next delivery skipped. The one after is due <b>{fmtDate(addSkip(x), false)}</b>.</> : <>Next renewal <b>{fmtDate(x.next_at, false)}</b>.</>}</p>
+                  <p style="margin-top:10px">{x.skip_next ? tj('Next delivery skipped. The one after is due {date}.', { date: <b>{fmtDate(addSkip(x), false)}</b> }) : tj('Next renewal {date}.', { date: <b>{fmtDate(x.next_at, false)}</b> })}</p>
                 ) : null}
-                {x.status === 'pending' ? <p style="margin-top:10px" class="muted">Starts once the first order <a href={`/account/orders/${x.origin_order_id}`}>{x.origin_order_id}</a> is paid.</p> : null}
+                {x.status === 'pending' ? <p style="margin-top:10px" class="muted">{tj('Starts once the first order {order} is paid.', { order: <a href={`/account/orders/${x.origin_order_id}`}>{x.origin_order_id}</a> })}</p> : null}
                 {open ? (
                   <div class="banner banner-warn" role="status" style="margin-top:10px">
-                    <span>Renewal <a href={`/account/orders/${x.last_order_id}`}>{x.last_order_id}</a> is waiting for payment.</span>
-                    <form class="inline" method="post" action={`/account/subscriptions/${x.id}/pay`}><button class="btn btn-primary" type="submit">Pay renewal</button></form>
+                    <span>{tj('Renewal {order} is waiting for payment.', { order: <a href={`/account/orders/${x.last_order_id}`}>{x.last_order_id}</a> })}</span>
+                    <form class="inline" method="post" action={`/account/subscriptions/${x.id}/pay`}><button class="btn btn-primary" type="submit">{t('Pay renewal')}</button></form>
                   </div>
                 ) : null}
                 {x.status !== 'cancelled' ? (
                   <div class="hstack" style="margin-top:12px;flex-wrap:wrap">
-                    {x.status === 'active' ? <SubButton id={x.id} action={x.skip_next ? 'unskip' : 'skip'} label={x.skip_next ? 'Undo skip' : 'Skip next delivery'} /> : null}
+                    {x.status === 'active' ? <SubButton id={x.id} action={x.skip_next ? 'unskip' : 'skip'} label={x.skip_next ? t('Undo skip') : t('Skip next delivery')} /> : null}
                     {x.status === 'active' ? <SubButton id={x.id} action="pause" label="Pause" /> : null}
                     {x.status === 'paused' && x.pause_reason !== 'staff' ? <SubButton id={x.id} action="resume" label="Resume" primary /> : null}
                     <SubButton id={x.id} action="cancel" label="Cancel subscription" plain confirm="Cancel this subscription? No new orders will be made. Orders already placed are not affected." />
@@ -1186,10 +1187,10 @@ acc.get('/account/subscriptions', requireCustomer, async (c) => {
           })}
         </div>
       ) : (
-        <div class="card empty"><b>No subscriptions yet</b>Products with “Subscribe and save” can be delivered on a schedule.<a href="/shop">Browse the shop →</a></div>
+        <div class="card empty"><b>{t('No subscriptions yet')}</b>{t('Products with “Subscribe and save” can be delivered on a schedule.')}<a href="/shop">{t('Browse the shop →')}</a></div>
       )}
     </AccountShell>
-  ), { heading: 'My account' });
+  ), { heading: t('My account') });
 });
 
 const SubButton = (p: { id: string; action: SubAction; label: string; primary?: boolean; plain?: boolean; confirm?: string }) => (
@@ -1209,7 +1210,7 @@ acc.post('/account/subscriptions/:id/pay', requireCustomer, async (c) => {
   let url: string | null = null;
   try { url = await payRenewal(c.env, c.var.settings, sub); } catch { url = null; }
   if (url && /^https?:\/\//i.test(url)) return c.redirect(url, 303); // BTCPay's own checkout page
-  flash(c, 'err', 'The invoice couldn’t be opened right now. Try again in a few minutes, or contact the shop.');
+  flash(c, 'err', t('The invoice couldn’t be opened right now. Try again in a few minutes, or contact the shop.'));
   return c.redirect('/account/subscriptions', 303);
 });
 
@@ -1227,22 +1228,22 @@ acc.post('/account/subscriptions/:id/:action', requireCustomer, async (c) => {
 acc.get('/account/newsletter', requireCustomer, async (c) => {
   const cu = c.var.customer!;
   const st = await subscriberStatus(c.env.DB, cu.email_key!);
-  return page(c, 'Newsletter', (
+  return page(c, t('Newsletter'), (
     <AccountShell active="newsletter" c={c}>
-      <h1 style="margin-bottom:14px">Newsletter</h1>
+      <h1 style="margin-bottom:14px">{t('Newsletter')}</h1>
       <form method="post" action="/account/newsletter" class="card">
         <div class="spread">
           <div>
-            <h2>Drops, restocks and shop news</h2>
-            <div class="muted">Status: {st === 'subscribed' ? 'Subscribed' : st === 'pending' ? 'Waiting for email confirmation' : 'Not subscribed'}</div>
+            <h2>{t('Drops, restocks and shop news')}</h2>
+            <div class="muted">{t('Status: {status}', { status: st === 'subscribed' ? t('Subscribed') : st === 'pending' ? t('Waiting for email confirmation') : t('Not subscribed') })}</div>
           </div>
           {st === 'subscribed'
-            ? <button class="btn" name="action" value="off" type="submit">Unsubscribe</button>
-            : <button class="btn btn-primary" name="action" value="on" type="submit">Subscribe</button>}
+            ? <button class="btn" name="action" value="off" type="submit">{t('Unsubscribe')}</button>
+            : <button class="btn btn-primary" name="action" value="on" type="submit">{t('Subscribe')}</button>}
         </div>
       </form>
     </AccountShell>
-  ), { heading: 'My account' });
+  ), { heading: t('My account') });
 });
 
 acc.post('/account/newsletter', requireCustomer, async (c) => {
@@ -1250,10 +1251,10 @@ acc.post('/account/newsletter', requireCustomer, async (c) => {
   const f = await c.req.parseBody();
   if (f.action === 'off') {
     await unsubscribe(c.env.DB, cu.email_key!);
-    flash(c, 'ok', 'Unsubscribed.');
+    flash(c, 'ok', t('Unsubscribed.'));
   } else {
     const r = await subscribe(c.env, c.var.settings, cu.email, 'account', !!cu.email_verified_at);
-    flash(c, 'ok', r === 'pending' ? 'Check your inbox to confirm.' : 'Subscribed.');
+    flash(c, 'ok', r === 'pending' ? t('Check your inbox to confirm.') : t('Subscribed.'));
   }
   return c.redirect('/account/newsletter', 303);
 });
@@ -1261,12 +1262,12 @@ acc.post('/account/newsletter', requireCustomer, async (c) => {
 // ── Newsletter double opt-in / unsubscribe (public links from emails) ───
 // GET asks for a click (mail scanners prefetch links); nothing is used up until the form is sent.
 acc.get('/account/newsletter/confirm', (c) =>
-  page(c, 'Confirm subscription', (
+  page(c, t('Confirm subscription'), (
     <form class="page-narrow card" method="post" action="/account/newsletter/confirm">
       <input type="hidden" name="t" value={c.req.query('t') || ''} />
-      <h2>Confirm the newsletter?</h2>
-      <p class="muted">Drops and restocks, only when there's news.</p>
-      <button class="btn btn-primary" type="submit">Confirm</button>
+      <h2>{t('Confirm the newsletter?')}</h2>
+      <p class="muted">{t('Drops and restocks, only when there\'s news.')}</p>
+      <button class="btn btn-primary" type="submit">{t('Confirm')}</button>
     </form>
   )),
 );
@@ -1276,21 +1277,21 @@ acc.post('/account/newsletter/confirm', async (c) => {
   if (email) {
     await c.env.DB.prepare("UPDATE cms_subscribers SET status = 'subscribed', suppressed = NULL, confirmed_at = ?, updated_at = ? WHERE email = ?").bind(now(), now(), email).run();
   }
-  return page(c, 'Newsletter', (
+  return page(c, t('Newsletter'), (
     <div class="page-narrow card empty">
-      <b>{email ? 'You’re subscribed 🧡' : 'This link has expired'}</b>
-      {email ? 'Drops and restocks will land in your inbox.' : 'Subscribe again to get a new link.'}
+      <b>{email ? t('You’re subscribed 🧡') : t('This link has expired')}</b>
+      {email ? t('Drops and restocks will land in your inbox.') : t('Subscribe again to get a new link.')}
     </div>
   ));
 });
 
 // GET asks for a click (mail scanners prefetch links); POST is RFC 8058 one-click.
 acc.get('/account/newsletter/unsubscribe', (c) =>
-  page(c, 'Unsubscribe', (
+  page(c, t('Unsubscribe'), (
     <form class="page-narrow card" method="post" action={`/account/newsletter/unsubscribe?u=${encodeURIComponent(c.req.query('u') || '')}`}>
-      <h2>Unsubscribe from the newsletter?</h2>
-      <p class="muted">You'll still get emails about your orders.</p>
-      <button class="btn btn-primary" type="submit">Unsubscribe</button>
+      <h2>{t('Unsubscribe from the newsletter?')}</h2>
+      <p class="muted">{t('You\'ll still get emails about your orders.')}</p>
+      <button class="btn btn-primary" type="submit">{t('Unsubscribe')}</button>
     </form>
   )),
 );
@@ -1300,7 +1301,7 @@ acc.post('/account/newsletter/unsubscribe', async (c) => {
   const row = u ? await c.env.DB.prepare('SELECT email FROM cms_subscribers WHERE unsub_token = ?').bind(u).first<{ email: string }>() : null;
   if (row) await unsubscribe(c.env.DB, row.email);
   if (body['List-Unsubscribe'] === 'One-Click') return c.text(row ? 'unsubscribed' : 'unknown');
-  return page(c, 'Unsubscribed', <div class="page-narrow card empty"><b>{row ? 'You’re unsubscribed' : 'Link not recognised'}</b>{row ? 'Sorry to see you go.' : ''}</div>);
+  return page(c, t('Unsubscribed'), <div class="page-narrow card empty"><b>{row ? t('You’re unsubscribed') : t('Link not recognised')}</b>{row ? t('Sorry to see you go.') : ''}</div>);
 });
 
 export default acc;

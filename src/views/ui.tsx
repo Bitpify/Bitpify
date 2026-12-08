@@ -91,11 +91,11 @@ export const ProductBadge: FC<{ status: string; class?: string }> = ({ status, c
 };
 export const PayBadge: FC<{ o: Pick<OrderView, 'status' | 'flag'> & Partial<Pick<OrderView, 'invoice_hold' | 'invoice_status'>> }> = ({ o }) => {
   const [l, c] = paymentBadge(o);
-  return <span class={`badge ${c}`}>{l}</span>;
+  return <span class={`badge ${c}`}>{t(l)}</span>;
 };
 export const FulBadge: FC<{ o: Pick<OrderView, 'status' | 'delivered_at'> & { parcels?: number; shipping_kind?: string | null } }> = ({ o }) => {
   const b = fulfillmentBadge(o);
-  return b ? <span class={`badge ${b[1]}`}>{b[0]}</span> : null;
+  return b ? <span class={`badge ${b[1]}`}>{t(b[0])}</span> : null;
 };
 
 export const Flash: FC<{ f: { kind: string; msg: string } | null }> = ({ f }) =>

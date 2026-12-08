@@ -583,7 +583,7 @@ Bitpify **1.0** is feature-complete for a small shop, reviewed internally (inclu
 
 **Planned**
 
-- [ ] A multi-language storefront (1.4.0, in progress): addresses, switcher, shop text and a French draft are in; account pages, German, Spanish, Portuguese, Italian and Ukrainian, translations of your own content and emails come next
+- [ ] A multi-language storefront (1.4.0, in progress): addresses, switcher, shop and account text and a French draft are in; German, Spanish, Portuguese, Italian and Ukrainian, translations of your own content and emails come next
 - [ ] Backorders, price breaks, product modifiers and pre-order deposits
 - [ ] More of the Universal Commerce Protocol (UCP) beyond the read-only catalog shipped in 1.3.0
 - [ ] Gift cards, after a legal check of how stored value is treated

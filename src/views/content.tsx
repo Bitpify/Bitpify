@@ -7,7 +7,7 @@ import { raw } from 'hono/html';
 import type { Article, Blog, Page } from '../core/content';
 import { plainText, renderMarkdown } from '../core/markdown';
 import { productImageUrl } from '../core/catalog';
-import { dateLocale } from '../i18n/index.ts';
+import { dateLocale, t, tj } from '../i18n/index.ts';
 
 const day = (ms: number | null) => (ms ? new Date(ms).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '');
 const iso = (ms: number | null) => (ms ? new Date(ms).toISOString() : '');
@@ -16,7 +16,7 @@ const iso = (ms: number | null) => (ms ? new Date(ms).toISOString() : '');
 export const ContentPage = ({ title, body, updated, layout }: { title: string; body: string; updated?: number | null; layout?: { width: string; alignment: string; showTitle: boolean } }) => (
   <article class={`content-page${layout?.width === 'wide' ? ' wide' : ''}${layout?.alignment === 'center' ? ' al-center' : ''}`}>
     {layout?.showTitle === false ? <h1 class="sr-only">{title}</h1> : <h1>{title}</h1>}
-    {updated ? <p class="content-meta">Last updated {day(updated)}</p> : null}
+    {updated ? <p class="content-meta">{t('Last updated {date}', { date: day(updated) })}</p> : null}
     <div class="rte">{raw(renderMarkdown(body))}</div>
   </article>
 );
@@ -39,15 +39,15 @@ export const BlogPage = ({ blog, articles, page, pages, tag, tags }: { blog: Blo
   return (
     <div class="blog-wrap">
       <h1>{blog.title}{tag ? <span class="muted" style="font-weight:400"> · {tag}</span> : null}</h1>
-      <p class="content-meta" style="margin:0"><a href={`/blogs/${blog.handle}/feed.atom`}>Feed</a>{tag ? <a href={`/blogs/${blog.handle}`}>All posts</a> : null}</p>
-      {tags.length ? <nav class="tag-list" aria-label="Tags" style="margin-top:16px">{tags.map((t) => <a href={`/blogs/${blog.handle}?tag=${encodeURIComponent(t)}`} aria-current={t === tag ? 'page' : undefined}>{t}</a>)}</nav> : null}
+      <p class="content-meta" style="margin:0"><a href={`/blogs/${blog.handle}/feed.atom`}>{t('Feed')}</a>{tag ? <a href={`/blogs/${blog.handle}`}>{t('All posts')}</a> : null}</p>
+      {tags.length ? <nav class="tag-list" aria-label={t('Tags')} style="margin-top:16px">{tags.map((t) => <a href={`/blogs/${blog.handle}?tag=${encodeURIComponent(t)}`} aria-current={t === tag ? 'page' : undefined}>{t}</a>)}</nav> : null}
       {articles.length
         ? <div class="article-grid">{articles.map((a) => <ArticleCard a={a} />)}</div>
-        : <p class="muted" style="margin-top:24px">No posts yet.</p>}
+        : <p class="muted" style="margin-top:24px">{t('No posts yet.')}</p>}
       {pages > 1 ? (
-        <nav class="pager" aria-label="Pages">
-          {page > 1 ? <a class="btn" href={q(page - 1)}>Newer posts</a> : <span />}
-          {page < pages ? <a class="btn" href={q(page + 1)}>Older posts</a> : <span />}
+        <nav class="pager" aria-label={t('Pages')}>
+          {page > 1 ? <a class="btn" href={q(page - 1)}>{t('Newer posts')}</a> : <span />}
+          {page < pages ? <a class="btn" href={q(page + 1)}>{t('Older posts')}</a> : <span />}
         </nav>
       ) : null}
     </div>
@@ -61,7 +61,7 @@ export const ArticlePage = ({ blog, a }: { blog: Blog; a: Article }) => (
     <p class="content-meta"><time datetime={iso(a.publishedAt)}>{day(a.publishedAt)}</time>{a.author ? <span>{a.author}</span> : null}</p>
     {a.image ? <img class="content-hero" src={productImageUrl(a.image)} srcset={imageSrcSet(productImageUrl(a.image)) || undefined} sizes={SIZES.hero} alt="" fetchpriority="high" decoding="async" /> : null}
     <div class="rte">{raw(renderMarkdown(a.body))}</div>
-    {a.tags.length ? <nav class="tag-list" aria-label="Tags">{a.tags.map((t) => <a href={`/blogs/${blog.handle}?tag=${encodeURIComponent(t)}`}>{t}</a>)}</nav> : null}
+    {a.tags.length ? <nav class="tag-list" aria-label={t('Tags')}>{a.tags.map((t) => <a href={`/blogs/${blog.handle}?tag=${encodeURIComponent(t)}`}>{t}</a>)}</nav> : null}
   </article>
 );
 

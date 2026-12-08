@@ -43,7 +43,7 @@ import { storeSuspended, suspendedStore } from './lib/managed';
 import ucp, { isUcpCall } from './routes/ucp';
 import { htmlCache } from './lib/htmlCache';
 import { shopLanguages, t, withLang, type Lang } from './i18n/index.ts';
-import { alternates, englishOnly, listedInLanguages, localizable, localizeAbsolute, localizeHref, prefixFor, splitLangPath, switcherHtml } from './i18n/routing.ts';
+import { alternates, listedInLanguages, localizable, localizeAbsolute, localizeHref, prefixFor, splitLangPath, switcherHtml } from './i18n/routing.ts';
 import { localizeHtml } from './i18n/rewrite.ts';
 import { escapeHtml } from './core/markdown';
 import { rateFreshUntil } from './lib/btcRate';
@@ -124,7 +124,7 @@ app.use('*', async (c, next) => {
   if (!asked && BACK_OFFICE.test(path)) return next();
   const lang = asked ?? def;
   c.set('lang', lang);
-  await withLang(englishOnly(path) ? 'en' : lang, () => next());
+  await withLang(lang, () => next());
   if (!asked && !others.length) return;
   const prefix = prefixFor(lang, def);
   const res = c.res;
@@ -242,14 +242,14 @@ app.notFound(async (c) => {
   if (c.req.path.startsWith('/api/')) return c.json({ error: 'not_found' }, 404);
   if (c.req.path.startsWith('/account')) {
     return renderAccountPage(c, {
-      title: 'Not found',
-      body: <div class="page-narrow card empty"><b>Page not found</b><a href="/account">Back to your account →</a></div>,
+      title: t('Not found'),
+      body: <div class="page-narrow card empty"><b>{t('Page not found')}</b><a href="/account">{t('Back to your account →')}</a></div>,
       status: 404,
     });
   }
   return c.html(
-    <StoreLayout policies={c.var.policies} title="Not found" settings={c.var.settings} customer={c.var.customer ?? null} theme={c.var.theme ?? await loadLiveTheme(c.env.DB, c.var.settings)} editor={c.var.themeEditor}>
-      <div class="section narrow card empty"><b>Page not found</b><a href="/shop">Back to the shop →</a></div>
+    <StoreLayout policies={c.var.policies} title={t('Not found')} settings={c.var.settings} customer={c.var.customer ?? null} theme={c.var.theme ?? await loadLiveTheme(c.env.DB, c.var.settings)} editor={c.var.themeEditor}>
+      <div class="section narrow card empty"><b>{t('Page not found')}</b><a href="/shop">{t('Back to the shop →')}</a></div>
     </StoreLayout>,
     404,
   );

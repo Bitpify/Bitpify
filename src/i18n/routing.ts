@@ -20,9 +20,6 @@ export const localizable = (href: string) => !/^\/[/\\]/.test(href) && LOCAL.tes
  */
 export const listedInLanguages = (path: string) => localizable(path) && !/^\/(?:pages|blogs|policies|account|password|reviews)(?:[/?#]|$)/.test(path);
 
-/** Pages whose text is English only for now (the account, password and review pages): they render in English, with `lang="en"`, under any prefix. */
-export const englishOnly = (path: string) => /^\/(?:account|password|reviews)(?:[/?#]|$)/.test(path);
-
 /** `/fr/shop` → `{ lang: 'fr', rest: '/shop' }`, `/fr` → rest `/`; null when the first segment is not a language code. */
 export function splitLangPath(path: string): { lang: Lang; rest: string } | null {
   const m = /^\/([a-z]{2})(\/.*)?$/.exec(path);
