@@ -27,7 +27,7 @@ Badges and tones follow the state of the thing, never its kind.
 | Red | `b-bad` | Failed, missing, broken |
 | None | `badge` | Neutral: archived, not set |
 
-Products use `ProductBadge` everywhere (Active / Draft / Archived). Text and badges keep 4.5:1 contrast; axe checks every admin page.
+Products use `ProductBadge` everywhere (Active / Draft / Archived). Text and badges keep 4.5:1 contrast; axe checks every admin page, and `test/contrast.test.ts` checks the palette itself (axe can't measure contrast without layout).
 
 ## Empty states
 

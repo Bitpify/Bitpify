@@ -264,33 +264,76 @@
   }
 
   // ── Dialogs and popovers ──────────────────────────────────────────────
+  var FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+  // A modal: focus moves in, Tab stays inside, Escape or the close button ends it, and focus goes back where it was.
   function dialog(title, body, foot) {
+    var from = document.activeElement;
     var back = h('div', { class: 'dlg-back', onclick: function (e) { if (e.target === back) close(); } });
-    var close = function () { back.remove(); document.removeEventListener('keydown', esc); };
-    var esc = function (e) { if (e.key === 'Escape') close(); };
-    back.appendChild(h('div', { class: 'dlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+    var close = function () {
+      back.remove(); document.removeEventListener('keydown', keys);
+      if (from && from.focus && document.contains(from)) from.focus();
+    };
+    var box = h('div', { class: 'dlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1' },
       h('div', { class: 'dlg-h' }, h('h3', { text: title }), h('button', { class: 'mini', type: 'button', 'aria-label': 'Close', onclick: function () { close(); } }, icon('x'))),
       h('div', { class: 'dlg-b' }, body),
-      foot ? h('div', { class: 'dlg-f' }, foot) : null));
+      foot ? h('div', { class: 'dlg-f' }, foot) : null);
+    var keys = function (e) {
+      if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+      if (e.key !== 'Tab') return;
+      var items = [].slice.call(box.querySelectorAll(FOCUSABLE)).filter(function (x) { return x.offsetParent !== null || x === document.activeElement; });
+      if (!items.length) { e.preventDefault(); box.focus(); return; }
+      var first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === box)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      else if (!box.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+    };
+    back.appendChild(box);
     document.body.appendChild(back);
-    document.addEventListener('keydown', esc);
+    document.addEventListener('keydown', keys);
+    // The first field if there is one, else the dialog itself (so a screen reader announces its title).
+    var field = box.querySelector('.dlg-b input,.dlg-b select,.dlg-b textarea');
+    (field || box).focus();
     return close;
   }
-  var popEl = null;
+  var popEl = null, popFrom = null;
+  // A menu: the first item takes focus, arrow keys move, Escape closes it and returns focus to its button.
   function popover(anchor, items) {
     closePop();
     var r = anchor.getBoundingClientRect();
+    popFrom = anchor;
     popEl = h('div', { class: 'pop', role: 'menu' }, items.map(function (it) {
       return h('button', { type: 'button', role: 'menuitem', disabled: it.disabled, onclick: function () { closePop(); it.run(); } },
         h('span', null, it.label, it.sub ? h('span', { class: 'sub', text: it.sub }) : null));
     }));
+    popEl.addEventListener('keydown', popKeys);
     document.body.appendChild(popEl);
     var top = Math.min(r.bottom + 4, window.innerHeight - popEl.offsetHeight - 8);
     popEl.style.top = Math.max(8, top) + 'px';
     popEl.style.left = Math.min(r.left, window.innerWidth - popEl.offsetWidth - 8) + 'px';
+    var firstItem = popEl.querySelector('button:not([disabled])');
+    if (firstItem) firstItem.focus();
     setTimeout(function () { document.addEventListener('click', closePopOutside); }, 0);
   }
-  function closePop() { if (popEl) { popEl.remove(); popEl = null; document.removeEventListener('click', closePopOutside); } }
+  function popKeys(e) {
+    var items = [].slice.call(popEl.querySelectorAll('button:not([disabled])'));
+    var i = items.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); closePop(); return; }
+    // Back on the menu button first, so Tab moves on from there.
+    if (e.key === 'Tab') { closePop(); return; }
+    if (!items.length) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+    else if (e.key === 'Home') { e.preventDefault(); items[0].focus(); }
+    else if (e.key === 'End') { e.preventDefault(); items[items.length - 1].focus(); }
+  }
+  /** Close the menu. If focus was in it, it goes back to the menu button (so a dialog an item opens returns there too). */
+  function closePop() {
+    if (!popEl) return;
+    var inside = popEl.contains(document.activeElement);
+    popEl.remove(); popEl = null; document.removeEventListener('click', closePopOutside);
+    if (inside && popFrom && popFrom.focus && document.contains(popFrom)) popFrom.focus();
+    popFrom = null;
+  }
   function closePopOutside(e) { if (popEl && !popEl.contains(e.target)) closePop(); }
 
   // ── Top bar ────────────────────────────────────────────────────────────

@@ -6,10 +6,12 @@ import { FONT_LIBRARY } from './fonts';
 /** The theme editor's own styles (the admin's colours, full-screen layout). */
 export const EDITOR_CSS = /* css */ `
 :root{--bg:#0a0a0b;--bg-2:#0f0f11;--surface:#151518;--surface-2:#1b1b1f;--surface-3:#232329;--border:#26262d;--border-2:#34343c;
-  --text:#ededf1;--text-2:#a6a6b1;--text-3:#6e6e79;--accent:#f7931a;--accent-2:#ffaa45;--accent-ink:#1b0f00;--accent-soft:rgba(247,147,26,.12);
+  --text:#ededf1;--text-2:#a6a6b1;--text-3:#8b8b97;--accent:#f7931a;--accent-2:#ffaa45;--accent-ink:#1b0f00;--accent-soft:rgba(247,147,26,.12);
   --sel:#3b82f6;--sel-soft:rgba(59,130,246,.14);--ok:#3ddc97;--warn:#f5c451;--bad:#ff6b6b;
   --font:ui-sans-serif,-apple-system,"Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif;color-scheme:dark}
 *{box-sizing:border-box}
+a:focus-visible,button:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dlg:focus{outline:none}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:13px/1.45 var(--font);-webkit-font-smoothing:antialiased;overflow:hidden}
 button,input,select,textarea{font:inherit;color:inherit}
 a{color:var(--accent)}

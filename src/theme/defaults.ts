@@ -14,7 +14,7 @@ export const DEFAULT_SCHEMES: Scheme[] = [
   { id: 'scheme-1', name: 'Dark', background: '#0a0a0b', text: '#ededf1', accent: '#f7931a', accentText: '#1b0f00' },
   { id: 'scheme-2', name: 'Dark raised', background: '#151518', text: '#ededf1', accent: '#f7931a', accentText: '#1b0f00' },
   { id: 'scheme-3', name: 'Bitcoin orange', background: '#f7931a', text: '#1b0f00', accent: '#1b0f00', accentText: '#fff7ed' },
-  { id: 'scheme-4', name: 'Light', background: '#fff7ed', text: '#171717', accent: '#d97706', accentText: '#ffffff' },
+  { id: 'scheme-4', name: 'Light', background: '#fff7ed', text: '#171717', accent: '#b45309', accentText: '#ffffff' },
 ];
 
 export const section = (type: string, id: string, settings: Record<string, any> = {}, blocks: Node[] = [], hidden = false): Node => ({
