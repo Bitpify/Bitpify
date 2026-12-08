@@ -73,6 +73,12 @@ Open the pull request against `main`.
 
 A pull request from a branch of this repository gets one advisory review comment from an automated reviewer (`.github/workflows/claude-review.yml`, rules in [REVIEW.md](REVIEW.md)). It is advice only (not an approval) and does not run automatically for pull requests from forks (a maintainer may start one by hand, which sends that pull request's content to the review API). The maintainers review for correctness and for the threat model. CI has to pass before merge. Once [CLA.md](CLA.md) is in force, a pull request from outside the allowlist also needs the CLA comment above.
 
+## Releasing (maintainers)
+
+1. A release pull request bumps `version` in `package.json` and turns `## Unreleased` into `## <version> — <date>` with a one-paragraph summary (migrations to apply, anything an upgrader must know). Merge it.
+2. Actions → **Draft release** → Run workflow, with the version. It drafts the GitHub release `v<version>` on `main` from that CHANGELOG section, signed off "Author: MrCryptHODL Coding and others / Co-authored-by: Claude (Anthropic)". It refuses if `package.json` or the CHANGELOG don't match, or the release already exists. Pushing a tag `v<version>` does the same.
+3. Read the draft and press **Publish**. That creates the tag and starts the deploy-template sync.
+
 ## Conduct
 
 The [Code of Conduct](CODE_OF_CONDUCT.md) applies to issues, pull requests and any other project space.
