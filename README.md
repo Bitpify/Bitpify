@@ -90,7 +90,7 @@ Open <http://127.0.0.1:8787> for the shop. The admin is at <http://127.0.0.1:878
 Everything below ships in the box and is covered by the test suite. [CHANGELOG.md](CHANGELOG.md) has the detail behind each line.
 
 > [!NOTE]
-> **New in 1.4:** sell in seven languages, each at its own addresses, with your content translated by hand or drafted by Google Cloud Translation. 1.4.1 adds a monthly limit on those drafts. See [docs/i18n.md](docs/i18n.md) and the [CHANGELOG](CHANGELOG.md).
+> **New in 1.4:** sell in up to seven languages (off until you turn one on), each at its own addresses, with your content translated by hand or drafted by Google Cloud Translation. 1.4.1 adds a monthly limit on those drafts. See [docs/i18n.md](docs/i18n.md) and the [CHANGELOG](CHANGELOG.md).
 
 <table>
 <tr>
@@ -122,11 +122,11 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 
 **🌍 Languages**
 
-- English plus French, German, Spanish, Portuguese, Italian and Ukrainian (beta)
-- Each language at its own addresses (`/fr/shop`), with a switcher
+- English plus French, German, Spanish, Portuguese, Italian and Ukrainian, off until you turn one on
+- The six are beta: drafted by Claude, awaiting a native speaker's review
+- Each language at its own addresses (`/fr/shop`); emails in the shopper's language
 - Translate products, collections, pages, blog and policies
-- Optional Google Cloud Translation drafts, with a monthly limit
-- Emails in the shopper's language · [docs/i18n.md](docs/i18n.md)
+- Optional Google Cloud Translation drafts, with a monthly limit · [docs/i18n.md](docs/i18n.md)
 
 </td>
 <td width="50%" valign="top">
@@ -157,10 +157,10 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 
 **₿ Bitcoin payments**
 
-- On-chain to your own BTCPay Server, connected and tested in Settings
+- On-chain to your own OpenTill or BTCPay Server, connected and tested in Settings
 - Stock held while the invoice is open, released if it expires
 - Underpaid, overpaid, paid twice or late: a one-click fix each
-- Refunds as BTCPay pull payments, from the order page
+- Refunds from the order page (BTCPay pull payments; OpenTill: from your wallet)
 - Transaction id kept per order, with an optional explorer link
 
 </td>

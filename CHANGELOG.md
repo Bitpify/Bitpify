@@ -5,7 +5,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 ## Unreleased
 
 ### Docs
-- README: the feature overview is a balanced grid of twelve cards with five short bullets each. Languages and search engines have their own cards, details link to the docs, and a note box says what is new in 1.4. Pay what you want is listed with the catalog.
+- README: the feature overview is a balanced grid of twelve cards with five short bullets each. Languages and search engines have their own cards, details link to the docs, and a note box says what is new in 1.4. Pay what you want is listed with the catalog. Longer wording (the ntfy and Telegram details, "off by default" on the transaction explorer link) moves to the sections and docs the cards point to.
 
 ## 1.4.1 — 2026-12-08
 
