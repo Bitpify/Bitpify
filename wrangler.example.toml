@@ -84,5 +84,6 @@ PII_SEAL_PUBLIC_KEY = "REPLACE_ME"
 #   BTCPAY_WEBHOOK_SECRET   – secret of the BTCPay store webhook
 #   RESEND_API_KEY          – emails (invoice, paid, shipped, account, newsletter)
 #   NP_API_KEY              – optional; live parcel tracking (carrier id "nova_poshta")
+#   GOOGLE_TRANSLATE_API_KEY – optional; machine translation drafts (usually saved in Settings instead)
 #   NTFY_TOPIC_URL, NTFY_TOKEN           – optional order pings
 #   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID – optional

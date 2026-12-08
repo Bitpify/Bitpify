@@ -27,9 +27,17 @@ No migration: the new settings have defaults.
 - Your own pages, blog posts and policies are listed in every language again (hreflang links and sitemap alternates).
 - Orders record the language of the checkout page, for translated emails later.
 - Translations need the permission of the item's own page and are logged. Deleting an item deletes its translations.
-- Not yet: product options and variant names, cart-drawer line names looked up from another page, theme section text and machine translation.
+- Not yet: product options and variant names, cart-drawer line names looked up from another page, and theme section text.
 
 **Migration `0056` (`0056_translations.sql`)**, additive: a `translations` table and a nullable `orders.lang` column. Run `wrangler d1 migrations apply` before deploying.
+
+### Added: machine translation (part 4 of 1.4.0)
+- **Google Cloud Translation**, off until the owner saves an API key in Settings → Notifications & integrations (new *Translation* card). The key is stored like the other integration keys: encrypted, owner only, password confirmation, never shown again, logged.
+- **Translate with Google** on each Translate page fills the empty fields of one item in one language, with the character count and Google's price shown first. A tick box redoes machine translations nobody has approved yet. A translation someone wrote or approved is never replaced.
+- **Translate missing text** (owner only, linked from Preferences → Languages): drafts of everything not yet translated, one language at a time, up to 100,000 characters a press.
+- Machine translations are marked on the Translate page until someone changes them or ticks *approve*. Saving the form leaves the other machine translations as they are. A new setting, **Show machine translations only after someone approves them**, hides unapproved drafts from the shop (off by default).
+- Only the shop's own text is sent to Google: never customer data, orders or emails. Markdown, links, code and line breaks come back as they were sent. The key travels in a header, never in an address or a message.
+- No migration.
 
 ## 1.3.1 — 2026-12-08
 

@@ -127,7 +127,7 @@ app.use('*', async (c, next) => {
   // Content translations (core/translations.ts) only on pages that are read: a POST under a prefix (account and
   // subscription actions, review forms) builds orders and emails from the stored text, never a translation.
   const reading = c.req.method === 'GET' || c.req.method === 'HEAD';
-  await withLang(lang, () => next(), lang !== def && reading ? lang : null);
+  await withLang(lang, () => next(), lang !== def && reading ? lang : null, !c.var.settings.machine_translation_approval);
   if (!asked && !others.length) return;
   const prefix = prefixFor(lang, def);
   const res = c.res;

@@ -691,9 +691,10 @@ const KEY_CATEGORIES: { title: string; about: string; groups: string[] }[] = [
   { title: 'Email', about: 'Invoices, payment and shipping notices, account emails and the newsletter.', groups: ['email'] },
   { title: 'Order alerts', about: 'Pings to you when an order request arrives, is paid or has a payment problem.', groups: ['ntfy', 'telegram'] },
   { title: 'Parcel tracking', about: 'Bitpify checks the carrier and records delivery. A parcel is tracked when it ships with that carrier id. InPost needs no key: use the carrier id inpost.', groups: ['tracking', 'dhl', 'ukrposhta'] },
+  { title: 'Translation', about: 'Drafts of your products, pages and policies in the other languages the shop sells in. Each draft is marked as a machine translation until someone checks it.', groups: ['translate'] },
 ];
 
-/** All integration keys in one form: three category cards and a single password confirmation. Saved values are never shown back. */
+/** All integration keys in one form: one card per category and a single password confirmation. Saved values are never shown back. */
 const IntegrationForms = ({ c, saved }: { c: Context<AppEnv>; saved: string[] }) => {
   const sealed = !!c.env.PASSWORD_PEPPER;
   const env = c.env as unknown as Record<string, unknown>;
