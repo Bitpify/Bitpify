@@ -12,6 +12,9 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 ### Added: upgrade check
 - **`npm run upgrade:check`** shows, before you upgrade, the version running at your shop (from `/health`, when `CORE_VERSION` is set), which migrations `wrangler d1 migrations apply` will run, and the release notes you are crossing. It only reads. It stops (exit 1) when the database is ahead of your checkout or a migration needs a manual step, marked by a `-- upgrade:` line in its header. A test keeps every 1.x migration free of such steps. See README → Upgrading.
 
+### Added: release drafts from the CHANGELOG
+- **Draft release** workflow (Actions, or a pushed `v<version>` tag): drafts the GitHub release from that version's CHANGELOG section with the sign-off every release carries. It checks that `package.json` says the same version and refuses to replace an existing release. Publishing stays a person's click, which also starts the deploy-template sync. See CONTRIBUTING → Releasing. No migration.
+
 ### Fixed
 - **Tests**: the sealed-secret test changes a byte of the authentication tag for certain. It wrote `AA` over the end, which left the value unchanged when the last tag byte was already 0, so about 1 CI run in 256 failed for no reason.
 
