@@ -71,3 +71,14 @@ test("refunds are owner-only, even for staff who may open orders", () => {
   assert.equal(allowed(s, "/orders/BP-1"), true);
   assert.equal(allowed(owner, "/orders/BP-1/refund"), true);
 });
+
+test("the payment-issues screen: refunding and accepting are owner-only, resolving needs Orders", () => {
+  const s = staff("orders");
+  for (const a of ["refund", "accept"]) {
+    assert.equal(required(`/orders/issues/BP-1/${a}`), "owner");
+    assert.equal(allowed(s, `/orders/issues/BP-1/${a}`, "POST"), false);
+    assert.equal(allowed(owner, `/orders/issues/BP-1/${a}`, "POST"), true);
+  }
+  assert.equal(allowed(s, "/orders/issues/BP-1/resolve", "POST"), true);
+  assert.equal(allowed(s, "/orders/issues/BP-1"), true);
+});

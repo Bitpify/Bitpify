@@ -21,7 +21,7 @@ export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ESC[c]);
 /** A safe href, or null. */
 export function safeHref(url: string): string | null {
   const u = url.trim();
-  if (/^\/(?!\/)[^\s]*$/.test(u) || /^#[\w-]*$/.test(u)) return u;
+  if (/^\/(?![/\\])[^\s]*$/.test(u) || /^#[\w-]*$/.test(u)) return u;
   if (/^https?:\/\/[^\s/$.?#][^\s]*$/i.test(u)) return u;
   if (/^mailto:[^\s@]+@[^\s@]+$/i.test(u)) return u;
   return null;

@@ -76,6 +76,12 @@ admin.use('*', async (c, next) => {
   }
   await next();
 });
+// Hono routes on the decoded path (c.req.path). Every check below reads that same path, and anything still escaped
+// after decoding (%2F, %25…) is refused, so an escaped URL can never be checked as one path and run as another.
+admin.use('*', async (c, next) => {
+  if (c.req.path.includes('%')) return c.text('Bad request', 400);
+  await next();
+});
 admin.use('*', loadAdmin);
 // Any change a signed-in staff member makes (products, collections, pages, posts, theme, settings, stock, reviews…)
 // gets a new storefront cache version, so cached pages show it at once (core/htmlCacheVersion.ts). Every POST counts,
@@ -466,14 +472,14 @@ admin.post('/logout', async (c) => {
 
 // Everything below requires a staff session.
 admin.use('*', async (c, next) => {
-  const p = new URL(c.req.url).pathname;
+  const p = c.req.path;
   if (signedOutPath(p)) return next();
   return requireAdmin(c, next);
 });
 
 // A new staff member signs in with the owner's temporary password: until they choose their own, only that page (and sign-out) opens.
 admin.use('*', async (c, next) => {
-  const p = new URL(c.req.url).pathname;
+  const p = c.req.path;
   if (signedOutPath(p)) return next();
   if (!c.var.admin?.must_change_password || p === '/admin/settings/staff' || p === '/admin/settings/staff/password' || p === '/admin/logout') return next();
   flash(c, 'err', 'Choose your own password to continue.');
@@ -482,7 +488,7 @@ admin.use('*', async (c, next) => {
 
 // The owner can require a passkey or authenticator app: until a staff member has one, only the pages to set it up (and sign-out) open.
 admin.use('*', async (c, next) => {
-  const p = new URL(c.req.url).pathname;
+  const p = c.req.path;
   if (!twoStepRequired(c.env, c.var.settings) || signedOutPath(p)) return next();
   if (p === '/admin/settings/staff' || p === '/admin/logout' || p.startsWith('/admin/settings/passkeys') || p.startsWith('/admin/settings/totp') || p === '/admin/settings/staff/password' || p === '/admin/settings/staff/policy') return next();
   const me = c.var.admin!;
@@ -494,7 +500,7 @@ admin.use('*', async (c, next) => {
 // Staff see only the areas the owner gave them (lib/permissions.ts); unknown
 // paths are owner-only. Checked here once, before any admin route runs.
 admin.use('*', async (c, next) => {
-  const p = new URL(c.req.url).pathname;
+  const p = c.req.path;
   if (signedOutPath(p)) return next();
   const path = p.replace(/^\/admin(?=\/|$)/, '') || '/';
   if (allowed(c.var.admin!, path, c.req.method)) return next();

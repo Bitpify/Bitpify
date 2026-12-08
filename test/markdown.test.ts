@@ -21,6 +21,7 @@ test("links: only safe schemes, quotes escaped", () => {
   assert.equal(inline("[mail](mailto:hi@example.com)"), '<a href="mailto:hi@example.com">mail</a>');
   assert.equal(inline("[**bold**](/y)"), '<a href="/y"><strong>bold</strong></a>');
   assert.equal(safeHref("/ok path"), null);
+  assert.equal(safeHref("/\\evil.example"), null, "a backslash after the slash reads as //host in browsers");
 });
 
 test("images: only this shop's media", () => {
