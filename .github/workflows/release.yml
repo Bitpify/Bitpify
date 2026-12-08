@@ -1,7 +1,8 @@
 name: Draft release
 # Drafts the GitHub release for a version from its CHANGELOG.md section (scripts/release-notes.mjs), signed off
 # "MrCryptHODL Coding and others" with Claude as co-author. It only drafts: the owner reads the draft and presses
-# Publish, which creates the tag and fires "release: released" (the deploy-template sync). A release created with this
+# Publish, which creates the tag (unless a pushed tag started the run) and fires "release: released" (the deploy-template
+# sync). The commit must be on main. A release created with this
 # workflow's own token would not trigger that, and publishing stays a human decision.
 #
 # Run it from Actions > Draft release > Run workflow with the version (the release pull request, which bumps
@@ -34,11 +35,15 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+    defaults:
+      run:
+        # bash -eo pipefail: a failed `gh api` in a pipe stops the step instead of passing an empty list on.
+        shell: bash
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
       - name: Write the notes
@@ -48,7 +53,8 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$EVENT" = "push" ]; then v="${REF_NAME#v}"; else v="${INPUT_VERSION#v}"; fi
-          if ! printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then echo "::error::\"$v\" is not a version like 1.3.0"; exit 1; fi
+          # Whole-string match (not per line): only this exact shape may reach GITHUB_ENV below.
+          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::not a version like 1.3.0"; exit 1; fi
           node scripts/release-notes.mjs "$v" > "$RUNNER_TEMP/notes.md"
           echo "VERSION=$v" >> "$GITHUB_ENV"
       - name: Create the draft
@@ -57,8 +63,15 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
-          # Drafts have no tag yet, so look through the list rather than by tag.
-          if gh api "repos/$REPO/releases" --paginate --jq '.[].tag_name' | grep -qxF "v$VERSION"; then
+          # Releases only come from main: the commit must be on it (a tag pushed from another branch is refused).
+          status="$(gh api "repos/$REPO/compare/main...$SHA" --jq .status)"
+          if [ "$status" != "identical" ] && [ "$status" != "behind" ]; then
+            echo "::error::$SHA is not on main ($status). Release from main only."
+            exit 1
+          fi
+          # Drafts have no tag yet, so look through the list rather than by tag. A failed listing stops here.
+          tags="$(gh api "repos/$REPO/releases" --paginate --jq '.[].tag_name')"
+          if grep -qxF "v$VERSION" <<< "$tags"; then
             echo "::error::A release v$VERSION already exists (draft or published). Delete the draft first to redo it."
             exit 1
           fi

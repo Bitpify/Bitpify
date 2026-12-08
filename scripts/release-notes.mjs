@@ -12,12 +12,21 @@ export const SIGN_OFF = 'Author: MrCryptHODL Coding and others\nCo-authored-by: 
 
 /** The body of the `## <version>` section (heading line dropped), or null when there is none or it is empty. */
 export function sectionFor(changelog, version) {
-  const esc = version.replace(/\./g, '\\.');
-  const parts = changelog.split(/^(?=## )/m);
-  const part = parts.find((p) => new RegExp(`^## \\[?v?${esc}\\]?(\\s|$)`).test(p));
-  if (!part) return null;
-  const body = part.split('\n').slice(1).join('\n').trim();
-  return body || null;
+  if (!/^\d+\.\d+\.\d+$/.test(version)) return null;
+  const heading = (line) => line.match(/^## \[?v?(\d+\.\d+\.\d+)\]?(?:\s|$)/)?.[1];
+  const out = [];
+  let inside = false, fence = false;
+  for (const line of changelog.split('\n')) {
+    // A "## " line inside a fenced code block is not a heading.
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    if (!fence && line.startsWith('## ')) {
+      if (inside) break;
+      inside = heading(line) === version;
+      continue;
+    }
+    if (inside) out.push(line);
+  }
+  return out.join('\n').trim() || null;
 }
 
 /** The full notes: the section, then the sign-off every release carries. */

@@ -76,8 +76,8 @@ A pull request from a branch of this repository gets one advisory review comment
 ## Releasing (maintainers)
 
 1. A release pull request bumps `version` in `package.json` and turns `## Unreleased` into `## <version> — <date>` with a one-paragraph summary (migrations to apply, anything an upgrader must know). Merge it.
-2. Actions → **Draft release** → Run workflow, with the version. It drafts the GitHub release `v<version>` on `main` from that CHANGELOG section, signed off "Author: MrCryptHODL Coding and others / Co-authored-by: Claude (Anthropic)". It refuses if `package.json` or the CHANGELOG don't match, or the release already exists. Pushing a tag `v<version>` does the same.
-3. Read the draft and press **Publish**. That creates the tag and starts the deploy-template sync.
+2. Actions → **Draft release** → Run workflow, with the version. It drafts the GitHub release `v<version>` on `main` from that CHANGELOG section, signed off "Author: MrCryptHODL Coding and others / Co-authored-by: Claude (Anthropic)". It refuses if `package.json` or the CHANGELOG don't match, the commit is not on `main`, or the release already exists. Pushing a tag `v<version>` (on a `main` commit) does the same.
+3. Read the draft and press **Publish**. That creates the tag (if you didn't push it) and starts the deploy-template sync.
 
 ## Conduct
 
