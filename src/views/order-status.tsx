@@ -14,7 +14,7 @@ import type { DigitalBlock } from '../lib/mail';
 import { formatBytes } from '../core/digital';
 import { explorerUrl, txidList } from '../lib/txid';
 import type { PickupView } from '../lib/pickup';
-import { dateLocale, numberLocale, t, tj } from '../i18n/index.ts';
+import { t, tj } from '../i18n/index.ts';
 
 /** The order's downloads and license keys (lib/digital.ts digitalBlock). */
 export const DownloadsCard: FC<{ d: DigitalBlock; paid: boolean; contact: string }> = ({ d, paid, contact }) => (
@@ -32,7 +32,7 @@ export const DownloadsCard: FC<{ d: DigitalBlock; paid: boolean; contact: string
                 <ul class="dl-files">
                   {it.files.map((f) => <li>{f.url ? <a href={f.url} rel="nofollow noopener" download>{f.name}</a> : f.name} <span class="muted">· {formatBytes(f.size)}</span></li>)}
                 </ul>
-                {it.files.length ? <p class="hint m-0">{[a.maxDownloads ? `${a.downloads} of ${a.maxDownloads} downloads used` : `${a.downloads} download${a.downloads === 1 ? '' : 's'} so far`, a.expiresAt ? `links work until ${fmtDate(a.expiresAt, false)}` : ''].filter(Boolean).join(' · ')}</p> : null}
+                {it.files.length ? <p class="hint m-0">{[a.maxDownloads ? t('{n} of {max} downloads used', { n: a.downloads, max: a.maxDownloads }) : a.downloads === 1 ? t('1 download so far') : t('{n} downloads so far', { n: a.downloads }), a.expiresAt ? t('links work until {date}', { date: fmtDate(a.expiresAt, false) }) : ''].filter(Boolean).join(' · ')}</p> : null}
               </>
             ) : <p class="muted m-0">{a.state === 'revoked' ? t('Downloads for this order are closed.') : a.state === 'expired' ? t('The download period has ended.') : t('All downloads for this order have been used.')} {t('Write to {email} if you need the files again.', { email: contact })}</p>
           ) : null}

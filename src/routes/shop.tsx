@@ -170,7 +170,7 @@ shop.get('/search', async (c) => {
     return page(c, t('Search'), <SearchPage q="" r={null} stock={{}} rate={null} />, { noindex: true, active: 'search' });
   }
   const { d, r } = await storeSearch(c, q);
-  return page(c, `Search: ${q.trim()}`, <>
+  return page(c, t('Search: {q}', { q: q.trim() }), <>
     <SearchPage q={q} r={r} stock={d.stock} rate={d.rate} />
     <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
   </>, { noindex: true, active: 'search' });

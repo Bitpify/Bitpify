@@ -447,7 +447,7 @@ acc.get('/account/reset', (c) =>
         <button class="btn btn-primary btn-block" type="submit">{t('Send reset link')}</button>
       </form>
     </div>
-  ), { intro: "We'll email you a link to choose a new password." }),
+  ), { intro: t('We’ll email you a link to choose a new password.') }),
 );
 
 acc.post('/account/reset', async (c) => {
@@ -723,8 +723,8 @@ acc.get('/account/addresses', requireCustomer, async (c) => {
     <AccountShell active="addresses" c={c}>
       <div class="spread" style="margin-bottom:6px"><h1>{t('Shipping details')}</h1>{!adding && !ed ? <a class="btn" href="/account/addresses?new=1">{t('Add address')}</a> : null}</div>
       <p class="muted" style="margin-bottom:14px">{t('Your default address is filled in for you at checkout when you\'re signed in.')}</p>
-      {adding ? <div style="margin-bottom:16px"><AddressForm action="/account/addresses" submit="Save address" a={{ is_default: results.length ? 0 : 1, name: `${cu.first_name} ${cu.last_name}`.trim(), phone: cu.phone }} /></div> : null}
-      {ed ? <div style="margin-bottom:16px"><AddressForm a={ed} action={`/account/addresses/${ed.id}`} submit="Update address" /></div> : null}
+      {adding ? <div style="margin-bottom:16px"><AddressForm action="/account/addresses" submit={t('Save address')} a={{ is_default: results.length ? 0 : 1, name: `${cu.first_name} ${cu.last_name}`.trim(), phone: cu.phone }} /></div> : null}
+      {ed ? <div style="margin-bottom:16px"><AddressForm a={ed} action={`/account/addresses/${ed.id}`} submit={t('Update address')} /></div> : null}
       {results.length ? (
         <div class="addr-grid">
           {results.map((a) => (
@@ -790,7 +790,7 @@ acc.get('/account/profile', requireCustomer, async (c) => {
   const codesLeft = totpOn ? await recoveryLeft(c.env.DB, cu.id, 'customer') : 0;
   return page(c, t('Profile'), (
     <AccountShell active="profile" c={c}>
-      <h1 style="margin-bottom:14px">Profile & security</h1>
+      <h1 style="margin-bottom:14px">{t('Profile & security')}</h1>
       <form method="post" action="/account/profile" class="card">
         <h2 style="margin-bottom:12px">{t('Details')}</h2>
         <div class="row">
@@ -834,7 +834,7 @@ acc.get('/account/profile', requireCustomer, async (c) => {
               <div class="field"><label for="pw-recovery">{t('Password')}</label><input id="pw-recovery" type="password" name="current" required autocomplete="current-password" /></div>
               <div class="field"><button class="btn" type="submit">{t('Get new recovery codes')}</button></div>
             </form>
-            <form method="post" action="/account/totp/disable" class="row" style="align-items:flex-end" data-confirm="Turn off two-step sign-in? Your password alone will open the account.">
+            <form method="post" action="/account/totp/disable" class="row" style="align-items:flex-end" data-confirm={t('Turn off two-step sign-in? Your password alone will open the account.')}>
               <div class="field"><label for="pw-off">{t('Password')}</label><input id="pw-off" type="password" name="current" required autocomplete="current-password" /></div>
               <div class="field"><button class="btn btn-critical" type="submit">{t('Turn off')}</button></div>
             </form>
@@ -847,7 +847,7 @@ acc.get('/account/profile', requireCustomer, async (c) => {
         <div class="field" style="max-width:320px"><label for="data-password">{t('Current password')}</label><input id="data-password" type="password" name="current" required autocomplete="current-password" /></div>
         <button class="btn" type="submit">{t('Download (JSON)')}</button>
       </form>
-      <form method="post" action="/account/delete" class="card" data-confirm="Delete your account? Saved addresses are removed and subscriptions are cancelled. Finished orders lose your name, address and email now; orders still on their way keep them until delivery, then they are erased too.">
+      <form method="post" action="/account/delete" class="card" data-confirm={t('Delete your account? Saved addresses are removed and subscriptions are cancelled. Finished orders lose your name, address and email now; orders still on their way keep them until delivery, then they are erased too.')}>
         <h2 style="margin-bottom:6px">{t('Delete account')}</h2>
         <p class="muted">{t('Removes your login, saved addresses and newsletter subscription. Order records we must keep for accounting stay.')}</p>
         <div class="field" style="max-width:320px"><label for="password-3">{t('Password')}</label><input id="password-3" type="password" name="current" required /></div>
@@ -1177,9 +1177,9 @@ acc.get('/account/subscriptions', requireCustomer, async (c) => {
                 {x.status !== 'cancelled' ? (
                   <div class="hstack" style="margin-top:12px;flex-wrap:wrap">
                     {x.status === 'active' ? <SubButton id={x.id} action={x.skip_next ? 'unskip' : 'skip'} label={x.skip_next ? t('Undo skip') : t('Skip next delivery')} /> : null}
-                    {x.status === 'active' ? <SubButton id={x.id} action="pause" label="Pause" /> : null}
-                    {x.status === 'paused' && x.pause_reason !== 'staff' ? <SubButton id={x.id} action="resume" label="Resume" primary /> : null}
-                    <SubButton id={x.id} action="cancel" label="Cancel subscription" plain confirm="Cancel this subscription? No new orders will be made. Orders already placed are not affected." />
+                    {x.status === 'active' ? <SubButton id={x.id} action="pause" label={t('Pause')} /> : null}
+                    {x.status === 'paused' && x.pause_reason !== 'staff' ? <SubButton id={x.id} action="resume" label={t('Resume')} primary /> : null}
+                    <SubButton id={x.id} action="cancel" label={t('Cancel subscription')} plain confirm={t('Cancel this subscription? No new orders will be made. Orders already placed are not affected.')} />
                   </div>
                 ) : null}
               </div>

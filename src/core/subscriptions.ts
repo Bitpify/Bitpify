@@ -91,14 +91,14 @@ export type PauseReason = "" | "customer" | "unpaid" | "stock" | "shipping" | "s
 
 /** Plain-language status for shoppers and staff. */
 export function statusText(status: SubStatus, reason: PauseReason): string {
-  if (status === "pending") return "Waiting for the first payment";
-  if (status === "active") return "Active";
-  if (status === "cancelled") return "Cancelled";
+  if (status === "pending") return 'Waiting for the first payment';
+  if (status === "active") return 'Active';
+  if (status === "cancelled") return 'Cancelled';
   switch (reason) {
-    case "unpaid": return "Paused: a renewal wasn’t paid";
-    case "stock": return "Paused: the item is out of stock";
-    case "shipping": return "Paused: no shipping to this address";
-    case "staff": return "Paused by the shop";
-    default: return "Paused";
+    case "unpaid": return 'Paused: a renewal wasn’t paid';
+    case "stock": return 'Paused: the item is out of stock';
+    case "shipping": return 'Paused: no shipping to this address';
+    case "staff": return 'Paused by the shop';
+    default: return 'Paused';
   }
 }
