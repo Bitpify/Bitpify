@@ -25,6 +25,22 @@ function fakeGoogle(opts: { status?: number; body?: unknown; spaces?: boolean } 
   return { calls, fetchFn };
 }
 
+test("a failure after some requests were answered reports the characters Google already billed", async () => {
+  let calls = 0;
+  const tr = googleTranslator("AIza" + "k".repeat(35), async (_u, init) => {
+    calls += 1;
+    if (calls === 2) return new Response(JSON.stringify({ error: { message: "boom" } }), { status: 500 });
+    const q = (JSON.parse(String(init.body)) as { q: string[] }).q;
+    return new Response(JSON.stringify({ data: { translations: q.map((t) => ({ translatedText: t })) } }));
+  });
+  const big = "word ".repeat(5000).trim(); // about 25,000 characters: more than one request
+  const err = await tr.translate([big, big], "en", "fr").then(() => null, (e) => e);
+  assert.ok(err instanceof TranslateError);
+  assert.ok(err.billedChars > 0 && err.billedChars < big.length * 2, `billed ${err.billedChars}`);
+  const first = await googleTranslator("AIza" + "k".repeat(35), async () => new Response("{}", { status: 500 })).translate(["hi"], "en", "fr").then(() => null, (e) => e);
+  assert.equal(first.billedChars, 0, "nothing answered, nothing billed");
+});
+
 test("no key, no translator", () => {
   assert.equal(translatorFor({}), null);
   assert.ok(translatorFor({ GOOGLE_TRANSLATE_API_KEY: KEY }));

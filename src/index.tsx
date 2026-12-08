@@ -116,6 +116,9 @@ app.use('*', async (c, next) => {
     // Not a page in a language that is on (/de/… on a shop without German, /fr/admin): route the address as it was
     // typed, so the redirects manager (a link from a previous shop) and the usual 404 page still answer it.
     if (asked === def || !others.includes(asked) || !localizable(path)) {
+      // Only reads are routed again: the body of anything else already moved into the unprefixed request, and no
+      // form posts to a language that is off. A plain 404, before any route runs.
+      if (c.req.method !== 'GET' && c.req.method !== 'HEAD') return c.text('Not found', 404, { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
       let ctx: typeof c.executionCtx | undefined;
       try { ctx = c.executionCtx; } catch { /* none in some test runners */ }
       return app.fetch(originalOf.get(c.req.raw) ?? c.req.raw, c.env, ctx);
@@ -149,7 +152,9 @@ app.use('*', async (c, next) => {
     ? alternates(base, path, def, others).map((a) => `<link rel="alternate" hreflang="${a.lang}" href="${escapeHtml(a.href)}">`).join('')
     : '';
   const switcher = multi && c.var.settings.language_switcher && !c.var.themeEditor
-    ? switcherHtml(lang, def, others, path + new URL(c.req.url).search, t('Language', undefined, lang))
+    // Only a storefront path links to itself in each language. Any other address (a 404 for //host or /\host, which
+    // browsers read as another site) links to each language's home page instead.
+    ? switcherHtml(lang, def, others, localizable(path) ? path + new URL(c.req.url).search : '/', t('Language', undefined, lang))
     : '';
   c.res = localizeHtml(res, { prefix, origin: base, head, switcher });
 });

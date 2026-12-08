@@ -8,7 +8,7 @@ import { applyMigrations } from "./sql.ts";
 import { getProduct, getProducts, loadProducts } from "../src/core/catalog.ts";
 import { collectionProducts, getCollection, matchesRule } from "../src/core/collections.ts";
 import { getArticle, getBlog, getPage, loadArticles, loadPolicies } from "../src/core/content.ts";
-import { cleanValue, entityTranslations, filledCount, localize, readTranslations, saveStatements, TRANSLATABLE } from "../src/core/translations.ts";
+import { cleanValue, entityTranslations, filledCount, localize, machineUsage, readTranslations, releaseMachineChars, reserveMachineChars, saveStatements, TRANSLATABLE, usageMonth } from "../src/core/translations.ts";
 import { contentLang, withLang } from "../src/i18n/index.ts";
 import { listedInLanguages } from "../src/i18n/routing.ts";
 
@@ -167,4 +167,29 @@ test("machine translations: saved as machine, never over a manual one, approvabl
   assert.equal(await show(false), "Une pièce d'or.", "an approved translation shows even when approval is required");
   const { required } = await import("../src/lib/permissions.ts");
   assert.deepEqual(required("/products/gold-coin/translate/machine"), ["products"], "Translate with Google needs the item's permission");
+});
+
+test("machine translation budget: reserved within the monthly limit, refused past it, given back on failure", async () => {
+  const m = usageMonth(NOW);
+  assert.equal(m, "2026-12");
+  assert.equal(await machineUsage(db, m), 0);
+  assert.equal(await reserveMachineChars(db, 400, 1000, m), true);
+  assert.equal(await reserveMachineChars(db, 600, 1000, m), true, "exactly at the limit is fine");
+  assert.equal(await reserveMachineChars(db, 1, 1000, m), false, "one past it is refused");
+  assert.equal(await machineUsage(db, m), 1000, "a refused press reserves nothing");
+  await releaseMachineChars(db, 600, m);
+  assert.equal(await machineUsage(db, m), 400);
+  await releaseMachineChars(db, 5000, m);
+  assert.equal(await machineUsage(db, m), 0, "never below zero");
+  assert.equal(await reserveMachineChars(db, 5000, 0, m), true, "0 = no limit, still counted");
+  assert.equal(await machineUsage(db, m), 5000);
+  assert.equal(await reserveMachineChars(db, 0, 1, m), true, "nothing to send costs nothing");
+  assert.equal(await machineUsage(db, "2027-01"), 0, "each month starts at zero");
+});
+
+test("machine translation budget: presses at the same time cannot pass the limit together", async () => {
+  const m = "2030-01";
+  const results = await Promise.all(Array.from({ length: 10 }, () => reserveMachineChars(db, 300, 1000, m)));
+  assert.equal(results.filter(Boolean).length, 3);
+  assert.equal(await machineUsage(db, m), 900);
 });

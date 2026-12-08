@@ -47,6 +47,7 @@ export const DEFAULT_SETTINGS: Settings = {
   languages: '',
   language_switcher: 1,
   machine_translation_approval: 0,
+  machine_translation_monthly_chars: 500_000,
   abandoned_checkouts: 1,
   phone_policy: 'required',
   tips_enabled: 0,
@@ -59,7 +60,7 @@ export const DEFAULT_SETTINGS: Settings = {
   payment_app: '',
 };
 
-const NUMERIC: (keyof Settings)[] = ['ship_domestic_cents', 'ship_intl_cents', 'low_stock_threshold', 'reserved_expiry_hours', 'require_staff_2fa', 'max_per_piece', 'max_open_orders', 'orders_per_ip_hour', 'pay_signed_off', 'pay_confirmations', 'pay_invoice_hours', 'pay_overpay_cents', 'pay_auto_invoice', 'pay_grace_minutes', 'pay_reminder_hours', 'storefront_lock', 'abandoned_checkouts', 'reviews_enabled', 'review_request_days', 'html_cache', 'html_cache_ttl', 'ucp_catalog', 'language_switcher', 'machine_translation_approval', 'tips_enabled', 'tip_custom', 'tip_max_percent'];
+const NUMERIC: (keyof Settings)[] = ['ship_domestic_cents', 'ship_intl_cents', 'low_stock_threshold', 'reserved_expiry_hours', 'require_staff_2fa', 'max_per_piece', 'max_open_orders', 'orders_per_ip_hour', 'pay_signed_off', 'pay_confirmations', 'pay_invoice_hours', 'pay_overpay_cents', 'pay_auto_invoice', 'pay_grace_minutes', 'pay_reminder_hours', 'storefront_lock', 'abandoned_checkouts', 'reviews_enabled', 'review_request_days', 'html_cache', 'html_cache_ttl', 'ucp_catalog', 'language_switcher', 'machine_translation_approval', 'machine_translation_monthly_chars', 'tips_enabled', 'tip_custom', 'tip_max_percent'];
 
 export async function loadSettings(db: D1Database): Promise<Settings> {
   const s: any = { ...DEFAULT_SETTINGS };

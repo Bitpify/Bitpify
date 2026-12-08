@@ -6,10 +6,11 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { AppEnv } from '../../types';
 import { flash } from '../../lib/auth';
+import { DEFAULT_SETTINGS, saveSettings } from '../../lib/settings';
 import { getProduct, loadProducts } from '../../core/catalog';
 import { getCollection, loadCollections } from '../../core/collections';
 import { getBlog, getPage, loadBlogs, loadPages, loadPolicies, toArticle } from '../../core/content';
-import { approveStatements, cleanValue as cleanValueOf, entityTranslations, fieldsToTranslate, filledCount, langTranslations, machineStatements, saveStatements, sourceValues, TRANSLATABLE, type Entity, type FieldDef } from '../../core/translations';
+import { approveStatements, cleanValue as cleanValueOf, machineUsage, releaseMachineChars, reserveMachineChars, usageMonth, entityTranslations, fieldsToTranslate, filledCount, langTranslations, machineStatements, saveStatements, sourceValues, TRANSLATABLE, type Entity, type FieldDef } from '../../core/translations';
 import { LANGUAGES, shopLanguages, type Lang } from '../../i18n/index';
 import { charCount, TranslateError, translatorFor, type Translator } from '../../lib/machineTranslate';
 import { PageHeader } from '../../views/ui';
@@ -90,7 +91,7 @@ export function translateRoutes(entity: Entity) {
     if (!src) return c.notFound();
     const { def, others } = shopLanguages(c.var.settings);
     const lang = pickLang(c, c.req.query('lang'));
-    const stored = await entityTranslations(c.env.DB, entity, src.id);
+    const [stored, used] = await Promise.all([entityTranslations(c.env.DB, entity, src.id), machineUsage(c.env.DB)]);
     const action = translatePath(entity, src.id);
     return render(c, `Translate ${src.title}`, src.nav, (
       <div class="page">
@@ -105,7 +106,7 @@ export function translateRoutes(entity: Entity) {
                 return <a href={`${action}?lang=${l}`} aria-current={l === lang ? 'page' : undefined} class={l === lang ? 'btn btn-primary' : 'btn'} style="margin-right:6px">{LANGUAGES[l].name}{n ? ` (${n}/${TRANSLATABLE[entity].length})` : ''}</a>;
               })}
             </nav>
-            <MachineForm c={c} action={action} lang={lang} todo={fieldsToTranslate(entity, src.values, stored[lang])} machine={TRANSLATABLE[entity].filter((f) => stored[lang]?.[f.field]?.source === 'machine').length} values={src.values} />
+            <MachineForm c={c} action={action} lang={lang} todo={fieldsToTranslate(entity, src.values, stored[lang])} machine={TRANSLATABLE[entity].filter((f) => stored[lang]?.[f.field]?.source === 'machine').length} values={src.values} used={used} />
             <form method="post" action={action}>
               <input type="hidden" name="lang" value={lang} />
               <div class="card">
@@ -188,9 +189,8 @@ export function translateRoutes(entity: Entity) {
     if (!todo.length) { flash(c, 'err', 'Nothing to translate: every field with text already has a translation.'); return c.redirect(back, 303); }
     const { def } = shopLanguages(c.var.settings);
     const sent = todo.map((f) => src.values[f.field]);
-    let out: string[];
-    try { out = await tr.translate(sent, def, lang); }
-    catch (e) { flash(c, 'err', e instanceof TranslateError ? e.message : 'Machine translation failed. Nothing was saved.'); return c.redirect(back, 303); }
+    const out = await sendWithinBudget(c, tr, sent, def, lang);
+    if (!out) return c.redirect(back, 303);
     const values = Object.fromEntries(todo.map((f, i) => [f.field, out[i]]));
     await c.env.DB.batch(machineStatements(c.env.DB, entity, src.id, lang, values));
     await logActivity(c, `${entity} machine-translated: ${src.id} (${lang}, ${charCount(sent)} characters)`);
@@ -201,6 +201,42 @@ export function translateRoutes(entity: Entity) {
   return r;
 }
 
+/**
+ * Sends `texts` to the provider within the owner's monthly character budget (setting machine_translation_monthly_chars):
+ * the characters are reserved first and given back if the request fails. Null, with a flash message, when the budget
+ * is used up or the request failed; nothing is saved then.
+ */
+async function sendWithinBudget(c: Context<AppEnv>, tr: Translator, texts: string[], from: Lang, to: Lang): Promise<string[] | null> {
+  const n = charCount(texts);
+  const budget = monthlyBudget(c);
+  const month = usageMonth();
+  if (!(await reserveMachineChars(c.env.DB, n, budget, month))) {
+    const used = await machineUsage(c.env.DB, month);
+    flash(c, 'err', `This would pass the shop's machine translation limit: ${used.toLocaleString('en-US')} of ${budget.toLocaleString('en-US')} characters used this month, and this needs ${n.toLocaleString('en-US')}. The owner can change the limit under Online store → Preferences → Languages → Translate missing text.`);
+    return null;
+  }
+  try { return await tr.translate(texts, from, to); }
+  catch (e) {
+    // Give back what Google did not bill: requests it answered before the failure stay counted.
+    await releaseMachineChars(c.env.DB, n - Math.min(n, e instanceof TranslateError ? e.billedChars : 0), month);
+    flash(c, 'err', e instanceof TranslateError ? e.message : 'Machine translation failed. Nothing was saved.');
+    return null;
+  }
+}
+
+/**
+ * The owner's monthly limit; 0 = no limit, set on purpose. Anything else that is not a whole number of zero or more (a
+ * hand-edited row) falls back to the default rather than to no limit: this is a spend cap, so it fails closed.
+ */
+function monthlyBudget(c: Context<AppEnv>): number {
+  const v = Number(c.var.settings.machine_translation_monthly_chars);
+  return Number.isSafeInteger(v) && v >= 0 ? v : DEFAULT_SETTINGS.machine_translation_monthly_chars;
+}
+
+/** "1,234 of 500,000 characters used this month", or "1,234 characters used this month (no limit)". */
+const usageText = (used: number, budget: number) =>
+  budget > 0 ? `${used.toLocaleString('en-US')} of ${budget.toLocaleString('en-US')} characters used this month` : `${used.toLocaleString('en-US')} characters used this month (no limit)`;
+
 /** "about $0.12", or "free within Google's monthly allowance" for small amounts. */
 function cost(tr: Translator, chars: number): string {
   const usd = (chars / 1_000_000) * tr.usdPerMillion;
@@ -208,7 +244,7 @@ function cost(tr: Translator, chars: number): string {
 }
 
 /** The "Translate with Google" card on a Translate page; nothing while no key is saved. */
-function MachineForm({ c, action, lang, todo, machine, values }: { c: Context<AppEnv>; action: string; lang: Lang; todo: FieldDef[]; machine: number; values: Record<string, string> }) {
+function MachineForm({ c, action, lang, todo, machine, values, used }: { c: Context<AppEnv>; action: string; lang: Lang; todo: FieldDef[]; machine: number; values: Record<string, string>; used: number }) {
   const tr = translatorFor(c.env);
   if (!tr) return null;
   const chars = charCount(todo.map((f) => values[f.field] ?? ''));
@@ -220,7 +256,7 @@ function MachineForm({ c, action, lang, todo, machine, values }: { c: Context<Ap
           <div class="fw-6">Translate with {tr.name}</div>
           <div class="hint">{todo.length
             ? `Fills ${todo.length} empty ${todo.length === 1 ? 'field' : 'fields'} in ${LANGUAGES[lang].name}: ${cost(tr, chars)}. Fields someone translated are never replaced.`
-            : `Every field with text has a ${LANGUAGES[lang].name} translation.`}</div>
+            : `Every field with text has a ${LANGUAGES[lang].name} translation.`} {usageText(used, monthlyBudget(c))}.</div>
           {machine ? <label class="check"><input type="checkbox" name="redo" value="1" /> Also redo the {machine} machine {machine === 1 ? 'translation' : 'translations'} not yet approved</label> : null}
         </div>
         <button class="btn" type="submit" disabled={!todo.length && !machine}>Translate with {tr.name}</button>
@@ -269,10 +305,24 @@ export function bulkTranslateRoutes() {
     const { def, others } = shopLanguages(c.var.settings);
     const tr = translatorFor(c.env);
     const rows = tr ? await Promise.all(others.map(async (l) => ({ l, todo: await missing(c, l) }))) : [];
+    const used = await machineUsage(c.env.DB);
+    const budget = monthlyBudget(c);
     return render(c, 'Translate missing text', 'theme', (
       <div class="page">
         <PageHeader title="Translate missing text" back="/admin/theme/preferences#languages" sub={`Machine drafts of everything not yet translated from ${LANGUAGES[def].name}: products, collections, pages, blogs, posts and policies. Each draft is marked as a machine translation on its Translate page until someone checks it.`} />
         {!tr ? <div class="card"><p>Add a Google Cloud Translation API key in <a href="/admin/settings/notifications#int-keys">Settings → Notifications & integrations</a> first.</p></div>
+          : null}
+        {tr ? (
+          <form method="post" action="/admin/theme/translate/limit" class="card" style="margin-bottom:12px">
+            <div class="fw-6">Monthly limit</div>
+            <p class="hint">{usageText(used, budget)}. Every Translate with {tr.name} button, yours and your staff's, stops at this limit; the count starts again on the 1st (UTC). 0 means no limit.</p>
+            <div class="spread">
+              <label>Characters a month <input type="number" name="machine_translation_monthly_chars" min="0" max="1000000000" step="1000" value={String(budget)} style="width:180px" /></label>
+              <button class="btn" type="submit">Save limit</button>
+            </div>
+          </form>
+        ) : null}
+        {!tr ? null
           : !others.length ? <div class="card"><p>The shop sells in one language. Turn another one on in <a href="/admin/theme/preferences#languages">Preferences → Languages</a>.</p></div>
           : rows.map(({ l, todo }) => {
             const fields = todo.reduce((n, x) => n + x.fields.length, 0);
@@ -296,6 +346,18 @@ export function bulkTranslateRoutes() {
     ));
   });
 
+  // The monthly character budget (sendWithinBudget). Owner only, like the rest of this page.
+  r.post('/limit', async (c) => {
+    const back = '/admin/theme/translate';
+    const raw = String((await c.req.parseBody()).machine_translation_monthly_chars ?? '').trim();
+    const n = /^\d{1,10}$/.test(raw) ? Number(raw) : NaN;
+    if (!Number.isSafeInteger(n) || n > 1_000_000_000) { flash(c, 'err', 'Enter a whole number of characters, 0 for no limit.'); return c.redirect(back, 303); }
+    await saveSettings(c.env.DB, { machine_translation_monthly_chars: n });
+    await logActivity(c, `Machine translation limit: ${n ? `${n} characters a month` : 'no limit'}`);
+    flash(c, 'ok', 'Limit saved.');
+    return c.redirect(back, 303);
+  });
+
   r.post('/', async (c) => {
     const back = '/admin/theme/translate';
     const b = await c.req.parseBody();
@@ -315,9 +377,8 @@ export function bulkTranslateRoutes() {
     }
     if (!batch.length) { flash(c, 'ok', `Everything is translated into ${LANGUAGES[lang].name}.`); return c.redirect(back, 303); }
     const sent = batch.flatMap((x) => x.fields.map((f) => x.item.values[f.field]));
-    let out: string[];
-    try { out = await tr.translate(sent, def, lang); }
-    catch (e) { flash(c, 'err', e instanceof TranslateError ? e.message : 'Machine translation failed. Nothing was saved.'); return c.redirect(back, 303); }
+    const out = await sendWithinBudget(c, tr, sent, def, lang);
+    if (!out) return c.redirect(back, 303);
     let k = 0;
     const stmts = batch.flatMap((x) => machineStatements(c.env.DB, x.item.entity, x.item.id, lang, Object.fromEntries(x.fields.map((f) => [f.field, out[k++]]))));
     // D1 batches are kept small enough for one call each.
