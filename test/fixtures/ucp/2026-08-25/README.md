@@ -1,0 +1,1 @@
+JSON Schemas of the Universal Commerce Protocol, copied unchanged from https://github.com/Universal-Commerce-Protocol/ucp at tag v2026-08-25 (source/schemas), under the Apache License 2.0 in LICENSE. Used only by test/ucp.test.ts.
