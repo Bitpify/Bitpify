@@ -2,7 +2,12 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { de } from './de.ts';
+import { es } from './es.ts';
 import { fr } from './fr.ts';
+import { it } from './it.ts';
+import { pt } from './pt.ts';
+import { uk } from './uk.ts';
 import { CLIENT_KEYS } from './client.ts';
 import { isLang, LANGUAGES, type Lang } from './languages.ts';
 
@@ -13,7 +18,7 @@ export { LANGUAGES, LANG_CODES, isLang, type Lang } from './languages.ts';
  * language. A missing entry shows the English, so a half-done catalogue never breaks a page. Placeholders are
  * `{name}`. test/i18n.test.ts keeps every catalogue's keys in step with the strings the code uses.
  */
-export const CATALOGUES: Partial<Record<Lang, Record<string, string>>> = { fr };
+export const CATALOGUES: Partial<Record<Lang, Record<string, string>>> = { fr, de, es, pt, it, uk };
 
 /** Languages that can be turned on: English, and every language with a catalogue. */
 export const AVAILABLE: Lang[] = (Object.keys(LANGUAGES) as Lang[]).filter((l) => l === 'en' || !!CATALOGUES[l]);

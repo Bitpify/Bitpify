@@ -131,6 +131,8 @@ export interface SiteOrder {
   buyer_note: string | null;
   ack_optional: number;
   invoice_sent_at: string | null;
+  /** The checkout page's language (orders.lang, migration 0056); null on older orders = the shop's default. */
+  lang?: string | null;
   /** VAT the order carries (its rate at order time; NULL on orders from before it existed). */
   vat_rate_bps: number | null;
   vat_cents: number | null;

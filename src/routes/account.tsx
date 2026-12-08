@@ -890,7 +890,7 @@ acc.post('/account/password', requireCustomer, async (c) => {
   await c.env.DB.prepare('UPDATE cms_customers SET password_hash = ?, updated_at = ? WHERE id = ?').bind(await hashPassword(pw, c.env.PASSWORD_PEPPER), now(), cu.id).run();
   await revokeAllSessions(c.env.DB, 'customer', cu.id);
   await startSession(c, 'customer', cu.id);
-  await securityNotice(c, cu, 'The password for your account was changed.');
+  await securityNotice(c, cu, t('The password for your account was changed.'));
   flash(c, 'ok', t('Password updated.'));
   return c.redirect('/account/profile', 303);
 });
@@ -922,7 +922,7 @@ acc.post('/account/email', requireCustomer, async (c) => {
     const token = await issueToken(c.env.DB, 'email_change', cu.id, 24 * 3600_000);
     sent = (await sendMail(c.env, { to: email, ...emailChangeEmail(c.var.settings, publicUrl(c, `/account/email/confirm?t=${token}`)) })).ok;
   }
-  if (sent) await securityNotice(c, cu, 'A change of the email address on your account was requested. Nothing changes until the new address is confirmed.');
+  if (sent) await securityNotice(c, cu, t('A change of the email address on your account was requested. Nothing changes until the new address is confirmed.'));
   flash(c, sent ? 'ok' : 'err', sent ? t('If that address can be used, a confirmation link is on its way. It is valid for 24 hours.') : t(MAIL_DOWN));
   return back();
 });
@@ -981,7 +981,7 @@ acc.post('/account/email/confirm', requireCustomer, async (c) => {
   await c.env.DB.batch(stmts);
   await revokeAllSessions(c.env.DB, 'customer', cu.id);
   await startSession(c, 'customer', cu.id);
-  await securityNotice(c, cu, `The email address on your account was changed to ${next.replace(/^(.).*(@.*)$/, '$1•••$2')}. You will sign in with the new address from now on.`);
+  await securityNotice(c, cu, t('The email address on your account was changed to {email}. You will sign in with the new address from now on.', { email: next.replace(/^(.).*(@.*)$/, '$1•••$2') }));
   flash(c, 'ok', t('Email changed. Sign in with the new address from now on.'));
   return c.redirect('/account/profile', 303);
 });
@@ -1045,7 +1045,7 @@ acc.post('/account/totp/enable', requireCustomer, async (c) => {
   }
   await clearFailures(c, 'custtotp', cu.id);
   const codes = await issueRecoveryCodes(c.env.DB, cu.id, 'customer');
-  await securityNotice(c, cu, 'Two-step sign-in was turned on for your account.');
+  await securityNotice(c, cu, t('Two-step sign-in was turned on for your account.'));
   c.header('Cache-Control', 'no-store');
   return page(c, t('Recovery codes'), <RecoveryList c={c} codes={codes} heading={t('Two-step sign-in is on')} />, { heading: t('My account') });
 });
@@ -1056,7 +1056,7 @@ acc.post('/account/totp/recovery', requireCustomer, async (c) => {
   if (err) { flash(c, 'err', err); return c.redirect('/account/profile', 303); }
   if (!(await hasTotp(c.env.DB, cu.id, 'customer'))) return c.redirect('/account/profile', 303);
   const codes = await issueRecoveryCodes(c.env.DB, cu.id, 'customer');
-  await securityNotice(c, cu, 'New recovery codes were made for your account. The old ones no longer work.');
+  await securityNotice(c, cu, t('New recovery codes were made for your account. The old ones no longer work.'));
   c.header('Cache-Control', 'no-store');
   return page(c, t('Recovery codes'), <RecoveryList c={c} codes={codes} heading={t('Your new recovery codes')} />, { heading: t('My account') });
 });
@@ -1066,7 +1066,7 @@ acc.post('/account/totp/disable', requireCustomer, async (c) => {
   const err = await reauth(c, (await c.req.parseBody()).current);
   if (err) { flash(c, 'err', err); return c.redirect('/account/profile', 303); }
   await removeTotp(c.env.DB, cu.id, 'customer');
-  await securityNotice(c, cu, 'Two-step sign-in was turned off for your account.');
+  await securityNotice(c, cu, t('Two-step sign-in was turned off for your account.'));
   flash(c, 'ok', t('Two-step sign-in turned off.'));
   return c.redirect('/account/profile', 303);
 });

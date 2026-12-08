@@ -13,8 +13,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 - **Search engines:** `hreflang` alternates on every storefront page, a sitemap entry per language with `xhtml:link` alternates, canonical links in the page's language, and `<html lang>`.
 - **Translated:** the shop text Bitpify writes on the main shopping path (layout, product, collection, search, cart, cart drawer, checkout, order received, *How paying with Bitcoin works*, built-in theme sections) and the cart and checkout script's messages. Prices and dates use the language's formats.
 - **Translated (part 2):** the customer account (sign-in, sign-up, two-step sign-in, profile, addresses, orders, subscriptions, newsletter), the order status page, review pages and form, the password page, blog meta text, the not-found page, and order badges. Account, password and review pages now show in the page's language instead of English.
-- **French** is the first language, as a draft to be checked by a native speaker. More languages, your own content and emails follow in the next pull requests.
-- Emails stay in English for now, with English number and date formats, even when sent from a page in another language.
+- **French** is the first language, as a draft to be checked by a native speaker.
 - Cached pages are kept per language.
 
 No migration: the new settings have defaults.
@@ -30,6 +29,14 @@ No migration: the new settings have defaults.
 - Not yet: product options and variant names, cart-drawer line names looked up from another page, and theme section text.
 
 **Migration `0056` (`0056_translations.sql`)**, additive: a `translations` table and a nullable `orders.lang` column. Run `wrangler d1 migrations apply` before deploying.
+
+### Added: more languages and translated emails (part 5 of 1.4.0)
+- **German, Spanish, Portuguese (Portugal), Italian and Ukrainian**, next to French. All six are **beta**: drafted by Claude, not yet checked by a native speaker, and marked beta in Preferences → Languages.
+- **Emails in the shopper's language.** Order emails use the language of the checkout page the order came from, and orders from before this release use the default language. Account emails use the language of the page the shopper was on. Cart reminders, subscription notices and newsletters use the default language. Numbers and dates follow the email's language.
+- An email you reworded in Settings → Email templates keeps your wording in every language. Staff emails stay in English.
+- Shoppers' security notices (password, email or two-step sign-in changed) are now translated too.
+- Not yet: product options and variant names, cart-drawer line names looked up from another page, and theme section text you wrote. These follow in 1.4.1.
+- No migration: the order language column came with part 3.
 
 ### Added: machine translation (part 4 of 1.4.0)
 - **Google Cloud Translation**, off until the owner saves an API key in Settings → Notifications & integrations (new *Translation* card). The key is stored like the other integration keys: encrypted, owner only, password confirmation, never shown again, logged.

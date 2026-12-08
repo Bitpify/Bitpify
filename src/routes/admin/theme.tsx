@@ -3,6 +3,7 @@
 
 /** @jsxImportSource hono/jsx */
 import { AVAILABLE, LANGUAGES, shopLanguages, type Lang } from '../../i18n/index.ts';
+import { REVIEWED } from '../../i18n/languages.ts';
 import { BITPIFY_FAVICON } from '../../views/brand';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
@@ -235,7 +236,7 @@ r.get('/preferences', async (c) => {
               </select>
             </div>
             <fieldset class="field"><legend>Also sell in</legend>
-              {AVAILABLE.map((l) => <label class="check"><input type="checkbox" name="languages" value={l} checked={langs.others.includes(l)} /> {LANGUAGES[l].name} <span class="muted">/{l}/</span>{l === 'en' ? null : <span class="muted"> · draft translation, to be checked by a native speaker</span>}</label>)}
+              {AVAILABLE.map((l) => <label class="check"><input type="checkbox" name="languages" value={l} checked={langs.others.includes(l)} /> {LANGUAGES[l].name} <span class="muted">/{l}/</span>{REVIEWED.includes(l) ? null : <span class="muted"> · beta: drafted by Claude, not yet checked by a native speaker</span>}</label>)}
             </fieldset>
             <label class="check"><input type="checkbox" name="language_switcher" value="1" checked={!!s.language_switcher} /> Show a language switcher at the bottom of every page</label>
             <label class="check"><input type="checkbox" name="machine_translation_approval" value="1" checked={!!s.machine_translation_approval} /> Show machine translations only after someone approves them</label>

@@ -63,13 +63,14 @@ export function unknownPlaceholders(key: TemplateKey, text: string): string[] {
 export const fill = (text: string, vars: Record<string, string>, wrap: (v: string, name: string) => string = (v) => v) =>
   text.replace(/\{([^{}\s]*)\}/g, (m, n: string) => (Object.prototype.hasOwnProperty.call(vars, n) ? wrap(vars[n], n) : m));
 
-export const templateSubject = (custom: string | undefined | null, key: TemplateKey, vars: Record<string, string>) =>
-  fill((parseCustom(custom)[key]?.subject || TEMPLATES[key].subject).replace(/[\r\n]+/g, ' '), vars);
+/** `def` is the built-in subject in the email's language (lib/mail.ts builtInTemplate); English by default. */
+export const templateSubject = (custom: string | undefined | null, key: TemplateKey, vars: Record<string, string>, def = TEMPLATES[key].subject) =>
+  fill((parseCustom(custom)[key]?.subject || def).replace(/[\r\n]+/g, ' '), vars);
 
 /** The opening text of an email: [html paragraphs, plain text]. `esc` escapes HTML. */
-export function templateBody(custom: string | undefined | null, key: TemplateKey, vars: Record<string, string>, esc: (s: string) => string): { html: string; text: string; custom: boolean } {
+export function templateBody(custom: string | undefined | null, key: TemplateKey, vars: Record<string, string>, esc: (s: string) => string, def = TEMPLATES[key].body): { html: string; text: string; custom: boolean } {
   const own = parseCustom(custom)[key]?.body;
-  const src = own || TEMPLATES[key].body;
+  const src = own || def;
   const paras = src.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
   const bold = new Set(['order', 'amount', 'tracking']);
   return {
