@@ -5,7 +5,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 ## Unreleased
 
 ### Added: release drafts from the CHANGELOG
-- **Draft release** workflow (Actions, or a pushed `v<version>` tag): drafts the GitHub release from that version's CHANGELOG section with the sign-off every release carries. It checks that `package.json` says the same version and refuses to replace an existing release. Publishing stays a person's click, which also starts the deploy-template sync. See CONTRIBUTING → Releasing.
+- **Draft release** workflow (Actions, or a pushed `v<version>` tag): drafts the GitHub release from that version's CHANGELOG section with the sign-off every release carries. It checks that `package.json` says the same version and refuses to replace an existing release. Publishing stays a person's click, which also starts the deploy-template sync. See CONTRIBUTING → Releasing. No migration.
 
 ### Fixed
 - **Tests**: the sealed-secret test changes a byte of the authentication tag for certain. It wrote `AA` over the end, which left the value unchanged when the last tag byte was already 0, so about 1 CI run in 256 failed for no reason.

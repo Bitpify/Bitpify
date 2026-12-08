@@ -18,6 +18,7 @@ test("takes exactly the section of that version", () => {
   assert.equal(sectionFor("## 1.4.0\n\n## 1.3.0\n", "1.4.0"), null, "an empty section is no notes");
   assert.equal(sectionFor("## 1.4.0\n\nRun:\n```bash\n## not a heading\nnpm ci\n```\nend\n\n## 1.3.0\n- x\n", "1.4.0"), "Run:\n```bash\n## not a heading\nnpm ci\n```\nend", "a ## line in a code block");
   assert.equal(sectionFor(log, "1.3.0\\"), null, "anything but x.y.z finds nothing");
+  assert.equal(sectionFor("## 1.4.0\n```\nopen fence\n## 1.3.0\n- x\n", "1.4.0"), null, "an unclosed fence is refused, not run to the end of the file");
 });
 
 test("refuses a version package.json does not have, and signs off every release", () => {

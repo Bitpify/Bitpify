@@ -26,6 +26,8 @@ export function sectionFor(changelog, version) {
     }
     if (inside) out.push(line);
   }
+  // An unclosed fence would have swallowed every later section: refuse rather than publish that.
+  if (fence && inside) return null;
   return out.join('\n').trim() || null;
 }
 
@@ -34,7 +36,7 @@ export function releaseNotes(changelog, pkgVersion, version) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) return { error: `"${version}" is not a version like 1.3.0` };
   if (pkgVersion !== version) return { error: `package.json says ${pkgVersion}, not ${version}: bump it in the release pull request first` };
   const body = sectionFor(changelog, version);
-  if (!body) return { error: `CHANGELOG.md has no "## ${version}" section with notes` };
+  if (!body) return { error: `CHANGELOG.md has no "## ${version}" section with notes, or a code fence in it is not closed` };
   return { notes: `${body}\n\n---\n${SIGN_OFF}\n` };
 }
 

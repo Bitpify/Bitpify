@@ -1,9 +1,9 @@
 name: Draft release
 # Drafts the GitHub release for a version from its CHANGELOG.md section (scripts/release-notes.mjs), signed off
-# "MrCryptHODL Coding and others" with Claude as co-author. It only drafts: the owner reads the draft and presses
-# Publish, which creates the tag (unless a pushed tag started the run) and fires "release: released" (the deploy-template
-# sync). The commit must be on main. A release created with this
-# workflow's own token would not trigger that, and publishing stays a human decision.
+# "MrCryptHODL Coding and others" with Claude as co-author. The commit must be on main. It only drafts: the owner
+# reads the draft and presses Publish, which creates the tag (unless a pushed tag started the run) and fires
+# "release: released" (the deploy-template sync). A release created with this workflow's own token would not trigger
+# that, and publishing stays a human decision.
 #
 # Run it from Actions > Draft release > Run workflow with the version (the release pull request, which bumps
 # package.json and turns "Unreleased" into "## <version>", must be merged first), or push a tag v<version>.
