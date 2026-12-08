@@ -4,6 +4,16 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Added: languages (part 1 of 1.4.0)
+- **Online store → Preferences → Languages**: choose the default language and the other languages to sell in, and whether a language switcher shows at the bottom of every page. Off until the owner turns a second language on. Read [docs/i18n.md](docs/i18n.md).
+- **Addresses:** the default language keeps every current address; each other language gets its own under a prefix (`/fr/shop`). The admin, the API, media and webhooks never take one. A language that is off answers 404, and `/en/…` on an English shop moves to the plain address.
+- **Search engines:** `hreflang` alternates on every storefront page, a sitemap entry per language with `xhtml:link` alternates, canonical links in the page's language, and `<html lang>`.
+- **Translated:** the shop text Bitpify writes on the main shopping path (layout, product, collection, search, cart, cart drawer, checkout, order received, *How paying with Bitcoin works*, built-in theme sections) and every cart and checkout message. Prices and dates use the language's formats.
+- **French** is the first language, as a draft to be checked by a native speaker. Account, order and review pages, more languages, your own content and emails follow in the next pull requests.
+- Cached pages are kept per language.
+
+No migration: the new settings have defaults. Needs the `nodejs_compat` compatibility flag, which every Wrangler config already sets.
+
 ## 1.3.1 — 2026-12-08
 
 A security release: a signed-in staff member could reach owner-only actions (refunds, marking paid, erasing an order, deleting a customer) and export without the *Export* permission. Upgrading from 1.3.0 is recommended for every shop with staff accounts. No migration: `wrangler d1 migrations apply` has nothing new to run.

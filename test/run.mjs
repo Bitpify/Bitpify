@@ -4116,6 +4116,62 @@ console.log('UCP catalog for AI agents (routes/ucp.ts)');
   ok((await call('search', { query: 'silver' })).status === 404, 'turned off, it stops at once');
 }
 
+console.log('Languages (src/i18n)');
+{
+  const P = '/shop/silver-bar-1oz';
+  const v = new Browser();
+  let x = await v.get(`/fr${P}`);
+  ok(x.status === 404, 'off by default: /fr/ pages do not exist');
+  x = await v.get(P);
+  ok(x.text.includes('<html lang="en"') && !x.text.includes('hreflang=') && !x.text.includes('lang-switch') && !x.text.includes('id="bp-i18n"'), 'off by default: one language, no alternates, no switcher');
+  x = await admin.follow(await admin.post('/admin/theme/preferences/languages', { default_language: 'en', languages: ['fr', 'en', 'xx'], language_switcher: '1' }));
+  ok(x.text.includes('Saved. The shop is in') && one("SELECT value v FROM cms_settings WHERE key = 'languages'")?.v === 'fr', 'the owner turns French on in Preferences; the default and unknown codes are dropped');
+  ok(!!one("SELECT 1 x FROM cms_activity WHERE what LIKE 'Online store: languages%'"), 'the change is logged');
+  x = await v.get(`/fr${P}`);
+  ok(x.status === 200 && x.text.includes('<html lang="fr"') && x.text.includes('data-lang-prefix="/fr"') && x.text.includes('data-number-locale="fr-FR"'), '/fr/ serves the page in French');
+  ok(x.text.includes('Ajouter au panier') && !x.text.includes('>Add to cart<'), 'the shop text is translated');
+  ok(/<script type="application\/json" id="bp-i18n">\{[^<]*"Sold out":"Épuisé"/.test(x.text), 'the cart script gets its French text');
+  ok(/<link rel="canonical" href="[^"]*\/fr\/shop\/silver-bar-1oz"/.test(x.text) && /<meta property="og:url" content="[^"]*\/fr\/shop\/silver-bar-1oz"/.test(x.text), 'canonical and og:url point at the French page');
+  ok(/hreflang="en" href="[^"]*\/shop\/silver-bar-1oz"/.test(x.text) && /hreflang="fr" href="[^"]*\/fr\/shop\/silver-bar-1oz"/.test(x.text) && /hreflang="x-default" href="[^"]*[^r]\/shop\/silver-bar-1oz"/.test(x.text), 'hreflang links list both languages and x-default');
+  ok(x.text.includes('href="/fr/shop"') && !/href="\/shop[/"?]/.test(x.text.split('<nav class="lang-switch"')[0]) && x.text.includes('src="/js/shop.js"') && !x.text.includes('/fr/js/') && !x.text.includes('/fr/media/'), 'store links keep the language; scripts and media do not');
+  ok(/<nav class="lang-switch" aria-label="Langue"><a href="\/shop\/silver-bar-1oz" hreflang="en" lang="en">English<\/a><a aria-current="true" lang="fr">Français<\/a><\/nav>/.test(x.text), 'the switcher links to this page in English and marks French');
+  strictCsp(x, `/fr${P}`); cspCheck('/fr/ product page');
+  x = await v.get(P);
+  ok(x.status === 200 && x.text.includes('<html lang="en"') && x.text.includes('>Add to cart<') && !x.text.includes('id="bp-i18n"') && /hreflang="fr" href="[^"]*\/fr\/shop\/silver-bar-1oz"/.test(x.text) && x.text.includes('href="/fr/shop/silver-bar-1oz" hreflang="fr"'), 'the English page keeps its address and links to the French one');
+  x = await v.get('/fr');
+  ok(x.status === 200 && x.text.includes('<html lang="fr"'), '/fr is the French home page');
+  x = await v.get('/en/shop?sort=price-asc');
+  ok(x.status === 301 && x.loc === '/shop?sort=price-asc', 'the default language under a prefix moves to its plain address');
+  for (const p of ['/en//evil.example.com', '/en/%2F%2Fevil.example.com', '/en/%5Cevil.example.com', '/fr//evil.example.com']) {
+    x = await v.get(p);
+    ok((x.status === 404 || x.status === 400) && !x.loc, `${p}: no redirect to another site`, `${x.status} ${x.loc}`);
+  }
+  for (const p of ['/fr/admin', '/fr/api/cms/me', '/fr/media/x.webp', '/fr/health', '/de/shop', '/xx/shop']) ok((await v.get(p)).status === 404, `${p}: not found`);
+  x = await v.get('/fr/account');
+  ok(x.status >= 300 && x.status < 400 && x.loc?.startsWith('/fr/account/login'), 'a redirect keeps the language', `${x.status} ${x.loc}`);
+  x = await v.get('/fr/account/login');
+  ok(x.status === 200 && x.text.includes('<html lang="fr"') && !x.text.includes('rel="alternate" hreflang='), 'account pages are prefixed but not listed for search engines');
+  x = await v.get('/fr/search?q=silver');
+  ok(x.status === 200 && x.text.includes('Rechercher'), 'search works under the prefix');
+  x = await v.get('/sitemap.xml');
+  ok(x.text.includes('xmlns:xhtml=') && x.text.includes('/fr/shop/silver-bar-1oz') && /<xhtml:link rel="alternate" hreflang="fr" href="[^"]*\/fr\/shop\/silver-bar-1oz"\/>/.test(x.text), 'the sitemap lists each page in each language with alternates');
+  // Cached pages are kept per language.
+  const HC = 'x-bitpify-cache';
+  await admin.post('/admin/theme/preferences/caching', { html_cache: '1', html_cache_ttl: '60' });
+  await v.get('/shop'); const en = await v.get('/shop');
+  const fr1 = await v.get('/fr/shop'), fr2 = await v.get('/fr/shop');
+  ok(en.headers.get(HC) === 'hit' && fr1.headers.get(HC) === 'miss' && fr1.text.includes('<html lang="fr"') && fr2.headers.get(HC) === 'hit' && fr2.text.includes('<html lang="fr"') && en.text.includes('<html lang="en"'), 'each language has its own cached copy', `${en.headers.get(HC)} ${fr1.headers.get(HC)} ${fr2.headers.get(HC)}`);
+  sql("UPDATE cms_settings SET value = '0' WHERE key = 'html_cache'");
+  // Checkout still posts to the API, unprefixed.
+  x = await v.get('/fr/shop/checkout');
+  ok(x.status === 200 && x.text.includes('Envoyer la demande de commande') && x.text.includes('href="/fr/shop/cart"'), 'checkout is in French and its links keep the language');
+  await admin.post('/admin/theme/preferences/languages', { default_language: 'en', languages: ['fr'] });
+  ok(!(await v.get(`/fr${P}`)).text.includes('lang-switch'), 'the switcher can be turned off');
+  await admin.post('/admin/theme/preferences/languages', { default_language: 'en', language_switcher: '1' });
+  x = await v.get(`/fr${P}`);
+  ok(x.status === 404 && !(await v.get(P)).text.includes('hreflang='), 'turned off, the French addresses answer not found and the alternates go');
+}
+
 // Exit only once stdout has drained: in CI stdout is a pipe, and process.exit() right after a large
 // console.log cut the report at the pipe buffer (64 KiB), hiding the summary and every later ✘ line.
 process.stdout.write(`${out.join('\n')}\n\n${pass} passed, ${fail} failed\n`, () => process.exit(fail ? 1 : 0));

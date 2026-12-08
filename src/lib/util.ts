@@ -7,6 +7,7 @@ import storeConfig from 'bitpify-store-config';
 import { CURRENCY } from '../core/catalog';
 import { SHOP_TZ } from '../core/store';
 import { fromTzInput as fromTz, toTzInput as toTz } from '../core/time';
+import { numberLocale } from '../i18n/index.ts';
 
 export { SHOP_TZ };
 /** Shop-zone wrappers. Callers that omit the zone get `store.timeZone` (UTC if unset). */
@@ -20,7 +21,7 @@ export function chosenAmountText(l: { chosen_amount?: number | null; chosen_unit
   if (l.chosen_amount == null) return null;
   if (l.chosen_unit !== 'btc') return money(l.chosen_amount);
   const t = (l.chosen_amount / 1e8).toFixed(8).replace(/\.?0+$/, '');
-  return `${Number(t).toLocaleString('en-US', { maximumFractionDigits: 8 })} BTC`;
+  return `${Number(t).toLocaleString(numberLocale(), { maximumFractionDigits: 8 })} BTC`;
 }
 
 export function money(cents: number, currency: string = CURRENCY): string {

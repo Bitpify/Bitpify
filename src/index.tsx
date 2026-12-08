@@ -25,7 +25,7 @@ import admin from './routes/admin';
 import api, { btcpayWebhook } from './routes/api';
 import shop from './routes/shop';
 import { seedCatalog } from './core/catalog';
-import { IMAGE_ORIGINS } from './core/store';
+import { IMAGE_ORIGINS, SHOP_URL } from './core/store';
 import { loadLiveTheme } from './theme/store';
 import { previewOf, setPreviewApp } from './theme/preview';
 
@@ -42,6 +42,10 @@ import { storefrontLock } from './lib/storefrontLock';
 import { storeSuspended, suspendedStore } from './lib/managed';
 import ucp, { isUcpCall } from './routes/ucp';
 import { htmlCache } from './lib/htmlCache';
+import { shopLanguages, t, withLang, type Lang } from './i18n/index.ts';
+import { alternates, localizable, localizeAbsolute, localizeHref, prefixFor, splitLangPath, switcherHtml } from './i18n/routing.ts';
+import { localizeHtml } from './i18n/rewrite.ts';
+import { escapeHtml } from './core/markdown';
 import { rateFreshUntil } from './lib/btcRate';
 
 // Serves the whole shop host: storefront (/, /shop…), /account*, /admin*,
@@ -97,12 +101,57 @@ app.use('*', async (c, next) => {
   await next();
 });
 
+// Storefront language (i18n/, docs/i18n.md). The fetch handler below took any /<code>/ prefix off the URL before
+// routing, so every route keeps its plain path; here the prefix is checked against the shop's languages, t() and the
+// formatters get the page language for the rest of the request, and a page in another language than the default is
+// rewritten (links, canonical, hreflang, switcher). The admin, API, webhooks, media and the agent catalog stay out of it.
+const BACK_OFFICE = /^\/(?:admin|api|health|ucp|\.well-known|email|media|download|css|speculationrules\.json)(?:\/|$)/;
+app.use('*', async (c, next) => {
+  const asked = prefixedLang.get(c.req.raw) ?? null;
+  const path = c.req.path;
+  const { def, others } = shopLanguages(c.var.settings);
+  if (asked) {
+    const search = new URL(c.req.url).search;
+    if (asked === def && localizable(path) && c.req.method === 'GET') return c.redirect(path + search, 301);
+    if (asked === def || !others.includes(asked) || !localizable(path)) return c.text('Not found', 404, { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+  }
+  if (!asked && BACK_OFFICE.test(path)) return next();
+  const lang = asked ?? def;
+  c.set('lang', lang);
+  await withLang(lang, () => next());
+  if (!asked && !others.length) return;
+  const prefix = prefixFor(lang, def);
+  const res = c.res;
+  const loc = res.headers.get('location');
+  if (prefix && loc && res.status >= 300 && res.status < 400) {
+    const origin = new URL(c.req.url).origin;
+    const to = loc.startsWith('/') ? localizeHref(loc, prefix) : localizeAbsolute(localizeAbsolute(loc, origin, prefix), SHOP_URL, prefix);
+    // In place: Hono's c.res setter copies the old response's headers over a new one, Location included.
+    if (to !== loc) {
+      try { res.headers.set('location', to); } catch { const h = new Headers(res.headers); h.set('location', to); c.res = undefined as unknown as Response; c.res = new Response(res.body, { status: res.status, headers: h }); }
+    }
+    return;
+  }
+  if (c.req.method !== 'GET' || !(res.headers.get('content-type') ?? '').startsWith('text/html')) return;
+  // Pages write canonical links from the shop's configured address (core/store.ts), so alternates use it too.
+  const base = SHOP_URL;
+  const multi = others.length > 0;
+  const head = multi && res.status === 200 && !/^\/(?:account|password)(?:\/|$)/.test(path)
+    ? alternates(base, path, def, others).map((a) => `<link rel="alternate" hreflang="${a.lang}" href="${escapeHtml(a.href)}">`).join('')
+    : '';
+  const switcher = multi && c.var.settings.language_switcher && !c.var.themeEditor
+    ? switcherHtml(lang, def, others, path + new URL(c.req.url).search, t('Language', undefined, lang))
+    : '';
+  c.res = localizeHtml(res, { prefix, origin: base, head, switcher });
+});
+
 // Storefront HTML caching, off by default (lib/htmlCache.ts, docs/html-caching.md). After the settings, before the
 // theme and every page's own reads, so a cached page costs only the configuration and settings reads above. It wraps
 // everything registered below, so the copy it stores carries their headers.
 app.use('*', htmlCache({
   cache: () => (globalThis as { caches?: { default?: Cache } }).caches?.default,
-  build: (c) => `${STORE_CSS_URL}:${c.env.CORE_VERSION ?? ''}`,
+  // The language is part of the key: /fr/shop and /shop share a path once the prefix is taken off.
+  build: (c) => `${STORE_CSS_URL}:${c.env.CORE_VERSION ?? ''}:${c.var.lang ?? ''}`,
   suspended: (c) => storeSuspended(c.env),
   editor: (c) => !!previewOf(c.req.raw),
   rateFreshUntil: () => rateFreshUntil(),
@@ -285,7 +334,19 @@ async function scheduled(ev: ScheduledController, env: Env) {
 
 setPreviewApp(app);
 
+// /<code>/… → the same route without the prefix; the language travels with the new request (checked in the middleware above).
+const prefixedLang = new WeakMap<Request, Lang>();
+function fetchWithLang(req: Request, env: Env, ctx: ExecutionContext) {
+  const url = new URL(req.url);
+  const split = splitLangPath(url.pathname);
+  if (!split) return app.fetch(req, env, ctx);
+  url.pathname = split.rest;
+  const inner = new Request(url, req);
+  prefixedLang.set(inner, split.lang);
+  return app.fetch(inner, env, ctx);
+}
+
 export default {
-  fetch: app.fetch,
+  fetch: fetchWithLang,
   scheduled: (ev: ScheduledController, env: Env, ctx: ExecutionContext) => ctx.waitUntil(scheduled(ev, env)),
 };

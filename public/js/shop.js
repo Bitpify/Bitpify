@@ -21,6 +21,21 @@ function safeUrl(u) {
   var DATA = { currency: 'EUR', maxPerPiece: 10, rate: null, invoiceHours: 6, products: {} };
   try { if (dataEl) DATA = JSON.parse(dataEl.textContent); } catch (e) { /* keep defaults */ }
 
+  // Text in the page language (src/i18n): the English sentence is the key, {name} placeholders are filled in.
+  // #bp-i18n is only on pages in another language than English; links keep the page's language prefix.
+  var I18N = {};
+  try { var i18nEl = document.getElementById('bp-i18n'); if (i18nEl) I18N = JSON.parse(i18nEl.textContent) || {}; } catch (e) { /* English */ }
+  function tr(text, vars) {
+    var out = Object.prototype.hasOwnProperty.call(I18N, text) ? I18N[text] : text;
+    return vars ? out.replace(/\{(\w+)\}/g, function (m, k) { return Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m; }) : out;
+  }
+  var LANG_PREFIX = document.documentElement.getAttribute('data-lang-prefix') || '';
+  var NUM_LOCALE = document.documentElement.getAttribute('data-number-locale') || 'en-US';
+  function here(path) { return LANG_PREFIX + path; }
+  function removedText(names) {
+    return names.length === 1 ? tr('{items} is sold out and was left out of the cart.', { items: names[0] }) : tr('{items} are sold out and were left out of the cart.', { items: names.join(', ') });
+  }
+
   // ── Analytics (core/analytics.ts): no cookies, nothing stored here ─────
   // Staff browsers (flagged by the admin), the theme editor's preview frame
   // and automated browsers are not counted.
@@ -66,19 +81,19 @@ function safeUrl(u) {
       else lines[at].quantity = Math.min(max, lines[at].quantity + qty);
     });
     try { localStorage.setItem('bitpifyCart', JSON.stringify({ lines: lines })); } catch (x) { /* private mode */ }
-    location.href = '/shop/cart';
+    location.href = here('/shop/cart');
   });
 
   // ── Money ─────────────────────────────────────────────────────────────
   // Prices show in BTC, with the store-currency value below. Products priced
   // in BTC carry exact sats; others are converted at the shop rate. Without a
   // rate, store-currency prices only. Same rules as views/shop.tsx <Price>.
-  var fiatFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: DATA.currency });
+  var fiatFmt = new Intl.NumberFormat(NUM_LOCALE, { style: 'currency', currency: DATA.currency });
   function fiatText(cents) { return fiatFmt.format((cents || 0) / 100); }
   function sats(cents) { return DATA.rate ? Math.round((cents * 1e6) / DATA.rate.perBtc) : null; }
   function btcText(s) {
     var t = (Math.abs(s) / 1e8).toFixed(8).replace(/\.?0+$/, '');
-    return (s < 0 ? '−' : '') + Number(t).toLocaleString('en-US', { maximumFractionDigits: 8 }) + ' BTC';
+    return (s < 0 ? '−' : '') + Number(t).toLocaleString(NUM_LOCALE, { maximumFractionDigits: 8 }) + ' BTC';
   }
   /** One amount as text: BTC when there is a rate (or exact sats), else the store currency. */
   function fiat(cents, exactSats) {
@@ -91,7 +106,7 @@ function safeUrl(u) {
     var s = exactSats != null ? exactSats : sats(cents);
     root.classList.toggle('no-btc', s === null);
     var m = root.querySelector('[data-price-main]');
-    if (m) m.textContent = (from ? 'From ' : '') + (s === null ? fiatText(cents) : btcText(s));
+    if (m) m.textContent = (from ? tr('From') + ' ' : '') + (s === null ? fiatText(cents) : btcText(s));
     var sub = root.querySelector('[data-price-sub]');
     if (sub) {
       var show = s !== null && !!DATA.rate;
@@ -207,7 +222,7 @@ function safeUrl(u) {
   }
   function addToCart(slug, qty, plan, amount) {
     var p = DATA.products[slug];
-    if (!p || p.stock === 0) return { ok: false, message: 'This piece is not available.' };
+    if (!p || p.stock === 0) return { ok: false, message: tr('This piece is not available.') };
     var existing = readLines().find(function (l) { return l.slug === slug; }) || {};
     var current = existing.quantity || 0;
     // Pay what you want: a cart line has one price for all its items, so a new price applies to the ones already in it.
@@ -216,9 +231,9 @@ function safeUrl(u) {
     var want = current + Math.max(1, Math.floor(qty || 1));
     var next = setQuantity(slug, want, plan === undefined ? null : plan, amount);
     if (next > current) track('cart', slug);
-    if (next === current) return { ok: true, capped: true, message: 'Already at the limit (' + cap + ').' };
-    if (next < want) return { ok: true, capped: true, message: 'Added up to the limit (' + cap + ').' };
-    return { ok: true, message: repriced ? 'Added to cart. Your price now applies to all ' + next + ' in your cart.' : 'Added to cart.' };
+    if (next === current) return { ok: true, capped: true, message: tr('Already at the limit ({n}).', { n: cap }) };
+    if (next < want) return { ok: true, capped: true, message: tr('Added up to the limit ({n}).', { n: cap }) };
+    return { ok: true, message: repriced ? tr('Added to cart. Your price now applies to all {n} in your cart.', { n: next }) : tr('Added to cart.') };
   }
   /** The header badge counts stored lines (other pages may not know every product). */
   function updateBadge() {
@@ -301,7 +316,7 @@ function safeUrl(u) {
         if (pause) pause.addEventListener('click', function () {
           paused = !paused;
           pause.setAttribute('aria-pressed', String(paused));
-          pause.setAttribute('aria-label', paused ? 'Play slideshow' : 'Pause slideshow');
+          pause.setAttribute('aria-label', paused ? tr('Play slideshow') : tr('Pause slideshow'));
         });
         rotators.push(setInterval(function () { if (!paused && !hold && !document.hidden) go(current() + 1); }, secs * 1000));
       } else if (pause) pause.hidden = true;
@@ -468,8 +483,8 @@ function safeUrl(u) {
     var code = b.parentNode.querySelector('code');
     if (!code || !navigator.clipboard) return;
     navigator.clipboard.writeText(code.textContent).then(function () {
-      b.textContent = 'Copied';
-      setTimeout(function () { b.textContent = 'Copy'; }, 1600);
+      b.textContent = tr('Copied');
+      setTimeout(function () { b.textContent = tr('Copy'); }, 1600);
     }, function () { /* clipboard refused: the code stays selectable */ });
   });
 
@@ -484,7 +499,7 @@ function safeUrl(u) {
     if (!src) return;
     var f = document.createElement('iframe');
     f.src = src;
-    f.title = box.getAttribute('data-video-title') || 'Video';
+    f.title = box.getAttribute('data-video-title') || tr('Video');
     f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
     f.allowFullscreen = true;
     f.referrerPolicy = 'strict-origin-when-cross-origin';
@@ -514,8 +529,8 @@ function safeUrl(u) {
       var min = Number(pwywBox.getAttribute('data-pwyw-min')), max = Number(pwywBox.getAttribute('data-pwyw-max'));
       var input = document.getElementById('pwyw-amount');
       var n = parseAmount(input ? input.value : '', unit);
-      var msg = n === null ? (unit === 'btc' ? 'Enter an amount in BTC, like 0.0005.' : 'Enter an amount, like 12.50.')
-        : n < min ? 'The minimum is ' + amountText(min, unit) + '.' : n > max ? 'The most this item takes is ' + amountText(max, unit) + '.' : '';
+      var msg = n === null ? (unit === 'btc' ? tr('Enter an amount in BTC, like 0.0005.') : tr('Enter an amount, like 12.50.'))
+        : n < min ? tr('The minimum is {amount}.', { amount: amountText(min, unit) }) : n > max ? tr('The most this item takes is {amount}.', { amount: amountText(max, unit) }) : '';
       var err = document.getElementById('pwyw-error');
       if (err) { err.textContent = msg; err.hidden = !msg; }
       if (input) { if (msg) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid'); }
@@ -536,13 +551,13 @@ function safeUrl(u) {
         var r = addToCart(currentKey(), readQty(), selectedPlan(), am.amount);
         if (status) status.textContent = r.message + (r.ok ? ' ' : '');
         if (r.ok && drawerEl()) { if (status) status.textContent = r.message; openDrawer(); }
-        else if (status && r.ok) { var a = document.createElement('a'); a.href = '/shop/cart'; a.textContent = 'View cart →'; status.appendChild(a); }
+        else if (status && r.ok) { var a = document.createElement('a'); a.href = here('/shop/cart'); a.textContent = tr('View cart →'); status.appendChild(a); }
       }
       if (e.target.closest('[data-buy-now]')) {
         var bm = readAmount();
         if (!bm.ok) return;
         var b = addToCart(currentKey(), readQty(), selectedPlan(), bm.amount);
-        if (b.ok) location.assign('/shop/checkout'); else if (status) status.textContent = b.message;
+        if (b.ok) location.assign(here('/shop/checkout')); else if (status) status.textContent = b.message;
       }
     });
     function showImage(src) {
@@ -570,7 +585,7 @@ function safeUrl(u) {
       var find = function (opts) {
         return variants.find(function (k) { return DATA.products[k].options.every(function (v, i) { return v === opts[i]; }); }) || null;
       };
-      var stockText = function (q) { return q === null || q === undefined ? 'Ask' : q <= 0 ? 'Sold out' : q === 1 ? '1 unit remaining' : q + ' units available'; };
+      var stockText = function (q) { return q === null || q === undefined ? tr('Ask') : q <= 0 ? tr('Sold out') : q === 1 ? tr('1 unit remaining') : tr('{n} units available', { n: q }); };
       var applyVariant = function (moveImage) {
         var opts = selected();
         var key = find(opts);
@@ -590,15 +605,15 @@ function safeUrl(u) {
           var pb = price.querySelector('[data-price]');
           fillPrice(pb, item.priceCents, item.priceSats);
           var was = price.querySelector('[data-price-was]'), pill = price.querySelector('[data-sale-pill]');
-          if (was) { var onSale = item.wasCents && item.wasCents > item.priceCents; was.hidden = !onSale; was.textContent = onSale ? fiat(item.wasCents, item.wasSats) : ''; if (pill) { pill.hidden = !onSale; pill.textContent = onSale ? 'Save ' + Math.max(1, Math.round((1 - item.priceCents / item.wasCents) * 100)) + '%' : ''; } }
+          if (was) { var onSale = item.wasCents && item.wasCents > item.priceCents; was.hidden = !onSale; was.textContent = onSale ? fiat(item.wasCents, item.wasSats) : ''; if (pill) { pill.hidden = !onSale; pill.textContent = onSale ? tr('Save {percent}%', { percent: Math.max(1, Math.round((1 - item.priceCents / item.wasCents) * 100)) }) : ''; } }
         }
         var badge = document.getElementById('stock-badge');
-        if (badge) { badge.textContent = item ? stockText(q) : 'Unavailable'; badge.className = 'stock-badge ' + (q === null ? 'unknown' : out ? 'out' : 'in'); }
+        if (badge) { badge.textContent = item ? stockText(q) : tr('Unavailable'); badge.className = 'stock-badge ' + (q === null ? 'unknown' : out ? 'out' : 'in'); }
         if (qtyInput) { var cap = Math.max(1, Math.min(DATA.maxPerPiece, q === null ? DATA.maxPerPiece : q)); qtyInput.max = String(cap); if (readQty() > cap) qtyInput.value = String(cap); }
         product.querySelectorAll('[data-add-to-cart],[data-buy-now]').forEach(function (btn) {
           btn.disabled = out;
           btn.setAttribute(btn.hasAttribute('data-buy-now') ? 'data-buy-now' : 'data-add-to-cart', key || '');
-          if (btn.hasAttribute('data-buy-now')) btn.textContent = out ? 'Sold out' : (btn.getAttribute('data-buy-label') || 'Buy now');
+          if (btn.hasAttribute('data-buy-now')) btn.textContent = out ? tr('Sold out') : (btn.getAttribute('data-buy-label') || tr('Buy now'));
         });
         if (moveImage && item && item.image) showImage(item.image);
         if (key && history.replaceState) {
@@ -618,7 +633,7 @@ function safeUrl(u) {
   var show = function (el, msg) { if (el) { el.textContent = msg || ''; el.hidden = !msg; } };
   function stockText(slug) {
     var p = DATA.products[slug];
-    return !p || p.stock === null || p.stock === undefined ? 'Ask about stock' : p.stock + ' available';
+    return !p || p.stock === null || p.stock === undefined ? tr('Ask about stock') : tr('{n} available', { n: p.stock });
   }
   function renderLines(editable) {
     if (!linesEl || !template) return null;
@@ -638,7 +653,7 @@ function safeUrl(u) {
       art.dataset.qty = String(l.quantity);
       frag.querySelector('[data-line-name]').textContent = l.name;
       var vEl = frag.querySelector('[data-line-variant]');
-      if (vEl) { var vt = [l.variant, l.planLabel, l.amountLabel, l.preorder ? 'Pre-order: ' + l.preorder : ''].filter(Boolean).join(' · '); vEl.textContent = vt; vEl.hidden = !vt; }
+      if (vEl) { var vt = [l.variant, l.planLabel, l.amountLabel, l.preorder ? tr('Pre-order: {date}', { date: l.preorder }) : ''].filter(Boolean).join(' · '); vEl.textContent = vt; vEl.hidden = !vt; }
       art.dataset.plan = l.plan ? String(l.plan) : '';
       art.dataset.amount = l.amount !== null && l.amount !== undefined ? String(l.amount) : '';
       var img = frag.querySelector('[data-line-image]');
@@ -646,7 +661,7 @@ function safeUrl(u) {
       var q = frag.querySelector('[data-line-qty]');
       if (q) q.textContent = String(l.quantity);
       var qi = frag.querySelector('[data-line-qty-input]');
-      if (qi) { qi.value = String(l.quantity); qi.max = String(capFor(l.slug)); qi.setAttribute('aria-label', 'Quantity for ' + l.name); }
+      if (qi) { qi.value = String(l.quantity); qi.max = String(capFor(l.slug)); qi.setAttribute('aria-label', tr('Quantity for {name}', { name: l.name })); }
       var each = frag.querySelector('[data-line-each]');
       if (each) each.textContent = fiat(l.priceCents, l.priceSats);
       var stock = frag.querySelector('[data-line-stock]');
@@ -674,8 +689,8 @@ function safeUrl(u) {
   /** The discount row's label: codes and automatic discounts, the subscription saving, or both. */
   function discountLabel(r) {
     var sub = r.subscriptionCents || 0;
-    if (!sub) return r.title || 'Discount';
-    return r.discountCents > sub ? (r.title || 'Discount') + ' + Subscribe and save' : 'Subscribe and save';
+    if (!sub) return r.title || tr('Discount');
+    return r.discountCents > sub ? (r.title || tr('Discount')) + ' + ' + tr('Subscribe and save') : tr('Subscribe and save');
   }
 
   // ── Discounts ─────────────────────────────────────────────────────────
@@ -699,7 +714,7 @@ function safeUrl(u) {
   }
   function showFreeShipping(r) {
     var el = document.getElementById('free-shipping');
-    if (el) show(el, r && r.freeShipping ? 'Free shipping' + (r.shippingTitle ? ' — ' + r.shippingTitle : '') : '');
+    if (el) show(el, r && r.freeShipping ? tr('Free shipping') + (r.shippingTitle ? ' — ' + r.shippingTitle : '') : '');
   }
 
   // ── Cart page ─────────────────────────────────────────────────────────
@@ -720,19 +735,19 @@ function safeUrl(u) {
       var has = cart.lines.length > 0;
       var count = cart.lines.reduce(function (n, l) { return n + l.quantity; }, 0);
       var statusEl = document.getElementById('cart-status');
-      if (statusEl) statusEl.textContent = has ? 'Ready for checkout' : 'Your cart is empty';
+      if (statusEl) statusEl.textContent = has ? tr('Ready for checkout') : tr('Your cart is empty');
       var pill = document.getElementById('cart-pill');
-      if (pill) { pill.textContent = has ? 'On this device' : 'No items'; pill.classList.toggle('on', has); }
+      if (pill) { pill.textContent = has ? tr('On this device') : tr('No items'); pill.classList.toggle('on', has); }
       var countEl = document.getElementById('cart-count');
-      if (countEl) countEl.textContent = count + ' item' + (count === 1 ? '' : 's');
+      if (countEl) countEl.textContent = count === 1 ? tr('1 item') : tr('{n} items', { n: count });
       var totalEl = document.getElementById('cart-total');
       if (totalEl) totalEl.textContent = fiat(cart.totalCents, cart.totalSats);
       var btn = document.getElementById('checkout-btn');
       if (btn) {
         btn.setAttribute('aria-disabled', has ? 'false' : 'true');
-        if (has) btn.setAttribute('href', '/shop/checkout'); else btn.removeAttribute('href');
+        if (has) btn.setAttribute('href', here('/shop/checkout')); else btn.removeAttribute('href');
       }
-      if (cart.removed.length && message && message.hidden) show(message, cart.removed.join(', ') + (cart.removed.length === 1 ? ' is' : ' are') + ' sold out and was left out of the cart.');
+      if (cart.removed.length && message && message.hidden) show(message, removedText(cart.removed));
       var dRow = document.getElementById('cart-discount');
       if (!has) { if (dRow) dRow.hidden = true; showFreeShipping(null); return; }
       var code = storedCode();
@@ -755,8 +770,8 @@ function safeUrl(u) {
       var p = DATA.products[slug];
       if (want > applied && applied > 0) {
         show(message, p && p.stock !== null && p.stock !== undefined && p.stock < DATA.maxPerPiece
-          ? 'That is the published stock for this piece. Stock is confirmed again before invoicing.'
-          : 'That is the most you can order of one piece.');
+          ? tr('That is the published stock for this piece. Stock is confirmed again before invoicing.')
+          : tr('That is the most you can order of one piece.'));
       } else show(message, '');
     };
     renderCart();
@@ -781,8 +796,8 @@ function safeUrl(u) {
     var applyCartCode = function () {
       var code = String((codeInput && codeInput.value) || '').replace(/\s+/g, '').toUpperCase();
       show(codeError, '');
-      if (!code) { show(codeError, 'Enter a discount code.'); return; }
-      if (!/^[A-Z0-9_-]{3,40}$/.test(code)) { show(codeError, 'This code isn’t valid.'); return; }
+      if (!code) { show(codeError, tr('Enter a discount code.')); return; }
+      if (!/^[A-Z0-9_-]{3,40}$/.test(code)) { show(codeError, tr('This code isn’t valid.')); return; }
       var cart = renderLines(true);
       if (!cart || !cart.lines.length) return;
       var btn = document.getElementById('cart-code-apply');
@@ -790,7 +805,7 @@ function safeUrl(u) {
       previewDiscount(cart.lines.map(apiLine), code).then(function (r) {
         if (btn) btn.disabled = false;
         if (!r) return;
-        if (r.codeError || !r.code) { show(codeError, r.codeError || 'This code can’t be used on this cart.'); return; }
+        if (r.codeError || !r.code) { show(codeError, r.codeError || tr('This code can’t be used on this cart.')); return; }
         storeCode(r.code);
         if (codeInput) codeInput.value = '';
         renderCart();
@@ -839,13 +854,13 @@ function safeUrl(u) {
       frag.querySelector('[data-line-name]').textContent = l.name;
       var v = frag.querySelector('[data-line-variant]'); if (v) { var vt2 = [l.variant, l.planLabel, l.amountLabel].filter(Boolean).join(' · '); v.textContent = vt2; v.hidden = !vt2; }
       var img = frag.querySelector('[data-line-image]'); if (l.image) { img.src = l.image; img.alt = l.name; } else img.remove();
-      var qi = frag.querySelector('[data-line-qty-input]'); qi.value = String(l.quantity); qi.max = String(capFor(l.slug)); qi.setAttribute('aria-label', 'Quantity for ' + l.name);
+      var qi = frag.querySelector('[data-line-qty-input]'); qi.value = String(l.quantity); qi.max = String(capFor(l.slug)); qi.setAttribute('aria-label', tr('Quantity for {name}', { name: l.name }));
       frag.querySelector('[data-line-total]').textContent = fiat(l.lineCents, l.lineSats);
       box.appendChild(frag);
     });
     dq('[data-drawer-total]').textContent = fiat(cart.totalCents, cart.totalSats);
     var dRow = dq('[data-drawer-discount]'); dRow.hidden = true;
-    if (cart.removed.length) drawerNote(cart.removed.join(', ') + (cart.removed.length === 1 ? ' is' : ' are') + ' sold out and was left out of the cart.');
+    if (cart.removed.length) drawerNote(removedText(cart.removed));
     if (!has) return;
     var seq = ++drawerSeq;
     previewDiscount(cart.lines.map(apiLine), null).then(function (r) {
@@ -925,7 +940,7 @@ function safeUrl(u) {
       if (typeof rec.token === 'string' && /^[A-Za-z0-9_-]{32,64}$/.test(rec.token)) localStorage.setItem(CHECKOUT_KEY, rec.token);
       if (typeof rec.email === 'string' && rec.email) sessionStorage.setItem('bitpifyPrefillEmail', rec.email);
     } catch (e) { /* the link on the page still works */ }
-    location.replace('/shop/checkout');
+    location.replace(here('/shop/checkout'));
   }
 
   // ── Checkout ──────────────────────────────────────────────────────────
@@ -941,9 +956,9 @@ function safeUrl(u) {
     var paymentsClosed = !!checkoutPage && checkoutPage.dataset.payments === 'off';
     var EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     var fields = [
-      ['buyer.name', 'f-name', 'Name'], ['buyer.email', 'f-email', 'Email'], ['buyer.country', 'f-country', 'Country'],
-      ['buyer.address', 'f-address', 'Street address'], ['buyer.city', 'f-city', 'City'],
-      ['buyer.postalCode', 'f-postal', 'Postal code'], ['buyer.locker', 'f-locker', 'Locker or parcel shop id'], ['buyer.phone', 'f-phone', 'Phone'],
+      ['buyer.name', 'f-name', tr('Name')], ['buyer.email', 'f-email', tr('Email')], ['buyer.country', 'f-country', tr('Country')],
+      ['buyer.address', 'f-address', tr('Street address')], ['buyer.city', 'f-city', tr('City')],
+      ['buyer.postalCode', 'f-postal', tr('Postal code')], ['buyer.locker', 'f-locker', tr('Locker or parcel shop id')], ['buyer.phone', 'f-phone', tr('Phone')],
     ];
     try {
       var pre = sessionStorage.getItem('bitpifyPrefillEmail');
@@ -971,7 +986,7 @@ function safeUrl(u) {
       el.required = phonePolicy === 'required';
       var lab = document.querySelector('label[for="f-phone"]');
       if (lab) {
-        lab.textContent = phonePolicy === 'optional' ? 'Phone (optional)' : 'Phone';
+        lab.textContent = phonePolicy === 'optional' ? tr('Phone (optional)') : tr('Phone');
         if (phonePolicy === 'required') { var req = document.createElement('span'); req.className = 'req'; req.setAttribute('aria-hidden', 'true'); req.textContent = ' *'; lab.appendChild(req); }
       }
       if (phonePolicy !== 'required') setError('f-phone', '');
@@ -985,7 +1000,7 @@ function safeUrl(u) {
       if (note) {
         note.hidden = shipKind !== 'pickup';
         // Only the area is known before payment; the address is on the order page once it is paid.
-        note.textContent = shipKind === 'pickup' ? 'You collect this order' + (rate.area ? ' in ' + rate.area : '') + '. The exact address and your pickup code are on your order page and in the payment email once the order is paid.' : '';
+        note.textContent = shipKind === 'pickup' ? (rate.area ? tr('You collect this order in {area}.', { area: rate.area }) : tr('You collect this order.')) + ' ' + tr('The exact address and your pickup code are on your order page and in the payment email once the order is paid.') : '';
       }
       if (shipKind !== 'ship') ADDRESS_FIELDS.forEach(function (f) { setError(idFor[f], ''); });
       if (shipKind !== 'locker') setError('f-locker', '');
@@ -1046,15 +1061,15 @@ function safeUrl(u) {
         if (f[0] === 'buyer.phone' && phonePolicy !== 'required') return; // optional or not asked (Settings → Checkout text, or the zone)
         if (shipKind !== 'ship' && ADDRESS_FIELDS.indexOf(f[0]) >= 0) return; // a pickup or locker asks for no street address
         if (f[0] === 'buyer.locker' && shipKind !== 'locker') return;
-        if (!clean(val(f[1]))) errors.push({ field: f[0], msg: 'This field is required.' });
+        if (!clean(val(f[1]))) errors.push({ field: f[0], msg: tr('This field is required.') });
       });
-      if (clean(val('f-email')) && !EMAIL.test(clean(val('f-email')))) errors.push({ field: 'buyer.email', msg: 'Enter a valid email address.' });
-      if (!checked('f-ack-pay')) errors.push({ field: 'acks.payInvoicedAmount', msg: 'This confirmation is required.' });
-      if (!checked('f-ack-read')) errors.push({ field: 'acks.readPayPage', msg: 'This confirmation is required.' });
+      if (clean(val('f-email')) && !EMAIL.test(clean(val('f-email')))) errors.push({ field: 'buyer.email', msg: tr('Enter a valid email address.') });
+      if (!checked('f-ack-pay')) errors.push({ field: 'acks.payInvoicedAmount', msg: tr('This confirmation is required.') });
+      if (!checked('f-ack-read')) errors.push({ field: 'acks.readPayPage', msg: tr('This confirmation is required.') });
       var lines = currentLines();
-      if (!lines.length) errors.push({ field: 'lines', msg: 'Add at least one piece before sending.' });
+      if (!lines.length) errors.push({ field: 'lines', msg: tr('Add at least one piece before sending.') });
       lines.forEach(function (l) {
-        if (!Number.isInteger(l.qty) || l.qty < 1 || l.qty > DATA.maxPerPiece) errors.push({ field: 'lines', msg: 'Quantity must be between 1 and ' + DATA.maxPerPiece + '.' });
+        if (!Number.isInteger(l.qty) || l.qty < 1 || l.qty > DATA.maxPerPiece) errors.push({ field: 'lines', msg: tr('Quantity must be between 1 and {max}.', { max: DATA.maxPerPiece }) });
       });
       if (errors.length) return { errors: errors };
       var buyer = { name: clean(val('f-name')), email: clean(val('f-email')), country: clean(val('f-country')) };
@@ -1070,7 +1085,7 @@ function safeUrl(u) {
       if (checked('f-ack-optional')) acks.optional = true;
       var payload = { lines: lines, buyer: buyer, acks: acks, turnstileToken: token(), website: '' };
       var tip = selectedTip();
-      if (tip === 'bad') return { errors: [{ field: 'tip', msg: 'Enter the tip as an amount, like 2.00, or pick another option.' }] };
+      if (tip === 'bad') return { errors: [{ field: 'tip', msg: tr('Enter the tip as an amount, like 2.00, or pick another option.') }] };
       if (tip) payload.tip = tip;
       if (appliedCode) payload.discountCode = appliedCode;
       var rate = selectedRate();
@@ -1087,10 +1102,10 @@ function safeUrl(u) {
         setError(id, e.msg);
         var label = fields.find(function (f) { return f[0] === e.field; });
         if (label) missing.push(label[2]);
-        else if (e.field.indexOf('acks.') === 0 && missing.indexOf('the confirmations under “Before you send”') < 0) missing.push('the confirmations under “Before you send”');
+        else if (e.field.indexOf('acks.') === 0 && missing.indexOf(tr('the confirmations under “Before you send”')) < 0) missing.push(tr('the confirmations under “Before you send”'));
         if (!focused) { var el = document.getElementById(id); if (el) el.focus(); focused = true; }
       });
-      if (missing.length) show(formError, 'Please fill in all required fields before sending: ' + missing.join(', ') + '.');
+      if (missing.length) show(formError, tr('Please fill in all required fields before sending: {fields}.', { fields: missing.join(', ') }));
     }
     function setLoading(on) {
       form.setAttribute('aria-busy', on ? 'true' : 'false');
@@ -1145,41 +1160,41 @@ function safeUrl(u) {
             location.assign(pay);
             return;
           }
-          location.assign('/shop/order/received?id=' + encodeURIComponent(r.body.orderId) + '#t=' + encodeURIComponent(r.body.receiptToken));
+          location.assign(here('/shop/order/received') + '?id=' + encodeURIComponent(r.body.orderId) + '#t=' + encodeURIComponent(r.body.receiptToken));
           return;
         }
         if (r.status === 409 && r.body.error === 'discount_unavailable') {
-          setCode(''); show(discountError, 'That discount just ran out, so it was removed. Check the new total and send again.');
+          setCode(''); show(discountError, tr('That discount just ran out, so it was removed. Check the new total and send again.'));
           return;
         }
-        if (r.status === 409 && r.body.error === 'price_changed') { show(formError, r.body.message || 'The price of an item changed. Check your cart and send again.'); refreshTotals(); return; }
-        if (r.status === 409) { lineError(r.body.slug || '', 'That quantity is no longer available.'); return; }
+        if (r.status === 409 && r.body.error === 'price_changed') { show(formError, r.body.message || tr('The price of an item changed. Check your cart and send again.')); refreshTotals(); return; }
+        if (r.status === 409) { lineError(r.body.slug || '', tr('That quantity is no longer available.')); return; }
         if (r.status === 400) {
           var f = r.body.field || '';
-          if (f === 'lines.amount') { lineError(r.body.slug || '', (r.body.message || 'Check the price you entered.') + ' Change it on the product page.'); return; }
+          if (f === 'lines.amount') { lineError(r.body.slug || '', (r.body.message || tr('Check the price you entered.')) + ' ' + tr('Change it on the product page.')); return; }
           if (f === 'tip') { show(document.getElementById('tip-error'), r.body.message || 'Check the tip.'); refreshTotals(); return; }
-          if (f === 'discountCode') { setCode(''); show(discountError, r.body.message || 'This code can’t be used on this order.'); return; }
+          if (f === 'discountCode') { setCode(''); show(discountError, r.body.message || tr('This code can’t be used on this order.')); return; }
           if (f === 'shippingRate') { show(document.getElementById('shipping-error'), r.body.message || 'Pick a shipping option.'); refreshTotals(); return; }
           if (f === 'buyer.country' && r.body.message) { setError('f-country', r.body.message); document.getElementById('f-country').focus(); return; }
-          if (f.indexOf('lines') === 0) lineError(r.body.slug || '', 'This piece is no longer for sale. Remove it from your cart.');
-          else if (idFor[f]) setError(idFor[f], 'Please check this field.');
-          else show(formError, 'The order was not sent. Please check your details.');
+          if (f.indexOf('lines') === 0) lineError(r.body.slug || '', tr('This piece is no longer for sale. Remove it from your cart.'));
+          else if (idFor[f]) setError(idFor[f], tr('Please check this field.'));
+          else show(formError, tr('The order was not sent. Please check your details.'));
           return;
         }
         if (r.status === 403 && r.body.error === 'subscription_needs_account') {
-          show(formError, 'Subscriptions need an account, so we can email each renewal invoice. Sign in or create an account, then check out again.');
+          show(formError, tr('Subscriptions need an account, so we can email each renewal invoice. Sign in or create an account, then check out again.'));
           var signIn = document.createElement('a'); signIn.href = '/account/login?next=/shop/checkout'; signIn.textContent = ' Sign in →'; formError.appendChild(signIn);
           return;
         }
-        if (r.status === 400 && r.body.field === 'lines.plan') { lineError(r.body.slug || '', r.body.message || 'That subscription option isn’t available any more.'); return; }
+        if (r.status === 400 && r.body.field === 'lines.plan') { lineError(r.body.slug || '', r.body.message || tr('That subscription option isn’t available any more.')); return; }
         if (r.status === 403) { show(document.getElementById('turnstile-error') || formError, 'The check failed. Please retry it.'); if (window.turnstile) window.turnstile.reset(); return; }
-        if (r.status === 429 && r.body.error === 'rate_limited') { show(formError, 'Too many orders from this connection in the last hour. Please try again later, or email us.'); return; }
-        if (r.status === 429) { show(formError, 'You already have orders waiting for an invoice or payment. Pay or cancel one first, or email us.'); return; }
+        if (r.status === 429 && r.body.error === 'rate_limited') { show(formError, tr('Too many orders from this connection in the last hour. Please try again later, or email us.')); return; }
+        if (r.status === 429) { show(formError, tr('You already have orders waiting for an invoice or payment. Pay or cancel one first, or email us.')); return; }
         if (r.status === 503 && r.body.error === 'payments_not_connected') { var closed = document.getElementById('not-taking-orders'); if (closed) closed.hidden = false; paymentsClosed = true; return; }
         if (r.status === 503) { if (unavailable) unavailable.hidden = false; return; }
-        show(formError, 'The order was not sent. Please try again.');
+        show(formError, tr('The order was not sent. Please try again.'));
       }).catch(function () {
-        show(formError, 'The order was not sent. Please try again.');
+        show(formError, tr('The order was not sent. Please try again.'));
       }).then(function () { setLoading(false); });
     });
 
@@ -1209,7 +1224,7 @@ function safeUrl(u) {
         var tipRow = document.getElementById('tip-row');
         if (tipRow) { tipRow.hidden = !tipOn; if (tipOn) document.getElementById('tip-fiat').textContent = fiat(r.tipCents); }
         if (r.tipError) show(document.getElementById('tip-error'), r.tipError);
-        (r.lineErrors || []).forEach(function (x) { lineError(x.slug, x.message + ' Change it on the product page.'); });
+        (r.lineErrors || []).forEach(function (x) { lineError(x.slug, x.message + ' ' + tr('Change it on the product page.')); });
         document.getElementById('subtotal-fiat').textContent = fiat(r.subtotalCents);
         var dRow = document.getElementById('discount-row');
         if (dRow) dRow.hidden = !on;
@@ -1221,16 +1236,16 @@ function safeUrl(u) {
         if (sRow) sRow.hidden = !ship;
         if (ship) {
           var picked = (r.shipping.rates || []).find(function (x) { return x.id === r.shipping.selected; });
-          document.getElementById('shipping-label').textContent = 'Shipping' + (picked ? ' · ' + picked.name : '');
-          document.getElementById('shipping-fiat').textContent = r.shippingCents ? fiat(r.shippingCents) : 'Free';
+          document.getElementById('shipping-label').textContent = tr('Shipping') + (picked ? ' · ' + picked.name : '');
+          document.getElementById('shipping-fiat').textContent = r.shippingCents ? fiat(r.shippingCents) : tr('Free');
         }
         var sNote = document.getElementById('shipping-note');
-        if (sNote) sNote.textContent = digitalOnly ? 'Nothing to ship: downloads only.' : ship ? 'Shipping is confirmed on the invoice.' : 'Shipping is quoted with the invoice.';
+        if (sNote) sNote.textContent = digitalOnly ? tr('Nothing to ship: downloads only.') : ship ? tr('Shipping is confirmed on the invoice.') : tr('Shipping is quoted with the invoice.');
         var tRow = document.getElementById('tax-row');
         if (tRow) {
           tRow.hidden = !r.tax;
           if (r.tax) {
-            document.getElementById('tax-label').textContent = r.tax.added ? 'VAT (' + r.tax.rate + ')' : 'Includes ' + r.tax.rate + ' VAT';
+            document.getElementById('tax-label').textContent = r.tax.added ? tr('VAT ({rate})', { rate: r.tax.rate }) : tr('Includes {rate} VAT', { rate: r.tax.rate });
             document.getElementById('tax-fiat').textContent = fiat(r.tax.vatCents);
           }
         }
@@ -1259,10 +1274,10 @@ function safeUrl(u) {
         var name = document.createElement('span'); name.className = 'ship-name'; name.textContent = rate.name;
         if (rate.kind === 'pickup' || rate.kind === 'locker') {
           var sub = document.createElement('span'); sub.className = 'ship-sub';
-          sub.textContent = rate.kind === 'pickup' ? 'Pickup' + (rate.area ? ' · ' + rate.area : '') : 'Parcel locker or parcel shop';
+          sub.textContent = rate.kind === 'pickup' ? tr('Pickup') + (rate.area ? ' · ' + rate.area : '') : tr('Parcel locker or parcel shop');
           name.appendChild(sub);
         }
-        var price = document.createElement('span'); price.className = 'ship-price'; price.textContent = rate.priceCents ? fiat(rate.priceCents) : 'Free';
+        var price = document.createElement('span'); price.className = 'ship-price'; price.textContent = rate.priceCents ? fiat(rate.priceCents) : tr('Free');
         label.appendChild(input); label.appendChild(name); label.appendChild(price); opts.appendChild(label);
       });
       applyKind();
@@ -1383,19 +1398,19 @@ function safeUrl(u) {
           });
           if (s.discountCents) {
             var dl = document.createElement('li');
-            var dn = document.createElement('span'); dn.textContent = 'Discount' + (s.discountTitle ? ' (' + s.discountTitle + ')' : '');
+            var dn = document.createElement('span'); dn.textContent = tr('Discount') + (s.discountTitle ? ' (' + s.discountTitle + ')' : '');
             var dp = document.createElement('span'); dp.textContent = '−' + fiat(s.discountCents);
             dl.appendChild(dn); dl.appendChild(dp); list.appendChild(dl);
           }
           if (s.tipCents) {
             var pl = document.createElement('li');
-            var pn = document.createElement('span'); pn.textContent = 'Tip';
+            var pn = document.createElement('span'); pn.textContent = tr('Tip');
             var pp = document.createElement('span'); pp.textContent = fiat(s.tipCents);
             pl.appendChild(pn); pl.appendChild(pp); list.appendChild(pl);
           }
           if (s.tax) {
             var tl = document.createElement('li');
-            var tn = document.createElement('span'); tn.textContent = s.tax.added ? 'VAT (' + s.tax.rate + ')' : 'Includes ' + s.tax.rate + ' VAT';
+            var tn = document.createElement('span'); tn.textContent = s.tax.added ? tr('VAT ({rate})', { rate: s.tax.rate }) : tr('Includes {rate} VAT', { rate: s.tax.rate });
             var tp = document.createElement('span'); tp.textContent = fiat(s.tax.vatCents);
             tl.appendChild(tn); tl.appendChild(tp); list.appendChild(tl);
           }

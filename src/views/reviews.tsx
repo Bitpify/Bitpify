@@ -8,6 +8,7 @@
  */
 import type { FC } from 'hono/jsx';
 import { MAX_BODY, MAX_NAME, MAX_TITLE, ratingLabel, roundRating, starFill, type Rating, type Review } from '../core/reviews';
+import { dateLocale } from '../i18n/index.ts';
 
 export const Stars: FC<{ r: Rating; count?: boolean; small?: boolean }> = ({ r, count = true, small }) => (
   <span class={`stars${small ? ' sm' : ''}`} role="img" aria-label={ratingLabel(r)}>
@@ -16,7 +17,7 @@ export const Stars: FC<{ r: Rating; count?: boolean; small?: boolean }> = ({ r, 
   </span>
 );
 
-const fmtDay = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const fmtDay = (ms: number) => new Date(ms).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
 export const ReviewItem: FC<{ x: Review; store: string }> = ({ x, store }) => (
   <article class="review">

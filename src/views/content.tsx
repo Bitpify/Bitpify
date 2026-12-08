@@ -7,8 +7,9 @@ import { raw } from 'hono/html';
 import type { Article, Blog, Page } from '../core/content';
 import { plainText, renderMarkdown } from '../core/markdown';
 import { productImageUrl } from '../core/catalog';
+import { dateLocale } from '../i18n/index.ts';
 
-const day = (ms: number | null) => (ms ? new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '');
+const day = (ms: number | null) => (ms ? new Date(ms).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '');
 const iso = (ms: number | null) => (ms ? new Date(ms).toISOString() : '');
 
 /** A page or a policy: title and Markdown body. */

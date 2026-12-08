@@ -13,6 +13,7 @@
  */
 import config from 'bitpify-store-config';
 import { invoiceExpiryMs } from '../core/paymentPolicy';
+import { numberLocale } from '../i18n/index.ts';
 
 const CURRENCY = config.currency;
 
@@ -103,7 +104,7 @@ export function centsToSats(cents: number, perBtc: number): number {
 export const formatBtc = (sats: number) => {
   const neg = sats < 0 ? '−' : '';
   const t = (Math.abs(sats) / 1e8).toFixed(8).replace(/\.?0+$/, '');
-  return `${neg}${Number(t).toLocaleString('en-US', { maximumFractionDigits: 8 })} BTC`;
+  return `${neg}${Number(t).toLocaleString(numberLocale(), { maximumFractionDigits: 8 })} BTC`;
 };
 /** "0.0042" → 420000 sats; up to 8 decimals, at most 21 million BTC. Null on garbage. */
 export function parseBtc(v: unknown): number | null {
@@ -114,7 +115,7 @@ export function parseBtc(v: unknown): number | null {
   return Number.isSafeInteger(sats) && sats <= 21e14 ? sats : null;
 }
 export const satsToInput = (sats: number | null | undefined) => (sats == null ? '' : (sats / 1e8).toFixed(8).replace(/0+$/, '').replace(/\.$/, ''));
-export const formatSats = (sats: number) => `${sats.toLocaleString('en-US')} sats`;
+export const formatSats = (sats: number) => `${sats.toLocaleString(numberLocale())} sats`;
 
 /**
  * The rate admin pages show BTC amounts at, set once per admin request

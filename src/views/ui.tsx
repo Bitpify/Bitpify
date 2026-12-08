@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { clientStrings, currentLang, numberLocale, t } from '../i18n/index.ts';
 import type { Child, FC } from 'hono/jsx';
 import { raw } from 'hono/html';
 import type { Admin, Customer, OrderView, Settings } from '../types';
@@ -190,7 +191,7 @@ const STORE_KEYS = new Set(['theme', 'blog', 'pages', 'redirects', 'preferences'
 
 /** Name of the open-source CMS this admin will ship as. */
 export const PoweredBy: FC = () => (
-  <p class="powered-by"><span class="powered-mark" aria-hidden="true">{raw(BITPIFY_MARK_SVG)}</span>Powered by <strong>Bitpify</strong></p>
+  <p class="powered-by"><span class="powered-mark" aria-hidden="true">{raw(BITPIFY_MARK_SVG)}</span>{t('Powered by')} <strong>Bitpify</strong></p>
 );
 
 export const AdminLayout: FC<{
@@ -333,25 +334,25 @@ export const CartDrawer: FC<{ scheme: string }> = ({ scheme }) => (
     <div class="cd-backdrop" data-drawer-close></div>
     <div class={`cd-panel scheme-${scheme}`} role="dialog" aria-modal="true" aria-labelledby="cd-title" tabindex={-1}>
       <header class="cd-head">
-        <h2 id="cd-title">Your cart</h2>
-        <button type="button" class="cd-x" data-drawer-close aria-label="Close cart"><Icon name="x" /></button>
+        <h2 id="cd-title">{t('Your cart')}</h2>
+        <button type="button" class="cd-x" data-drawer-close aria-label={t('Close cart')}><Icon name="x" /></button>
       </header>
       <p class="cd-msg" data-drawer-msg role="status" hidden></p>
       <div class="cd-body">
-        <p class="muted" data-drawer-loading>Loading your cart…</p>
+        <p class="muted" data-drawer-loading>{t('Loading your cart…')}</p>
         <div class="cd-empty" data-drawer-empty hidden>
-          <b>Your cart is empty</b>
-          <p class="muted">Add an item from the shop, then come back here.</p>
-          <a class="btn" href="/shop">Browse the shop</a>
+          <b>{t('Your cart is empty')}</b>
+          <p class="muted">{t('Add an item from the shop, then come back here.')}</p>
+          <a class="btn" href="/shop">{t('Browse the shop')}</a>
         </div>
         <div class="cd-lines" data-drawer-lines></div>
       </div>
       <footer class="cd-foot" data-drawer-foot hidden>
-        <div class="cd-row" data-drawer-discount hidden><span data-drawer-discount-label>Discount</span><span data-drawer-discount-fiat></span></div>
-        <div class="cd-row cd-total"><span>Total</span><b data-drawer-total></b></div>
-        <p class="hint">Shipping is quoted with the invoice.</p>
-        <a class="btn btn-primary sf-block" href="/shop/checkout">Checkout</a>
-        <a class="btn btn-plain sf-block" href="/shop/cart">View cart</a>
+        <div class="cd-row" data-drawer-discount hidden><span data-drawer-discount-label>{t('Discount')}</span><span data-drawer-discount-fiat></span></div>
+        <div class="cd-row cd-total"><span>{t('Total')}</span><b data-drawer-total></b></div>
+        <p class="hint">{t('Shipping is quoted with the invoice.')}</p>
+        <a class="btn btn-primary sf-block" href="/shop/checkout">{t('Checkout')}</a>
+        <a class="btn btn-plain sf-block" href="/shop/cart">{t('View cart')}</a>
       </footer>
       <template id="drawer-line-template">
         <article class="cd-line" data-line>
@@ -360,14 +361,14 @@ export const CartDrawer: FC<{ scheme: string }> = ({ scheme }) => (
             <h3 data-line-name></h3>
             <p class="cd-variant" data-line-variant hidden></p>
             <div class="qty-box">
-              <button type="button" data-line-step="-1" aria-label="Fewer">-</button>
-              <input type="number" inputmode="numeric" min="0" data-line-qty-input aria-label="Quantity" />
-              <button type="button" data-line-step="1" aria-label="More">+</button>
+              <button type="button" data-line-step="-1" aria-label={t('Fewer')}>-</button>
+              <input type="number" inputmode="numeric" min="0" data-line-qty-input aria-label={t('Quantity')} />
+              <button type="button" data-line-step="1" aria-label={t('More')}>+</button>
             </div>
           </div>
           <div class="cd-side">
             <b data-line-total></b>
-            <button type="button" class="link-btn" data-line-remove>Remove</button>
+            <button type="button" class="link-btn" data-line-remove>{t('Remove')}</button>
           </div>
         </article>
       </template>
@@ -400,11 +401,12 @@ export const StoreLayout: FC<{
   children?: Child;
 }> = ({ title, settings, customer, theme, editor, flash, turnstile, description, image, noindex = true, canonical, ogType, jsonLd, active, sections, policies, children }) => {
   const ctx = { theme, settings, customer, active, editor, policies };
+  const lang = currentLang();
   return (
-    <html lang="en" class={editor ? 't-editor' : undefined}>
+    <html lang={lang} class={editor ? 't-editor' : undefined} data-number-locale={lang === 'en' ? undefined : numberLocale(lang)}>
       <StoreHead title={title === settings.store_name ? title : `${title} · ${settings.store_name}`} theme={theme} description={description} image={image} noindex={noindex} editor={editor} canonical={canonical} ogType={ogType} jsonLd={jsonLd} />
       <body class={`shop scheme-${theme.settings.page_scheme}`}>
-        <a class="skip" href="#main">Skip to content</a>
+        <a class="skip" href="#main">{t('Skip to content')}</a>
         <GroupSections group="header" ctx={ctx} />
         <main class={sections ? 't-main' : 's-main'} id="main" tabindex={-1}>
           <Flash f={flash ?? null} />
@@ -412,6 +414,7 @@ export const StoreLayout: FC<{
         </main>
         <GroupSections group="footer" ctx={ctx} />
         {theme.settings.cart_type === 'drawer' && active !== 'cart' ? <CartDrawer scheme={theme.settings.page_scheme} /> : null}
+        {lang === 'en' ? null : <script type="application/json" id="bp-i18n">{raw(JSON.stringify(clientStrings(lang)).replace(/</g, '\\u003c'))}</script>}
         {turnstile ? <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script> : null}
       </body>
     </html>

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { AVAILABLE, LANGUAGES, shopLanguages, type Lang } from '../../i18n/index.ts';
 import { BITPIFY_FAVICON } from '../../views/brand';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
@@ -189,6 +190,7 @@ r.post('/presets/:id', async (c) => {
 r.get('/preferences', async (c) => {
   const s = c.var.settings;
   const password = await storefrontPassword(c.env.DB);
+  const langs = shopLanguages(s);
   return render(c, 'Preferences', 'preferences', (
     <div class="page">
       <PageHeader title="Preferences" sub="Settings for your online store." />
@@ -223,6 +225,24 @@ r.get('/preferences', async (c) => {
           </div>
         </Annotated>
       </form>
+      <form method="post" action="/admin/theme/preferences/languages">
+        <Annotated id="languages" title="Languages" about="Sell in more than one language. The default language keeps your current addresses; each other language gets its own, like /fr/shop, with links between them for search engines and a switcher for shoppers. Shop text that Bitpify writes (buttons, cart, checkout) comes translated; translating your products and pages comes in a later release.">
+          <div class="card">
+            <div class="field">
+              <label for="lang-default">Default language</label>
+              <select id="lang-default" name="default_language">
+                {AVAILABLE.map((l) => <option value={l} selected={l === langs.def}>{LANGUAGES[l].name}</option>)}
+              </select>
+            </div>
+            <fieldset class="field"><legend>Also sell in</legend>
+              {AVAILABLE.map((l) => <label class="check"><input type="checkbox" name="languages" value={l} checked={langs.others.includes(l)} /> {LANGUAGES[l].name} <span class="muted">/{l}/</span>{l === 'en' ? null : <span class="muted"> · draft translation, to be checked by a native speaker</span>}</label>)}
+            </fieldset>
+            <label class="check"><input type="checkbox" name="language_switcher" value="1" checked={!!s.language_switcher} /> Show a language switcher at the bottom of every page</label>
+            <span class="hint">The default language is never listed twice. Turning a language off makes its addresses answer “not found”.</span>
+            <div class="mt-16"><button class="btn btn-primary" type="submit">Save</button></div>
+          </div>
+        </Annotated>
+      </form>
       <form method="post" action="/admin/theme/preferences/agents">
         <Annotated id="ai-agents" title="AI shopping agents" about="Let AI shopping assistants search and read your catalog through the Universal Commerce Protocol (UCP), so they can recommend your products with the right price and stock. They can only read what any visitor sees: active products, prices in your store currency and whether each one is in stock. They cannot place orders. Buyers still check out on your shop.">
           <div class="card">
@@ -234,6 +254,18 @@ r.get('/preferences', async (c) => {
       </form>
     </div>
   ));
+});
+
+r.post('/preferences/languages', async (c) => {
+  const body = await c.req.parseBody({ all: true });
+  const list = ([] as unknown[]).concat(body.languages ?? []).map(String);
+  const next = shopLanguages({ default_language: String(body.default_language ?? ''), languages: list.join(',') });
+  const before = shopLanguages(c.var.settings);
+  await saveSettings(c.env.DB, { default_language: next.def, languages: next.others.join(','), language_switcher: body.language_switcher === '1' ? 1 : 0 });
+  const names = (l: { def: Lang; others: Lang[] }) => [l.def, ...l.others].map((x) => LANGUAGES[x].name).join(', ');
+  if (names(before) !== names(next)) await logActivity(c, `Online store: languages ${names(next)} (default ${LANGUAGES[next.def].name})`);
+  flash(c, 'ok', next.others.length ? `Saved. The shop is in ${names(next)}.` : `Saved. The shop is in ${LANGUAGES[next.def].name} only.`);
+  return c.redirect('/admin/theme/preferences#languages', 303);
 });
 
 r.post('/preferences/agents', async (c) => {
