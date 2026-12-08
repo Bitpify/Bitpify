@@ -4,6 +4,9 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Fixed
+- **Claude review on large pull requests**: the review stopped with `max_tokens` before writing anything usable. The output budget is now 32k tokens (at most about $0.32 of output, plus up to about $0.20 of input, a review). A new file is sent once, as its diff, not again as a whole file, and translation catalogues are sent as diffs only. The model is asked for findings only, in under about 1,500 words. No migration.
+
 ### Added: languages (part 1 of 1.4.0)
 - **Online store → Preferences → Languages**: choose the default language and the other languages to sell in, and whether a language switcher shows at the bottom of every page. Off until the owner turns a second language on. Read [docs/i18n.md](docs/i18n.md).
 - **Addresses:** the default language keeps every current address; each other language gets its own under a prefix (`/fr/shop`). The admin, the API, media and webhooks never take one. An address under a language that is off is routed as typed, so redirects from a previous shop (`/de/…`) keep working; `/en/…` on an English shop moves to the plain address.
