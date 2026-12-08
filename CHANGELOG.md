@@ -4,6 +4,10 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+## 1.3.1 — 2026-12-08
+
+A security release: staff could reach owner-only money actions, and every upgrade from 1.3.0 is recommended. No migration: `wrangler d1 migrations apply` has nothing new to run.
+
 ### Security: staff permissions
 Found in an internal review. Each issue needed a signed-in staff member; no outside visitor could use it.
 - **An escaped admin URL was checked as one path and run as another.** The permission check read the raw address (`/admin/orders/<id>/%72efund`), while the router ran the decoded one (`/refund`). A staff member with *Orders* could therefore refund, mark paid, erase or delete a customer, and export without *Export*. Every admin check now reads the path the router runs, and a path still escaped after decoding is refused.
