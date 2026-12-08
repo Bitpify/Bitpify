@@ -7,7 +7,7 @@
 | Capability | What it does |
 |---|---|
 | `dev.ucp.shopping.catalog.search` | Free-text search and browsing by category or price, with pagination |
-| `dev.ucp.shopping.catalog.lookup` | Fetch products by id, variant id or SKU; full detail of one product with option selection |
+| `dev.ucp.shopping.catalog.lookup` | Fetch products by product or variant id; full detail of one product with option selection |
 
 There is no cart, checkout, order or payment capability, and `payment_handlers` is empty. An agent sends the buyer to the product page (`url`) to buy.
 
@@ -30,7 +30,7 @@ Exactly what any visitor sees on the shop, nothing more:
 - **No pay-what-you-want products.** UCP has no way to say the buyer chooses the price, and the minimum would read as the price, so they are left out.
 - **Prices** in the store currency, in minor units (cents). A product priced in BTC is converted at the current rate, as the storefront shows it; while there is no usable rate it is left out.
 - **Stock** as available or not (`in_stock`, `out_of_stock`, or `preorder` when the product has a pre-order note). No counts.
-- Product and variant ids are the product's handle and the variant's key (`handle:id`), the same ones the storefront and the cart use. Each variant's SKU is included and can be looked up, as in the product page's structured data for single-variant products: leave the SKU empty if it is an internal code you don't want shown.
+- Product and variant ids are the product's handle and the variant's key (`handle:id`), the same ones the storefront and the cart use. SKUs are neither shown nor matched, since they can be internal codes.
 - Description as plain text, images as absolute URLs, the product type as its category, tags, and the review average when reviews are on.
 
 The price filter in search is in minor units of the store currency. A request that names another currency in `context.currency` gets the price filter ignored, with a `filter_ignored` warning: Bitpify does not convert between fiat currencies.

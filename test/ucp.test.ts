@@ -95,16 +95,23 @@ test("search: filters, browse, pagination and bad input", () => {
 });
 
 test("lookup: product id, variant id and SKU, deduplicated, with inputs on every variant", () => {
-  const r: any = lookup({ ids: ["shirt", "shirt:aaaaaaa3", "SH-BS", "shirt", "silver-bar", "secret-draft", "nope"] }, cat);
+  const r: any = lookup({ ids: ["shirt", "shirt:aaaaaaa3", "shirt:aaaaaaa1", "shirt", "silver-bar", "secret-draft", "SH-BS", "nope"] }, cat);
   valid("shopping/catalog_lookup.json#/$defs/lookup_response", r);
   assert.deepEqual(r.products.map((p: any) => p.id), ["shirt", "silver-bar"], "each product once; no draft");
   const ids = r.products[0].variants.map((x: any) => x.id);
   assert.deepEqual(ids, ["shirt:aaaaaaa2", "shirt:aaaaaaa3", "shirt:aaaaaaa1"]);
   assert.deepEqual(r.products[0].variants[0].inputs, [{ id: "shirt", match: "featured" }]);
   assert.deepEqual(r.products[0].variants[1].inputs, [{ id: "shirt:aaaaaaa3", match: "exact" }]);
-  assert.deepEqual(r.products[0].variants[2].inputs, [{ id: "SH-BS", match: "exact" }]);
-  assert.deepEqual(r.messages.map((m: any) => m.content), ["secret-draft", "nope"], "not found, as info");
+  assert.deepEqual(r.products[0].variants[2].inputs, [{ id: "shirt:aaaaaaa1", match: "exact" }]);
+  assert.deepEqual(r.messages.map((m: any) => m.content), ["secret-draft", "SH-BS", "nope"], "not found, as info; SKUs are not matched");
+  assert.ok(!JSON.stringify(r.products).includes("SH-BS"), "and never shown");
   assert.ok(r.messages.every((m: any) => m.type === "info" && m.code === "not_found"));
+});
+
+test("lookup by product id under a price filter features a variant inside the range", () => {
+  const r: any = lookup({ ids: ["shirt"], filters: { price: { min: 2100 } } }, cat);
+  valid("shopping/catalog_lookup.json#/$defs/lookup_response", r);
+  assert.deepEqual(r.products[0].variants.map((x: any) => x.id), ["shirt:aaaaaaa3"]);
 });
 
 test("lookup: limits and bad input", () => {

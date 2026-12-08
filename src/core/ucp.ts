@@ -78,17 +78,17 @@ const money = (cents: number, currency: string): Money => ({ amount: Math.max(0,
 
 function availability(p: Product, key: string, stock: Stock) {
   const n = stock[key];
-  if (n === null || n === undefined) return { available: true };
+  if (n === null || n === undefined) return p.preorderNote ? { available: true, status: 'preorder' } : { available: true };
   if (n > 0) return { available: true, status: p.preorderNote ? 'preorder' : 'in_stock' };
   return { available: false, status: 'out_of_stock' };
 }
 
 /** One purchasable line: a variant, or the product itself when it has none (its id is then the product id). */
-type Line = { id: string; title: string; options: string[]; priceCents: number; compareAtCents: number | null; sku: string; image: string | null };
+type Line = { id: string; title: string; options: string[]; priceCents: number; compareAtCents: number | null; image: string | null };
 const lines = (p: Product): Line[] =>
   p.variants.length
-    ? p.variants.map((v: Variant) => ({ id: v.key, title: v.title, options: v.options, priceCents: v.priceCents, compareAtCents: v.compareAtCents, sku: v.sku, image: v.image }))
-    : [{ id: p.slug, title: p.name, options: [], priceCents: p.priceCents, compareAtCents: p.compareAtCents, sku: '', image: null }];
+    ? p.variants.map((v: Variant) => ({ id: v.key, title: v.title, options: v.options, priceCents: v.priceCents, compareAtCents: v.compareAtCents, image: v.image }))
+    : [{ id: p.slug, title: p.name, options: [], priceCents: p.priceCents, compareAtCents: p.compareAtCents, image: null }];
 
 const isAvailable = (p: Product, l: Line, stock: Stock) => availability(p, l.id, stock).available;
 
@@ -98,7 +98,6 @@ function variantOut(p: Product, l: Line, cat: Catalog, inputs?: { id: string; ma
     id: l.id,
     title: l.title,
     description: { plain: p.variants.length ? `${p.name}: ${l.title}` : p.name },
-    ...(l.sku ? { sku: l.sku } : {}),
     url: `${cat.shopUrl}/shop/${p.slug}`,
     price: money(l.priceCents, cat.currency),
     ...(l.compareAtCents !== null && l.compareAtCents > l.priceCents ? { list_price: money(l.compareAtCents, cat.currency) } : {}),
@@ -206,13 +205,17 @@ export function search(body: unknown, cat: Catalog) {
 
 type Hit = { p: Product; line: Line; match: 'exact' | 'featured' };
 
-/** Product id or handle (the slug), variant id (the stock key) or SKU. */
-function resolve(id: string, pool: readonly Product[], cat: Catalog): Hit[] {
+/** Product id or handle (the slug), or variant id (the stock key). SKUs are not shown or matched: they can be internal codes. */
+function resolve(id: string, pool: readonly Product[], cat: Catalog, ok: (l: Line) => boolean = () => true): Hit[] {
   const p = pool.find((x) => x.slug === id);
-  if (p) return [{ p, line: featured(p, cat), match: 'featured' }];
+  if (p) {
+    const ls = lines(p).filter(ok);
+    const line = ls.find((l) => isAvailable(p, l, cat.stock)) ?? ls[0];
+    return line ? [{ p, line, match: 'featured' }] : [];
+  }
   const hits: Hit[] = [];
   for (const x of pool) {
-    for (const l of lines(x)) if (l.id === id || (l.sku && l.sku === id)) hits.push({ p: x, line: l, match: 'exact' });
+    for (const l of lines(x)) if (l.id === id) hits.push({ p: x, line: l, match: 'exact' });
     if (hits.length >= 10) break;
   }
   return hits;
@@ -234,7 +237,7 @@ export function lookup(body: unknown, cat: Catalog): object | Bad | { tooLarge: 
   const byProduct = new Map<string, { p: Product; lines: Line[]; inputs: Map<string, { id: string; match: string }[]> }>();
   const messages: Msg[] = f.ignoredPrice ? [priceIgnored()] : [];
   for (const id of ids) {
-    const hits = resolve(id, pool, cat).filter((h) => priceOk(h.line.priceCents, f));
+    const hits = resolve(id, pool, cat, (l) => priceOk(l.priceCents, f)).filter((h) => priceOk(h.line.priceCents, f));
     if (!hits.length) { messages.push({ type: 'info', code: 'not_found', content: id }); continue; }
     for (const h of hits) {
       const e = byProduct.get(h.p.slug) ?? { p: h.p, lines: [] as Line[], inputs: new Map<string, { id: string; match: string }[]>() };

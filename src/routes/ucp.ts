@@ -10,11 +10,11 @@
  */
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../types';
-import { CURRENCY, loadProducts, seedCatalog } from '../core/catalog';
+import { CURRENCY, loadProducts } from '../core/catalog';
 import { readShopStock } from '../core/stock';
 import { claimIpSlot } from '../core/placeOrder';
 import { SHOP_URL } from '../core/store';
-import { CAP_LOOKUP, CAP_SEARCH, getProduct, lookup, MAX_LOOKUP_IDS, profile, search, UCP_PATH, type Catalog } from '../core/ucp';
+import { CAP_LOOKUP, CAP_SEARCH, getProduct, lookup, MAX_LOOKUP_IDS, profile, search, UCP_PATH, UCP_VERSION, type Catalog } from '../core/ucp';
 import { ipKey } from '../lib/auth';
 import { storeSuspended } from '../lib/managed';
 import { withRatings } from '../lib/reviews';
@@ -59,15 +59,26 @@ ucp.get('/.well-known/ucp', (c) => closed(c) ?? c.json(profile(SHOP_URL), 200, {
 
 /** A transport error (HTTP 4xx) in the UCP envelope. */
 const transportError = (c: Context<AppEnv>, cap: string, status: 400 | 429, code: string, content: string) =>
-  c.json({ ucp: { version: profile(SHOP_URL).ucp.version, status: 'error', capabilities: { [cap]: [{ version: profile(SHOP_URL).ucp.version }] } }, messages: [{ type: 'error', code, content, severity: 'unrecoverable' }] }, status, HEADERS);
+  c.json({ ucp: { version: UCP_VERSION, status: 'error', capabilities: { [cap]: [{ version: UCP_VERSION }] } }, messages: [{ type: 'error', code, content, severity: 'unrecoverable' }] }, status, HEADERS);
 
+/**
+ * The catalog, kept in this isolate for a few seconds so a burst of agent calls costs one load. The key is the shop's
+ * change version (core/htmlCacheVersion.ts), which every admin change, stock move and review edit replaces, so a
+ * change shows at once; the short life bounds how long a BTC rate is reused. The global middleware has seeded it.
+ */
+const CATALOG_MS = 10_000;
+let kept: { version: string; at: number; cat: Catalog } | null = null;
 async function catalog(c: Context<AppEnv>): Promise<Catalog> {
   const db = c.env.DB;
-  await seedCatalog(db);
+  const version = c.var.settings.html_cache_version ?? '';
+  const now = Date.now();
+  if (kept && version && kept.version === version && now - kept.at < CATALOG_MS) return kept.cat;
   // loadProducts converts BTC-priced products at the current rate, or marks them unpriced (core/catalog.ts withBtcPrices).
   const products = await withRatings(db, c.var.settings, await loadProducts(db, { status: 'active' }));
   const stock = await readShopStock(db, products);
-  return { products, stock: stock.bySlug, shopUrl: SHOP_URL, currency: CURRENCY };
+  const cat = { products, stock: stock.bySlug, shopUrl: SHOP_URL, currency: CURRENCY };
+  kept = { version, at: now, cat };
+  return cat;
 }
 
 function handler(cap: string, run: (body: unknown, cat: Catalog) => object) {
