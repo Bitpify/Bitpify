@@ -32,6 +32,7 @@ import { PWYW_HARD_MAX, validateTerms, type PwywTerms } from '../../core/pwyw';
 /** products.pwyw_max: null when the product takes the built-in ceiling. */
 const pwywMaxColumn = (t: PwywTerms | null) => (t && t.max < PWYW_HARD_MAX[t.unit] ? t.max : null);
 import { Amount, Icon, PageHeader, ProductBadge } from '../../views/ui';
+import { TranslateButton } from './translations';
 import { render, who, logActivity } from './common';
 
 /**
@@ -608,6 +609,7 @@ r.get('/:slug', async (c) => {
     <div class="page">
       <PageHeader title={p.name} back="/admin/products" sub={`/shop/${p.slug}`}>
         {p.status === 'active' ? <a class="btn" href={productLink(p.slug)} target="_blank" rel="noopener"><Icon name="ext" />View in shop</a> : null}
+        <TranslateButton c={c} entity="product" id={p.slug} />
       </PageHeader>
       <div class="cols">
         <div>

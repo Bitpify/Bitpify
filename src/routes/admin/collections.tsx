@@ -15,6 +15,7 @@ import {
 import { mediaConfigured, storeImage, MAX_UPLOAD_BYTES } from '../../lib/media';
 import { money, slugify, str } from '../../lib/util';
 import { Icon, PageHeader, ProductBadge } from '../../views/ui';
+import { TranslateButton } from './translations';
 import { render, who, logActivity } from './common';
 
 /**
@@ -216,6 +217,7 @@ r.get('/:handle', async (c) => {
     <div class="page">
       <PageHeader title={col.title} back="/admin/collections" sub={`/collections/${col.handle}`}>
         {col.status === 'active' ? <a class="btn" href={`/collections/${col.handle}`} target="_blank" rel="noopener"><Icon name="ext" />View</a> : null}
+        <TranslateButton c={c} entity="collection" id={col.handle} />
       </PageHeader>
       <div class="cols">
         <form method="post" action={`/admin/collections/${col.handle}`} enctype="multipart/form-data">

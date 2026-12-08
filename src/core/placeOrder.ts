@@ -20,6 +20,7 @@ import { emitWebhook } from "../lib/webhooks.ts";
 import { notifyOwner, orderReservedNotice, type WaitUntilCtx } from "./notify.ts";
 import { createReceiptToken, receiptExpiresAt, sha256Hex } from "./receipt.ts";
 import { createOrderId, getDb, reserveOrder, StockError } from "./stock.ts";
+import { AVAILABLE, isLang, type Lang } from "../i18n/index.ts";
 import { createSubscriptionId, planDiscountCents, type Plan } from "./subscriptions.ts";
 import { allDigital } from "./digital.ts";
 import { rowAad, seal } from "./seal.ts";
@@ -84,6 +85,8 @@ export type ParsedOrder = {
   /** Locker or parcel shop id, for a locker rate (core/shipping.ts). Dropped for any other rate. */
   buyerLocker: string | null;
   ackOptional: boolean;
+  /** The language of the checkout page (a language with a catalogue), or null: the order reads as the default language. */
+  lang: Lang | null;
   turnstileToken: string;
   /** Normalized (uppercase) discount code, or null. */
   discountCode: string | null;
@@ -109,6 +112,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
       buyerNote: null,
       buyerLocker: null,
       ackOptional: false,
+      lang: null,
       turnstileToken: "",
       discountCode: null,
       shippingRate: null,
@@ -194,6 +198,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
     buyerNote: buyerNote as string | null,
     buyerLocker: buyerLocker as string | null,
     ackOptional: ackRecord.optional === true,
+    lang: isLang(record.lang) && AVAILABLE.includes(record.lang) ? record.lang : null,
     turnstileToken,
     discountCode,
     shippingRate,
@@ -491,6 +496,7 @@ export async function placeOrder(input: {
     ackPayInvoiced: true,
     ackReadPayPage: true,
     ackOptional: parsed.ackOptional,
+    lang: parsed.lang,
     status: "reserved",
     seal: sealKeys,
     // Enforced again inside the reservation batch: the count above can be

@@ -6,6 +6,7 @@
  * posts, and the store policies. Bodies are Markdown (core/markdown.ts).
  */
 type D1Database = import('@cloudflare/workers-types').D1Database;
+import { localize, localizeOne } from './translations.ts';
 
 export type Page = { handle: string; title: string; body: string; status: 'published' | 'hidden'; seoTitle: string; seoDescription: string; template: string; createdAt: number; updatedAt: number };
 export type Blog = { handle: string; title: string; createdAt: number };
@@ -13,6 +14,10 @@ export type Article = {
   id: number; blog: string; handle: string; title: string; body: string; excerpt: string; image: string | null; author: string; tags: string[];
   status: 'published' | 'hidden'; publishedAt: number | null; seoTitle: string; seoDescription: string; createdAt: number; updatedAt: number;
 };
+
+// On a storefront page in another language than the default, titles and text come back translated (core/translations.ts).
+const byHandle = (x: { handle: string }) => x.handle;
+const byId = (a: Article) => String(a.id);
 
 /** Paths under /pages/ and /blogs/ that are not handles. */
 export const RESERVED_HANDLES = new Set(['feed', 'tagged', 'new', 'all']);
@@ -28,20 +33,20 @@ export const toArticle = (r: any): Article => ({
 
 export async function loadPages(db: D1Database, opts: { published?: boolean } = {}): Promise<Page[]> {
   const { results } = await db.prepare(`SELECT * FROM pages ${opts.published ? "WHERE status = 'published'" : ''} ORDER BY title COLLATE NOCASE`).all();
-  return (results ?? []).map(toPage);
+  return localize(db, 'page', (results ?? []).map(toPage), byHandle);
 }
 export async function getPage(db: D1Database, handle: string): Promise<Page | null> {
   const r = await db.prepare('SELECT * FROM pages WHERE handle = ?1').bind(handle).first();
-  return r ? toPage(r) : null;
+  return localizeOne(db, 'page', r ? toPage(r) : null, byHandle);
 }
 
 export async function loadBlogs(db: D1Database): Promise<Blog[]> {
   const { results } = await db.prepare('SELECT * FROM blogs ORDER BY created_at, handle').all<any>();
-  return (results ?? []).map((r) => ({ handle: r.handle, title: r.title, createdAt: r.created_at }));
+  return localize(db, 'blog', (results ?? []).map((r): Blog => ({ handle: r.handle, title: r.title, createdAt: r.created_at })), byHandle);
 }
 export async function getBlog(db: D1Database, handle: string): Promise<Blog | null> {
   const r = await db.prepare('SELECT * FROM blogs WHERE handle = ?1').bind(handle).first<any>();
-  return r ? { handle: r.handle, title: r.title, createdAt: r.created_at } : null;
+  return localizeOne<Blog>(db, 'blog', r ? { handle: r.handle, title: r.title, createdAt: r.created_at } : null, byHandle);
 }
 
 /** Live: published, with a publish date that has passed. */
@@ -60,11 +65,11 @@ export async function loadArticles(db: D1Database, opts: { blog?: string; live?:
     db.prepare(`SELECT * FROM articles ${w} ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT ${limit} OFFSET ${Math.max(0, opts.offset ?? 0)}`).bind(...binds).all(),
     db.prepare(`SELECT COUNT(*) AS n FROM articles ${w}`).bind(...binds).first<{ n: number }>(),
   ]);
-  return { articles: (results ?? []).map(toArticle), total: count?.n ?? 0 };
+  return { articles: await localize(db, 'article', (results ?? []).map(toArticle), byId), total: count?.n ?? 0 };
 }
 export async function getArticle(db: D1Database, blog: string, handle: string): Promise<Article | null> {
   const r = await db.prepare('SELECT * FROM articles WHERE blog = ?1 AND handle = ?2').bind(blog, handle).first();
-  return r ? toArticle(r) : null;
+  return localizeOne(db, 'article', r ? toArticle(r) : null, byId);
 }
 
 // ── Policies (Shopify: Settings → Policies) ─────────────────────────────
@@ -83,7 +88,10 @@ export type Policy = { kind: PolicyKind; path: string; title: string; body: stri
 export async function loadPolicies(db: D1Database): Promise<Policy[]> {
   const { results } = await db.prepare('SELECT kind, body, updated_at FROM policies').all<{ kind: PolicyKind; body: string; updated_at: number }>();
   const by = new Map((results ?? []).map((r) => [r.kind, r]));
-  return POLICIES.map((p) => ({ kind: p.kind, path: p.path, title: p.title, body: by.get(p.kind)?.body ?? '', updatedAt: by.get(p.kind)?.updated_at ?? null }));
+  const list = POLICIES.map((p) => ({ kind: p.kind, path: p.path, title: p.title, body: by.get(p.kind)?.body ?? '', updatedAt: by.get(p.kind)?.updated_at ?? null }));
+  // A translation shows only where the policy has text in the default language: an empty policy stays unpublished.
+  const shown = await localize(db, 'policy', list.filter((p) => p.body.trim()), (p) => p.kind);
+  return list.map((p) => shown.find((x) => x.kind === p.kind) ?? p);
 }
 /** Paths and titles of the policies that have text: footer and checkout links. */
 export async function policyLinks(db: D1Database): Promise<{ path: string; title: string }[]> {

@@ -7,6 +7,7 @@
  * or leaves as soon as it matches or stops matching.
  */
 import { SLUG_RE, type Product } from './catalog.ts';
+import { localize, localizeOne } from './translations.ts';
 
 type D1Database = import('@cloudflare/workers-types').D1Database;
 
@@ -88,7 +89,8 @@ export function matchesRule(p: Product, rule: Rule, stock: number | null): boole
     const has = p.tags.includes(rule.value.toLowerCase());
     return rule.op === 'equals' ? has : !has;
   }
-  const text = (rule.field === 'title' ? p.name : p.productType).toLowerCase();
+  // The title as the shop wrote it: a translated name (core/translations.ts) must not change which products a collection holds.
+  const text = (rule.field === 'title' ? p.sourceName ?? p.name : p.productType).toLowerCase();
   const v = rule.value.toLowerCase();
   switch (rule.op) {
     case 'equals': return text === v;
@@ -144,6 +146,8 @@ function rowToCollection(r: Row, slugs: string[]): Collection {
   };
 }
 
+const byHandle = (c: Collection) => c.handle;
+
 export async function loadCollections(db: D1Database, opts: { status?: 'active' } = {}): Promise<Collection[]> {
   const [cols, links] = await db.batch<any>([
     opts.status ? db.prepare("SELECT * FROM collections WHERE status = 'active' ORDER BY sort_key, title") : db.prepare('SELECT * FROM collections ORDER BY sort_key, title'),
@@ -151,7 +155,7 @@ export async function loadCollections(db: D1Database, opts: { status?: 'active' 
   ]);
   const by = new Map<string, string[]>();
   for (const l of links.results as { handle: string; product_slug: string }[]) by.set(l.handle, [...(by.get(l.handle) ?? []), l.product_slug]);
-  return (cols.results as Row[]).map((r) => rowToCollection(r, by.get(r.handle) ?? []));
+  return localize(db, 'collection', (cols.results as Row[]).map((r) => rowToCollection(r, by.get(r.handle) ?? [])), byHandle);
 }
 
 export async function getCollection(db: D1Database, handle: string): Promise<Collection | null> {
@@ -161,7 +165,7 @@ export async function getCollection(db: D1Database, handle: string): Promise<Col
     db.prepare('SELECT product_slug FROM collection_products WHERE handle = ?1 ORDER BY position, product_slug').bind(handle),
   ]);
   const r = row.results[0] as Row | undefined;
-  return r ? rowToCollection(r, (links.results as { product_slug: string }[]).map((x) => x.product_slug)) : null;
+  return r ? localizeOne(db, 'collection', rowToCollection(r, (links.results as { product_slug: string }[]).map((x) => x.product_slug)), byHandle) : null;
 }
 
 /** Units sold per product (paid and shipped orders), for best-selling sorts. */

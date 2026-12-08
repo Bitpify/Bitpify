@@ -18,13 +18,20 @@ export const CATALOGUES: Partial<Record<Lang, Record<string, string>>> = { fr };
 /** Languages that can be turned on: English, and every language with a catalogue. */
 export const AVAILABLE: Lang[] = (Object.keys(LANGUAGES) as Lang[]).filter((l) => l === 'en' || !!CATALOGUES[l]);
 
-const current = new AsyncLocalStorage<Lang>();
+const current = new AsyncLocalStorage<{ lang: Lang; content: Lang | null }>();
 
-/** Runs `fn` with `lang` as the page language: t() and the formatters below read it. */
-export const withLang = <T>(lang: Lang, fn: () => T): T => current.run(lang, fn);
+/**
+ * Runs `fn` with `lang` as the page language: t() and the formatters below read it. `content` is the language the
+ * shop's own text (products, pages…) is shown in when it is not the shop's default language: the content loaders
+ * then apply its translations (core/translations.ts). Null (the default) shows that text as stored.
+ */
+export const withLang = <T>(lang: Lang, fn: () => T, content: Lang | null = null): T => current.run({ lang, content }, fn);
 
 /** The language of the page being rendered; English outside a storefront request (admin, cron, emails). */
-export const currentLang = (): Lang => current.getStore() ?? 'en';
+export const currentLang = (): Lang => current.getStore()?.lang ?? 'en';
+
+/** The language the shop's content is translated into on this page; null on the default language and outside the storefront. */
+export const contentLang = (): Lang | null => current.getStore()?.content ?? null;
 
 const fill = (s: string, vars?: Record<string, string | number>) =>
   vars ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)) : s;

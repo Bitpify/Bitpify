@@ -21,6 +21,7 @@ import { Icon, PageHeader, Annotated } from '../../views/ui';
 import type { PageTemplate } from '../../theme/schema';
 import { loadDraft } from '../../theme/store';
 import { render, who, logActivity } from './common';
+import { TranslateButton } from './translations';
 
 /**
  * Online store → Pages and Blog posts, and Settings → Policies.
@@ -191,6 +192,7 @@ pagesAdmin.get('/:handle', async (c) => {
     <div class="page">
       <PageHeader title={p.title} back="/admin/pages" sub={`/pages/${p.handle}`}>
         {p.status === 'published' ? <a class="btn" href={`/pages/${p.handle}`} target="_blank" rel="noopener"><Icon name="ext" />View</a> : null}
+        <TranslateButton c={c} entity="page" id={p.handle} />
       </PageHeader>
       <form method="post" action={`/admin/pages/${p.handle}`}>
         <PageFields f={{ ...p, handle: p.handle }} isNew={false} uploads={mediaConfigured(c.env)} templates={await pageTemplates(c)} />
@@ -414,6 +416,7 @@ blogAdmin.get('/posts/:id', async (c) => {
     <div class="page">
       <PageHeader title={a.title} back="/admin/blog" sub={live ? `Visible since ${fmtDate(a.publishedAt)}` : a.status === 'published' ? `Scheduled for ${fmtDate(a.publishedAt)}` : 'Hidden'}>
         {live ? <a class="btn" href={`/blogs/${a.blog}/${a.handle}`} target="_blank" rel="noopener"><Icon name="ext" />View</a> : null}
+        <TranslateButton c={c} entity="article" id={String(a.id)} />
       </PageHeader>
       <form method="post" action={`/admin/blog/posts/${a.id}`} enctype="multipart/form-data">
         <PostFields f={toPostForm(a)} isNew={false} uploads={mediaConfigured(c.env)} blogs={await loadBlogs(c.env.DB)} />
@@ -471,6 +474,7 @@ blogAdmin.get('/blogs', async (c) => {
               <span class="subtle mono fs-12">/blogs/{b.handle}</span>
               <button class="btn" type="submit">Rename</button>
             </form>
+            <TranslateButton c={c} entity="blog" id={b.handle} />
             <span class="muted" style="margin:0 12px">{counts.get(b.handle) ?? 0} posts</span>
             {counts.get(b.handle) ? null : <form method="post" action={`/admin/blog/blogs/${b.handle}/delete`} data-confirm={`Delete the blog ${b.title}?`}><button class="btn btn-plain" type="submit" aria-label={`Delete ${b.title}`}><Icon name="x" /></button></form>}
           </div>
@@ -530,7 +534,7 @@ policiesAdmin.get('/', async (c) => {
         return (
           <Annotated id={`pol-${p.kind}`} title={p.title} about={p.hint}>
           <div class="card">
-            <div class="mb-8">{cur.body.trim() ? <a class="muted" href={`/policies/${p.path}`} target="_blank" rel="noopener">/policies/{p.path}</a> : <span class="muted">Not shown yet: add text to publish it.</span>}</div>
+            <div class="mb-8 spread">{cur.body.trim() ? <><a class="muted" href={`/policies/${p.path}`} target="_blank" rel="noopener">/policies/{p.path}</a><TranslateButton c={c} entity="policy" id={p.kind} /></> : <span class="muted">Not shown yet: add text to publish it.</span>}</div>
             <MarkdownField name={`policy_${p.kind}`} value={cur.body} label={`${p.title} text`} rows={cur.body ? 10 : 4} uploads={false} />
             <details><summary class="muted" style="cursor:pointer">Template</summary>
               <pre class="md-template" data-template-for={`md-policy_${p.kind}`}>{policyTemplate(p.kind, facts)}</pre>
