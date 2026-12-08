@@ -10,6 +10,7 @@
     "typecheck:test": "tsc -p tsconfig.test.json",
     "test": "./test/reset.sh && node test/run.mjs",
     "test:unit": "node --experimental-strip-types --import ./test/register-ts.mjs --test test/*.test.ts",
+    "upgrade:check": "node scripts/upgrade-check.mjs",
     "seed-stock": "node --experimental-strip-types scripts/seed-stock.mjs",
     "demo": "./test/reset.sh && node scripts/demo.mjs",
     "regtest": "docker compose -f test/regtest/docker-compose.yml up -d && node test/regtest/setup.mjs"
