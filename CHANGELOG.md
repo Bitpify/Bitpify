@@ -4,6 +4,19 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+## 1.3.0 — 2026-12-08
+
+Page caching for the storefront and a read-only catalog for AI shopping agents (UCP), both off by default; `npm run upgrade:check` before an upgrade; release drafts from the CHANGELOG; and an accessibility pass that makes muted text readable on every colour scheme and the theme editor usable from the keyboard. No migration: `wrangler d1 migrations apply` has nothing new to run. Two new dev dependencies for the tests (`ajv`, `ajv-formats`): run `npm ci`.
+
+### Added: page caching for the storefront (off by default)
+- **Online store → Preferences → Page caching** keeps a short-lived copy of public pages in the Workers Cache API, so a repeat visit skips the theme, catalog and page reads. Off until the owner turns it on; each copy is kept 60 seconds by default (10 to 600). Read [docs/html-caching.md](docs/html-caching.md) before turning it on.
+- **Only anonymous public pages**: home, shop, collections, products, content pages, policies, *How paying with Bitcoin works*, blog index and posts, for a `GET` that returns `200` HTML with no cookie set and only the query parameters those pages read.
+- **Never cached**: the admin, customer accounts, cart, checkout, order pages and signed order links, downloads, review links, search, the password page and every page while the store is password protected, `/api`, webhooks, `/health`, a suspended store, the theme editor preview, any request carrying one of Bitpify's cookies (sessions, store password, flash message, sign-in steps) or an `Authorization` header, any method but `GET`, and any response that is not `200`, sets a cookie or is for a signed-in customer. A test fails if the code sets a cookie the check does not cover.
+- **Changes show at once**: the cache key holds a version that every admin change, every order placed, cancelled or expired, every restocked return, a shopper rewriting a review and an account deletion replace. Clock-only changes (a scheduled post, a dated discount) show within one cache time. Turning caching off, password protection and suspension take effect on the next request. A deploy that changes the stylesheets or `CORE_VERSION` uses new keys.
+- **BTC prices**: a cached page is kept no longer than the BTC rate it shows stays fresh, and is not stored while the rate is being refreshed, so it never shows an older rate than an uncached page would.
+- Browsers are still told to keep nothing (`no-store`). Pages that used the cache carry `x-bitpify-cache: hit` or `miss`. The Cache API works on a custom domain or route, not on `workers.dev`.
+- No migration: the three settings are rows in `cms_settings`. Nothing changes for a store that leaves it off, apart from one small settings write when stock or admin data changes.
+
 ### Added: catalog for AI shopping agents (UCP, off by default)
 - **AI shopping agents** can search and read your catalog through the [Universal Commerce Protocol](https://ucp.dev) (version 2026-08-25): the profile at `/.well-known/ucp`, and catalog search, lookup by product or variant id, and full product detail with option selection. Turn it on in Online store → Preferences → *AI shopping agents*. See [docs/ucp.md](docs/ucp.md).
 - Read-only: no cart, checkout or payment through UCP; agents send buyers to the product page. Agents see what any visitor sees: active products, prices in the store currency (BTC-priced products at the current rate, left out while there is no rate) and whether each item is in stock. Pay-what-you-want products are left out. Nothing while the store is password protected.
@@ -23,15 +36,6 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ### Fixed
 - **Tests**: the sealed-secret test changes a byte of the authentication tag for certain. It wrote `AA` over the end, which left the value unchanged when the last tag byte was already 0, so about 1 CI run in 256 failed for no reason.
-
-### Added: page caching for the storefront (off by default)
-- **Online store → Preferences → Page caching** keeps a short-lived copy of public pages in the Workers Cache API, so a repeat visit skips the theme, catalog and page reads. Off until the owner turns it on; each copy is kept 60 seconds by default (10 to 600). Read [docs/html-caching.md](docs/html-caching.md) before turning it on.
-- **Only anonymous public pages**: home, shop, collections, products, content pages, policies, *How paying with Bitcoin works*, blog index and posts, for a `GET` that returns `200` HTML with no cookie set and only the query parameters those pages read.
-- **Never cached**: the admin, customer accounts, cart, checkout, order pages and signed order links, downloads, review links, search, the password page and every page while the store is password protected, `/api`, webhooks, `/health`, a suspended store, the theme editor preview, any request carrying one of Bitpify's cookies (sessions, store password, flash message, sign-in steps) or an `Authorization` header, any method but `GET`, and any response that is not `200`, sets a cookie or is for a signed-in customer. A test fails if the code sets a cookie the check does not cover.
-- **Changes show at once**: the cache key holds a version that every admin change, every order placed, cancelled or expired, every restocked return, a shopper rewriting a review and an account deletion replace. Clock-only changes (a scheduled post, a dated discount) show within one cache time. Turning caching off, password protection and suspension take effect on the next request. A deploy that changes the stylesheets or `CORE_VERSION` uses new keys.
-- **BTC prices**: a cached page is kept no longer than the BTC rate it shows stays fresh, and is not stored while the rate is being refreshed, so it never shows an older rate than an uncached page would.
-- Browsers are still told to keep nothing (`no-store`). Pages that used the cache carry `x-bitpify-cache: hit` or `miss`. The Cache API works on a custom domain or route, not on `workers.dev`.
-- No migration: the three settings are rows in `cms_settings`. Nothing changes for a store that leaves it off, apart from one small settings write when stock or admin data changes.
 
 ## 1.2.0 — 2026-12-08
 

@@ -19,7 +19,7 @@
   <a href="LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-F7931A?style=flat-square"></a>
   <a href="https://github.com/Bitpify/Bitpify/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Bitpify/Bitpify/ci.yml?branch=main&label=CI&style=flat-square"></a>
   <a href="https://github.com/Bitpify/Bitpify/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/Bitpify/Bitpify/codeql.yml?branch=main&label=CodeQL&style=flat-square"></a>
-  <a href="package.json"><img alt="Version 1.2.0" src="https://img.shields.io/badge/version-1.2.0-3f3f46?style=flat-square"></a>
+  <a href="package.json"><img alt="Version 1.3.0" src="https://img.shields.io/badge/version-1.3.0-3f3f46?style=flat-square"></a>
   <a href="#known-limits"><img alt="Status: 1.0, independent audit pending" src="https://img.shields.io/badge/status-1.0_·_audit_pending-EAB308?style=flat-square"></a>
   <a href="SECURITY.md"><img alt="Security policy" src="https://img.shields.io/badge/security-policy-22C55E?style=flat-square"></a>
   <a href="#how-it-works"><img alt="Runs on Cloudflare Workers" src="https://img.shields.io/badge/runs_on-Cloudflare_Workers-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white"></a>
@@ -574,13 +574,14 @@ Bitpify **1.0** is feature-complete for a small shop, reviewed internally (inclu
 **Still open**
 
 - [ ] Lawyer review of the contributor agreement and the trademark policy, then switch the CLA bot on ([CLA.md](CLA.md), [TRADEMARKS.md](TRADEMARKS.md))
-- [ ] Accessibility, manual half: contrast, focus visuals and a screen-reader pass on the storefront, checkout and admin
+- [ ] Accessibility: a screen-reader pass (NVDA, VoiceOver) on the storefront, checkout and admin. Contrast, focus rings and keyboard paths are checked by tests since 1.3.0.
 - [ ] Human security audit of payments, the BTCPay webhook, admin sign-in and customer-data encryption, then fixes
 
 **Planned**
 
-- [ ] An HTML caching policy for the storefront, backorders, price breaks, product modifiers and pre-order deposits
-- [ ] Universal Commerce Protocol (UCP), starting with a read-only catalog, so AI shopping agents can find products
+- [ ] A multi-language storefront (1.4.0)
+- [ ] Backorders, price breaks, product modifiers and pre-order deposits
+- [ ] More of the Universal Commerce Protocol (UCP) beyond the read-only catalog shipped in 1.3.0
 - [ ] Gift cards, after a legal check of how stored value is treated
 - [ ] **Bitpify.com managed hosting** for merchants who do not want to run their own Cloudflare account. Self-hosting stays free and AGPL.
 
