@@ -223,8 +223,27 @@ r.get('/preferences', async (c) => {
           </div>
         </Annotated>
       </form>
+      <form method="post" action="/admin/theme/preferences/agents">
+        <Annotated id="ai-agents" title="AI shopping agents" about="Let AI shopping assistants search and read your catalog through the Universal Commerce Protocol (UCP), so they can recommend your products with the right price and stock. They can only read what any visitor sees: active products, prices in your store currency and whether each one is in stock. They cannot place orders. Buyers still check out on your shop.">
+          <div class="card">
+            <label class="check"><input type="checkbox" name="ucp_catalog" value="1" checked={!!s.ucp_catalog} /> Answer catalog requests from AI shopping agents</label>
+            <span class="hint">Agents find it at <code>/.well-known/ucp</code>. Products priced in BTC are shown in your store currency at the current rate, and left out while there is no rate. While the store is password protected, agents get nothing.</span>
+            <div class="mt-16"><button class="btn btn-primary" type="submit">Save</button></div>
+          </div>
+        </Annotated>
+      </form>
     </div>
   ));
+});
+
+r.post('/preferences/agents', async (c) => {
+  const body = await c.req.parseBody();
+  const on = body.ucp_catalog === '1' ? 1 : 0;
+  const before = c.var.settings;
+  await saveSettings(c.env.DB, { ucp_catalog: on });
+  if (!!before.ucp_catalog !== !!on) await logActivity(c, `Online store: AI shopping agents ${on ? 'turned on' : 'turned off'}`);
+  flash(c, 'ok', on ? 'Saved. AI shopping agents can read your catalog.' : 'Saved. AI shopping agents are turned off.');
+  return c.redirect('/admin/theme/preferences#ai-agents', 303);
 });
 
 r.post('/preferences/caching', async (c) => {
