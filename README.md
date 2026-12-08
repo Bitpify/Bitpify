@@ -19,7 +19,7 @@
   <a href="LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-F7931A?style=flat-square"></a>
   <a href="https://github.com/Bitpify/Bitpify/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Bitpify/Bitpify/ci.yml?branch=main&label=CI&style=flat-square"></a>
   <a href="https://github.com/Bitpify/Bitpify/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/Bitpify/Bitpify/codeql.yml?branch=main&label=CodeQL&style=flat-square"></a>
-  <a href="package.json"><img alt="Version 1.4.0" src="https://img.shields.io/badge/version-1.4.0-3f3f46?style=flat-square"></a>
+  <a href="package.json"><img alt="Version 1.4.1" src="https://img.shields.io/badge/version-1.4.1-3f3f46?style=flat-square"></a>
   <a href="#known-limits"><img alt="Status: 1.0, independent audit pending" src="https://img.shields.io/badge/status-1.0_·_audit_pending-EAB308?style=flat-square"></a>
   <a href="SECURITY.md"><img alt="Security policy" src="https://img.shields.io/badge/security-policy-22C55E?style=flat-square"></a>
   <a href="#how-it-works"><img alt="Runs on Cloudflare Workers" src="https://img.shields.io/badge/runs_on-Cloudflare_Workers-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white"></a>
@@ -583,7 +583,7 @@ Bitpify **1.0** is feature-complete for a small shop, reviewed internally (inclu
 
 **Planned**
 
-- [ ] More languages work (1.4.1): translated product options and variant names, and theme section text you wrote; then native-speaker reviews to take the six beta languages out of beta (the multi-language storefront itself shipped in 1.4.0)
+- [ ] More languages work (1.4.2): translated product options and variant names, and theme section text you wrote; then native-speaker reviews to take the six beta languages out of beta (the multi-language storefront itself shipped in 1.4.0)
 - [ ] Backorders, price breaks, product modifiers and pre-order deposits
 - [ ] More of the Universal Commerce Protocol (UCP) beyond the read-only catalog shipped in 1.3.0
 - [ ] Gift cards, after a legal check of how stored value is treated
