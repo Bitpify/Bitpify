@@ -2311,6 +2311,11 @@ ok(r.status === 403, 'marking an order paid by hand is the owner\'s, even with O
 r = await staff.post(`/admin/orders/${A}/erase`, {});
 ok(r.status === 403, 'so is erasing an order\'s personal data');
 ok((await staff.post(`/admin/orders/${A}/%6Dark-paid`, {})).status === 403 && (await staff.post(`/admin/orders/${A}/%65rase`, {})).status === 403 && (await staff.post(`/admin/orders/${A}/%72efund`, {})).status === 403, '…and the same paths with an escaped letter are refused before any handler runs');
+sql(`UPDATE cms_order_meta SET issue = 'overpaid', issue_invoice = 'STAFF-INV', issue_at = ${Date.now()}, issue_resolved_at = NULL WHERE order_id = '${A}'`);
+r = await staff.get(`/admin/orders/issues/${A}`);
+ok(r.status === 200 && !r.text.includes(`/admin/orders/issues/${A}/refund`) && r.text.includes('up to the store owner') && r.text.includes(`/admin/orders/issues/${A}/resolve`), 'staff see a payment issue and can resolve it, but get no refund form');
+ok((await admin.get(`/admin/orders/issues/${A}`)).text.includes(`/admin/orders/issues/${A}/refund`), '…while the owner does');
+sql(`UPDATE cms_order_meta SET issue = '', issue_invoice = '', issue_at = NULL WHERE order_id = '${A}'`);
 ok((await staff.post('/admin/orders/issues/BP-NOPE/refund', {})).status === 403 && (await staff.post('/admin/orders/issues/BP-NOPE/accept', {})).status === 403, 'refunding or accepting from the payment-issues screen is the owner\'s too');
 r = await staff.post('/admin/customers/delete', { k: idx('buyer@example.com') });
 ok(r.status === 403 && one(`SELECT COUNT(*) n FROM cms_customers WHERE email = '${idx('buyer@example.com')}'`).n === 1, 'and deleting a customer account');
