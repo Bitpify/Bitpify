@@ -316,6 +316,8 @@ export interface Settings {
   html_cache_ttl: number;
   /** Changes whenever a public page may change (core/htmlCacheVersion.ts); part of the cache key. Not an admin field. */
   html_cache_version: string;
+  /** 1 = answer AI shopping agents' UCP catalog requests (routes/ucp.ts, docs/ucp.md). Off by default. */
+  ucp_catalog: number;
   /** 1 = save checkouts that get an email but no order (Orders → Abandoned checkouts, lib/checkouts.ts). */
   abandoned_checkouts: number;
   /** Phone number at checkout for orders that ship: 'required' (default), 'optional', or 'off' (not asked, never kept). core/store.ts PHONE_POLICY. */
