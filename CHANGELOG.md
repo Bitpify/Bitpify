@@ -5,7 +5,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 ## Unreleased
 
 ### Fixed
-- **Claude review on large pull requests**: the review stopped with `max_tokens` before writing anything: the model used the whole 16k output budget before its first word of text. The budget is now 32k (at most about $0.32 a review). A new file is sent once, as its diff, not again as a whole file, and translation catalogues are sent as diffs only. The model is asked for findings only, in under about 1,500 words. No migration.
+- **Claude review on large pull requests**: the review stopped with `max_tokens` before writing anything usable. The output budget is now 32k tokens (at most about $0.32 of output, plus up to about $0.20 of input, a review). A new file is sent once, as its diff, not again as a whole file, and translation catalogues are sent as diffs only. The model is asked for findings only, in under about 1,500 words. No migration.
 
 ### Added: languages (part 1 of 1.4.0)
 - **Online store → Preferences → Languages**: choose the default language and the other languages to sell in, and whether a language switcher shows at the bottom of every page. Off until the owner turns a second language on. Read [docs/i18n.md](docs/i18n.md).
