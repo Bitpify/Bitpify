@@ -30,14 +30,6 @@ No migration: the new settings have defaults.
 
 **Migration `0056` (`0056_translations.sql`)**, additive: a `translations` table and a nullable `orders.lang` column. Run `wrangler d1 migrations apply` before deploying.
 
-### Added: more languages and translated emails (part 5 of 1.4.0)
-- **German, Spanish, Portuguese (Portugal), Italian and Ukrainian**, next to French. All six are **beta**: drafted by Claude, not yet checked by a native speaker, and marked beta in Preferences → Languages.
-- **Emails in the shopper's language.** Order emails use the language of the checkout page the order came from, and orders from before this release use the default language. Account emails use the language of the page the shopper was on. Cart reminders, subscription notices and newsletters use the default language. Numbers and dates follow the email's language.
-- An email you reworded in Settings → Email templates keeps your wording in every language. Staff emails stay in English.
-- Shoppers' security notices (password, email or two-step sign-in changed) are now translated too.
-- Not yet: product options and variant names, cart-drawer line names looked up from another page, and theme section text you wrote. These follow in 1.4.1.
-- No migration: the order language column came with part 3.
-
 ### Added: machine translation (part 4 of 1.4.0)
 - **Google Cloud Translation**, off until the owner saves an API key in Settings → Notifications & integrations (new *Translation* card). The key is stored like the other integration keys: encrypted, owner only, password confirmation, never shown again, logged.
 - **Translate with Google** on each Translate page fills the empty fields of one item in one language, with the character count and Google's price shown first. A tick box redoes machine translations nobody has approved yet. A translation someone wrote or approved is never replaced.
@@ -45,6 +37,16 @@ No migration: the new settings have defaults.
 - Machine translations are marked on the Translate page until someone changes them or ticks *approve*. Saving the form leaves the other machine translations as they are. A new setting, **Show machine translations only after someone approves them**, hides unapproved drafts from the shop (off by default).
 - Only the shop's own text is sent to Google: never customer data, orders or emails. Markdown, links, code and line breaks come back as they were sent. The key travels in a header, never in an address or a message.
 - No migration.
+
+### Added: more languages and translated emails (part 5 of 1.4.0)
+- **German, Spanish, Portuguese (Portugal), Italian and Ukrainian**, next to French. All six are **beta**: drafted by Claude, not yet checked by a native speaker, and marked beta in Preferences → Languages.
+- **Emails in the shopper's language.** Order emails use the language of the checkout page the order came from, and orders from before this release use the default language. Account emails use the language of the page the shopper was on. Cart reminders, subscription notices and newsletters use the default language. Numbers and dates follow the email's language.
+- An email you reworded in Settings → Email templates keeps your wording in every language. Staff emails stay in English.
+- Shoppers' security notices (password, email or two-step sign-in changed) are now translated too.
+- Not yet: product options and variant names, cart-drawer line names looked up from another page, and theme section text you wrote. These follow in 1.4.1.
+- No migration: the order language column came with part 3.
+- English email wording was tidied while it moved into the catalogues: typographic apostrophes, and the paid email now says "1 license key is on the way: we’ll email it shortly." (was "1 license key(s) will follow by email.").
+
 
 ## 1.3.1 — 2026-12-08
 

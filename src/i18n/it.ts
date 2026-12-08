@@ -842,7 +842,7 @@ export const it: Record<string, string> = {
   "Your {store} subscription renewal is ready": "Il rinnovo del tuo abbonamento {store} è pronto",
   "for 1 download in total": "per 1 download in totale",
   "for {n} downloads in total": "per {n} download in totale",
-  "there": "amico",
+  "there": "di nuovo",
   "until {date}": "fino al {date}",
   "{carrier} tracking number: {tracking}": "Numero di tracciamento {carrier}: {tracking}",
   "{n} license keys are on the way: we’ll email them shortly.": "{n} chiavi di licenza sono in arrivo: te le invieremo via email a breve.",

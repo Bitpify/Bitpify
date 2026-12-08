@@ -91,3 +91,14 @@ test("an email the owner reworded keeps the owner's wording in every language", 
   const s = { ...withTpl({ paid: { subject: "Paid {order}" } }), languages: "fr" };
   assert.equal(orderPaidEmail(s, { ...o, lang: "fr" }, [], "https://x.example/s").subject, "Paid BP-1");
 });
+
+test("buyer values are filled in once: a name or tracking number that looks like a placeholder stays as typed", async () => {
+  const { recoveryEmail, orderLang } = await import("../src/lib/mail.ts");
+  const s = { ...DEFAULT_SETTINGS, store_name: "Shop", contact_email: "shop@example.com" };
+  const m = recoveryEmail(s, "{store} {email}", [], "https://x.example/c");
+  assert.match(m.text, /Hi \{store\}, your cart at Shop/);
+  const sh = orderShippedEmail(s, { ...o, tracking_number: "{order}<b>" }, "l");
+  assert.match(sh.text, /Tracking: \{order\}<b>/);
+  assert.match(sh.html, /\{order\}&lt;b&gt;/);
+  for (const bad of ["fr;", "../x", "FR", "", "constructor", "__proto__"]) assert.equal(orderLang({ ...s, languages: "fr" }, { lang: bad }), "en", bad);
+});
