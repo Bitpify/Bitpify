@@ -20,7 +20,7 @@ import { checkoutOpen } from '../lib/autoInvoice';
 import { claimIpSlot } from '../core/placeOrder';
 import { clientIp } from '../lib/util';
 import { escapeHtml } from '../core/markdown';
-import { shopLanguages } from '../i18n/index.ts';
+import { shopLanguages, t } from '../i18n/index.ts';
 import { alternates, listedInLanguages } from '../i18n/routing.ts';
 import { grantStorefrontPass, hasStorefrontPass, passwordMatches, safeNext, storefrontPassword } from '../lib/storefrontLock';
 import { PasswordPage } from '../views/password';
@@ -135,7 +135,7 @@ shop.get('/shop', async (c) => {
   const ctx = await templateCtx(c, d, 'collection');
   const pg = paginate(list, c.req.query('page'));
   const main = <ShopIndexPage products={pg.items} stock={d.stock} rate={d.rate} sort={sort} available={available} total={d.products.length} layout={gridLayout(c.var.theme)} paging={{ page: pg.page, pages: pg.pages, count: pg.total, base: listBase(c, sort, 'manual', available) }} />;
-  return page(c, pg.page > 1 ? `Shop · Page ${pg.page}` : 'Shop', <>
+  return page(c, pg.page > 1 ? t('Shop · Page {n}', { n: pg.page }) : t('Shop'), <>
     <GroupSections group="collection" ctx={{ ...ctx, main }} />
     <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
   </>, { description: STORE_DESCRIPTION, active: 'shop', noindex: c.req.query('sort') !== undefined || available, canonicalQuery: pg.page > 1 ? `?page=${pg.page}` : '', sections: true });
@@ -148,7 +148,7 @@ shop.get('/collections', async (c) => {
     const list = collectionProducts(col, d.products, d.stock);
     return { c: col, count: list.length, image: col.image ?? list[0]?.image ?? null };
   });
-  return page(c, 'Collections', <CollectionsPage items={items} />, { description: STORE_DESCRIPTION, active: 'shop' });
+  return page(c, t('Collections'), <CollectionsPage items={items} />, { description: STORE_DESCRIPTION, active: 'shop' });
 });
 
 shop.get('/collections/all', (c) => c.redirect('/shop', 301));
@@ -167,10 +167,10 @@ export async function storeSearch(c: Context<AppEnv>, q: string): Promise<{ d: L
 shop.get('/search', async (c) => {
   const q = (c.req.query('q') ?? '').slice(0, MAX_QUERY);
   if (!q.trim()) {
-    return page(c, 'Search', <SearchPage q="" r={null} stock={{}} rate={null} />, { noindex: true, active: 'search' });
+    return page(c, t('Search'), <SearchPage q="" r={null} stock={{}} rate={null} />, { noindex: true, active: 'search' });
   }
   const { d, r } = await storeSearch(c, q);
-  return page(c, `Search: ${q.trim()}`, <>
+  return page(c, t('Search: {q}', { q: q.trim() }), <>
     <SearchPage q={q} r={r} stock={d.stock} rate={d.rate} />
     <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
   </>, { noindex: true, active: 'search' });
@@ -188,7 +188,7 @@ shop.get('/collections/:handle', async (c) => {
   const ctx = await templateCtx(c, d, 'collection');
   const pg = paginate(list, c.req.query('page'));
   const main = <ShopIndexPage products={pg.items} stock={d.stock} rate={d.rate} title={col.title} description={col.description} image={col.image} sort={sort} available={available} total={all.length} layout={gridLayout(c.var.theme)} paging={{ page: pg.page, pages: pg.pages, count: pg.total, base: listBase(c, sort, col.sort, available) }} />;
-  return page(c, `${col.seoTitle || col.title}${pg.page > 1 ? ` · Page ${pg.page}` : ''}`, <>
+  return page(c, `${col.seoTitle || col.title}${pg.page > 1 ? ` · ${t('Page {n}', { n: pg.page })}` : ''}`, <>
     <GroupSections group="collection" ctx={{ ...ctx, main }} />
     <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
   </>, {
@@ -201,7 +201,7 @@ shop.get('/collections/:handle', async (c) => {
 
 shop.get('/shop/cart', async (c) => {
   const d = await load(c);
-  return page(c, 'Cart', <><CartPage /><ShopDataScript data={shopData(d.products, d.stock, d.rate)} /></>, { noindex: true, active: 'cart' });
+  return page(c, t('Cart'), <><CartPage /><ShopDataScript data={shopData(d.products, d.stock, d.rate)} /></>, { noindex: true, active: 'cart' });
 });
 
 shop.get('/shop/checkout', async (c) => {
@@ -210,7 +210,7 @@ shop.get('/shop/checkout', async (c) => {
   const siteKey = c.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
   const reminder = c.var.settings.abandoned_checkouts ? await abandonedReminder(c.env.DB) : null;
   const skipped = skipTurnstile(c.env, c.req.url, c.req.header('host'));
-  return page(c, 'Checkout', <>
+  return page(c, t('Checkout'), <>
     <CheckoutPage siteKey={siteKey} turnstileSkipped={skipped} paymentsReady={checkoutOpen(c.env)} saveCheckout={!!c.var.settings.abandoned_checkouts} reminder={!!reminder} contact={c.var.settings.contact_email} policies={c.var.policies} countries={zones.length ? shippableCountries(zones) : null} tips={tipSettings(c.var.settings)} />
     <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
   </>, { noindex: true, active: 'cart' });
@@ -218,7 +218,7 @@ shop.get('/shop/checkout', async (c) => {
 
 shop.get('/shop/order/received', async (c) => {
   const d = await load(c);
-  return page(c, 'Request received', <>
+  return page(c, t('Request received'), <>
     <ReceivedPage contact={c.var.settings.contact_email} />
     <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
   </>, { noindex: true });
@@ -267,10 +267,10 @@ shop.post('/shop/:slug/reviews', async (c) => {
   const fail = (field: string, text: string, status = 400) => productPage(c, { values, error: { field, text } }, status);
   if (one(f.website)) return c.redirect(`/shop/${p.slug}?review=sent#reviews`, 303); // bots: say thanks, save nothing
   const cu = c.var.customer?.email_verified_at ? c.var.customer : null;
-  if (!cu && !EMAIL_RE.test(values.email)) return fail('email', 'Enter the email address you can be reached at. It is never shown.');
+  if (!cu && !EMAIL_RE.test(values.email)) return fail('email', t('Enter the email address you can be reached at. It is never shown.'));
   const emailIdx = cu ? cu.email_key ?? await eidx(cu.email) : await eidx(values.email);
-  if (await tooManyAttempts(c, 'review', emailIdx)) return fail('form', 'Too many reviews from here just now. Try again in a while.', 429);
-  if (!(await verifyTurnstile(c, one(f['cf-turnstile-response'])))) return fail('form', 'The bot check didn’t pass. Try again.');
+  if (await tooManyAttempts(c, 'review', emailIdx)) return fail('form', t('Too many reviews from here just now. Try again in a while.'), 429);
+  if (!(await verifyTurnstile(c, one(f['cf-turnstile-response'])))) return fail('form', t('The bot check didn’t pass. Try again.'));
   await recordFailure(c, 'review', emailIdx); // counts every send toward the limit
   const parsed = parseReview(f);
   if (!parsed.ok) return fail(parsed.field, parsed.error);
@@ -317,7 +317,7 @@ async function productPage(c: Context<AppEnv>, attempt?: ReviewAttempt, status =
     jsonLd: [
       // Ratings and reviews only from approved reviews, and only while reviews are on.
       { ...productLd(p, { url, image, currency: CURRENCY, inStock, description: seo.description }), ...(reviews ? reviewsLd(reviews.rating, reviews.page === 1 ? reviews.list : (await approvedReviews(db, p.slug, 1)).list) : {}) },
-      breadcrumbLd([{ name: 'Home', url: SHOP_URL }, { name: 'Shop', url: `${SHOP_URL}/shop` }, { name: p.name, url }]),
+      breadcrumbLd([{ name: t('Home'), url: SHOP_URL }, { name: t('Shop'), url: `${SHOP_URL}/shop` }, { name: p.name, url }]),
     ],
     active: 'shop', sections: true, status,
   });
@@ -333,19 +333,19 @@ async function reviewLinkPage(c: Context<AppEnv>, attempt?: ReviewAttempt, statu
   if (!reviewsOn(c.var.settings)) return c.notFound();
   const db = c.env.DB;
   const orderId = c.req.param('order') ?? '', slug = c.req.param('slug') ?? '';
-  const bad = (msg: string) => page(c, 'Write a review', <section class="section narrow"><h1>Write a review</h1><p class="muted">{msg}</p><p><a href="/shop">Back to the shop</a></p></section>, { noindex: true, status: 404 });
-  if (!(await checkReviewToken(c.env.ORDER_LINK_SECRET, orderId, slug, c.req.query('t')))) return bad('This review link isn’t valid. Use the link from your email or your order page.');
+  const bad = (msg: string) => page(c, t('Write a review'), <section class="section narrow"><h1>{t('Write a review')}</h1><p class="muted">{msg}</p><p><a href="/shop">{t('Back to the shop')}</a></p></section>, { noindex: true, status: 404 });
+  if (!(await checkReviewToken(c.env.ORDER_LINK_SECRET, orderId, slug, c.req.query('t')))) return bad(t('This review link isn’t valid. Use the link from your email or your order page.'));
   const [p, ord] = await Promise.all([getProduct(db, slug), reviewableOrder(db, orderId, slug)]);
-  if (!p || p.status !== 'active' || !ord) return bad('This product can be reviewed once your order has been delivered.');
+  if (!p || p.status !== 'active' || !ord) return bad(t('This product can be reviewed once your order has been delivered.'));
   const existing = await db.prepare('SELECT rating, title, body, display_name FROM product_reviews WHERE product_slug = ?1 AND email_idx = ?2').bind(slug, ord.emailIdx).first<{ rating: number; title: string; body: string; display_name: string }>();
   let name = existing?.display_name ?? '';
   if (!name) { const { getOrder } = await import('../lib/orders'); const o = await getOrder(db, orderId); name = (o && !o.pii_erased_at ? o.buyer_name : '').split(/\s+/)[0] ?? ''; }
   const values = attempt?.values ?? (existing ? { rating: String(existing.rating), title: existing.title, body: existing.body, name } : { name });
-  return page(c, `Review ${p.name}`, (
+  return page(c, t('Review {name}', { name: p.name }), (
     <section class="section narrow">
-      <h1>Review {p.name}</h1>
-      <p class="muted">{existing ? 'You reviewed this product before. Sending again replaces your review, and it is read again before it appears.' : 'Thank you for your order. Your review will carry a verified-buyer badge.'}</p>
-      <ReviewForm action={`/reviews/write/${encodeURIComponent(orderId)}/${encodeURIComponent(slug)}?t=${c.req.query('t')}`} siteKey="" knownEmail verified values={values} error={attempt?.error ?? null} submit={existing ? 'Update review' : 'Send review'} />
+      <h1>{t('Review {name}', { name: p.name })}</h1>
+      <p class="muted">{existing ? t('You reviewed this product before. Sending again replaces your review, and it is read again before it appears.') : t('Thank you for your order. Your review will carry a verified-buyer badge.')}</p>
+      <ReviewForm action={`/reviews/write/${encodeURIComponent(orderId)}/${encodeURIComponent(slug)}?t=${c.req.query('t')}`} siteKey="" knownEmail verified values={values} error={attempt?.error ?? null} submit={existing ? t('Update review') : t('Send review')} />
     </section>
   ), { noindex: true, status });
 }
@@ -364,24 +364,24 @@ shop.post('/reviews/write/:order/:slug', async (c) => {
   const one = (x: unknown) => String(Array.isArray(x) ? x[0] : x ?? '');
   const values = { rating: one(f.rating), title: one(f.title).slice(0, 200), body: one(f.body).slice(0, 4000), name: one(f.name).slice(0, 100) };
   if (one(f.website)) return c.redirect(`/shop/${slug}?review=sent#reviews`, 303);
-  if (await tooManyAttempts(c, 'review', ord.emailIdx)) return reviewLinkPage(c, { values, error: { field: 'form', text: 'Too many reviews from here just now. Try again in a while.' } }, 429);
+  if (await tooManyAttempts(c, 'review', ord.emailIdx)) return reviewLinkPage(c, { values, error: { field: 'form', text: t('Too many reviews from here just now. Try again in a while.') } }, 429);
   await recordFailure(c, 'review', ord.emailIdx);
   const parsed = parseReview(f);
   if (!parsed.ok) return reviewLinkPage(c, { values, error: { field: parsed.field, text: parsed.error } }, 400);
   const r = await submitReview(db, { slug, input: parsed.v, emailIdx: ord.emailIdx, orderId, replace: true });
   if (!r.ok) return reviewLinkPage(c, { values, error: { field: 'form', text: r.error } }, 409);
   await announceReview(c.env, (() => { try { return c.executionCtx; } catch { return null; } })(), r, slug, parsed.v.rating, !!orderId);
-  return page(c, 'Thank you', (
+  return page(c, t('Thank you'), (
     <section class="section narrow">
-      <h1>Thank you for your review</h1>
-      <p class="muted">It will appear on the product page once the shop has read it.</p>
-      <p><a class="btn" href={`/shop/${slug}`}>Back to {p.name}</a></p>
+      <h1>{t('Thank you for your review')}</h1>
+      <p class="muted">{t('It will appear on the product page once the shop has read it.')}</p>
+      <p><a class="btn" href={`/shop/${slug}`}>{t('Back to {name}', { name: p.name })}</a></p>
     </section>
   ), { noindex: true });
 });
 
 shop.get('/pay-with-bitcoin', (c) =>
-  page(c, 'How paying with Bitcoin works', <PayInfoPage contact={c.var.settings.contact_email} />, { description: 'On-chain Bitcoin payments: how ordering, invoices and shipping work.' }));
+  page(c, t('How paying with Bitcoin works'), <PayInfoPage contact={c.var.settings.contact_email} />, { description: t('On-chain Bitcoin payments: how ordering, invoices and shipping work.') }));
 
 // ── Pages, blogs, policies (core/content.ts) ────────────────────────────
 shop.get('/pages/:handle', async (c) => {
@@ -444,7 +444,7 @@ shop.get('/policies/:path', async (c) => {
 // ── Cart recovery link (Orders → Abandoned checkouts → Send a recovery email) ──
 shop.get('/shop/recover/:token', async (c) => {
   const row = await checkoutForRecovery(c.env.DB, c.req.param('token'), now());
-  const notFound = () => page(c, 'Cart link', <div class="section narrow card empty"><b>This link has expired</b><p class="muted">Your cart may have been ordered already, or the link is older than 30 days.</p><a href="/shop">Back to the shop →</a></div>, { noindex: true });
+  const notFound = () => page(c, t('Cart link'), <div class="section narrow card empty"><b>{t('This link has expired')}</b><p class="muted">{t('Your cart may have been ordered already, or the link is older than 30 days.')}</p><a href="/shop">{t('Back to the shop →')}</a></div>, { noindex: true });
   if (!row) return notFound();
   const priced = await priceLines(c.env.DB, JSON.parse(row.lines) as CheckoutLine[]);
   const lines = priced.lines.filter((l) => l.available).map((l) => ({
@@ -458,7 +458,7 @@ shop.get('/shop/recover/:token', async (c) => {
   const pii = await openCheckoutPii(row);
   const data = JSON.stringify({ lines, token, email: pii?.email ?? '' });
   c.header('referrer-policy', 'no-referrer');
-  return page(c, 'Your cart', <div class="section narrow card empty" data-recover={data}><b>Restoring your cart…</b><a href="/shop/checkout">Continue to checkout →</a></div>, { noindex: true });
+  return page(c, t('Your cart'), <div class="section narrow card empty" data-recover={data}><b>{t('Restoring your cart…')}</b><a href="/shop/checkout">{t('Continue to checkout →')}</a></div>, { noindex: true });
 });
 
 // ── Password page (lib/storefrontLock.ts) ─────────────────────────────────
@@ -482,11 +482,11 @@ shop.post('/password', async (c) => {
   if (!c.var.settings.storefront_lock) return c.redirect(next, 303);
   // Per-IP budget in the shared attempts table: guessing stays slow.
   if ((await claimIpSlot(c.env.DB, `spw:${clientIp(c)}`, PASSWORD_TRIES, Date.now(), PASSWORD_WINDOW)) == null) {
-    return passwordPage(c, next, 'Too many tries. Please wait 15 minutes.', 429);
+    return passwordPage(c, next, t('Too many tries. Please wait 15 minutes.'), 429);
   }
   const password = await storefrontPassword(c.env.DB);
   const input = typeof body.password === 'string' ? body.password.slice(0, 200) : '';
-  if (!(await passwordMatches(input, password))) return passwordPage(c, next, 'That password isn’t right.', 401);
+  if (!(await passwordMatches(input, password))) return passwordPage(c, next, t('That password isn’t right.'), 401);
   await grantStorefrontPass(c, password);
   return c.redirect(next, 303);
 });

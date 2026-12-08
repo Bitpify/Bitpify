@@ -14,12 +14,13 @@ import type { DigitalBlock } from '../lib/mail';
 import { formatBytes } from '../core/digital';
 import { explorerUrl, txidList } from '../lib/txid';
 import type { PickupView } from '../lib/pickup';
+import { t, tj } from '../i18n/index.ts';
 
 /** The order's downloads and license keys (lib/digital.ts digitalBlock). */
 export const DownloadsCard: FC<{ d: DigitalBlock; paid: boolean; contact: string }> = ({ d, paid, contact }) => (
   <div class="card" id="downloads">
-    <div class="card-h"><h2 class="hstack"><Icon name="download" /> Downloads</h2></div>
-    {!paid ? <p class="muted m-0">Your downloads open here and arrive by email once the payment confirms.</p> : null}
+    <div class="card-h"><h2 class="hstack"><Icon name="download" /> {t('Downloads')}</h2></div>
+    {!paid ? <p class="muted m-0">{t('Your downloads open here and arrive by email once the payment confirms.')}</p> : null}
     {d.items.map((it) => {
       const a = it.access;
       return (
@@ -31,22 +32,22 @@ export const DownloadsCard: FC<{ d: DigitalBlock; paid: boolean; contact: string
                 <ul class="dl-files">
                   {it.files.map((f) => <li>{f.url ? <a href={f.url} rel="nofollow noopener" download>{f.name}</a> : f.name} <span class="muted">· {formatBytes(f.size)}</span></li>)}
                 </ul>
-                {it.files.length ? <p class="hint m-0">{[a.maxDownloads ? `${a.downloads} of ${a.maxDownloads} downloads used` : `${a.downloads} download${a.downloads === 1 ? '' : 's'} so far`, a.expiresAt ? `links work until ${fmtDate(a.expiresAt, false)}` : ''].filter(Boolean).join(' · ')}</p> : null}
+                {it.files.length ? <p class="hint m-0">{[a.maxDownloads ? t('{n} of {max} downloads used', { n: a.downloads, max: a.maxDownloads }) : a.downloads === 1 ? t('1 download so far') : t('{n} downloads so far', { n: a.downloads }), a.expiresAt ? t('links work until {date}', { date: fmtDate(a.expiresAt, false) }) : ''].filter(Boolean).join(' · ')}</p> : null}
               </>
-            ) : <p class="muted m-0">{a.state === 'revoked' ? 'Downloads for this order are closed.' : a.state === 'expired' ? 'The download period has ended.' : 'All downloads for this order have been used.'} Write to {contact} if you need the files again.</p>
+            ) : <p class="muted m-0">{a.state === 'revoked' ? t('Downloads for this order are closed.') : a.state === 'expired' ? t('The download period has ended.') : t('All downloads for this order have been used.')} {t('Write to {email} if you need the files again.', { email: contact })}</p>
           ) : null}
           {it.keys.length ? (
             <div class="dl-keys">
-              <div class="lbl">License key{it.keys.length === 1 ? '' : 's'}</div>
+              <div class="lbl">{it.keys.length === 1 ? t('License key') : t('License keys')}</div>
               {it.keys.map((k) => k.key
                 ? <code class="dl-key">{k.key}</code>
-                : <div class="muted">Key ending in <span class="mono">{k.hint}</span>: shown once on this page and sent to your email.</div>)}
+                : <div class="muted">{tj('Key ending in {hint}: shown once on this page and sent to your email.', { hint: <span class="mono">{k.hint}</span> })}</div>)}
             </div>
           ) : null}
         </div>
       );
     })}
-    {paid && d.pendingKeys ? <p class="notice m-0">{d.pendingKeys} license key{d.pendingKeys === 1 ? ' is' : 's are'} on the way. We'll email {d.pendingKeys === 1 ? 'it' : 'them'} shortly.</p> : null}
+    {paid && d.pendingKeys ? <p class="notice m-0">{d.pendingKeys === 1 ? t('1 license key is on the way. We’ll email it shortly.') : t('{n} license keys are on the way. We’ll email them shortly.', { n: d.pendingKeys })}</p> : null}
   </div>
 );
 
@@ -71,22 +72,22 @@ export function maskEmail(email: string): string {
  */
 export const PickupCard: FC<{ o: OrderView; p: PickupView; contact: string }> = ({ o, p, contact }) => {
   const closed = o.status === 'cancelled' || o.status === 'expired';
-  const title = closed ? 'Pickup' : !p.revealed ? 'Pickup after payment' : o.status === 'paid' ? 'We are preparing your order for pickup'
-    : o.delivered_at ? 'Picked up' : 'Ready for pickup';
+  const title = closed ? t('Pickup') : !p.revealed ? t('Pickup after payment') : o.status === 'paid' ? t('We are preparing your order for pickup')
+    : o.delivered_at ? t('Picked up') : t('Ready for pickup');
   return (
     <div class="card" id="pickup">
       <div class="card-h"><h2 class="hstack"><Icon name="store" /> {title}</h2></div>
-      {p.area ? <p class="m-0"><span class="muted">Area:</span> {p.area}</p> : null}
+      {p.area ? <p class="m-0">{tj('{label} {area}', { label: <span class="muted">{t('Area:')}</span>, area: p.area })}</p> : null}
       {!p.revealed ? (
-        <p class="muted" style="margin:6px 0 0">{closed ? 'This order was not paid, so there is nothing to collect.' : 'The pickup address and your pickup code appear here, and in the payment email, once the order is paid.'}</p>
+        <p class="muted" style="margin:6px 0 0">{closed ? t('This order was not paid, so there is nothing to collect.') : t('The pickup address and your pickup code appear here, and in the payment email, once the order is paid.')}</p>
       ) : (
         <>
-          {o.status === 'paid' ? <p class="muted" style="margin:6px 0 0">We'll email you when it is ready. Please wait for that email before you come.</p> : null}
-          {o.status === 'shipped' && !o.delivered_at ? <p class="muted" style="margin:6px 0 0">Your order is waiting for you. Bring your pickup code.</p> : null}
+          {o.status === 'paid' ? <p class="muted" style="margin:6px 0 0">{t('We\'ll email you when it is ready. Please wait for that email before you come.')}</p> : null}
+          {o.status === 'shipped' && !o.delivered_at ? <p class="muted" style="margin:6px 0 0">{t('Your order is waiting for you. Bring your pickup code.')}</p> : null}
           <dl class="kv" style="margin-top:10px">
-            <dt>Address</dt><dd>{p.address ?? `Write to ${contact} and we'll tell you where to collect it.`}</dd>
-            {p.instructions ? <><dt>Instructions</dt><dd style="white-space:pre-wrap">{p.instructions}</dd></> : null}
-            {p.code && !o.delivered_at ? <><dt>Pickup code</dt><dd><code class="pickup-code">{p.code}</code></dd></> : null}
+            <dt>{t('Address')}</dt><dd>{p.address ?? t('Write to {email} and we’ll tell you where to collect it.', { email: contact })}</dd>
+            {p.instructions ? <><dt>{t('Instructions')}</dt><dd style="white-space:pre-wrap">{p.instructions}</dd></> : null}
+            {p.code && !o.delivered_at ? <><dt>{t('Pickup code')}</dt><dd><code class="pickup-code">{p.code}</code></dd></> : null}
           </dl>
         </>
       )}
@@ -111,70 +112,70 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
     <div class="stack">
       <div class="spread">
         <div>
-          <h1>Order {o.id}</h1>
-          <div class="muted">Placed {fmtDate(o.created_ms)}</div>
+          <h1>{t('Order {id}', { id: o.id })}</h1>
+          <div class="muted">{t('Placed {date}', { date: fmtDate(o.created_ms) })}</div>
         </div>
         <div class="hstack"><PayBadge o={o} /> <FulBadge o={o} /></div>
       </div>
 
       {closed ? (
-        <div class="banner">This order was {o.status}. Questions? Write to {s.contact_email}.</div>
+        <div class="banner">{o.status === 'cancelled' ? t('This order was cancelled.') : t('This order expired.')} {t('Questions? Write to {email}.', { email: s.contact_email })}</div>
       ) : (
         <div class="steps">
-          <div class="st done">Requested</div>
-          <div class={`st ${invoiced ? 'done' : ''}`}>Invoiced</div>
-          <div class={`st ${paid ? 'done' : ''}`}>Paid</div>
-          {digitalOnly ? null : <div class={`st ${shipped ? 'done' : ''}`}>{isPickup ? 'Ready for pickup' : 'Shipped'}</div>}
-          <div class={`st ${delivered ? 'done' : ''}`}>{digitalOnly ? 'Downloads ready' : isPickup ? 'Picked up' : 'Delivered'}</div>
+          <div class="st done">{t('Requested')}</div>
+          <div class={`st ${invoiced ? 'done' : ''}`}>{t('Invoiced')}</div>
+          <div class={`st ${paid ? 'done' : ''}`}>{t('Paid')}</div>
+          {digitalOnly ? null : <div class={`st ${shipped ? 'done' : ''}`}>{isPickup ? t('Ready for pickup') : t('Shipped')}</div>}
+          <div class={`st ${delivered ? 'done' : ''}`}>{digitalOnly ? t('Downloads ready') : isPickup ? t('Picked up') : t('Delivered')}</div>
         </div>
       )}
 
       {o.status === 'reserved' ? (
-        <div class="card"><h2>Order request received</h2><p class="muted" style="margin:4px 0 0">Your items are reserved. We'll email an on-chain Bitcoin invoice with the shipping cost included.</p></div>
+        <div class="card"><h2>{t('Order request received')}</h2><p class="muted" style="margin:4px 0 0">{t('Your items are reserved. We\'ll email an on-chain Bitcoin invoice with the shipping cost included.')}</p></div>
       ) : null}
       {isPickup && pickup ? <PickupCard o={o} p={pickup} contact={s.contact_email} /> : null}
       {o.status === 'awaiting_payment' && awaitingApproval(o) && o.flag !== 'invoice_expired' && o.flag !== 'needs_attention' ? (
-        <div class="card"><h2>Waiting for the shop to confirm</h2><p class="muted" style="margin:4px 0 0">Your items are reserved. We'll email you the invoice with the final amount, shipping included, as soon as the order is confirmed. Nothing to pay yet.</p></div>
+        <div class="card"><h2>{t('Waiting for the shop to confirm')}</h2><p class="muted" style="margin:4px 0 0">{t('Your items are reserved. We\'ll email you the invoice with the final amount, shipping included, as soon as the order is confirmed. Nothing to pay yet.')}</p></div>
       ) : null}
       {o.status === 'awaiting_payment' && !awaitingApproval(o) && o.flag !== 'invoice_expired' && o.flag !== 'needs_attention' && o.flag !== 'processing' && o.checkout_link ? (
         <div class="card">
           <div class="spread">
-            <div><h2>Waiting for your payment</h2><div class="muted">Pay {money(invoiceTotal(o))} in on-chain Bitcoin. The BTC amount is fixed for {policy.invoiceExpiryHours} hours after the invoice is sent.</div></div>
-            <a class="btn btn-primary btn-lg" href={o.checkout_link}>Pay invoice</a>
+            <div><h2>{t('Waiting for your payment')}</h2><div class="muted">{t('Pay {amount} in on-chain Bitcoin. The BTC amount is fixed for {hours} hours after the invoice is sent.', { amount: money(invoiceTotal(o)), hours: policy.invoiceExpiryHours })}</div></div>
+            <a class="btn btn-primary btn-lg" href={o.checkout_link}>{t('Pay invoice')}</a>
           </div>
         </div>
       ) : null}
       {o.flag === 'processing' && o.status === 'awaiting_payment' ? (
-        <div class="card"><h2>Payment received — confirming</h2><p class="muted" style="margin:4px 0 0">We've seen your transaction. The order counts as paid after {policy.confirmationsBeforeShipment} confirmations; nothing to do.</p></div>
+        <div class="card"><h2>{t('Payment received — confirming')}</h2><p class="muted" style="margin:4px 0 0">{t('We’ve seen your transaction. The order counts as paid after {n} confirmations; nothing to do.', { n: policy.confirmationsBeforeShipment })}</p></div>
       ) : null}
       {o.flag === 'invoice_expired' && o.status === 'awaiting_payment' && o.invoice_hold === 'pending' ? (
-        <div class="card"><h2>The order was not confirmed in time</h2><p class="muted" style="margin:4px 0 0">{o.stock_release_at
-          ? `The shop did not confirm this order in time and nothing was charged. Your items stay reserved until ${fmtDate(o.stock_release_at)}. Write to ${s.contact_email} if you still want them.`
-          : `The shop did not confirm this order in time and nothing was charged. Write to ${s.contact_email} if you still want the items.`}</p></div>
+        <div class="card"><h2>{t('The order was not confirmed in time')}</h2><p class="muted" style="margin:4px 0 0">{o.stock_release_at
+          ? t('The shop did not confirm this order in time and nothing was charged. Your items stay reserved until {date}. Write to {email} if you still want them.', { date: fmtDate(o.stock_release_at), email: s.contact_email })
+          : t('The shop did not confirm this order in time and nothing was charged. Write to {email} if you still want the items.', { email: s.contact_email })}</p></div>
       ) : null}
       {o.flag === 'invoice_expired' && o.status === 'awaiting_payment' && o.invoice_hold !== 'pending' ? (
-        <div class="card"><h2>The invoice expired</h2><p class="muted" style="margin:4px 0 0">{o.stock_release_at
-          ? `No payment arrived in the ${policy.invoiceExpiryHours}-hour window. Your items stay reserved until ${fmtDate(o.stock_release_at)}. Write to ${s.contact_email} if you still want them.`
-          : `No payment arrived in the ${policy.invoiceExpiryHours}-hour window. Reply to the invoice email or write to ${s.contact_email} if you still want the items.`}</p></div>
+        <div class="card"><h2>{t('The invoice expired')}</h2><p class="muted" style="margin:4px 0 0">{o.stock_release_at
+          ? t('No payment arrived in the {hours}-hour window. Your items stay reserved until {date}. Write to {email} if you still want them.', { hours: policy.invoiceExpiryHours, date: fmtDate(o.stock_release_at), email: s.contact_email })
+          : t('No payment arrived in the {hours}-hour window. Reply to the invoice email or write to {email} if you still want the items.', { hours: policy.invoiceExpiryHours, email: s.contact_email })}</p></div>
       ) : null}
       {o.flag === 'needs_attention' && !closed ? (
-        <div class="card"><h2>We're checking your payment</h2><p class="muted" style="margin:4px 0 0">We'll contact you at {email || 'the email on the order'}. You can also write to {s.contact_email}.</p></div>
+        <div class="card"><h2>{t('We\'re checking your payment')}</h2><p class="muted" style="margin:4px 0 0">{email ? t('We’ll contact you at {email}. You can also write to {contact}.', { email, contact: s.contact_email }) : t('We’ll contact you at the email on the order. You can also write to {contact}.', { contact: s.contact_email })}</p></div>
       ) : null}
 
       {paid && !o.pii_erased_at && s.txid_explorer && txids.length ? (
         <div class="card">
-          <h2 style="margin-bottom:4px">Your payment</h2>
-          <p class="muted mt-0">{txids.length > 1 ? 'Transactions' : 'Transaction'} on the Bitcoin network. The link opens a public block explorer, which can see that someone looked this up.</p>
+          <h2 style="margin-bottom:4px">{t('Your payment')}</h2>
+          <p class="muted mt-0">{txids.length > 1 ? t('Transactions on the Bitcoin network. The link opens a public block explorer, which can see that someone looked this up.') : t('Transaction on the Bitcoin network. The link opens a public block explorer, which can see that someone looked this up.')}</p>
           <ul class="dl-files">{txids.map((t) => <li><a class="mono" href={explorerUrl(s.txid_explorer, t)} target="_blank" rel="noopener noreferrer nofollow">{t.slice(0, 12)}…{t.slice(-8)} ↗</a></li>)}</ul>
         </div>
       ) : null}
 
-      {o.preorder_note && !closed && !shipped ? <div class="notice"><b>Pre-order:</b> {o.preorder_note}</div> : null}
+      {o.preorder_note && !closed && !shipped ? <div class="notice">{tj('{label} {note}', { label: <b>{t('Pre-order:')}</b>, note: o.preorder_note })}</div> : null}
 
       {reviewLinks.length && delivered ? (
         <div class="card" id="review-items">
-          <div class="card-h"><h2>Review your items</h2></div>
-          <p class="muted mt-0">A short review helps other shoppers. It shows your first name and initial, with a verified-buyer badge.</p>
+          <div class="card-h"><h2>{t('Review your items')}</h2></div>
+          <p class="muted mt-0">{t('A short review helps other shoppers. It shows your first name and initial, with a verified-buyer badge.')}</p>
           <ul class="dl-files">{reviewLinks.map((l) => <li><a href={l.url} rel="nofollow">{l.name}</a></li>)}</ul>
         </div>
       ) : null}
@@ -183,15 +184,15 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
 
       {parcels.length > 1 ? (
         <div class="card">
-          <div class="card-h"><h2 class="hstack"><Icon name="truck" /> Shipments ({parcels.length})</h2></div>
+          <div class="card-h"><h2 class="hstack"><Icon name="truck" /> {t('Shipments ({n})', { n: parcels.length })}</h2></div>
           {parcels.map((pc, i) => {
             const u = trackingUrl(pc.carrier, pc.tracking_number);
             return (
               <dl class="kv" style={i ? 'margin-top:12px' : ''}>
-                <dt>Parcel {i + 1}</dt><dd>{pc.items.map((it) => `${it.quantity} × ${lines.find((l) => l.slug === it.slug)?.name ?? it.slug}`).join(', ')}</dd>
-                <dt>Carrier</dt><dd>{CARRIERS[pc.carrier] || pc.carrier}</dd>
-                <dt>Tracking no.</dt><dd class="mono">{pc.tracking_number}{u ? <> · <a href={u} target="_blank" rel="noopener">Track ↗</a></> : null}</dd>
-                <dt>Shipped</dt><dd class="muted">{fmtDate(pc.shipped_at)}</dd>
+                <dt>{t('Parcel {n}', { n: i + 1 })}</dt><dd>{pc.items.map((it) => `${it.quantity} × ${lines.find((l) => l.slug === it.slug)?.name ?? it.slug}`).join(', ')}</dd>
+                <dt>{t('Carrier')}</dt><dd>{CARRIERS[pc.carrier] || pc.carrier}</dd>
+                <dt>{t('Tracking no.')}</dt><dd class="mono">{pc.tracking_number}{u ? <> · <a href={u} target="_blank" rel="noopener">{t('Track ↗')}</a></> : null}</dd>
+                <dt>{t('Shipped')}</dt><dd class="muted">{fmtDate(pc.shipped_at)}</dd>
               </dl>
             );
           })}
@@ -200,24 +201,24 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
 
       {o.tracking_number && parcels.length <= 1 ? (
         <div class="card">
-          <div class="card-h"><h2 class="hstack"><Icon name="truck" /> Shipment</h2>{tUrl ? <a class="btn" href={tUrl} target="_blank" rel="noopener">Track on {CARRIERS[o.tracking_carrier ?? ''] || 'carrier'} ↗</a> : null}</div>
+          <div class="card-h"><h2 class="hstack"><Icon name="truck" /> {t('Shipment')}</h2>{tUrl ? <a class="btn" href={tUrl} target="_blank" rel="noopener">{CARRIERS[o.tracking_carrier ?? ''] ? t('Track on {carrier} ↗', { carrier: CARRIERS[o.tracking_carrier ?? ''] }) : t('Track on the carrier’s site ↗')}</a> : null}</div>
           <dl class="kv">
-            <dt>Carrier</dt><dd>{CARRIERS[o.tracking_carrier ?? ''] || o.tracking_carrier}</dd>
-            <dt>Tracking no.</dt><dd class="mono">{o.tracking_number}</dd>
-            {o.tracking_status ? <><dt>Status</dt><dd>{o.tracking_status}</dd></> : null}
-            {o.tracking_checked_at ? <><dt>Updated</dt><dd class="muted">{relTime(o.tracking_checked_at)}</dd></> : null}
+            <dt>{t('Carrier')}</dt><dd>{CARRIERS[o.tracking_carrier ?? ''] || o.tracking_carrier}</dd>
+            <dt>{t('Tracking no.')}</dt><dd class="mono">{o.tracking_number}</dd>
+            {o.tracking_status ? <><dt>{t('Status')}</dt><dd>{o.tracking_status}</dd></> : null}
+            {o.tracking_checked_at ? <><dt>{t('Updated')}</dt><dd class="muted">{relTime(o.tracking_checked_at)}</dd></> : null}
           </dl>
         </div>
       ) : null}
 
       <div class="cols">
         <div class="card">
-          <h2 style="margin-bottom:6px">Items</h2>
+          <h2 style="margin-bottom:6px">{t('Items')}</h2>
           <div class="lines">
             {lines.map((l) => (
               <div class="line">
                 {l.image ? <img class="thumb" src={productImageUrl(l.image)} alt="" /> : <div class="thumb"><Icon name="image" /></div>}
-                <div style="flex:1;font-weight:600">{l.name}{chosenAmountText(l) ? <div class="muted" style="font-weight:400">Your price: {chosenAmountText(l)} each</div> : null}</div>
+                <div style="flex:1;font-weight:600">{l.name}{chosenAmountText(l) ? <div class="muted" style="font-weight:400">{t('Your price: {amount} each', { amount: chosenAmountText(l) ?? '' })}</div> : null}</div>
                 <div class="muted">× {l.quantity}</div>
                 <div style="min-width:80px;text-align:right">{money(l.line_cents)}</div>
               </div>
@@ -225,30 +226,30 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
           </div>
           <hr />
           <div class="totals">
-            <span class="muted">Items</span><span>{money(o.subtotal_cents ?? o.total_cents)}</span>
-            {o.discount_cents ? <><span class="muted">Discount{o.discount_title ? ` (${o.discount_title})` : ''}</span><span>−{money(o.discount_cents)}</span></> : null}
-            {o.tip_cents ? <><span class="muted">Tip</span><span>{money(o.tip_cents)}</span></> : null}
-            <span class="muted">Shipping</span><span>{o.shipping_cents != null ? money(o.shipping_cents) : 'Quoted with the invoice'}</span>
+            <span class="muted">{t('Items')}</span><span>{money(o.subtotal_cents ?? o.total_cents)}</span>
+            {o.discount_cents ? <><span class="muted">{t('Discount')}{o.discount_title ? ` (${o.discount_title})` : ''}</span><span>−{money(o.discount_cents)}</span></> : null}
+            {o.tip_cents ? <><span class="muted">{t('Tip')}</span><span>{money(o.tip_cents)}</span></> : null}
+            <span class="muted">{t('Shipping')}</span><span>{o.shipping_cents != null ? money(o.shipping_cents) : t('Quoted with the invoice')}</span>
             {o.vat_rate_bps ? (o.vat_mode === 'exclusive'
-              ? <><span class="muted">VAT ({formatRate(o.vat_rate_bps)})</span><span>{money(o.vat_cents ?? 0)}</span></>
-              : <><span class="muted">Net excl. VAT{o.tip_cents ? ' and tip' : ''}</span><span>{money(invoiceTotal(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0))}</span>
-                 <span class="muted">VAT included ({formatRate(o.vat_rate_bps)})</span><span>{money(o.vat_cents ?? 0)}</span></>
+              ? <><span class="muted">{t('VAT ({rate})', { rate: formatRate(o.vat_rate_bps) })}</span><span>{money(o.vat_cents ?? 0)}</span></>
+              : <><span class="muted">{o.tip_cents ? t('Net excl. VAT and tip') : t('Net excl. VAT')}</span><span>{money(invoiceTotal(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0))}</span>
+                 <span class="muted">{t('VAT included ({rate})', { rate: formatRate(o.vat_rate_bps) })}</span><span>{money(o.vat_cents ?? 0)}</span></>
             ) : null}
-            <span class="grand">Total</span><span class="grand">{money(invoiceTotal(o))}</span>
+            <span class="grand">{t('Total')}</span><span class="grand">{money(invoiceTotal(o))}</span>
           </div>
         </div>
         <div class="card">
-          <h2 style="margin-bottom:8px">{digitalOnly || isPickup || isLocker ? 'Delivery' : 'Shipping to'}</h2>
+          <h2 style="margin-bottom:8px">{digitalOnly || isPickup || isLocker ? t('Delivery') : t('Shipping to')}</h2>
           {digitalOnly ? (
-            <p class="muted">Digital: nothing ships. Downloads and keys are on this page and in your email.</p>
+            <p class="muted">{t('Digital: nothing ships. Downloads and keys are on this page and in your email.')}</p>
           ) : isPickup ? (
-            <p class="m-0">Pickup{o.shipping_rate ? ` (${o.shipping_rate})` : ''}{pickup?.area ? `, ${pickup.area}` : ''}. No address was collected.</p>
+            <p class="m-0">{t('Pickup')}{o.shipping_rate ? ` (${o.shipping_rate})` : ''}{pickup?.area ? `, ${pickup.area}` : ''}. {t('No address was collected.')}</p>
           ) : o.pii_erased_at ? (
-            <p class="muted">Shipping details and email removed after delivery.</p>
+            <p class="muted">{t('Shipping details and email removed after delivery.')}</p>
           ) : isLocker ? (
             <div style="line-height:1.6">
-              <div>Locker or parcel shop{o.shipping_rate ? ` (${o.shipping_rate})` : ''}</div>
-              {full ? <div class="mono">{o.buyer_locker}</div> : <p class="muted" style="margin:6px 0 0;font-size:13px">Sign in to see which.</p>}
+              <div>{t('Locker or parcel shop')}{o.shipping_rate ? ` (${o.shipping_rate})` : ''}</div>
+              {full ? <div class="mono">{o.buyer_locker}</div> : <p class="muted" style="margin:6px 0 0;font-size:13px">{t('Sign in to see which.')}</p>}
               <div>{o.buyer_country}</div>
             </div>
           ) : full ? (
@@ -256,13 +257,13 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
           ) : (
             <>
               <div style="line-height:1.6">{[o.buyer_city, o.buyer_country].filter(Boolean).join(', ')}</div>
-              <p class="muted" style="margin:6px 0 0;font-size:13px">Sign in to see the full address.</p>
+              <p class="muted" style="margin:6px 0 0;font-size:13px">{t('Sign in to see the full address.')}</p>
             </>
           )}
           {email ? (
             <>
               <hr />
-              <div class="muted">Emails go to</div>
+              <div class="muted">{t('Emails go to')}</div>
               <div>{email}</div>
             </>
           ) : null}

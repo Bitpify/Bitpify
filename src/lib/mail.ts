@@ -11,6 +11,10 @@ import { parseCustom, templateBody, templateSubject, type TemplateKey } from '..
 import { PAYMENT_INFO_URL } from '../core/store';
 import { explorerUrl, txidList } from './txid';
 import type { PickupView } from './pickup';
+import { withLang } from '../i18n/index.ts';
+
+/** Emails stay in English for now (translated emails are a later step), so a mail built during a /fr/ request keeps English numbers and dates. */
+const english = <A extends unknown[], R>(f: (...a: A) => R) => (...a: A): R => withLang('en', () => f(...a));
 
 export const esc = (s: string) =>
   String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
@@ -96,16 +100,16 @@ function itemsTable(o: OrderView, lines: OrderLine[]) {
 <tr><td style="font-weight:700;padding-top:6px">Total</td><td align="right" style="font-weight:700;padding-top:6px">${money(o.total_cents + (o.shipping_cents ?? 0))}</td></tr></table>${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>Pre-order:</b> ${esc(o.preorder_note)}. We ship when it is ready.</p>` : ''}`;
 }
 
-export function verifyEmail(s: Settings, link: string): Omit<Mail, 'to'> {
+export const verifyEmail = english(function verifyEmail(s: Settings, link: string): Omit<Mail, 'to'> {
   return {
     subject: `Confirm your ${s.store_name} account`,
     html: shell(s, 'Confirm your email', `<p>Tap the button and enter the password you chose to confirm your email address. The link is valid for 48 hours.</p>${btn(link, 'Confirm email')}<p style="color:#71717a;font-size:13px">If you didn't create an account, ignore this email.</p>`),
     text: `Confirm your email: ${link}\n\nIf you didn't create an account, ignore this email.`,
   };
-}
+});
 
 /** Sent instead of a second account when someone signs up with a registered email. */
-export function accountExistsEmail(s: Settings, signIn: string, reset: string): Omit<Mail, 'to'> {
+export const accountExistsEmail = english(function accountExistsEmail(s: Settings, signIn: string, reset: string): Omit<Mail, 'to'> {
   return {
     subject: `Your ${s.store_name} account`,
     html: shell(s, 'You already have an account', `<p>Someone, probably you, tried to create a new account with this email. You already have one.</p>${btn(signIn, 'Sign in')}<p style="color:#71717a;font-size:13px">Forgot your password? <a href="${esc(reset)}" style="color:#c2410c">Reset it here</a>. If this wasn't you, ignore this email: nothing changed.</p>`),
@@ -115,52 +119,52 @@ Forgot your password? ${reset}
 
 If this wasn't you, ignore this email: nothing changed.`,
   };
-}
+});
 
 /** Sent to the NEW address: the change only happens once its owner opens the link and the signed-in shopper confirms. */
-export function emailChangeEmail(s: Settings, link: string): Omit<Mail, 'to'> {
+export const emailChangeEmail = english(function emailChangeEmail(s: Settings, link: string): Omit<Mail, 'to'> {
   return {
     subject: `Confirm your new ${s.store_name} email`,
     html: shell(s, 'Confirm your new email', `<p>Someone, probably you, asked to use this address for a ${esc(s.store_name)} account. Open the link while signed in to finish the change. It is valid for 24 hours.</p>${btn(link, 'Confirm new email')}<p style="color:#71717a;font-size:13px">If it wasn't you, ignore this email: nothing changes.</p>`),
     text: `Confirm your new email: ${link}\n\nOpen it while signed in to your account. If it wasn't you, ignore this email: nothing changes.`,
   };
-}
+});
 
 /** Sent to the shopper's own address after a change to how they sign in. No links, no secrets: it only says something happened. */
-export function securityNoticeEmail(s: Settings, what: string): Omit<Mail, 'to'> {
+export const securityNoticeEmail = english(function securityNoticeEmail(s: Settings, what: string): Omit<Mail, 'to'> {
   return {
     subject: `Security change on your ${s.store_name} account`,
     html: shell(s, 'Your sign-in settings changed', `<p>${esc(what)}</p><p style="color:#888;font-size:13px">If this was you, nothing more to do. If it wasn't, reset your password right away from the sign-in page and contact the shop.</p>`),
     text: `${what}\n\nIf this was you, nothing more to do. If it wasn't, reset your password right away from the sign-in page and contact the shop.`,
   };
-}
+});
 
-export function resetEmail(s: Settings, link: string): Omit<Mail, 'to'> {
+export const resetEmail = english(function resetEmail(s: Settings, link: string): Omit<Mail, 'to'> {
   return {
     subject: `Reset your ${s.store_name} password`,
     html: shell(s, 'Reset your password', `<p>Someone asked to reset the password for this account. The link is valid for 1 hour.</p>${btn(link, 'Choose a new password')}<p style="color:#71717a;font-size:13px">If it wasn't you, ignore this email — your password stays the same.</p>`),
     text: `Reset your password: ${link}\n\nIf it wasn't you, ignore this email.`,
   };
-}
+});
 
-export function loginCodeEmail(s: Settings, code: string): Omit<Mail, 'to'> {
+export const loginCodeEmail = english(function loginCodeEmail(s: Settings, code: string): Omit<Mail, 'to'> {
   const spaced = `${code.slice(0, 3)} ${code.slice(3)}`;
   return {
     subject: `Your ${s.store_name} sign-in code: ${spaced}`,
     html: shell(s, 'Your sign-in code', `<p>Enter this code to sign in. It works once, for 10 minutes.</p><p style="font-size:28px;font-weight:700;letter-spacing:4px;font-family:ui-monospace,Menlo,monospace">${spaced}</p><p style="color:#71717a;font-size:13px">If you did not ask for it, ignore this email: nobody can sign in without the code. Never share it, the shop will never ask you for it.</p>`),
     text: `Your sign-in code: ${spaced}\n\nIt works once, for 10 minutes. If you did not ask for it, ignore this email. Never share it.`,
   };
-}
+});
 
-export function staffResetEmail(s: Settings, link: string): Omit<Mail, 'to'> {
+export const staffResetEmail = english(function staffResetEmail(s: Settings, link: string): Omit<Mail, 'to'> {
   return {
     subject: `Choose a new password for the ${s.store_name} admin`,
     html: shell(s, 'Choose a new password', `<p>The owner of the shop sent you this link to choose a new admin password. It is valid for 24 hours.</p>${btn(link, 'Choose a new password')}<p style="color:#71717a;font-size:13px">If you did not expect it, ignore this email.</p>`),
     text: `The owner sent you a link to choose a new admin password (valid 24 hours): ${link}\n\nIf you did not expect it, ignore this email.`,
   };
-}
+});
 
-export function invoiceEmail(s: Settings, o: OrderView, lines: OrderLine[], checkout: string, statusLink: string): Omit<Mail, 'to'> {
+export const invoiceEmail = english(function invoiceEmail(s: Settings, o: OrderView, lines: OrderLine[], checkout: string, statusLink: string): Omit<Mail, 'to'> {
   const p = paymentPolicy;
   const hold = invoiceRateHoldSentence();
   const t = tpl(s, 'invoice', { ...vOrder(s, o), rate_hold: hold });
@@ -172,20 +176,20 @@ export function invoiceEmail(s: Settings, o: OrderView, lines: OrderLine[], chec
 <p style="color:#71717a;font-size:13px">We ship after ${p.confirmationsBeforeShipment} on-chain confirmations. ${PAYMENT_INFO_URL ? `Read <a href="${esc(PAYMENT_INFO_URL)}" style="color:#c2410c">how paying with Bitcoin works</a>. ` : ''}Order status: <a href="${esc(statusLink)}" style="color:#c2410c">${esc(o.id)}</a></p>`),
     text: `${t.custom ? `${t.text}\n\n` : ''}Order ${o.id}: ${money(o.total_cents + (o.shipping_cents ?? 0))} incl. shipping.\nPay (on-chain Bitcoin): ${checkout}\n${t.custom ? '' : `${hold}\n`}We ship after ${p.confirmationsBeforeShipment} confirmations.\nStatus: ${statusLink}`,
   };
-}
+});
 
 /** Sent when checkout could not open an invoice right away: the items are held and the invoice follows by email. */
-export function orderReceivedEmail(s: Settings, o: OrderView, lines: OrderLine[], link: string): Omit<Mail, 'to'> {
+export const orderReceivedEmail = english(function orderReceivedEmail(s: Settings, o: OrderView, lines: OrderLine[], link: string): Omit<Mail, 'to'> {
   const t = tpl(s, 'received', vOrder(s, o));
   return {
     subject: t.subject,
     html: shell(s, 'We received your order', `${t.html}${itemsTable(o, lines)}${btn(link, 'View order status')}`),
     text: `${t.custom ? `${t.text}\n\n` : ''}We received order ${o.id} and reserved your items. We'll email the Bitcoin invoice shortly.\nStatus: ${link}`,
   };
-}
+});
 
 /** Sent when staff decline an order request. `reason` is the note typed at the time; it is escaped and shown under the template text. */
-export function orderDeclinedEmail(s: Settings, o: OrderView, lines: OrderLine[], reason: string): Omit<Mail, 'to'> {
+export const orderDeclinedEmail = english(function orderDeclinedEmail(s: Settings, o: OrderView, lines: OrderLine[], reason: string): Omit<Mail, 'to'> {
   const t = tpl(s, 'declined', vOrder(s, o));
   const note = reason.trim();
   return {
@@ -193,7 +197,7 @@ export function orderDeclinedEmail(s: Settings, o: OrderView, lines: OrderLine[]
     html: shell(s, 'About your order', `${t.html}${note ? `<p><b>Note from the shop:</b> ${esc(note)}</p>` : ''}${itemsTable(o, lines)}${s.contact_email ? `<p style="color:#71717a;font-size:13px">Questions? Reply to this email or write to ${esc(s.contact_email)}.</p>` : ''}`),
     text: `${t.custom ? `${t.text}\n\n` : ''}We can't accept order ${o.id}. Nothing was charged, and the items are back on sale.${note ? `\n\nNote from the shop: ${note}` : ''}`,
   };
-}
+});
 
 type CartLine = { name: string; variant: string | null; quantity: number; lineCents: number };
 /** The saved cart and its link, as both recovery emails show them. */
@@ -206,7 +210,7 @@ function cartBlock(lines: CartLine[], link: string): { html: string; text: strin
 }
 
 /** Orders → Abandoned checkouts: the saved items and a link that restores the cart. */
-export function recoveryEmail(s: Settings, name: string, lines: CartLine[], link: string): Omit<Mail, 'to'> {
+export const recoveryEmail = english(function recoveryEmail(s: Settings, name: string, lines: CartLine[], link: string): Omit<Mail, 'to'> {
   const t = tpl(s, 'recovery', { store: s.store_name, name: name.split(' ')[0] || 'there' });
   const cart = cartBlock(lines, link);
   return {
@@ -214,13 +218,13 @@ export function recoveryEmail(s: Settings, name: string, lines: CartLine[], link
     html: shell(s, 'Your cart is waiting', `${t.html}${cart.html}`),
     text: `${t.text}\n\n${cart.text}`,
   };
-}
+});
 
 /**
  * The automatic abandoned-checkout email (Bitpify Email → Automations): the owner's designed content, then the cart and
  * its link. A subscriber gets the unsubscribe footer; anyone else is told why they got this one reminder.
  */
-export function cartReminderEmail(s: Settings, m: { subject: string; preheader: string; html: string; text: string }, lines: CartLine[], link: string, unsubLink: string | null): Omit<Mail, 'to'> {
+export const cartReminderEmail = english(function cartReminderEmail(s: Settings, m: { subject: string; preheader: string; html: string; text: string }, lines: CartLine[], link: string, unsubLink: string | null): Omit<Mail, 'to'> {
   const cart = cartBlock(lines, link);
   const body = { ...m, html: `${m.html}${cart.html}`, text: `${m.text}\n\n${cart.text}` };
   if (unsubLink) return marketingEmail(s, body, unsubLink);
@@ -229,10 +233,10 @@ export function cartReminderEmail(s: Settings, m: { subject: string; preheader: 
     html: shell(s, '', body.html, `You get this once because you left items in your cart at ${esc(s.store_name)}.`, m.preheader),
     text: body.text,
   };
-}
+});
 
 /** One nudge for an invoice that is still open. `hoursLeft` is rounded down, never below 1. */
-export function invoiceReminderEmail(s: Settings, o: OrderView, lines: OrderLine[], checkout: string, statusLink: string, hoursLeft: number): Omit<Mail, 'to'> {
+export const invoiceReminderEmail = english(function invoiceReminderEmail(s: Settings, o: OrderView, lines: OrderLine[], checkout: string, statusLink: string, hoursLeft: number): Omit<Mail, 'to'> {
   const left = `${Math.max(1, Math.floor(hoursLeft))} hour${Math.max(1, Math.floor(hoursLeft)) === 1 ? '' : 's'}`;
   const t = tpl(s, 'reminder', { ...vOrder(s, o), time_left: left });
   return {
@@ -241,9 +245,9 @@ export function invoiceReminderEmail(s: Settings, o: OrderView, lines: OrderLine
       `${t.html}${itemsTable(o, lines)}${btn(checkout, 'Pay with Bitcoin')}<p style="color:#71717a;font-size:13px">Already paid? Bitcoin payments can take a while to confirm; you'll get an email once it is confirmed. Order status: <a href="${esc(statusLink)}" style="color:#c2410c">${esc(statusLink)}</a></p>`),
     text: `${t.custom ? `${t.text}\n\n` : ''}Order ${o.id} is still waiting for payment. The invoice closes in about ${left}.\nPay (on-chain Bitcoin): ${checkout}\nStatus: ${statusLink}`,
   };
-}
+});
 
-export function refundEmail(s: Settings, o: OrderView, amount: string, claimLink: string): Omit<Mail, 'to'> {
+export const refundEmail = english(function refundEmail(s: Settings, o: OrderView, amount: string, claimLink: string): Omit<Mail, 'to'> {
   const t = tpl(s, 'refund', { ...vOrder(s, o), amount });
   return {
     subject: t.subject,
@@ -251,13 +255,13 @@ export function refundEmail(s: Settings, o: OrderView, amount: string, claimLink
       `${t.html}${btn(claimLink, 'Claim your refund')}<p style="color:#71717a;font-size:13px">Only you should have this link. The amount is converted to Bitcoin at the rate when it is sent.</p>`),
     text: `${t.custom ? `${t.text}\n\n` : ''}We refunded ${amount} of order ${o.id}. Claim it by entering your Bitcoin address here: ${claimLink}\nWe send it after a quick check. Keep this link private.`,
   };
-}
+});
 
 /**
  * A paid pickup order's collection details (lib/pickup.ts pickupFor, revealed only once paid): where, how, and the
  * code to give at pickup. Nothing here is ever put in an email sent before the payment.
  */
-export function pickupParts(p: PickupView): { html: string; text: string } {
+export const pickupParts = english(function pickupParts(p: PickupView): { html: string; text: string } {
   const where = p.address ?? `Write to us and we'll tell you where to collect it.`;
   const html = `<div style="background:#f4f4f5;border-radius:8px;padding:12px 14px;margin:12px 0;font-size:14px">
 <div style="font-weight:700;margin-bottom:6px">Pickup${p.area ? ` · ${esc(p.area)}` : ''}</div>
@@ -265,9 +269,9 @@ export function pickupParts(p: PickupView): { html: string; text: string } {
 ${p.code ? `<div style="margin-top:10px">Your pickup code: <b style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:18px;letter-spacing:.12em">${esc(p.code)}</b></div>` : ''}</div>`;
   const text = [`Pickup${p.area ? `: ${p.area}` : ''}`, where, p.instructions ?? '', p.code ? `Your pickup code: ${p.code}` : ''].filter(Boolean).join('\n');
   return { html, text };
-}
+});
 
-export function orderPaidEmail(s: Settings, o: OrderView, lines: OrderLine[], link: string, digital?: DigitalBlock | null, digitalOnly = false, pickup?: PickupView | null): Omit<Mail, 'to'> {
+export const orderPaidEmail = english(function orderPaidEmail(s: Settings, o: OrderView, lines: OrderLine[], link: string, digital?: DigitalBlock | null, digitalOnly = false, pickup?: PickupView | null): Omit<Mail, 'to'> {
   const t = tpl(s, 'paid', vOrder(s, o));
   const d = digital?.items.length ? digitalParts(digital) : null;
   const pk = pickup?.revealed ? pickupParts(pickup) : null;
@@ -281,7 +285,7 @@ export function orderPaidEmail(s: Settings, o: OrderView, lines: OrderLine[], li
     html: shell(s, 'Thank you — your payment is confirmed', `${t.html}${pk ? pk.html : ''}${d ? d.html : ''}${itemsTable(o, lines)}${txHtml}${btn(link, 'View order status')}`),
     text: `${t.custom ? `${t.text}\n\n` : ''}Order ${o.id} is paid. ${next}${pk ? `\n\n${pk.text}` : ''}${d ? `\n\n${d.text}` : ''}${txText}\nStatus: ${link}`,
   };
-}
+});
 
 /** The digital part of an order (lib/digital.ts digitalBlock): files with their links, terms and keys. */
 export type DigitalBlock = {
@@ -322,46 +326,46 @@ function digitalParts(d: DigitalBlock): { html: string; text: string } {
 }
 
 /** A review request, some days after delivery (lib/reviews.ts sendReviewRequests). */
-export function reviewRequestEmail(s: Settings, o: OrderView, items: { name: string; url: string }[], link: string): Omit<Mail, 'to'> {
+export const reviewRequestEmail = english(function reviewRequestEmail(s: Settings, o: OrderView, items: { name: string; url: string }[], link: string): Omit<Mail, 'to'> {
   const list = items.map((it) => `<li style="margin:6px 0"><a href="${esc(it.url)}" style="color:#c2410c">${esc(it.name)}</a></li>`).join('');
   return {
     subject: `How is your order from ${s.store_name}?`,
     html: shell(s, 'How did we do?', `<p>Your order ${esc(o.id)} arrived a few days ago. If you have a minute, a short review helps other shoppers, and helps us.</p><ul style="padding-left:18px">${list}</ul><p style="color:#71717a;font-size:13px">Reviews show your first name and initial, and a verified-buyer badge. We read every review before it appears. You can ignore this email: we won't ask again for this order.</p>${btn(link, 'View order')}`),
     text: `Your order ${o.id} arrived a few days ago. If you have a minute, a short review helps other shoppers, and helps us.\n\n${items.map((it) => `${it.name}: ${it.url}`).join('\n')}\n\nReviews show your first name and initial. We read every review before it appears. We won't ask again for this order.\nOrder: ${link}`,
   };
-}
+});
 
 /** Staff "Email downloads again": the links and keys of a paid order. */
-export function downloadsEmail(s: Settings, o: OrderView, d: DigitalBlock, link: string): Omit<Mail, 'to'> {
+export const downloadsEmail = english(function downloadsEmail(s: Settings, o: OrderView, d: DigitalBlock, link: string): Omit<Mail, 'to'> {
   const parts = digitalParts(d);
   return {
     subject: `Your downloads for order ${o.id}`,
     html: shell(s, '', `${parts.html}${btn(link, 'View order')}`),
     text: `Downloads for order ${o.id}:\n\n${parts.text}\n\nOrder: ${link}`,
   };
-}
+});
 
 /** A paid pickup order is ready to collect (staff: Orders → Ready for pickup). Sent only for a paid order. */
-export function pickupReadyEmail(s: Settings, o: OrderView, p: PickupView, link: string): Omit<Mail, 'to'> {
+export const pickupReadyEmail = english(function pickupReadyEmail(s: Settings, o: OrderView, p: PickupView, link: string): Omit<Mail, 'to'> {
   const parts = pickupParts(p);
   return {
     subject: `Order ${o.id} is ready for pickup`,
     html: shell(s, 'Your order is ready for pickup', `<p>Order ${esc(o.id)} is waiting for you. Bring your pickup code.</p>${parts.html}${btn(link, 'View order')}`),
     text: `Order ${o.id} is ready for pickup. Bring your pickup code.\n\n${parts.text}\n\nOrder: ${link}`,
   };
-}
+});
 
 /** Keys that arrive after the payment email (the pool was empty then). */
-export function licenseKeysEmail(s: Settings, o: OrderView, d: DigitalBlock, link: string): Omit<Mail, 'to'> {
+export const licenseKeysEmail = english(function licenseKeysEmail(s: Settings, o: OrderView, d: DigitalBlock, link: string): Omit<Mail, 'to'> {
   const parts = digitalParts({ items: d.items.filter((it) => it.keys.some((k) => k.key)).map((it) => ({ ...it, files: [] })), pendingKeys: d.pendingKeys });
   return {
     subject: `Your license key for order ${o.id}`,
     html: shell(s, 'Your license key is here', `${parts.html.replace('Your downloads', 'License keys')}${btn(link, 'View order')}`),
     text: `License keys for order ${o.id}:\n\n${parts.text}\n\nOrder: ${link}`,
   };
-}
+});
 
-export function orderShippedEmail(s: Settings, o: OrderView, link: string, kind?: 'part'): Omit<Mail, 'to'> {
+export const orderShippedEmail = english(function orderShippedEmail(s: Settings, o: OrderView, link: string, kind?: 'part'): Omit<Mail, 'to'> {
   const tUrl = trackingUrl(o.tracking_carrier ?? '', o.tracking_number ?? '');
   const carrier = CARRIERS[o.tracking_carrier ?? ''] || 'Carrier';
   const t = tpl(s, 'shipped', { ...vOrder(s, o), carrier, tracking: o.tracking_number ?? '' });
@@ -371,15 +375,15 @@ export function orderShippedEmail(s: Settings, o: OrderView, link: string, kind?
       `${t.html}${tUrl ? `<p><a href="${esc(tUrl)}" style="color:#c2410c">Track with ${esc(carrier)}</a></p>` : ''}${btn(link, 'View order status')}`),
     text: `${t.custom ? `${t.text}\n\n` : ''}${kind === 'part' ? `Part of order ${o.id} shipped` : `Order ${o.id} shipped`} with ${carrier}. Tracking: ${o.tracking_number}${tUrl ? `\n${tUrl}` : ''}\nStatus: ${link}`,
   };
-}
+});
 
-export function newsletterConfirmEmail(s: Settings, link: string): Omit<Mail, 'to'> {
+export const newsletterConfirmEmail = english(function newsletterConfirmEmail(s: Settings, link: string): Omit<Mail, 'to'> {
   return {
     subject: `Confirm your ${s.store_name} newsletter subscription`,
     html: shell(s, 'One tap to subscribe', `<p>Confirm you want drops, restocks and shop news by email. You can unsubscribe anytime.</p>${btn(link, 'Yes, subscribe me')}`),
     text: `Confirm your subscription: ${link}`,
   };
-}
+});
 
 /** Very small markdown subset: paragraphs, **bold**, [text](https://url). Input is escaped first. */
 export function renderLite(md: string): string {
@@ -394,14 +398,14 @@ export function renderLite(md: string): string {
     .join('');
 }
 
-export function campaignEmail(s: Settings, subject: string, body: string, unsubLink: string): Omit<Mail, 'to'> {
+export const campaignEmail = english(function campaignEmail(s: Settings, subject: string, body: string, unsubLink: string): Omit<Mail, 'to'> {
   return {
     subject,
     html: shell(s, subject, renderLite(body), `You get this because you subscribed to ${esc(s.store_name)}. <a href="${esc(unsubLink)}" style="color:#71717a">Unsubscribe</a>`),
     text: `${body}\n\n—\nUnsubscribe: ${unsubLink}`,
     headers: { 'List-Unsubscribe': `<${unsubLink}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
   };
-}
+});
 
 
 /**
@@ -409,7 +413,7 @@ export function campaignEmail(s: Settings, subject: string, body: string, unsubL
  * the regular invoice email; these cover the rest. `manage` is the shopper's
  * subscriptions page (sign-in required), so no link here grants access alone.
  */
-export function subscriptionEmail(
+export const subscriptionEmail = english(function subscriptionEmail(
   s: Settings,
   kind: 'renewal_ready' | 'reminder' | 'paused' | 'cancelled',
   v: { item: string; schedule: string; manage: string; orderId?: string; reason?: string },
@@ -450,17 +454,17 @@ export function subscriptionEmail(
     html: shell(s, copy.title, `${copy.body}${btn(v.manage, copy.cta)}<p style="color:#71717a;font-size:13px">You can pause, skip a delivery or cancel at any time from your account.</p>`),
     text: `${copy.text}\n\n${copy.cta}: ${v.manage}`,
   };
-}
+});
 
 /**
  * A Bitpify Email message (lib/email.ts): the rendered blocks inside the shop's
  * frame, the preview line, and the unsubscribe link in the footer and headers.
  */
-export function marketingEmail(s: Settings, m: { subject: string; preheader: string; html: string; text: string }, unsubLink: string): Omit<Mail, 'to'> {
+export const marketingEmail = english(function marketingEmail(s: Settings, m: { subject: string; preheader: string; html: string; text: string }, unsubLink: string): Omit<Mail, 'to'> {
   return {
     subject: m.subject,
     html: shell(s, '', m.html, `You get this because you subscribed to ${esc(s.store_name)}. <a href="${esc(unsubLink)}" style="color:#71717a">Unsubscribe</a>`, m.preheader),
     text: `${m.text}\n\n—\nUnsubscribe: ${unsubLink}`,
     headers: { 'List-Unsubscribe': `<${unsubLink}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
   };
-}
+});
