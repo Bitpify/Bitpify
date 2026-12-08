@@ -100,6 +100,8 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 - Cart page or slide-in drawer, with a discount code box
 - Prices in BTC first with your currency underneath, or fixed BTC prices
 - Server-rendered, with canonical links, structured data, a sitemap and a redirects manager
+- Optional page caching for anonymous visitors (off by default; [docs/html-caching.md](docs/html-caching.md))
+- An optional read-only catalog for AI shopping agents, using the Universal Commerce Protocol (UCP; off by default; [docs/ucp.md](docs/ucp.md))
 
 </td>
 <td width="50%" valign="top">
@@ -204,7 +206,7 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 
 **🧰 Team and operations**
 
-- Staff with per-area access (none, view only or can edit); cost per item is its own permission
+- Staff with per-area access (none, view only or can edit); cost per item is its own permission, and refunds, marking paid and erasing stay with the owner
 - An owner-only activity log of every change
 - Home and Analytics: visitors, sales in BTC, conversion, funnel and top products, with no cookies
 - Signed webhooks for orders, payment issues, subscriptions and reviews, and alerts on ntfy or Telegram
@@ -329,6 +331,7 @@ Prices always come from the products table, never from the browser. BTCPay only 
 | `/admin*` | Home, orders, products, collections, discounts, inventory, customers, analytics, content, Bitpify Email, redirects, settings (including email wording and webhooks) |
 | `/api/cms/*` | Checkout, order summary, discount and shipping preview, store search, analytics beacon, BTCPay and Resend webhooks, checkout prefill, newsletter |
 | `/email/*` | Bitpify Email click counter: counts the click on a link, then redirects |
+| `/.well-known/ucp`, `/ucp/catalog/*` | UCP profile and read-only catalog search for AI shopping agents, when turned on (Online store → Preferences → AI shopping agents) |
 
 </details>
 
@@ -369,7 +372,7 @@ Replacing an invoice marks the previous one Invalid in BTCPay first, so the buye
 - **Encrypted at rest.** Names, emails, addresses and phones are sealed (X25519, HKDF-SHA256, AES-256-GCM, a fresh key per record, bound to its table and row) before they reach D1. Emails get an HMAC blind index, so no plaintext address is stored.
 - **Short-lived.** Customer data is erased on schedule (30 days after delivery); every view or export is logged, and the log is kept for 12 months.
 - **Fails closed.** If keys are missing or broken, every request gets a 503. Without the Cloudflare Access settings, or an explicit `ADMIN_WITHOUT_ACCESS=1`, the admin stays locked.
-- **Locked-down admin.** Cloudflare Access JWT checked in the Worker, PBKDF2 plus pepper, passkeys or authenticator-app codes with recovery codes, `__Host-` cookies, per-area permissions on every route, 2-hour idle timeout, sign-in alerts and an owner-only activity log.
+- **Locked-down admin.** Cloudflare Access JWT checked in the Worker, PBKDF2 plus pepper, passkeys or authenticator-app codes with recovery codes, `__Host-` cookies, per-area permissions on every route (checked on the path the router runs), money actions and erasure kept for the owner, 2-hour idle timeout, sign-in alerts and an owner-only activity log.
 - **Safer passwords.** New passwords are checked against known breaches (only 5 hex characters of the SHA-1 leave the Worker), and shopper sign-in asks for a bot check after repeated failures.
 - **Your data, your call.** Shoppers can download everything held about them and delete their account.
 - **Uploads.** Only raster images, checked by content, served from R2 with a sandboxing CSP.
