@@ -583,7 +583,7 @@ Bitpify **1.0** is feature-complete for a small shop, reviewed internally (inclu
 
 **Planned**
 
-- [x] A multi-language storefront (1.4.0): addresses, switcher, shop, account and email text, translations of your own content, machine translation, and six languages in beta are in. Next (1.4.1): product options and variant names, and theme section text; then native-speaker reviews to take languages out of beta
+- [ ] More languages work (1.4.1): translated product options and variant names, and theme section text you wrote; then native-speaker reviews to take the six beta languages out of beta (the multi-language storefront itself shipped in 1.4.0)
 - [ ] Backorders, price breaks, product modifiers and pre-order deposits
 - [ ] More of the Universal Commerce Protocol (UCP) beyond the read-only catalog shipped in 1.3.0
 - [ ] Gift cards, after a legal check of how stored value is treated

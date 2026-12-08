@@ -4,7 +4,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## 1.4.0 — 2026-12-08
 
-A multi-language storefront. Sell in English plus French, German, Spanish, Portuguese (Portugal), Italian and Ukrainian, each language under its own addresses (`/fr/shop`). Translate your own products, pages, blog and policies by hand or with Google Cloud Translation, and shoppers get their emails in their own language. Everything is off until you turn a second language on in Online store → Preferences → Languages. Read [docs/i18n.md](docs/i18n.md).
+A multi-language storefront. Sell in English plus French, German, Spanish, Portuguese (Portugal), Italian and Ukrainian, each language under its own addresses (`/fr/shop`). Translate your own products, pages, blog and policies by hand or with Google Cloud Translation, and shoppers get their emails in their own language. Extra languages stay off until you turn one on in Online store → Preferences → Languages. Read [docs/i18n.md](docs/i18n.md).
 
 **The six languages other than English are beta:** Claude drafted them, and no native speaker has checked them yet. Have a speaker read your checkout, emails and policies before you rely on one.
 
@@ -12,7 +12,10 @@ A multi-language storefront. Sell in English plus French, German, Spanish, Portu
 1. `git pull && npm ci`, then `npm run upgrade:check`.
 2. **Migration `0056`** (`0056_translations.sql`, additive): a `translations` table and a nullable `orders.lang` column. Run `wrangler d1 migrations apply` **before** `deploy`. Older orders keep `NULL` and read as the default language.
 3. **`nodejs_compat`**: Bitpify now needs `compatibility_flags = ["nodejs_compat"]` in `wrangler.toml`. Bitpify's examples and the Deploy template have it, and `upgrade:check` warns when it is missing. Without it the build stops, and the running version stays up.
-4. Nothing changes for shoppers until you turn a second language on. Emails in English read as before, with small wording tidy-ups (see part 5).
+4. **What changes on a shop that stays English-only:**
+   - English emails have small wording tidy-ups (part 5).
+   - An address starting `/en/…` moves to the plain address.
+   - Addresses under another language's prefix (`/fr/…`) keep working as before, including redirects.
 5. An email you reworded in Settings → Email templates keeps your wording in every language. To have it translated, leave it as built.
 
 ### Added: languages (part 1 of 1.4.0)
@@ -24,9 +27,9 @@ A multi-language storefront. Sell in English plus French, German, Spanish, Portu
 - **French** is the first language, as a draft to be checked by a native speaker.
 - Cached pages are kept per language.
 
-No migration: the new settings have defaults.
+No migration in this part: the new settings have defaults. The release's migration, `0056`, came with part 3.
 
-**Upgrade note:** Bitpify now needs the `nodejs_compat` compatibility flag (`compatibility_flags = ["nodejs_compat"]` in `wrangler.toml`). Bitpify's examples and the Deploy template have had it since 1.0, but nothing used it before: if your own config lacks it, add it before deploying, or the build stops (the running version stays up). `npm run upgrade:check` warns when it is missing.
+**Upgrade note** (also step 3 of *Upgrading from 1.3.x* above, which lists every step for the release): Bitpify now needs the `nodejs_compat` compatibility flag (`compatibility_flags = ["nodejs_compat"]` in `wrangler.toml`). Bitpify's examples and the Deploy template have had it since 1.0, but nothing used it before: if your own config lacks it, add it before deploying, or the build stops (the running version stays up). `npm run upgrade:check` warns when it is missing.
 
 ### Added: translating your own content (part 3 of 1.4.0)
 - A **Translate** button on every product, collection, page, blog post and policy, and on each blog, while a second language is on. One form per language, with the default language's text under each field. An empty field shows the default language's text.
