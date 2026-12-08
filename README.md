@@ -574,13 +574,14 @@ Bitpify **1.0** is feature-complete for a small shop, reviewed internally (inclu
 **Still open**
 
 - [ ] Lawyer review of the contributor agreement and the trademark policy, then switch the CLA bot on ([CLA.md](CLA.md), [TRADEMARKS.md](TRADEMARKS.md))
-- [ ] Accessibility, manual half: contrast, focus visuals and a screen-reader pass on the storefront, checkout and admin
+- [ ] Accessibility: a screen-reader pass (NVDA, VoiceOver) on the storefront, checkout and admin. Contrast, focus rings and keyboard paths are checked by tests since 1.3.0.
 - [ ] Human security audit of payments, the BTCPay webhook, admin sign-in and customer-data encryption, then fixes
 
 **Planned**
 
-- [ ] An HTML caching policy for the storefront, backorders, price breaks, product modifiers and pre-order deposits
-- [ ] Universal Commerce Protocol (UCP), starting with a read-only catalog, so AI shopping agents can find products
+- [ ] A multi-language storefront (1.4.0)
+- [ ] Backorders, price breaks, product modifiers and pre-order deposits
+- [ ] More of the Universal Commerce Protocol (UCP) beyond the read-only catalog shipped in 1.3.0
 - [ ] Gift cards, after a legal check of how stored value is treated
 - [ ] **Bitpify.com managed hosting** for merchants who do not want to run their own Cloudflare account. Self-hosting stays free and AGPL.
 
