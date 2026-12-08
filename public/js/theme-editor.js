@@ -302,7 +302,7 @@
     var r = anchor.getBoundingClientRect();
     popFrom = anchor;
     popEl = h('div', { class: 'pop', role: 'menu' }, items.map(function (it) {
-      return h('button', { type: 'button', role: 'menuitem', disabled: it.disabled, onclick: function () { closePop(true); it.run(); } },
+      return h('button', { type: 'button', role: 'menuitem', disabled: it.disabled, onclick: function () { closePop(); it.run(); } },
         h('span', null, it.label, it.sub ? h('span', { class: 'sub', text: it.sub }) : null));
     }));
     popEl.addEventListener('keydown', popKeys);
@@ -318,19 +318,20 @@
     var items = [].slice.call(popEl.querySelectorAll('button:not([disabled])'));
     var i = items.indexOf(document.activeElement);
     if (e.key === 'Escape') { e.preventDefault(); closePop(); return; }
-    if (e.key === 'Tab') { closePop(true); return; }
+    // Back on the menu button first, so Tab moves on from there.
+    if (e.key === 'Tab') { closePop(); return; }
     if (!items.length) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
     else if (e.key === 'Home') { e.preventDefault(); items[0].focus(); }
     else if (e.key === 'End') { e.preventDefault(); items[items.length - 1].focus(); }
   }
-  /** Close the menu; focus returns to its button unless the caller moves it on (an item ran, or Tab left). */
-  function closePop(keepFocus) {
+  /** Close the menu. If focus was in it, it goes back to the menu button (so a dialog an item opens returns there too). */
+  function closePop() {
     if (!popEl) return;
     var inside = popEl.contains(document.activeElement);
     popEl.remove(); popEl = null; document.removeEventListener('click', closePopOutside);
-    if (!keepFocus && inside && popFrom && popFrom.focus && document.contains(popFrom)) popFrom.focus();
+    if (inside && popFrom && popFrom.focus && document.contains(popFrom)) popFrom.focus();
     popFrom = null;
   }
   function closePopOutside(e) { if (popEl && !popEl.contains(e.target)) closePop(); }

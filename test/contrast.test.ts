@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { AA, contrast, mixOklab, mutedMix, SURFACE_PCT } from "../src/theme/contrast.ts";
+import { AA, contrast, mixOklab, mutedMix, SURFACE_PCTS } from "../src/theme/contrast.ts";
 import { DEFAULT_SCHEMES } from "../src/theme/defaults.ts";
 import { themeCss } from "../src/theme/css.ts";
 import { defaultTheme } from "../src/theme/defaults.ts";
@@ -22,16 +22,16 @@ test("the maths matches known values", () => {
 
 test("every built-in scheme reaches AA: text, muted text, buttons and links", () => {
   for (const s of DEFAULT_SCHEMES) {
-    const surface = mixOklab(s.background, SURFACE_PCT, s.text);
     const { text2, text3 } = mutedMix(s);
     const t2 = mixOklab(s.text, text2, s.background), t3 = mixOklab(s.text, text3, s.background);
     const checks: [string, number][] = [
       ["text on background", contrast(s.text, s.background)],
-      ["text on surface", contrast(s.text, surface)],
       ["--text-2 on background", contrast(t2, s.background)],
-      ["--text-2 on surface", contrast(t2, surface)],
       ["--text-3 on background", contrast(t3, s.background)],
-      ["--text-3 on surface", contrast(t3, surface)],
+      ...SURFACE_PCTS.flatMap((p, i): [string, number][] => {
+        const panel = mixOklab(s.background, p, s.text), name = ["--surface", "--surface-2", "--surface-3"][i];
+        return [[`text on ${name}`, contrast(s.text, panel)], [`--text-2 on ${name}`, contrast(t2, panel)], [`--text-3 on ${name}`, contrast(t3, panel)]];
+      }),
       ["button text on accent", contrast(s.accentText, s.accent)],
       ["accent (links, prices) on background", contrast(s.accent, s.background)],
     ];

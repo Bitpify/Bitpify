@@ -42,16 +42,19 @@ export function contrast(a: string | Rgb, b: string | Rgb): number {
 
 /** WCAG AA for normal text. */
 export const AA = 4.5;
-/** The surface muted text is checked against: `--surface` (95% background), the lightest panel colour text sits on. */
-export const SURFACE_PCT = 95;
+/**
+ * The panel colours css.ts derives (`--surface`, `--surface-2`, `--surface-3`: this much background, the rest text).
+ * Muted text is checked on all of them; the last is the one furthest from the background.
+ */
+export const SURFACE_PCTS = [95, 92.5, 89.5] as const;
 
 /**
  * How much text colour the muted shades mix in (`--text-2`, `--text-3`): the defaults, raised in steps of 2 until the
- * shade reaches AA on the background and on --surface. A scheme whose own text can't reach AA gets plain text (100).
+ * shade reaches AA on the background and on every panel colour. A scheme whose own text can't reach AA gets plain text (100).
  */
 export function mutedMix(s: { background: string; text: string }): { text2: number; text3: number } {
-  const surface = mixOklab(s.background, SURFACE_PCT, s.text);
-  const ok = (p: number) => { const c = mixOklab(s.text, p, s.background); return contrast(c, s.background) >= AA && contrast(c, surface) >= AA; };
+  const panels = SURFACE_PCTS.map((p) => mixOklab(s.background, p, s.text));
+  const ok = (p: number) => { const c = mixOklab(s.text, p, s.background); return contrast(c, s.background) >= AA && panels.every((x) => contrast(c, x) >= AA); };
   let text3 = 62;
   while (text3 < 100 && !ok(text3)) text3 += 2;
   let text2 = Math.max(76, text3 + 10);
