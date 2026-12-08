@@ -240,7 +240,7 @@ r.get('/new', async (c) => {
         <div class="card">
           <h2 class="mb-12">Next step</h2>
           <label class="radio-card"><input type="radio" name="next" value="request" checked /><div><b>Save as order request</b><div class="muted">Then quote shipping and send the BTCPay invoice from the order page.</div></div></label>
-          <label class="radio-card"><input type="radio" name="next" value="paid" /><div><b>Already paid</b><div class="muted">Paid outside BTCPay — marks it paid right away.</div></div></label>
+          {isOwner(c.var.admin) ? <label class="radio-card"><input type="radio" name="next" value="paid" /><div><b>Already paid</b><div class="muted">Paid outside BTCPay — marks it paid right away.</div></div></label> : null}
           <button class="btn btn-primary btn-block mt-8" type="submit">Create order</button>
         </div>
       </div>
@@ -250,6 +250,11 @@ r.get('/new', async (c) => {
 
 r.post('/new', async (c) => {
   const f = await c.req.parseBody();
+  // "Already paid" marks the order paid without a BTCPay payment: the owner's decision, like Mark paid on the order page.
+  if (f.next === 'paid' && !isOwner(c.var.admin)) {
+    flash(c, 'err', 'Only the store owner can create an order as already paid. Save it as an order request instead.');
+    return c.redirect('/admin/orders/new', 303);
+  }
   const lines = Object.entries(f)
     .filter(([k, v]) => k.startsWith('qty_') && parseInt(String(v), 10) > 0)
     .map(([k, v]) => ({ slug: k.slice(4), quantity: parseInt(String(v), 10) }));

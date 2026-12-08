@@ -210,7 +210,7 @@ export type FlashKind = 'ok' | 'err' | 'warn' | 'info';
 export type Flash = { kind: FlashKind; msg: string; field?: string; cta?: { label: string; href: string } };
 const KINDS: FlashKind[] = ['ok', 'err', 'warn', 'info'];
 const FIELD_RE = /^[A-Za-z0-9_]{1,60}$/;
-const sameSitePath = (h: string) => /^\/(?!\/)[^\s]{0,300}$/.test(h);
+const sameSitePath = (h: string) => /^\/(?![/\\])[^\s]{0,300}$/.test(h);
 
 /**
  * The message shown after a redirect. `field` names the form field an error is about (the admin shows it under that

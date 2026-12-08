@@ -11,6 +11,7 @@ import type { AppEnv, OrderView } from '../../types';
 import { flash } from '../../lib/auth';
 import { fmtDate, relTime, str } from '../../lib/util';
 import { getOrder, invoiceTotal, ORDER_SELECT } from '../../lib/orders';
+import { isOwner } from '../../lib/permissions';
 import { acceptUnderpayment, issueActions, issueLabel, refundIssue, refundPlan, resolveIssue } from '../../lib/issues';
 import { mailConfigured } from '../../lib/mail';
 import { appOfShop, noRefundMessage } from '../../lib/paymentApp';
@@ -82,7 +83,9 @@ r.get('/', async (c) => {
 r.get('/:id', async (c) => {
   const o = await getOrder(c.env.DB, c.req.param('id'));
   if (!o || !o.issue) return c.notFound();
-  const acts = issueActions(o);
+  // Refunding and accepting move money: the owner's (lib/permissions.ts). Staff see the issue and can resolve it.
+  const owner = isOwner(c.var.admin);
+  const acts = issueActions(o).filter((a) => owner || a === 'resolve');
   const plan = refundPlan(o);
   const mail = mailConfigured(c.env);
   const app = appOfShop(c.var.settings, c.env);
@@ -119,6 +122,9 @@ r.get('/:id', async (c) => {
           <label class="check"><input type="checkbox" name="email" value="1" checked={mail} disabled={!mail} /> Email the buyer the claim link{mail ? '' : ' (email is not set up)'}</label>
           <button class="btn mt-16" type="submit">Create the refund</button>
         </form>
+      ) : null}
+      {!owner && issueActions(o).some((a) => a !== 'resolve') ? (
+        <div class="card"><p class="muted m-0">Refunding or accepting the payment is up to the store owner. Ask them, or mark the issue resolved once it is handled.</p></div>
       ) : null}
       {acts.includes('resolve') ? (
         <form class="card" method="post" action={`/admin/orders/issues/${o.id}/resolve`}>
