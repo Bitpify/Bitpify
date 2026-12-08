@@ -38,8 +38,9 @@ const shirt = product("shirt", {
 const bar = product("silver-bar", { name: "Silver Bar", priceCents: 5900, compareAtCents: 6500, minPriceCents: 5900, maxPriceCents: 5900, productType: "Bar" });
 const draft = product("secret-draft", { name: "Silver Secret", status: "draft" });
 const unpriced = product("btc-only", { name: "Silver BTC", priceUnit: "btc", unpriced: true, priceCents: 0 });
+const pwyw = product("silver-tip-jar", { name: "Silver Tip Jar", pwyw: { unit: "fiat", min: 100, suggested: 500, max: 10000 } });
 const cat: Catalog = {
-  products: [shirt, bar, draft, unpriced], shopUrl: SHOP, currency: "EUR",
+  products: [shirt, bar, draft, unpriced, pwyw], shopUrl: SHOP, currency: "EUR",
   stock: { shirt: 5, "shirt:aaaaaaa1": 0, "shirt:aaaaaaa2": 3, "shirt:aaaaaaa3": 2, "shirt:aaaaaaa4": 0, "silver-bar": 10, "secret-draft": 5, "btc-only": 5 },
 };
 
@@ -55,7 +56,7 @@ test("the profile is a valid business profile advertising only catalog search an
 test("search finds active products only, in minor units of the store currency", () => {
   const r: any = search({ query: "silver" }, cat);
   valid("shopping/catalog_search.json#/$defs/search_response", r);
-  assert.deepEqual(r.products.map((p: any) => p.id), ["silver-bar"], "no draft, no BTC product without a rate");
+  assert.deepEqual(r.products.map((p: any) => p.id), ["silver-bar"], "no draft, no BTC product without a rate, no pay what you want");
   const p = r.products[0];
   assert.deepEqual(p.price_range.min, { amount: 5900, currency: "EUR" });
   assert.deepEqual(p.variants[0].list_price, { amount: 6500, currency: "EUR" });
@@ -142,7 +143,7 @@ test("product: full detail with effective selections and availability signals", 
 });
 
 test("product: not found is a business error (HTTP 200 body), drafts included", () => {
-  for (const id of ["nope", "secret-draft", "btc-only"]) {
+  for (const id of ["nope", "secret-draft", "btc-only", "silver-tip-jar"]) {
     const r: any = getProduct({ id }, cat);
     valid("common/types/error_response.json", r);
     assert.equal(r.ucp.status, "error");
@@ -150,4 +151,27 @@ test("product: not found is a business error (HTTP 200 body), drafts included", 
     assert.equal(r.messages[0].severity, "unrecoverable");
   }
   for (const bad of [{}, { id: "" }, { id: "shirt", selected: "Blue" }, { id: "shirt", preferences: [1] }]) assert.ok("bad" in (getProduct(bad, cat) as object), JSON.stringify(bad));
+});
+
+test("route: suspended → 503, off or locked → 404, before any database work", async () => {
+  const { Hono } = await import("hono");
+  const { default: ucp } = await import("../src/routes/ucp.ts");
+  const app = (settings: object) => { const a = new Hono<any>(); a.use("*", async (c, next) => { c.set("settings", settings); await next(); }); a.route("/", ucp); return a; };
+  const on = { ucp_catalog: 1, storefront_lock: 0 };
+  const post = { method: "POST", headers: { "ucp-agent": 'profile="https://agent.example.com/p"', "request-id": "1" }, body: "{}" };
+  let r = await app(on).request("/.well-known/ucp", {}, { STORE_SUSPENDED: "1" });
+  assert.equal(r.status, 503);
+  r = await app(on).request("/ucp/catalog/search", post, { STORE_SUSPENDED: "1" });
+  assert.equal(r.status, 503);
+  for (const s of [{ ucp_catalog: 0, storefront_lock: 0 }, { ucp_catalog: 1, storefront_lock: 1 }]) {
+    assert.equal((await app(s).request("/.well-known/ucp", {}, {})).status, 404);
+    assert.equal((await app(s).request("/ucp/catalog/lookup", post, {})).status, 404);
+  }
+});
+
+test("route: only the UCP calls skip the theme", async () => {
+  const { isUcpCall } = await import("../src/routes/ucp.ts");
+  assert.ok(isUcpCall("GET", "/.well-known/ucp") && isUcpCall("POST", "/ucp/catalog/search") && isUcpCall("POST", "/ucp/catalog/product"));
+  for (const [m, p] of [["GET", "/.well-known/security.txt"], ["GET", "/ucp/catalog/search"], ["POST", "/ucp/catalog/other"], ["GET", "/ucp"], ["POST", "/.well-known/ucp"]])
+    assert.ok(!isUcpCall(m, p), `${m} ${p}`);
 });

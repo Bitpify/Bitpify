@@ -20,16 +20,17 @@ There is no cart, checkout, order or payment capability, and `payment_handlers` 
 | `POST /ucp/catalog/lookup` | Lookup by ids (at most 50 per request) |
 | `POST /ucp/catalog/product` | One product in full |
 
-Every `POST` needs the `UCP-Agent` and `Request-Id` headers, as the spec requires, and a JSON body of at most 32 KB. Missing headers, bad JSON or a malformed request get `400` with a UCP error body; more than 60 requests a minute from one IP get `429`. A product that can't be found is a business outcome: `200` with `ucp.status: "error"` and a `not_found` message.
+Every `POST` needs the `UCP-Agent` and `Request-Id` headers, as the spec requires, and a JSON body of at most 32 KB (reading stops at the limit). Missing headers, bad JSON or a malformed request get `400` with a UCP error body; more than 60 requests a minute from one IP get `429`. A product that can't be found is a business outcome: `200` with `ucp.status: "error"` and a `not_found` message.
 
 ## What an agent sees
 
 Exactly what any visitor sees on the shop, nothing more:
 
 - **Active products only.** Drafts and archived products are never listed and are "not found" by id.
+- **No pay-what-you-want products.** UCP has no way to say the buyer chooses the price, and the minimum would read as the price, so they are left out.
 - **Prices** in the store currency, in minor units (cents). A product priced in BTC is converted at the current rate, as the storefront shows it; while there is no usable rate it is left out.
 - **Stock** as available or not (`in_stock`, `out_of_stock`, or `preorder` when the product has a pre-order note). No counts.
-- Product and variant ids are the product's handle and the variant's key (`handle:id`), the same ones the storefront and the cart use. SKUs can be looked up too.
+- Product and variant ids are the product's handle and the variant's key (`handle:id`), the same ones the storefront and the cart use. Each variant's SKU is included and can be looked up, as in the product page's structured data for single-variant products: leave the SKU empty if it is an internal code you don't want shown.
 - Description as plain text, images as absolute URLs, the product type as its category, tags, and the review average when reviews are on.
 
 The price filter in search is in minor units of the store currency. A request that names another currency in `context.currency` gets the price filter ignored, with a `filter_ignored` warning: Bitpify does not convert between fiat currencies.

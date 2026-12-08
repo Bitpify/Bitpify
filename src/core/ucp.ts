@@ -63,8 +63,11 @@ export const errorResponse = (cap: string, code: string, content: string) =>
 
 // ── Products ────────────────────────────────────────────────────────────────
 
-/** Products an agent may see: what the storefront lists, minus BTC-priced ones that can't be priced right now. */
-export const visible = (products: readonly Product[]) => products.filter((p) => p.status === 'active' && !p.unpriced);
+/**
+ * Products an agent may see: what the storefront lists, minus BTC-priced ones that can't be priced right now and
+ * pay-what-you-want ones (UCP has no way to say "you choose the price", and the minimum would read as the price).
+ */
+export const visible = (products: readonly Product[]) => products.filter((p) => p.status === 'active' && !p.unpriced && !p.pwyw);
 
 const abs = (shopUrl: string, image: string | null | undefined) => {
   const path = productImageUrl(image);

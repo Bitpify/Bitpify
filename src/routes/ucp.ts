@@ -31,6 +31,30 @@ function closed(c: Context<AppEnv>): Response | null {
   return null;
 }
 
+/** True for the requests this router answers, so index.tsx skips loading the theme for them (and only them). */
+export const isUcpCall = (method: string, path: string) =>
+  ((method === 'GET' || method === 'HEAD') && path === '/.well-known/ucp') || (method === 'POST' && /^\/ucp\/catalog\/(search|lookup|product)$/.test(path));
+
+/** The body as text, or null when it is over `max` bytes. Stops reading at the limit, so a huge body is never buffered. */
+async function readCapped(req: Request, max: number): Promise<string | null> {
+  if (Number(req.headers.get('content-length') ?? 0) > max) return null;
+  if (!req.body) return '';
+  const reader = req.body.getReader();
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > max) { await reader.cancel().catch(() => {}); return null; }
+    parts.push(value);
+  }
+  const all = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) { all.set(p, at); at += p.byteLength; }
+  return new TextDecoder().decode(all);
+}
+
 ucp.get('/.well-known/ucp', (c) => closed(c) ?? c.json(profile(SHOP_URL), 200, { ...HEADERS, 'cache-control': 'public, max-age=60', 'access-control-allow-origin': '*' }));
 
 /** A transport error (HTTP 4xx) in the UCP envelope. */
@@ -53,8 +77,8 @@ function handler(cap: string, run: (body: unknown, cat: Catalog) => object) {
     // UCP-Agent and Request-Id are required on every REST call (rest.openapi.json).
     if (!c.req.header('ucp-agent') || !c.req.header('request-id')) return transportError(c, cap, 400, 'invalid_request', 'The UCP-Agent and Request-Id headers are required.');
     if (!(await claimIpSlot(c.env.DB, await ipKey(c, 'ucp'), PER_MIN, Date.now(), 60_000))) return transportError(c, cap, 429, 'rate_limited', 'Too many requests. Try again in a minute.');
-    const text = await c.req.text();
-    if (text.length > MAX_BODY) return transportError(c, cap, 400, 'request_too_large', 'The request body is too large.');
+    const text = await readCapped(c.req.raw, MAX_BODY);
+    if (text === null) return transportError(c, cap, 400, 'request_too_large', 'The request body is too large.');
     let body: unknown;
     try { body = JSON.parse(text || '{}'); } catch { return transportError(c, cap, 400, 'invalid_request', 'The body is not valid JSON.'); }
     const out = run(body, await catalog(c)) as Record<string, unknown>;

@@ -4069,15 +4069,17 @@ console.log('UCP catalog for AI agents (routes/ucp.ts)');
   const prof = await r.json();
   ok(r.status === 200 && valid('profile.json', prof) && prof.ucp.services['dev.ucp.shopping'][0].endpoint.endsWith('/ucp'), 'the profile is served and valid');
   // Visitors' view only: drafts never show.
-  const draft = one("SELECT slug FROM products WHERE status != 'active' LIMIT 1")?.slug;
+  const draft = 'ucp-draft-probe';
+  sql(`INSERT INTO products (slug, name, price_cents, status, sort_key, created_at, updated_at) VALUES ('${draft}', 'Silver UCP Draft', 1000, 'draft', 999, 0, 0)`);
   const bar = one("SELECT slug, name, price_cents FROM products WHERE slug = 'silver-bar-1oz'");
   let s = await call('search', { query: 'silver', pagination: { limit: 50 } });
   ok(s.status === 200 && valid('shopping/catalog_search.json#/$defs/search_response', s.json) && s.headers.get('request-id') === 'e2e-1' && s.headers.get('cache-control') === 'no-store', 'search answers with a valid response', JSON.stringify(s.json).slice(0, 300));
   const hit = s.json.products.find((p) => p.id === 'silver-bar-1oz');
   ok(!!hit && hit.title === bar.name && hit.variants[0].price.amount === bar.price_cents && hit.price_range.min.currency.length === 3, 'prices are the shop’s, in minor units');
-  s = await call('lookup', { ids: ['silver-bar-1oz', ...(draft ? [draft] : []), 'no-such-thing'] });
+  s = await call('lookup', { ids: ['silver-bar-1oz', draft, 'no-such-thing'] });
   ok(s.status === 200 && valid('shopping/catalog_lookup.json#/$defs/lookup_response', s.json) && s.json.products.length === 1 && s.json.messages.every((m) => m.code === 'not_found'), 'lookup finds active products and reports the rest as not found');
-  s = await call('product', { id: draft || 'no-such-thing' });
+  ok(!s.json.products.some((p) => p.id === draft) && !(await call('search', { query: 'silver ucp draft' })).json.products.length, 'a draft is in no search');
+  s = await call('product', { id: draft });
   ok(s.status === 200 && s.json.ucp.status === 'error' && s.json.messages[0].code === 'not_found', 'a draft product is not found');
   s = await call('product', { id: 'silver-bar-1oz' });
   ok(s.status === 200 && valid('shopping/catalog_lookup.json#/$defs/get_product_response', s.json), 'product detail is valid');
@@ -4088,6 +4090,14 @@ console.log('UCP catalog for AI agents (routes/ucp.ts)');
   sql("INSERT INTO cms_settings(key, value) VALUES ('storefront_lock', '1') ON CONFLICT(key) DO UPDATE SET value = '1'");
   ok((await call('search', { query: 'silver' })).status === 404 && (await fetch(`${W}/.well-known/ucp`)).status === 404, 'a password-protected store tells agents nothing');
   sql("UPDATE cms_settings SET value = '0' WHERE key = 'storefront_lock'");
+  r = await fetch(`${W}/ucp/catalog/search`, { method: 'POST', headers: H, body: JSON.stringify({ query: 'x'.repeat(40_000) }) });
+  ok(r.status === 400 && (await r.json()).messages[0].code === 'request_too_large', 'a body over 32 KB is refused');
+  // The per-IP budget: 60 calls a minute. Earlier calls in this section count towards it.
+  let codes = [];
+  for (let i = 0; i < 61; i++) codes.push((await call('lookup', { ids: ['silver-bar-1oz'] })).status);
+  ok(codes.includes(429) && codes.indexOf(429) <= 60 && codes.slice(codes.indexOf(429)).every((c) => c === 429), 'past 60 calls a minute from one IP, agents get 429', codes.join(','));
+  sql(`DELETE FROM cms_login_attempts WHERE key LIKE 'ucp%'`);
+  sql(`DELETE FROM products WHERE slug = '${draft}'`);
   await admin.post('/admin/theme/preferences/agents', {});
   ok((await call('search', { query: 'silver' })).status === 404, 'turned off, it stops at once');
 }

@@ -40,7 +40,7 @@ import { deliverDueWebhooks } from './lib/webhooks';
 import { findRedirect } from './core/redirects';
 import { storefrontLock } from './lib/storefrontLock';
 import { storeSuspended, suspendedStore } from './lib/managed';
-import ucp from './routes/ucp';
+import ucp, { isUcpCall } from './routes/ucp';
 import { htmlCache } from './lib/htmlCache';
 import { rateFreshUntil } from './lib/btcRate';
 
@@ -114,8 +114,8 @@ app.use('*', async (c, next) => {
   const preview = previewOf(c.req.raw);
   c.set('themeEditor', !!preview);
   if (preview) c.set('theme', preview.theme);
-  else if (!/^\/(admin|api|health|ucp|\.well-known)(\/|$)/.test(c.req.path)) c.set('theme', await loadLiveTheme(c.env.DB, c.var.settings));
-  c.set('policies', preview || !/^\/(admin|api|health|ucp|\.well-known)(\/|$)/.test(c.req.path) ? await policyLinks(c.env.DB) : []);
+  else if (!(/^\/(admin|api|health)(\/|$)/.test(c.req.path) || isUcpCall(c.req.method, c.req.path))) c.set('theme', await loadLiveTheme(c.env.DB, c.var.settings));
+  c.set('policies', preview || !(/^\/(admin|api|health)(\/|$)/.test(c.req.path) || isUcpCall(c.req.method, c.req.path)) ? await policyLinks(c.env.DB) : []);
   await next();
 });
 
