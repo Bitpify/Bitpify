@@ -108,7 +108,7 @@ test("collections, pages, blogs, posts and policies are translated the same way"
   assert.equal((await getPage(db, "about"))?.title, "About us", "the admin still reads the default language");
 });
 
-test("reading many ids at once uses one query per entity and language", async () => {
+test("a long list of ids is read in chunks", async () => {
   const ids = Array.from({ length: 120 }, (_, i) => `p${i}`);
   const tr = await readTranslations(db, "product", [...ids, "silver-bar"], "fr");
   assert.equal(tr.get("silver-bar")?.name, "Lingot d'argent");

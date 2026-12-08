@@ -51,25 +51,21 @@ export const TRANSLATABLE: Record<Entity, readonly FieldDef[]> = {
 /** A translation row's id is at most 80 characters: slugs and handles are capped at 80 by their tables' CHECKs (0006, 0009, 0011). */
 const validId = (id: string) => id.length >= 1 && id.length <= 80;
 
-/**
- * Above this many ids, read every translation of the entity in the language rather than binding each id (D1 caps
- * bound parameters at 100). Only full catalogue loads get there; the table holds one row per translated field, so a
- * shop with thousands of translated products would want a paged read here.
- */
-const MAX_IN = 90;
+/** Ids bound per query (D1 caps bound parameters at 100): a long list is read in chunks, in one batch. */
+const CHUNK = 90;
 
 /** Translations of `ids` in `lang`: id → field → value. Empty values are never stored, so every value here is shown. */
 export async function readTranslations(db: D1Database, entity: Entity, ids: readonly string[], lang: Lang): Promise<Map<string, Record<string, string>>> {
   const wanted = [...new Set(ids)].filter(validId);
   const out = new Map<string, Record<string, string>>();
   if (!wanted.length) return out;
-  const stmt = wanted.length > MAX_IN
-    ? db.prepare('SELECT entity_id, field, value FROM translations WHERE entity = ?1 AND lang = ?2').bind(entity, lang)
-    : db.prepare(`SELECT entity_id, field, value FROM translations WHERE entity = ?1 AND lang = ?2 AND entity_id IN (${wanted.map((_, i) => `?${i + 3}`).join(', ')})`)
-      .bind(entity, lang, ...wanted);
-  const { results } = await stmt.all<{ entity_id: string; field: string; value: string }>();
+  const chunks: string[][] = [];
+  for (let i = 0; i < wanted.length; i += CHUNK) chunks.push(wanted.slice(i, i + CHUNK));
+  const read = await db.batch<{ entity_id: string; field: string; value: string }>(chunks.map((ids) =>
+    db.prepare(`SELECT entity_id, field, value FROM translations WHERE entity = ?1 AND lang = ?2 AND entity_id IN (${ids.map((_, i) => `?${i + 3}`).join(', ')})`)
+      .bind(entity, lang, ...ids)));
   const fields = new Set(TRANSLATABLE[entity].map((f) => f.field));
-  for (const r of results ?? []) {
+  for (const r of read.flatMap((x) => x.results ?? [])) {
     if (!fields.has(r.field) || !r.value.trim()) continue;
     const row = out.get(r.entity_id) ?? {};
     row[r.field] = r.value;

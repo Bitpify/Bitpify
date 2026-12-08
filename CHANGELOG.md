@@ -27,7 +27,7 @@ No migration: the new settings have defaults.
 - Your own pages, blog posts and policies are listed in every language again (hreflang links and sitemap alternates).
 - Orders record the language of the checkout page, for translated emails later.
 - Translations need the permission of the item's own page and are logged. Deleting an item deletes its translations.
-- Not yet: product options and variant names, theme section text and machine translation.
+- Not yet: product options and variant names, cart-drawer line names looked up from another page, theme section text and machine translation.
 
 **Migration `0056` (`0056_translations.sql`)**, additive: a `translations` table and a nullable `orders.lang` column. Run `wrangler d1 migrations apply` before deploying.
 

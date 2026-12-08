@@ -114,6 +114,7 @@ export function translateRoutes(entity: Entity) {
                   const id = `tr-${f.field}`;
                   return (
                     <div class="field">
+                      {cur ? <input type="hidden" name={`had_${f.field}`} value="1" /> : null}
                       <label for={id}>{f.label}{cur?.source === 'machine' ? <span class="badge" style="margin-left:6px">Machine translation</span> : null}</label>
                       {f.multiline
                         ? <textarea id={id} name={f.field} rows={f.markdown ? 10 : 3} maxlength={f.max} lang={lang} class={f.markdown ? 'mono-ish' : undefined}>{cur?.value ?? ''}</textarea>
@@ -141,8 +142,14 @@ export function translateRoutes(entity: Entity) {
     const action = translatePath(entity, src.id);
     if (!lang) { flash(c, 'err', 'That language is not on.'); return c.redirect(action, 303); }
     // Only plain text fields: a file or a repeated field is skipped, never read as an empty value (which would delete).
+    // An empty field deletes only a translation this form showed (had_<field>): one added by someone else since the
+    // form was opened is kept, not erased by an empty box.
     const values: Record<string, string> = {};
-    for (const f of TRANSLATABLE[entity]) if (typeof b[f.field] === 'string') values[f.field] = b[f.field] as string;
+    for (const f of TRANSLATABLE[entity]) {
+      const v = b[f.field];
+      if (typeof v !== 'string' || (!v.trim() && b[`had_${f.field}`] !== '1')) continue;
+      values[f.field] = v;
+    }
     const stmts = saveStatements(c.env.DB, entity, src.id, lang, values);
     if (!stmts.length) { flash(c, 'err', 'Nothing to save.'); return c.redirect(`${action}?lang=${lang}`, 303); }
     await c.env.DB.batch(stmts);
