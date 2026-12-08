@@ -90,6 +90,7 @@ export type SubStatus = "pending" | "active" | "paused" | "cancelled";
 export type PauseReason = "" | "customer" | "unpaid" | "stock" | "shipping" | "staff";
 
 /** Plain-language status for shoppers and staff. */
+/** Single-quoted texts: they are translation keys (test/i18n.test.ts looks for them quoted this way). */
 export function statusText(status: SubStatus, reason: PauseReason): string {
   if (status === "pending") return 'Waiting for the first payment';
   if (status === "active") return 'Active';

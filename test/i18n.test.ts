@@ -142,3 +142,26 @@ test("shop.js knows every language code (its link prefix comes only from this li
   assert.ok(m, "LANG_CODES list in shop.js");
   assert.deepEqual(m[1].split(",").map((x) => x.trim().replace(/'/g, "")).sort(), [...LANG_CODES].sort());
 });
+
+// Labels shown to shoppers through t(variable): no source scan sees them, so list every value here.
+test("French covers the order badges and subscription statuses", async () => {
+  const { paymentBadge, fulfillmentBadge } = await import("../src/lib/orders.ts");
+  const { statusText } = await import("../src/core/subscriptions.ts");
+  const labels = new Set<string>();
+  const statuses = ["reserved", "awaiting_payment", "paid", "shipped", "cancelled", "expired"] as const;
+  for (const status of statuses) {
+    for (const flag of [null, "needs_attention", "processing", "invoice_expired"]) {
+      labels.add(paymentBadge({ status, flag, invoice_hold: "pending", invoice_status: "New" } as never)[0]);
+      labels.add(paymentBadge({ status, flag } as never)[0]);
+    }
+    for (const shipping_kind of ["pickup", null]) for (const parcels of [0, 1]) for (const delivered_at of [null, 1]) {
+      const b = fulfillmentBadge({ status, delivered_at, parcels, shipping_kind } as never);
+      if (b) labels.add(b[0]);
+    }
+  }
+  for (const s of ["pending", "active", "paused", "cancelled"] as const)
+    for (const r of [null, "unpaid", "stock", "shipping", "staff"]) labels.add(statusText(s, r as never));
+  const fr = CATALOGUES.fr ?? {};
+  const missing = [...labels].filter((l) => !(l in fr));
+  assert.deepEqual(missing, []);
+});
