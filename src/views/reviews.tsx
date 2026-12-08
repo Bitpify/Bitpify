@@ -7,16 +7,17 @@
  * Everything here is drawn only while reviews are on; the caller decides.
  */
 import type { FC } from 'hono/jsx';
-import { MAX_BODY, MAX_NAME, MAX_TITLE, ratingLabel, roundRating, starFill, type Rating, type Review } from '../core/reviews';
+import { MAX_BODY, MAX_NAME, MAX_TITLE, roundRating, starFill, type Rating, type Review } from '../core/reviews';
+import { dateLocale, t } from '../i18n/index.ts';
 
 export const Stars: FC<{ r: Rating; count?: boolean; small?: boolean }> = ({ r, count = true, small }) => (
-  <span class={`stars${small ? ' sm' : ''}`} role="img" aria-label={ratingLabel(r)}>
+  <span class={`stars${small ? ' sm' : ''}`} role="img" aria-label={r.count === 1 ? t('Rated {avg} out of 5, from 1 review', { avg: roundRating(r.avg).toFixed(1) }) : t('Rated {avg} out of 5, from {n} reviews', { avg: roundRating(r.avg).toFixed(1), n: r.count })}>
     {starFill(r.avg).map((f) => <span class={`star ${f}`} aria-hidden="true">★</span>)}
     {count ? <span class="stars-n" aria-hidden="true">{roundRating(r.avg).toFixed(1)} ({r.count})</span> : null}
   </span>
 );
 
-const fmtDay = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const fmtDay = (ms: number) => new Date(ms).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
 export const ReviewItem: FC<{ x: Review; store: string }> = ({ x, store }) => (
   <article class="review">

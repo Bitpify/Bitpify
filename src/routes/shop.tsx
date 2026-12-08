@@ -19,6 +19,9 @@ import { skipTurnstile } from '../lib/devmode';
 import { checkoutOpen } from '../lib/autoInvoice';
 import { claimIpSlot } from '../core/placeOrder';
 import { clientIp } from '../lib/util';
+import { escapeHtml } from '../core/markdown';
+import { shopLanguages } from '../i18n/index.ts';
+import { alternates, listedInLanguages } from '../i18n/routing.ts';
 import { grantStorefrontPass, hasStorefrontPass, passwordMatches, safeNext, storefrontPassword } from '../lib/storefrontLock';
 import { PasswordPage } from '../views/password';
 import { abandonedReminder } from '../lib/email';
@@ -503,7 +506,16 @@ shop.get('/sitemap.xml', async (c) => {
     ...pages.map((p) => `/pages/${p.handle}`), ...blogs.map((b) => `/blogs/${b.handle}`), ...posts.articles.map((a) => `/blogs/${a.blog}/${a.handle}`),
     ...policies.map((p) => `/policies/${p.path}`),
   ];
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${SHOP_URL}${u}</loc></url>`).join('\n')}\n</urlset>\n`;
+  // With more than one language: every page in every language, each entry listing the others (hreflang).
+  const { def, others } = shopLanguages(c.var.settings);
+  const entry = (u: string) => {
+    if (!others.length || !listedInLanguages(u)) return `  <url><loc>${SHOP_URL}${u}</loc></url>`;
+    const alt = alternates(SHOP_URL, u, def, others);
+    const links = alt.map((a) => `<xhtml:link rel="alternate" hreflang="${a.lang}" href="${escapeHtml(a.href)}"/>`).join('');
+    return alt.filter((a) => a.lang !== 'x-default').map((a) => `  <url><loc>${escapeHtml(a.href)}</loc>${links}</url>`).join('\n');
+  };
+  const ns = others.length ? ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' : '';
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"${ns}>\n${urls.map(entry).join('\n')}\n</urlset>\n`;
   return c.body(xml, 200, { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=3600' });
 });
 

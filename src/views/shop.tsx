@@ -14,7 +14,7 @@ import type { Collection, CollectionSort } from '../core/collections';
 import { pageWindow } from '../core/paging';
 import { formatMoney, CURRENCY, productImageUrl } from '../core/catalog';
 import { LIMITS } from '../core/orderLimits';
-import { overpaymentThresholdLabel, paymentPolicy, policyCountLabel } from '../core/paymentPolicy';
+import { overpaymentThresholdLabel, paymentPolicy } from '../core/paymentPolicy';
 import { stockLabel } from '../core/stock';
 import { OPTIONAL_ACK, PAY_INFO_PATH, PHONE_POLICY, REASSURANCE, STORE_NAME, TAGLINE } from '../core/store';
 import { RETENTION } from '../lib/retention';
@@ -25,6 +25,7 @@ import { Icon } from './ui';
 import type { SearchResult } from '../core/search';
 import { MAX_QUERY } from '../core/search';
 import { plainText } from '../core/markdown';
+import { numberLocale, t, tj } from '../i18n/index.ts';
 
 /**
  * Storefront pages, rendered by the Worker. Browser code lives in
@@ -59,10 +60,12 @@ export const ShopDataScript: FC<{ data: ShopData }> = ({ data }) => (
   <script type="application/json" id="shop-data">{raw(JSON.stringify(data).replace(/</g, '\\u003c'))}</script>
 );
 
-const estimateNote = () => {
-  const p = paymentPolicy;
-  return `Approximate. The invoiced BTC amount is fixed for ${policyCountLabel(p.invoiceExpiryHours, 'hour', 'hours')} after the invoice is created.`;
-};
+// Counts in the page language (the English text is the key, so each form is written out).
+const hoursText = (n: number) => (n === 1 ? t('1 hour') : t('{n} hours', { n }));
+const confirmationsText = (n: number) => (n === 1 ? t('1 on-chain confirmation') : t('{n} on-chain confirmations', { n }));
+const confirmationsShort = (n: number) => (n === 1 ? t('1 confirmation') : t('{n} confirmations', { n }));
+
+const estimateNote = () => t('Approximate. The invoiced BTC amount is fixed for {hours} after the invoice is created.', { hours: hoursText(paymentPolicy.invoiceExpiryHours) });
 
 /**
  * A price, BTC first: the BTC amount on top and the store-currency value
@@ -82,9 +85,9 @@ export const Price: FC<{ cents: number; sats?: number | null; rate: BtcRate | nu
   return (
     <div class={`sf-price price-${size}${btc ? '' : ' no-btc'}`} data-price data-cents={String(cents)} data-sats={exact != null ? String(exact) : undefined}>
       <span class="price-line">
-        {sale ? <s class="price-was" data-price-was hidden={!wasText}>{wasText ? <><span class="sr-only">Regular price </span>{wasText}</> : null}</s> : null}
-        <span class="price-main" data-price-main>{from ? 'From ' : ''}{sale && wasText ? <span class="sr-only">Sale price </span> : null}{main}</span>
-        {sale ? <span class="sale-pill" data-sale-pill hidden={!was}>{was ? `Save ${saleOf(cents, was)?.percentOff ?? 0}%` : ''}</span> : null}
+        {sale ? <s class="price-was" data-price-was hidden={!wasText}>{wasText ? <><span class="sr-only">{t('Regular price')} </span>{wasText}</> : null}</s> : null}
+        <span class="price-main" data-price-main>{from ? t('From') + ' ' : ''}{sale && wasText ? <span class="sr-only">{t('Sale price')} </span> : null}{main}</span>
+        {sale ? <span class="sale-pill" data-sale-pill hidden={!was}>{was ? t('Save {percent}%', { percent: saleOf(cents, was)?.percentOff ?? 0 }) : ''}</span> : null}
       </span>
       <span class="price-sub" data-price-sub hidden={!sub}>{sub}</span>
       {note && btc && exact == null ? <span class="price-note">{estimateNote()}</span> : null}
@@ -108,13 +111,13 @@ export const ProductCard: FC<{ p: Product; stock: number | null; rate: BtcRate |
     <div class="p-img">
       {p.image ? <img src={productImageUrl(p.image)} srcset={imageSrcSet(productImageUrl(p.image)) || undefined} sizes={SIZES.card} alt="" loading={eager ? 'eager' : 'lazy'} decoding={eager ? undefined : 'async'} /> : <Icon name="image" />}
       {p.images[1] ? <img class="p-img2" src={productImageUrl(p.images[1])} srcset={imageSrcSet(productImageUrl(p.images[1])) || undefined} sizes={SIZES.card} alt="" aria-hidden="true" loading="lazy" decoding="async" /> : null}
-      {stock !== null && stock <= 0 ? <span class="p-sold">Sold out</span> : p.preorderNote ? <span class="p-pre">Pre-order</span> : !p.variants.length && saleOf(p.priceCents, p.compareAtCents) ? <span class="p-pre p-sale">Sale</span> : null}
+      {stock !== null && stock <= 0 ? <span class="p-sold">{t('Sold out')}</span> : p.preorderNote ? <span class="p-pre">{t('Pre-order')}</span> : !p.variants.length && saleOf(p.priceCents, p.compareAtCents) ? <span class="p-pre p-sale">{t('Sale')}</span> : null}
     </div>
     <div class="p-body">
       <h3>{p.name}</h3>
       <Price cents={p.minPriceCents} sats={minSats(p)} unpriced={p.unpriced} rate={rate} from={!!p.pwyw || p.minPriceCents !== p.maxPriceCents || (minSats(p) !== null && p.variants.some((x) => x.priceSats !== minSats(p)))} wasSats={p.variants.length ? null : p.compareAtSats} was={p.variants.length ? null : saleOf(p.priceCents, p.compareAtCents)?.wasCents} sale={!p.variants.length && !!saleOf(p.priceCents, p.compareAtCents)} />
       {p.rating ? <Stars r={p.rating} small /> : null}
-      {p.mintage ? <span class="p-meta">Limited to {p.mintage.toLocaleString('en-US')}</span> : null}
+      {p.mintage ? <span class="p-meta">{t('Limited to {n}', { n: p.mintage.toLocaleString(numberLocale()) })}</span> : null}
     </div>
   </a>
 );
@@ -138,14 +141,14 @@ const PRODUCT_DEFAULT: ProductLayout = { gallery: 'left', breadcrumb: true, desc
 export const Pagination: FC<{ page: number; pages: number; base: string }> = ({ page, pages, base }) => {
   const href = (p: number) => `${base}${base.includes('?') ? '&' : '?'}${p > 1 ? `page=${p}` : ''}`.replace(/[?&]$/, '') || '?';
   return (
-    <nav class="pagination" aria-label="Pagination">
-      {page > 1 ? <a class="btn" rel="prev" href={href(page - 1)}>← Previous</a> : <span class="btn is-off" aria-disabled="true">← Previous</span>}
+    <nav class="pagination" aria-label={t('Pagination')}>
+      {page > 1 ? <a class="btn" rel="prev" href={href(page - 1)}>{t('← Previous')}</a> : <span class="btn is-off" aria-disabled="true">{t('← Previous')}</span>}
       <ul>
         {pageWindow(page, pages).map((p) => p === null
           ? <li class="gap" aria-hidden="true">…</li>
-          : <li>{p === page ? <span class="btn btn-primary" aria-current="page"><span class="sr-only">Page </span>{p}</span> : <a class="btn" href={href(p)}><span class="sr-only">Page </span>{p}</a>}</li>)}
+          : <li>{p === page ? <span class="btn btn-primary" aria-current="page"><span class="sr-only">{t('Page')} </span>{p}</span> : <a class="btn" href={href(p)}><span class="sr-only">{t('Page')} </span>{p}</a>}</li>)}
       </ul>
-      {page < pages ? <a class="btn" rel="next" href={href(page + 1)}>Next →</a> : <span class="btn is-off" aria-disabled="true">Next →</span>}
+      {page < pages ? <a class="btn" rel="next" href={href(page + 1)}>{t('Next →')}</a> : <span class="btn is-off" aria-disabled="true">{t('Next →')}</span>}
     </nav>
   );
 };
@@ -165,23 +168,23 @@ export const ShopIndexPage: FC<{
       {image ? <img class="collection-image" src={productImageUrl(image)} alt="" /> : null}
       <div>
         <h1>{title}</h1>
-        {description ? paragraphs(description).map((t) => <p class="muted">{t}</p>) : <p class="muted">Prices in {CURRENCY}, paid in bitcoin. {rate ? 'BTC amounts are estimates until your invoice.' : ''}</p>}
+        {description ? paragraphs(description).map((t) => <p class="muted">{t}</p>) : <p class="muted">{t('Prices in {currency}, paid in bitcoin.', { currency: CURRENCY })}{rate ? ' ' + t('BTC amounts are estimates until your invoice.') : ''}</p>}
       </div>
     </div>
     ) : <h1 class="sr-only">{title}</h1>}
     {layout.showFilters ? (
     <form class="facets" method="get" data-autosubmit>
-      <label class="check"><input type="checkbox" name="available" value="1" checked={available} /> In stock only</label>
-      <span class="muted">{count}{total !== undefined && total !== count ? ` of ${total}` : ''} product{count === 1 ? '' : 's'}</span>
-      <label class="facet-sort">Sort by
-        <select name="sort">{SORT_OPTIONS.map((o) => <option value={o.value} selected={o.value === sort}>{o.label}</option>)}</select>
+      <label class="check"><input type="checkbox" name="available" value="1" checked={available} /> {t('In stock only')}</label>
+      <span class="muted">{total !== undefined && total !== count ? t('{n} of {total} products', { n: count, total }) : count === 1 ? t('1 product') : t('{n} products', { n: count })}</span>
+      <label class="facet-sort">{t('Sort by')}
+        <select name="sort">{SORT_OPTIONS.map((o) => <option value={o.value} selected={o.value === sort}>{t(o.label)}</option>)}</select>
       </label>
-      <noscript><button class="btn" type="submit">Apply</button></noscript>
+      <noscript><button class="btn" type="submit">{t('Apply')}</button></noscript>
     </form>
     ) : null}
     {products.length
       ? <div class={`p-grid${layout.columns !== 'auto' ? ` cols-${layout.columns}` : ''}`}>{products.map((x, i) => <ProductCard p={x} stock={stock[x.slug] ?? null} rate={rate} eager={i < EAGER_CARDS} />)}</div>
-      : <div class="card empty"><b>{available ? 'Nothing in stock here right now' : 'Nothing for sale yet'}</b>{available ? <a href="?">Show sold-out items too</a> : 'Check back soon.'}</div>}
+      : <div class="card empty"><b>{available ? t('Nothing in stock here right now') : t('Nothing for sale yet')}</b>{available ? <a href="?">{t('Show sold-out items too')}</a> : t('Check back soon.')}</div>}
     {paging && paging.pages > 1 ? <Pagination page={paging.page} pages={paging.pages} base={paging.base} /> : null}
   </section>
   );
@@ -189,17 +192,17 @@ export const ShopIndexPage: FC<{
 
 export const CollectionsPage: FC<{ items: { c: Collection; count: number; image: string | null }[] }> = ({ items }) => (
   <section class="section">
-    <div class="page-title"><h1>Collections</h1></div>
+    <div class="page-title"><h1>{t('Collections')}</h1></div>
     {items.length ? (
       <div class="p-grid">
         {items.map(({ c, count, image }, i) => (
           <a class="p-card" href={`/collections/${c.handle}`}>
             <div class="p-img">{image ? <img src={productImageUrl(image)} srcset={imageSrcSet(productImageUrl(image)) || undefined} sizes={SIZES.card} alt="" loading={i < EAGER_CARDS ? 'eager' : 'lazy'} decoding="async" /> : <Icon name="image" />}</div>
-            <div class="p-body"><h3>{c.title}</h3><span class="p-meta">{count} product{count === 1 ? '' : 's'}</span></div>
+            <div class="p-body"><h3>{c.title}</h3><span class="p-meta">{count === 1 ? t('1 product') : t('{n} products', { n: count })}</span></div>
           </a>
         ))}
       </div>
-    ) : <div class="card empty"><b>No collections yet</b><a href="/shop">See all products →</a></div>}
+    ) : <div class="card empty"><b>{t('No collections yet')}</b><a href="/shop">{t('See all products →')}</a></div>}
   </section>
 );
 
@@ -213,11 +216,11 @@ const amountText = (t: Pick<PwywTerms, 'unit'>, n: number) => (t.unit === 'btc' 
  * Pay what you want (core/pwyw.ts): the buyer types their price, prefilled with the suggestion (or the minimum).
  * shop.js checks the bounds for a quick answer and sends the amount with the line; the server prices it.
  */
-const PwywField: FC<{ t: PwywTerms }> = ({ t }) => (
-  <div class="field pwyw-field" data-pwyw data-pwyw-unit={t.unit} data-pwyw-min={String(t.min)} data-pwyw-max={String(t.max)}>
-    <label for="pwyw-amount">Name your price{t.unit === 'btc' ? ' (BTC)' : ` (${CURRENCY})`}</label>
-    <input id="pwyw-amount" type="text" inputmode="decimal" autocomplete="off" value={amountInput(t, t.suggested ?? t.min)} aria-describedby="pwyw-hint pwyw-error" />
-    <p class="hint" id="pwyw-hint">Pay what you want: at least {amountText(t, t.min)}{t.max < PWYW_HARD_MAX[t.unit] ? `, up to ${amountText(t, t.max)}` : ''} for each item.{t.suggested !== null ? ` Suggested: ${amountText(t, t.suggested)}.` : ''}</p>
+const PwywField: FC<{ t: PwywTerms }> = ({ t: w }) => (
+  <div class="field pwyw-field" data-pwyw data-pwyw-unit={w.unit} data-pwyw-min={String(w.min)} data-pwyw-max={String(w.max)}>
+    <label for="pwyw-amount">{t('Name your price ({unit})', { unit: w.unit === 'btc' ? 'BTC' : CURRENCY })}</label>
+    <input id="pwyw-amount" type="text" inputmode="decimal" autocomplete="off" value={amountInput(w, w.suggested ?? w.min)} aria-describedby="pwyw-hint pwyw-error" />
+    <p class="hint" id="pwyw-hint">{w.max < PWYW_HARD_MAX[w.unit] ? t('Pay what you want: at least {min}, up to {max} for each item.', { min: amountText(w, w.min), max: amountText(w, w.max) }) : t('Pay what you want: at least {min} for each item.', { min: amountText(w, w.min) })}{w.suggested !== null ? ' ' + t('Suggested: {amount}.', { amount: amountText(w, w.suggested) }) : ''}</p>
     <p class="field-error" id="pwyw-error" role="alert" hidden></p>
   </div>
 );
@@ -241,7 +244,7 @@ export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>;
   const mainImage = v?.image ?? p.image;
   return (
     <section class="section product" data-slug={key} data-product={p.slug}>
-      {layout.breadcrumb ? <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a><span>/</span><a href="/shop">Shop</a><span>/</span><span aria-current="page">{p.name}</span></nav> : null}
+      {layout.breadcrumb ? <nav class="crumbs" aria-label={t('Breadcrumb')}><a href="/">{t('Home')}</a><span>/</span><a href="/shop">{t('Shop')}</a><span>/</span><span aria-current="page">{p.name}</span></nav> : null}
       <div class={`product-grid${layout.gallery === 'right' ? ' gallery-right' : ''}`}>
         <div class="gallery">
           <div class="gallery-main">
@@ -250,7 +253,7 @@ export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>;
           {p.images.length > 1 ? (
             <div class="gallery-thumbs" role="list">
               {p.images.map((ref, i) => (
-                <button type="button" class={`thumb-btn${ref === mainImage ? ' on' : ''}`} data-src={productImageUrl(ref)} data-srcset={imageSrcSet(productImageUrl(ref)) || undefined} data-alt={`${p.name}, photo ${i + 1} of ${p.images.length}`} aria-label={`Show photo ${i + 1} of ${p.images.length}`} aria-pressed={ref === mainImage ? 'true' : 'false'}>
+                <button type="button" class={`thumb-btn${ref === mainImage ? ' on' : ''}`} data-src={productImageUrl(ref)} data-srcset={imageSrcSet(productImageUrl(ref)) || undefined} data-alt={t('{name}, photo {n} of {total}', { name: p.name, n: i + 1, total: p.images.length })} aria-label={t('Show photo {n} of {total}', { n: i + 1, total: p.images.length })} aria-pressed={ref === mainImage ? 'true' : 'false'}>
                   <img src={productImageUrl(ref)} srcset={imageSrcSet(productImageUrl(ref)) || undefined} sizes={SIZES.thumb} alt="" loading="lazy" decoding="async" />
                 </button>
               ))}
@@ -264,7 +267,7 @@ export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>;
           <div id="product-price"><Price cents={v ? v.priceCents : p.priceCents} sats={v ? v.priceSats : p.priceSats} wasSats={v ? v.compareAtSats : p.compareAtSats} unpriced={p.unpriced} rate={rate} size="product" note from={!!p.pwyw} sale={!p.pwyw} was={p.pwyw ? null : saleOf(v ? v.priceCents : p.priceCents, v ? v.compareAtCents : p.compareAtCents)?.wasCents} /></div>
           <StockBadge qty={stock} />
           {allSoldOut ? (
-            <p class="muted">Sold out. Join the newsletter at the bottom of the page to hear about restocks.</p>
+            <p class="muted">{t('Sold out. Join the newsletter at the bottom of the page to hear about restocks.')}</p>
           ) : (
             <div class="buy-box">
               {p.options.map((o, i) => (
@@ -282,37 +285,37 @@ export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>;
               ))}
               {plans.length && !p.preorderNote ? (
                 <fieldset class="purchase-opts">
-                  <legend>Purchase options</legend>
-                  <label class="po-opt"><input type="radio" name="purchase" value="0" checked /><span>One-time purchase</span></label>
+                  <legend>{t('Purchase options')}</legend>
+                  <label class="po-opt"><input type="radio" name="purchase" value="0" checked /><span>{t('One-time purchase')}</span></label>
                   {plans.map((pl) => (
                     <label class="po-opt"><input type="radio" name="purchase" value={String(pl.id)} data-plan-label={pl.label} /><span>{pl.label}</span></label>
                   ))}
-                  <p class="hint">Subscribe and we email a Bitcoin invoice before each delivery. Pause, skip or cancel any time from your account.{signedIn ? null : <> Subscribing needs an account: <a href={`/account/login?next=/shop/${p.slug}`}>sign in</a> or <a href="/account/register">create one</a>.</>}</p>
+                  <p class="hint">{t('Subscribe and we email a Bitcoin invoice before each delivery. Pause, skip or cancel any time from your account.')}{signedIn ? null : <> {tj('Subscribing needs an account: {signIn} or {register}.', { signIn: <a href={`/account/login?next=/shop/${p.slug}`}>{t('sign in')}</a>, register: <a href="/account/register">{t('create one')}</a> })}</>}</p>
                 </fieldset>
               ) : null}
               {p.pwyw && !p.unpriced ? <PwywField t={p.pwyw} /> : null}
               <div class="qty-row">
-                <label for="qty">Quantity</label>
+                <label for="qty">{t('Quantity')}</label>
                 <div class="stepper">
-                  <button type="button" data-step="-1" aria-label="Fewer">−</button>
+                  <button type="button" data-step="-1" aria-label={t('Fewer')}>−</button>
                   <input id="qty" type="number" inputmode="numeric" min="1" max={String(cap)} value="1" />
-                  <button type="button" data-step="1" aria-label="More">+</button>
+                  <button type="button" data-step="1" aria-label={t('More')}>+</button>
                 </div>
               </div>
               <div class="buy-actions">
-                <button type="button" class="btn btn-primary sf-lg" data-buy-now={key} data-buy-label={p.preorderNote ? 'Pre-order' : 'Buy now'} disabled={soldOut}>{soldOut ? 'Sold out' : p.preorderNote ? 'Pre-order' : 'Buy now'}</button>
-                <button type="button" class="btn sf-lg" data-add-to-cart={key} disabled={soldOut}>Add to cart</button>
+                <button type="button" class="btn btn-primary sf-lg" data-buy-now={key} data-buy-label={p.preorderNote ? t('Pre-order') : t('Buy now')} disabled={soldOut}>{soldOut ? t('Sold out') : p.preorderNote ? t('Pre-order') : t('Buy now')}</button>
+                <button type="button" class="btn sf-lg" data-add-to-cart={key} disabled={soldOut}>{t('Add to cart')}</button>
               </div>
-              {p.preorderNote ? <p class="notice preorder-note"><b>Pre-order.</b> {p.preorderNote}. You pay now; we ship when it is ready.</p> : null}
-              {p.kind === 'digital' ? <p class="hint digital-note"><b>Digital download.</b> Nothing ships: your download link{p.licenseKeys ? ' and license key arrive' : ' arrives'} by email once the payment confirms.</p> : null}
+              {p.preorderNote ? <p class="notice preorder-note"><b>{t('Pre-order.')}</b> {t('{date}. You pay now; we ship when it is ready.', { date: p.preorderNote })}</p> : null}
+              {p.kind === 'digital' ? <p class="hint digital-note"><b>{t('Digital download.')}</b> {p.licenseKeys ? t('Nothing ships: your download link and license key arrive by email once the payment confirms.') : t('Nothing ships: your download link arrives by email once the payment confirms.')}</p> : null}
               <p class="hint" id="add-status" role="status" aria-live="polite"></p>
-              <p class="hint">Buy now opens checkout. You pay an on-chain Bitcoin invoice; if it cannot be opened straight away, we email it and keep the items reserved.</p>
+              <p class="hint">{t('Buy now opens checkout. You pay an on-chain Bitcoin invoice; if it cannot be opened straight away, we email it and keep the items reserved.')}</p>
             </div>
           )}
           {layout.description && p.description ? <div class="sf-desc rte">{raw(renderMarkdown(p.description))}</div> : null}
           {layout.specs && (p.specs.length || p.mintage) ? (
             <dl class="specs">
-              {p.mintage ? <div><dt>Edition size</dt><dd>{p.mintage.toLocaleString('en-US')}</dd></div> : null}
+              {p.mintage ? <div><dt>{t('Edition size')}</dt><dd>{p.mintage.toLocaleString(numberLocale())}</dd></div> : null}
               {p.specs.map((s) => <div><dt>{s.label}</dt><dd>{s.value}</dd></div>)}
             </dl>
           ) : null}
@@ -337,19 +340,19 @@ const CartLineTemplate: FC = () => (
       <div class="line-main">
         <h3 data-line-name></h3>
         <p class="line-variant" data-line-variant hidden></p>
-        <p class="line-each"><span data-line-each></span> each</p>
+        <p class="line-each"><span data-line-each></span> {t('each')}</p>
         <p class="line-stock" data-line-stock></p>
         <p class="line-error" data-line-error role="alert" hidden></p>
       </div>
       <div class="line-side">
         <div class="qty-box">
-          <button type="button" data-line-step="-1" aria-label="Fewer">-</button>
-          <input type="number" inputmode="numeric" min="0" data-line-qty-input aria-label="Quantity" />
-          <button type="button" data-line-step="1" aria-label="More">+</button>
+          <button type="button" data-line-step="-1" aria-label={t('Fewer')}>-</button>
+          <input type="number" inputmode="numeric" min="0" data-line-qty-input aria-label={t('Quantity')} />
+          <button type="button" data-line-step="1" aria-label={t('More')}>+</button>
         </div>
         <div class="line-total">
           <b data-line-total></b>
-          <button type="button" class="link-btn" data-line-remove>Remove</button>
+          <button type="button" class="link-btn" data-line-remove>{t('Remove')}</button>
         </div>
       </div>
     </article>
@@ -366,9 +369,9 @@ function reassurance() {
   if (REASSURANCE.length) return REASSURANCE;
   const p = paymentPolicy;
   return [
-    { title: 'Private by design', text: `Your name and address are encrypted before they are stored, and erased ${RETENTION.afterDeliveryDays} days after delivery.` },
-    { title: 'Bitcoin invoice', text: 'Checkout opens an on-chain Bitcoin invoice. If it cannot be opened immediately, we email it and keep the items reserved.', link: { href: PAY_INFO_PATH, label: 'Pay with Bitcoin' } },
-    { title: 'Tracked shipping', text: `Once your payment has ${policyCountLabel(p.confirmationsBeforeShipment, 'on-chain confirmation', 'on-chain confirmations')}, we ship your order with tracking where available.` },
+    { title: t('Private by design'), text: t('Your name and address are encrypted before they are stored, and erased {days} days after delivery.', { days: RETENTION.afterDeliveryDays }) },
+    { title: t('Bitcoin invoice'), text: t('Checkout opens an on-chain Bitcoin invoice. If it cannot be opened immediately, we email it and keep the items reserved.'), link: { href: PAY_INFO_PATH, label: t('Pay with Bitcoin') } },
+    { title: t('Tracked shipping'), text: t('Once your payment has {confirmations}, we ship your order with tracking where available.', { confirmations: confirmationsText(p.confirmationsBeforeShipment) }) },
   ];
 }
 
@@ -376,46 +379,46 @@ export const CartPage: FC = () => (
   <section class="section" data-page="cart">
     <header class="sf-head">
       <p class="kicker">{STORE_NAME}</p>
-      <h1>Your cart</h1>
+      <h1>{t('Your cart')}</h1>
     </header>
     <div class="cart-grid">
       <div class="card cart-card">
         <div class="cart-status">
           <div>
-            <p class="eyebrow">Cart status</p>
-            <h2 id="cart-status">Your cart</h2>
+            <p class="eyebrow">{t('Cart status')}</p>
+            <h2 id="cart-status">{t('Your cart')}</h2>
           </div>
-          <span id="cart-pill" class="pill">On this device</span>
+          <span id="cart-pill" class="pill">{t('On this device')}</span>
         </div>
         <p class="notice" id="cart-message" role="status" hidden></p>
-        <p class="muted" id="cart-loading">Loading your cart…</p>
+        <p class="muted" id="cart-loading">{t('Loading your cart…')}</p>
         <div class="cart-empty" id="cart-empty" hidden>
           <span class="cart-empty-icon"><Icon name="bag" /></span>
-          <div><b>Your cart is empty</b><p class="muted">Add an item from the shop, then continue to checkout.</p></div>
-          <a class="btn btn-soft" href="/shop">Browse the shop</a>
+          <div><b>{t('Your cart is empty')}</b><p class="muted">{t('Add an item from the shop, then continue to checkout.')}</p></div>
+          <a class="btn btn-soft" href="/shop">{t('Browse the shop')}</a>
         </div>
         <div id="cart-lines" class="sf-lines"></div>
       </div>
       <aside class="sf-side">
         <div class="card summary">
-          <div class="spread"><h3>Summary</h3><span class="muted" id="cart-count">0 items</span></div>
+          <div class="spread"><h3>{t('Summary')}</h3><span class="muted" id="cart-count">{t('0 items')}</span></div>
           <div class="discount-box">
             <div class="discount-entry" id="cart-code-entry">
-              <label class="sr-only" for="cart-code">Discount code</label>
-              <input id="cart-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck={false} maxlength={40} placeholder="Discount code" />
-              <button type="button" class="btn" id="cart-code-apply">Apply</button>
+              <label class="sr-only" for="cart-code">{t('Discount code')}</label>
+              <input id="cart-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck={false} maxlength={40} placeholder={t('Discount code')} />
+              <button type="button" class="btn" id="cart-code-apply">{t('Apply')}</button>
             </div>
             <p class="field-error" id="cart-code-error" role="alert" hidden></p>
-            <p class="discount-tag" id="cart-code-tag" hidden><span id="cart-code-name"></span><button type="button" class="link-btn" id="cart-code-remove" aria-label="Remove the discount code">Remove</button></p>
+            <p class="discount-tag" id="cart-code-tag" hidden><span id="cart-code-name"></span><button type="button" class="link-btn" id="cart-code-remove" aria-label={t('Remove the discount code')}>{t('Remove')}</button></p>
           </div>
-          <div class="spread summary-discount" id="cart-discount" hidden><span class="muted" id="cart-discount-label">Discount</span><span id="cart-discount-fiat"></span></div>
-          <div class="spread summary-total"><span>Total</span><b id="cart-total">{formatMoney(0)}</b></div>
+          <div class="spread summary-discount" id="cart-discount" hidden><span class="muted" id="cart-discount-label">{t('Discount')}</span><span id="cart-discount-fiat"></span></div>
+          <div class="spread summary-total"><span>{t('Total')}</span><b id="cart-total">{formatMoney(0)}</b></div>
           <p class="hint free-ship" id="free-shipping" hidden></p>
-          <a id="checkout-btn" class="btn btn-primary sf-block" href="/shop/checkout" aria-disabled="true">Checkout</a>
-          <a class="btn btn-plain sf-block" href="/shop">Continue shopping</a>
+          <a id="checkout-btn" class="btn btn-primary sf-block" href="/shop/checkout" aria-disabled="true">{t('Checkout')}</a>
+          <a class="btn btn-plain sf-block" href="/shop">{t('Continue shopping')}</a>
         </div>
         <div class="card why">
-          <h3>Why shop with us</h3>
+          <h3>{t('Why shop with us')}</h3>
           <ul>
             {reassurance().map((r) => (
               <li>
@@ -442,9 +445,9 @@ const CheckoutLineTemplate: FC = () => (
       <div class="line-main">
         <h3 data-line-name></h3>
         <p class="line-variant" data-line-variant hidden></p>
-        <p class="muted">Quantity <span data-line-qty></span></p>
+        <p class="muted">{t('Quantity')} <span data-line-qty></span></p>
         <div class="line-unit" data-line-unit hidden>
-          <p class="eyebrow">Each</p>
+          <p class="eyebrow">{t('Each')}</p>
           <JsPrice />
         </div>
         <p class="line-error" data-line-error role="alert" hidden></p>
@@ -464,9 +467,9 @@ const Field: FC<{ id: string; label: string; name: string; type?: string; auto?:
 
 const CountrySelect: FC<{ countries: { code: string; name: string }[] }> = ({ countries }) => (
   <div class="field">
-    <label for="f-country">Country<span class="req" aria-hidden="true"> *</span></label>
+    <label for="f-country">{t('Country')}<span class="req" aria-hidden="true"> *</span></label>
     <select id="f-country" name="country" autocomplete="country-name" required>
-      <option value="">Select a country</option>
+      <option value="">{t('Select a country')}</option>
       {countries.map((c) => <option value={c.name} data-code={c.code}>{c.name}</option>)}
     </select>
     <p id="f-country-error" class="field-error" role="alert" hidden></p>
@@ -477,21 +480,21 @@ const CountrySelect: FC<{ countries: { code: string; name: string }[] }> = ({ co
  * Tips at checkout (core/pwyw.ts), when the shop turned them on: no tip by default, the offered percentages, and a
  * custom amount. shop.js sends the choice with the totals preview and the order; the server prices it.
  */
-const TipBox: FC<{ t: TipSettings }> = ({ t }) => (
+const TipBox: FC<{ t: TipSettings }> = ({ t: tips }) => (
   <fieldset class="tip-box" id="tip-box">
-    <legend>Add a tip</legend>
+    <legend>{t('Add a tip')}</legend>
     <div class="opt-values">
-      <label class="opt-pill"><input type="radio" name="tip" value="none" checked /><span>No tip</span></label>
-      {t.percents.map((p) => <label class="opt-pill"><input type="radio" name="tip" value={`p${p}`} /><span>{p}%</span></label>)}
-      {t.custom ? <label class="opt-pill"><input type="radio" name="tip" value="custom" /><span>Other amount</span></label> : null}
+      <label class="opt-pill"><input type="radio" name="tip" value="none" checked /><span>{t('No tip')}</span></label>
+      {tips.percents.map((p) => <label class="opt-pill"><input type="radio" name="tip" value={`p${p}`} /><span>{p}%</span></label>)}
+      {tips.custom ? <label class="opt-pill"><input type="radio" name="tip" value="custom" /><span>{t('Other amount')}</span></label> : null}
     </div>
-    {t.custom ? (
+    {tips.custom ? (
       <div class="field" id="tip-custom-field" hidden>
-        <label for="tip-custom">Tip ({CURRENCY})</label>
+        <label for="tip-custom">{t('Tip ({currency})', { currency: CURRENCY })}</label>
         <input id="tip-custom" type="text" inputmode="decimal" autocomplete="off" placeholder="2.00" aria-describedby="tip-error" />
       </div>
     ) : null}
-    <p class="hint">Optional. A percentage is of the items after discounts; a tip can be up to {t.maxPercent}% of them. It is added to the invoice, with no tax or shipping on it.</p>
+    <p class="hint">{t('Optional. A percentage is of the items after discounts; a tip can be up to {percent}% of them. It is added to the invoice, with no tax or shipping on it.', { percent: tips.maxPercent })}</p>
     <p class="field-error" id="tip-error" role="alert" hidden></p>
   </fieldset>
 );
@@ -500,114 +503,114 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
   <section class="section" data-page="checkout" data-turnstile={siteKey ? 'on' : turnstileSkipped ? 'skip' : 'off'} data-payments={paymentsReady ? 'on' : 'off'} data-abandoned={saveCheckout ? 'on' : 'off'} data-phone={PHONE_POLICY}>
     <header class="sf-head">
       <p class="kicker">{STORE_NAME}</p>
-      <h1>Checkout</h1>
-      <p class="muted">Check the items, then send an order request. Payment is an on-chain Bitcoin invoice we email you. Nothing is charged on this page.</p>
+      <h1>{t('Checkout')}</h1>
+      <p class="muted">{t('Check the items, then send an order request. Payment is an on-chain Bitcoin invoice we email you. Nothing is charged on this page.')}</p>
     </header>
     <div class="checkout-grid">
       <section class="card" aria-labelledby="summary-title">
-        <div class="spread card-head"><h2 id="summary-title">Your order</h2><a class="edit-link" href="/shop/cart">Edit cart</a></div>
-        <p class="muted" id="cart-loading">Loading your cart…</p>
+        <div class="spread card-head"><h2 id="summary-title">{t('Your order')}</h2><a class="edit-link" href="/shop/cart">{t('Edit cart')}</a></div>
+        <p class="muted" id="cart-loading">{t('Loading your cart…')}</p>
         <div class="cart-empty" id="cart-empty" hidden>
-          <div><b>Your cart is empty</b><p class="muted">Add an item from the shop, then come back here.</p></div>
-          <a class="btn btn-soft" href="/shop">Browse the shop</a>
+          <div><b>{t('Your cart is empty')}</b><p class="muted">{t('Add an item from the shop, then come back here.')}</p></div>
+          <a class="btn btn-soft" href="/shop">{t('Browse the shop')}</a>
         </div>
         <div id="cart-lines" class="sf-lines"></div>
         <p class="field-error" id="lines-error" role="alert" hidden></p>
         <div id="cart-filled" class="total-row" hidden>
           <div class="discount-box">
             <div class="discount-entry">
-              <label class="sr-only" for="discount-code">Discount code</label>
-              <input id="discount-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck={false} maxlength={40} placeholder="Discount code" />
-              <button type="button" class="btn" id="discount-apply">Apply</button>
+              <label class="sr-only" for="discount-code">{t('Discount code')}</label>
+              <input id="discount-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck={false} maxlength={40} placeholder={t('Discount code')} />
+              <button type="button" class="btn" id="discount-apply">{t('Apply')}</button>
             </div>
             <p class="field-error" id="discount-error" role="alert" hidden></p>
-            <p class="discount-tag" id="discount-tag" hidden><span id="discount-tag-code"></span><button type="button" class="link-btn" id="discount-remove" aria-label="Remove the discount code">Remove</button></p>
+            <p class="discount-tag" id="discount-tag" hidden><span id="discount-tag-code"></span><button type="button" class="link-btn" id="discount-remove" aria-label={t('Remove the discount code')}>{t('Remove')}</button></p>
           </div>
           {tips?.enabled ? <TipBox t={tips} /> : null}
           <div class="sub-lines" id="discount-lines" hidden>
-            <div class="spread"><span class="muted">Subtotal</span><span id="subtotal-fiat"></span></div>
-            <div class="spread discount-line" id="discount-row"><span class="muted" id="discount-label">Discount</span><span id="discount-fiat"></span></div>
-            <div class="spread" id="tip-row" hidden><span class="muted">Tip</span><span id="tip-fiat"></span></div>
-            <div class="spread" id="shipping-row" hidden><span class="muted" id="shipping-label">Shipping</span><span id="shipping-fiat"></span></div>
-            <div class="spread" id="tax-row" hidden><span class="muted" id="tax-label">Includes VAT</span><span id="tax-fiat"></span></div>
+            <div class="spread"><span class="muted">{t('Subtotal')}</span><span id="subtotal-fiat"></span></div>
+            <div class="spread discount-line" id="discount-row"><span class="muted" id="discount-label">{t('Discount')}</span><span id="discount-fiat"></span></div>
+            <div class="spread" id="tip-row" hidden><span class="muted">{t('Tip')}</span><span id="tip-fiat"></span></div>
+            <div class="spread" id="shipping-row" hidden><span class="muted" id="shipping-label">{t('Shipping')}</span><span id="shipping-fiat"></span></div>
+            <div class="spread" id="tax-row" hidden><span class="muted" id="tax-label">{t('Includes VAT')}</span><span id="tax-fiat"></span></div>
           </div>
           <p class="hint free-ship" id="free-shipping" hidden></p>
           <div class="total-line">
-            <span class="muted">Total</span>
+            <span class="muted">{t('Total')}</span>
             <div>
               <JsPrice id="cart-total" size="total" />
               <p class="price-note" id="estimate-note" hidden>{estimateNote()}</p>
             </div>
           </div>
-          <p class="hint" id="shipping-note">Shipping is quoted with the invoice.</p>
+          <p class="hint" id="shipping-note">{t('Shipping is quoted with the invoice.')}</p>
         </div>
       </section>
       <form id="order-form" class="card" novalidate>
-        <h2>Your details</h2>
+        <h2>{t('Your details')}</h2>
         <div class="fields">
-          <Field id="f-name" label="Name" name="name" auto="name" />
-          <Field id="f-email" label="Email" name="email" type="email" auto="email" mode="email" />
-          {saveCheckout ? <p class="hint" id="f-email-saved" style="margin-top:-8px">{reminder ? 'We save your cart with this email for 30 days, so you can come back to it, and may send you one reminder.' : 'We save your cart with this email for 30 days, so you can come back to it.'}</p> : null}
-          {countries ? <CountrySelect countries={countries} /> : <Field id="f-country" label="Country" name="country" auto="country-name" />}
+          <Field id="f-name" label={t('Name')} name="name" auto="name" />
+          <Field id="f-email" label={t('Email')} name="email" type="email" auto="email" mode="email" />
+          {saveCheckout ? <p class="hint" id="f-email-saved" style="margin-top:-8px">{reminder ? t('We save your cart with this email for 30 days, so you can come back to it, and may send you one reminder.') : t('We save your cart with this email for 30 days, so you can come back to it.')}</p> : null}
+          {countries ? <CountrySelect countries={countries} /> : <Field id="f-country" label={t('Country')} name="country" auto="country-name" />}
           {/* Hidden by shop.js when every item is digital: nothing ships, so no address or phone is asked for. */}
           <div id="ship-fields" class="fields">
             {/* The shipping option picks which of these are asked (shop.js): an address, a locker id, or nothing for a pickup. */}
             <div id="address-fields" class="fields">
-              <Field id="f-address" label="Street address" name="address" auto="street-address" />
+              <Field id="f-address" label={t('Street address')} name="address" auto="street-address" />
               <div class="row">
-                <Field id="f-city" label="City" name="city" auto="address-level2" />
-                <Field id="f-postal" label="Postal code" name="postalCode" auto="postal-code" />
+                <Field id="f-city" label={t('City')} name="city" auto="address-level2" />
+                <Field id="f-postal" label={t('Postal code')} name="postalCode" auto="postal-code" />
               </div>
             </div>
             <div id="locker-fields" class="fields" hidden>
-              <Field id="f-locker" label="Locker or parcel shop id" name="locker" auto="off" />
-              <p class="hint" style="margin-top:-8px">The id of the parcel locker or parcel shop where you collect the parcel. We need no street address.</p>
+              <Field id="f-locker" label={t('Locker or parcel shop id')} name="locker" auto="off" />
+              <p class="hint" style="margin-top:-8px">{t('The id of the parcel locker or parcel shop where you collect the parcel. We need no street address.')}</p>
             </div>
             <p class="hint" id="pickup-note" hidden></p>
             {PHONE_POLICY !== 'off' ? <Field id="f-phone" label={PHONE_POLICY === 'optional' ? 'Phone (optional)' : 'Phone'} name="phone" type="tel" auto="tel" optional={PHONE_POLICY === 'optional'} /> : null}
           </div>
-          <p class="hint" id="digital-note" hidden>Everything in your cart is a download, so there is nothing to ship. Your download links arrive by email once the payment confirms.</p>
+          <p class="hint" id="digital-note" hidden>{t('Everything in your cart is a download, so there is nothing to ship. Your download links arrive by email once the payment confirms.')}</p>
           <div class="field">
-            <label for="f-note">Note (optional)</label>
+            <label for="f-note">{t('Note (optional)')}</label>
             <textarea id="f-note" name="note" rows={3} maxlength={1000}></textarea>
-            <span class="hint">Delivery notes or special requests.</span>
+            <span class="hint">{t('Delivery notes or special requests.')}</span>
           </div>
           <fieldset class="field ship-box" id="shipping-box" hidden>
-            <legend>Shipping</legend>
+            <legend>{t('Shipping')}</legend>
             <div id="shipping-options" class="ship-options"></div>
             <p class="field-error" id="shipping-error" role="alert" hidden></p>
           </fieldset>
         </div>
         <fieldset class="acks">
-          <legend>Before you send</legend>
+          <legend>{t('Before you send')}</legend>
           <div>
-            <label class="sf-check" for="f-ack-pay"><input id="f-ack-pay" type="checkbox" required /><span>I'll pay the exact amount on the emailed invoice</span></label>
+            <label class="sf-check" for="f-ack-pay"><input id="f-ack-pay" type="checkbox" required /><span>{t('I\'ll pay the exact amount on the emailed invoice')}</span></label>
             <p id="f-ack-pay-error" class="field-error" role="alert" hidden></p>
           </div>
           <div>
-            <div class="sf-check"><input id="f-ack-read" type="checkbox" required /><label for="f-ack-read">I've read <a href={PAY_INFO_PATH} target="_blank" rel="noopener">how paying with Bitcoin works</a></label></div>
+            <div class="sf-check"><input id="f-ack-read" type="checkbox" required /><label for="f-ack-read">{tj('I\'ve read {link}', { link: <a href={PAY_INFO_PATH} target="_blank" rel="noopener">{t('how paying with Bitcoin works')}</a> })}</label></div>
             <p id="f-ack-read-error" class="field-error" role="alert" hidden></p>
           </div>
           {OPTIONAL_ACK ? <label class="sf-check" for="f-ack-optional"><input id="f-ack-optional" type="checkbox" /><span>{OPTIONAL_ACK}</span></label> : null}
         </fieldset>
         <div class="field">
-          <p class="lbl" id="ts-label">Check that you are a person</p>
+          <p class="lbl" id="ts-label">{t('Check that you are a person')}</p>
           <div id="turnstile" class={siteKey ? 'ts-box cf-turnstile' : 'ts-box ts-empty'} data-sitekey={siteKey || undefined} data-theme="dark" aria-labelledby="ts-label">
-            {siteKey ? null : turnstileSkipped ? <span>Skipped in local development.</span> : null}
+            {siteKey ? null : turnstileSkipped ? <span>{t('Skipped in local development.')}</span> : null}
           </div>
-          <span class="hint">The check loads here.</span>
+          <span class="hint">{t('The check loads here.')}</span>
           <p id="turnstile-error" class="field-error" role="alert" hidden></p>
         </div>
-        <div class="honeypot" aria-hidden="true"><label for="website">Website</label><input id="website" name="website" type="text" tabindex={-1} autocomplete="off" /></div>
+        <div class="honeypot" aria-hidden="true"><label for="website">{t('Website')}</label><input id="website" name="website" type="text" tabindex={-1} autocomplete="off" /></div>
         <p id="form-error" class="form-error" role="alert" hidden></p>
-        <p id="not-taking-orders" class="unavailable" role="status" hidden={paymentsReady}>This shop isn’t taking orders yet. <a href={`mailto:${contact}?subject=${encodeURIComponent('Order request')}`}>Email us</a> and we’ll let you know when it opens.</p>
-        <p id="unavailable" class="unavailable" role="status" hidden>Ordering is temporarily unavailable. <a href={`mailto:${contact}?subject=${encodeURIComponent('Order request')}`}>Email us</a>.</p>
+        <p id="not-taking-orders" class="unavailable" role="status" hidden={paymentsReady}>{t('This shop isn’t taking orders yet.')} {tj('{link} and we’ll let you know when it opens.', { link: <a href={`mailto:${contact}?subject=${encodeURIComponent('Order request')}`}>{t('Email us')}</a> })}</p>
+        <p id="unavailable" class="unavailable" role="status" hidden>{t('Ordering is temporarily unavailable.')} <a href={`mailto:${contact}?subject=${encodeURIComponent('Order request')}`}>{t('Email us')}</a>.</p>
         <button id="submit" class="btn btn-primary sf-pill sf-block" type="submit" disabled={!paymentsReady}>
-          <span data-label>Send order request</span><span data-sending hidden>Sending…</span>
+          <span data-label>{t('Send order request')}</span><span data-sending hidden>{t('Sending…')}</span>
         </button>
       </form>
     </div>
-    {policies.length ? <nav class="policy-links" aria-label="Policies">{policies.map((p) => <a href={p.path} target="_blank" rel="noopener">{p.title}<span class="sr-only"> (opens in a new tab)</span></a>)}</nav> : null}
+    {policies.length ? <nav class="policy-links" aria-label={t('Policies')}>{policies.map((p) => <a href={p.path} target="_blank" rel="noopener">{p.title}<span class="sr-only"> {t('(opens in a new tab)')}</span></a>)}</nav> : null}
     <CheckoutLineTemplate />
     {siteKey ? <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script> : null}
   </section>
@@ -618,29 +621,29 @@ export const ReceivedPage: FC<{ contact: string }> = ({ contact }) => {
   const p = paymentPolicy;
   return (
     <section class="section narrow" data-page="received">
-      <p class="kicker">Order request</p>
-      <h1>Request received</h1>
+      <p class="kicker">{t('Order request')}</p>
+      <h1>{t('Request received')}</h1>
       <div class="card">
-        <p class="lbl">Order reference</p>
+        <p class="lbl">{t('Order reference')}</p>
         <p class="ref mono" id="order-ref">—</p>
-        <p class="muted" id="summary-loading">Loading your order…</p>
-        <p class="muted" id="summary-fallback" hidden>We got your order. Check your email for the invoice.</p>
+        <p class="muted" id="summary-loading">{t('Loading your order…')}</p>
+        <p class="muted" id="summary-fallback" hidden>{t('We got your order. Check your email for the invoice.')}</p>
         <div id="summary" hidden>
           <ul id="summary-lines" class="summary-lines"></ul>
-          <div class="spread total-row"><span>Total</span><div id="summary-total" class="sf-price price-total" data-price><span class="price-line"><span class="price-main" data-price-main></span></span><span class="price-sub" data-price-sub hidden></span></div></div>
-          <p class="hint">Shipping is added on the invoice.</p>
+          <div class="spread total-row"><span>{t('Total')}</span><div id="summary-total" class="sf-price price-total" data-price><span class="price-line"><span class="price-main" data-price-main></span></span><span class="price-sub" data-price-sub hidden></span></div></div>
+          <p class="hint">{t('Shipping is added on the invoice.')}</p>
         </div>
       </div>
       <div class="card">
-        <h2>What happens next</h2>
+        <h2>{t('What happens next')}</h2>
         <ol class="next">
-          <li>We email you an on-chain Bitcoin invoice, with shipping included.</li>
-          <li>Pay the exact amount in that email. The estimate on the site is not the invoice.</li>
-          <li>The invoice expires {policyCountLabel(p.invoiceExpiryHours, 'hour', 'hours')} after we send it.</li>
-          <li>We ship after {policyCountLabel(p.confirmationsBeforeShipment, 'on-chain confirmation', 'on-chain confirmations')}, with tracking.</li>
+          <li>{t('We email you an on-chain Bitcoin invoice, with shipping included.')}</li>
+          <li>{t('Pay the exact amount in that email. The estimate on the site is not the invoice.')}</li>
+          <li>{t('The invoice expires {hours} after we send it.', { hours: hoursText(p.invoiceExpiryHours) })}</li>
+          <li>{t('We ship after {confirmations}, with tracking.', { confirmations: confirmationsText(p.confirmationsBeforeShipment) })}</li>
         </ol>
-        <p class="muted">Questions? <a href={`mailto:${contact}`}>{contact}</a> · <a href={PAY_INFO_PATH}>How paying with Bitcoin works</a></p>
-        <a class="btn" href="/shop">Back to the shop</a>
+        <p class="muted">{t('Questions?')} <a href={`mailto:${contact}`}>{contact}</a> · <a href={PAY_INFO_PATH}>{t('How paying with Bitcoin works')}</a></p>
+        <a class="btn" href="/shop">{t('Back to the shop')}</a>
       </div>
     </section>
   );
@@ -651,19 +654,19 @@ export const PayInfoPage: FC<{ contact: string }> = ({ contact }) => {
   const p = paymentPolicy;
   return (
     <section class="section narrow sf-prose">
-      <p class="kicker">Payments</p>
-      <h1>How paying with Bitcoin works</h1>
-      <p>We only accept bitcoin, paid on-chain. Lightning, cards and bank transfers are not accepted.</p>
-      <h2>1. Send an order request</h2>
-      <p>Add items to your cart and send your details at checkout. Nothing is charged. Your items are set aside for you while you wait for the invoice.</p>
-      <h2>2. Pay the invoice we email you</h2>
-      <p>We email you an invoice from our own BTCPay Server, with shipping included. The BTC amount on it is fixed for {policyCountLabel(p.invoiceExpiryHours, 'hour', 'hours')}. Prices on the site show an estimate only.</p>
-      <p>Pay the exact amount, in one transaction if you can. If you pay too much by {overpaymentThresholdLabel()} or more, we send the difference back, less the network fee. If you pay too little, we will get in touch about the rest.</p>
-      <h2>3. We ship</h2>
-      <p>Once your payment has {policyCountLabel(p.confirmationsBeforeShipment, 'confirmation', 'confirmations')}, your order ships and we email you the tracking number.</p>
-      <h2>Your details</h2>
-      <p>Your name, address and email are encrypted before they're stored, and erased 30 days after delivery.</p>
-      <p>Questions? Email <a href={`mailto:${contact}`}>{contact}</a>.</p>
+      <p class="kicker">{t('Payments')}</p>
+      <h1>{t('How paying with Bitcoin works')}</h1>
+      <p>{t('We only accept bitcoin, paid on-chain. Lightning, cards and bank transfers are not accepted.')}</p>
+      <h2>{t('1. Send an order request')}</h2>
+      <p>{t('Add items to your cart and send your details at checkout. Nothing is charged. Your items are set aside for you while you wait for the invoice.')}</p>
+      <h2>{t('2. Pay the invoice we email you')}</h2>
+      <p>{t('We email you an invoice from our own BTCPay Server, with shipping included. The BTC amount on it is fixed for {hours}. Prices on the site show an estimate only.', { hours: hoursText(p.invoiceExpiryHours) })}</p>
+      <p>{t('Pay the exact amount, in one transaction if you can. If you pay too much by {amount} or more, we send the difference back, less the network fee. If you pay too little, we will get in touch about the rest.', { amount: overpaymentThresholdLabel() })}</p>
+      <h2>{t('3. We ship')}</h2>
+      <p>{t('Once your payment has {confirmations}, your order ships and we email you the tracking number.', { confirmations: confirmationsShort(p.confirmationsBeforeShipment) })}</p>
+      <h2>{t('Your details')}</h2>
+      <p>{t('Your name, address and email are encrypted before they\'re stored, and erased 30 days after delivery.')}</p>
+      <p>{tj('Questions? Email {email}.', { email: <a href={`mailto:${contact}`}>{contact}</a> })}</p>
     </section>
   );
 };
@@ -671,30 +674,30 @@ export const PayInfoPage: FC<{ contact: string }> = ({ contact }) => {
 /** /search: one form, then products as cards and everything else as a list. */
 export const SearchPage: FC<{ q: string; r: SearchResult | null; stock: Record<string, number | null>; rate: BtcRate | null }> = ({ q, r, stock, rate }) => {
   const others = r ? [
-    ...r.collections.map((c) => ({ kind: 'Collection', title: c.title, href: `/collections/${c.handle}`, text: plainText(c.description, 160) })),
-    ...r.pages.map((p) => ({ kind: 'Page', title: p.title, href: `/pages/${p.handle}`, text: p.seoDescription || plainText(p.body, 160) })),
-    ...r.articles.map((a) => ({ kind: 'Blog post', title: a.title, href: `/blogs/${a.blog}/${a.handle}`, text: a.excerpt.trim() || plainText(a.body, 160) })),
+    ...r.collections.map((c) => ({ kind: t('Collection'), title: c.title, href: `/collections/${c.handle}`, text: plainText(c.description, 160) })),
+    ...r.pages.map((p) => ({ kind: t('Page'), title: p.title, href: `/pages/${p.handle}`, text: p.seoDescription || plainText(p.body, 160) })),
+    ...r.articles.map((a) => ({ kind: t('Blog post'), title: a.title, href: `/blogs/${a.blog}/${a.handle}`, text: a.excerpt.trim() || plainText(a.body, 160) })),
   ] : [];
   const total = r ? r.products.length + others.length : 0;
   return (
     <section class="section">
-      <div class="page-title"><div><h1>Search</h1></div></div>
+      <div class="page-title"><div><h1>{t('Search')}</h1></div></div>
       <form class="search-form" action="/search" method="get" role="search">
         <Icon name="search" />
-        <input type="search" name="q" value={q} placeholder="Search products, pages and posts" aria-label="Search the store" maxlength={MAX_QUERY} autocomplete="off" />
-        <button class="btn btn-primary" type="submit">Search</button>
+        <input type="search" name="q" value={q} placeholder={t('Search products, pages and posts')} aria-label={t('Search the store')} maxlength={MAX_QUERY} autocomplete="off" />
+        <button class="btn btn-primary" type="submit">{t('Search')}</button>
       </form>
       {r && r.terms.length ? (
         total
-          ? <p class="muted search-count" role="status">{total} result{total === 1 ? '' : 's'} for “{q.trim()}”</p>
-          : <div class="card empty" role="status"><b>No results for “{q.trim()}”</b>Check the spelling, try fewer words, or <a href="/shop">browse all products</a>.</div>
+          ? <p class="muted search-count" role="status">{total === 1 ? t('1 result for “{query}”', { query: q.trim() }) : t('{n} results for “{query}”', { n: total, query: q.trim() })}</p>
+          : <div class="card empty" role="status"><b>{t('No results for “{query}”', { query: q.trim() })}</b>{tj('Check the spelling, try fewer words, or {link}.', { link: <a href="/shop">{t('browse all products')}</a> })}</div>
       ) : null}
       {r?.products.length ? <>
-        <h2 class="search-h">Products</h2>
+        <h2 class="search-h">{t('Products')}</h2>
         <div class="p-grid">{r.products.map((x) => <ProductCard p={x} stock={stock[x.slug] ?? null} rate={rate} />)}</div>
       </> : null}
       {others.length ? <>
-        <h2 class="search-h">Pages and posts</h2>
+        <h2 class="search-h">{t('Pages and posts')}</h2>
         <ul class="search-list">{others.map((o) => (
           <li><a href={o.href}><span class="search-kind">{o.kind}</span><b>{o.title}</b>{o.text ? <span class="muted">{o.text}</span> : null}</a></li>
         ))}</ul>

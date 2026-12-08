@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
+import type { Lang } from './i18n/languages.ts';
 import type { Theme } from './theme/schema';
 export interface Env {
   DB: D1Database;
@@ -259,6 +260,8 @@ export type AppVars = {
   theme: Theme;
   /** True when the page renders inside the admin's theme editor. */
   themeEditor: boolean;
+  /** The storefront language of this request (i18n/index.ts); the default language outside a prefixed page. */
+  lang: Lang;
   /** Store policies that have text (storefront footer and checkout). */
   policies: { path: string; title: string }[];
 };
@@ -318,6 +321,12 @@ export interface Settings {
   html_cache_version: string;
   /** 1 = answer AI shopping agents' UCP catalog requests (routes/ucp.ts, docs/ucp.md). Off by default. */
   ucp_catalog: number;
+  /** Storefront language without a URL prefix (i18n/languages.ts code). */
+  default_language: string;
+  /** Other storefront languages that are on, comma-separated codes, each under /<code>/. Empty = one language. */
+  languages: string;
+  /** 1 = show the language switcher when more than one language is on. */
+  language_switcher: number;
   /** 1 = save checkouts that get an email but no order (Orders → Abandoned checkouts, lib/checkouts.ts). */
   abandoned_checkouts: number;
   /** Phone number at checkout for orders that ship: 'required' (default), 'optional', or 'off' (not asked, never kept). core/store.ts PHONE_POLICY. */

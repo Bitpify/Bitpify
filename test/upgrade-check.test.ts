@@ -11,19 +11,22 @@ import { changelogBetween, compare, manualSteps, migrationFiles, plan, readConfi
 
 test("reads the DB binding and PUBLIC_URL from wrangler.toml", () => {
   const w = readWrangler(readFileSync("wrangler.example.toml", "utf8"));
-  assert.deepEqual(w, { database: "bitpify", migrationsDir: "migrations", migrationsTable: "d1_migrations", url: "https://shop.example.com" });
+  assert.deepEqual(w, { database: "bitpify", migrationsDir: "migrations", migrationsTable: "d1_migrations", url: "https://shop.example.com", nodejsCompat: true });
   const two = `[[d1_databases]]\nbinding = "OTHER"\ndatabase_name = "x"\n\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "my-shop"\n[vars]\nPUBLIC_URL = "https://a.example.com/"\n`;
-  assert.deepEqual(readWrangler(two), { database: "my-shop", migrationsDir: "migrations", migrationsTable: "d1_migrations", url: "https://a.example.com" });
+  assert.deepEqual(readWrangler(two), { database: "my-shop", migrationsDir: "migrations", migrationsTable: "d1_migrations", url: "https://a.example.com", nodejsCompat: false });
   assert.equal(readWrangler(`[[d1_databases]]\nbinding = "DB"\ndatabase_name = "x; rm -rf /"\n`).database, undefined, "a name that isn't a plain name is refused");
   assert.equal(readWrangler("").database, undefined);
   const envs = `[[d1_databases]]\nbinding = "DB"\ndatabase_name = "s"\n[env.staging.vars]\nPUBLIC_URL = "https://staging.example.com"\n[vars]\nPUBLIC_URL = "https://shop.example.com"\n`;
   assert.equal(readWrangler(envs).url, "https://shop.example.com", "the top-level [vars], not another environment's");
+  assert.equal(readWrangler(`compatibility_flags = ["nodejs_compat"]\n[[d1_databases]]\nbinding = "DB"\n`).nodejsCompat, true);
+  assert.equal(readWrangler(`[env.x]\ncompatibility_flags = ["nodejs_compat"]\n`).nodejsCompat, false, "another environment's flags do not count");
+  assert.equal(readConfig("w.jsonc", `{ "compatibility_flags": ["nodejs_compat_v2"] }`).nodejsCompat, true);
 });
 
 test("reads the Deploy to Cloudflare template's wrangler.jsonc", () => {
-  assert.deepEqual(readConfig("wrangler.jsonc", readFileSync("deploy/wrangler.jsonc", "utf8")), { database: "bitpify", migrationsDir: "migrations", migrationsTable: "d1_migrations", url: undefined });
+  assert.deepEqual(readConfig("wrangler.jsonc", readFileSync("deploy/wrangler.jsonc", "utf8")), { database: "bitpify", migrationsDir: "migrations", migrationsTable: "d1_migrations", url: undefined, nodejsCompat: true });
   const j = `{ // c\n "vars": { "PUBLIC_URL": "https://b.example.com/", }, /* block */\n "d1_databases": [{ "binding": "DB", "database_name": "s-shop", "migrations_table": "mig", },],\n}`;
-  assert.deepEqual(readConfig("x.jsonc", j), { database: "s-shop", migrationsDir: "migrations", migrationsTable: "mig", url: "https://b.example.com" }, "comments, trailing commas, // inside a string");
+  assert.deepEqual(readConfig("x.jsonc", j), { database: "s-shop", migrationsDir: "migrations", migrationsTable: "mig", url: "https://b.example.com", nodejsCompat: false }, "comments, trailing commas, // inside a string");
 });
 
 test("plans the pending migrations and spots a database ahead of the code", () => {

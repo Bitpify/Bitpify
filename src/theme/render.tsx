@@ -27,6 +27,7 @@ import { imageSrcSet, SIZES } from '../core/images';
 import { countParts } from './figures';
 import { SOCIAL, videoSource, type Group, type Node, type Theme } from './schema';
 import { themeCss, THEME_CSS } from './css';
+import { dateLocale, t } from '../i18n/index.ts';
 
 /** CC0 brand paths from Simple Icons (24×24, filled). Nostr has none there: drawn as a stroke. */
 const SOCIAL_PATHS: Record<string, string> = {
@@ -159,10 +160,10 @@ const RichText: SectionFC = ({ n, ctx, index }) =>
 const Slideshow: SectionFC = ({ n, ctx, index }) => {
   const s = n.settings;
   const slides = visible(n.blocks, ctx);
-  if (!slides.length) return ctx.editor ? wrap(n, ctx, 't-ss', <div class="t-wrap"><div class="card empty"><b>No slides</b>Add a slide in the editor.</div></div>) : null;
+  if (!slides.length) return ctx.editor ? wrap(n, ctx, 't-ss', <div class="t-wrap"><div class="card empty"><b>{t('No slides')}</b>{t('Add a slide in the editor.')}</div></div>) : null;
   const many = slides.length > 1;
   return wrap(n, ctx, `t-ss h-${s.height} pos-${s.position} al-${s.alignment}`, (
-    <div class="t-ss-box" data-slideshow data-autoplay={s.autoplay && many ? String(s.interval) : undefined} role="region" aria-roledescription="carousel" aria-label="Slideshow" style={`--overlay:${s.overlay / 100}`}>
+    <div class="t-ss-box" data-slideshow data-autoplay={s.autoplay && many ? String(s.interval) : undefined} role="region" aria-roledescription="carousel" aria-label={t('Slideshow')} style={`--overlay:${s.overlay / 100}`}>
       <div class="t-ss-track" data-ss-track tabindex={many ? 0 : undefined}>
         {slides.map((b, i) => {
           const o = b.settings;
@@ -182,12 +183,12 @@ const Slideshow: SectionFC = ({ n, ctx, index }) => {
       </div>
       {many && s.show_arrows ? (
         <div class="t-ss-arrows">
-          <button type="button" class="t-ss-btn" data-ss-prev aria-label="Previous slide"><Icon name="back" /></button>
-          <button type="button" class="t-ss-btn" data-ss-next aria-label="Next slide"><Icon name="next" /></button>
+          <button type="button" class="t-ss-btn" data-ss-prev aria-label={t('Previous slide')}><Icon name="back" /></button>
+          <button type="button" class="t-ss-btn" data-ss-next aria-label={t('Next slide')}><Icon name="next" /></button>
         </div>
       ) : null}
-      {many && s.autoplay ? <button type="button" class="t-ss-btn t-ss-pause" data-ss-pause aria-label="Pause slideshow" aria-pressed="false"><span class="t-ss-bars" aria-hidden="true"></span></button> : null}
-      {many && s.show_dots ? <div class="t-ss-dots" data-ss-dots>{slides.map((_, i) => <button type="button" class="t-ss-dot" data-ss-dot={String(i)} aria-label={`Go to slide ${i + 1}`}></button>)}</div> : null}
+      {many && s.autoplay ? <button type="button" class="t-ss-btn t-ss-pause" data-ss-pause aria-label={t('Pause slideshow')} aria-pressed="false"><span class="t-ss-bars" aria-hidden="true"></span></button> : null}
+      {many && s.show_dots ? <div class="t-ss-dots" data-ss-dots>{slides.map((_, i) => <button type="button" class="t-ss-dot" data-ss-dot={String(i)} aria-label={t('Go to slide {n}', { n: i + 1 })}></button>)}</div> : null}
     </div>
   ));
 };
@@ -200,7 +201,7 @@ const Video: SectionFC = ({ n, ctx }) => {
   const link = typeof s.url === 'string' ? s.url : '';
   let body: Child;
   if (!src) {
-    body = ctx.editor ? <div class="card empty"><b>Add a video link</b>Use a YouTube or Vimeo link, or an https link to an .mp4 or .webm file.</div> : null;
+    body = ctx.editor ? <div class="card empty"><b>{t('Add a video link')}</b>{t('Use a YouTube or Vimeo link, or an https link to an .mp4 or .webm file.')}</div> : null;
     if (!body) return null;
   } else if (src.kind === 'file') {
     body = <video class="t-video-file" controls playsinline preload="none" poster={cover || undefined} src={src.url} aria-label={label}></video>;
@@ -235,11 +236,11 @@ const FeaturedProducts: SectionFC = ({ n, ctx }) => {
   return wrap(n, ctx, 't-products', (
     <div class="t-wrap">
       {s.heading || s.view_all ? (
-        <div class="t-head">{s.heading ? <h2 class="t-heading">{s.heading}</h2> : <span />}{s.view_all ? <a href={viewAll}>{col ? 'View all →' : 'All products →'}</a> : null}</div>
+        <div class="t-head">{s.heading ? <h2 class="t-heading">{s.heading}</h2> : <span />}{s.view_all ? <a href={viewAll}>{col ? t('View all →') : t('All products →')}</a> : null}</div>
       ) : null}
       {list.length
         ? <div class="p-grid" style={`--cols:${s.columns};--cols-m:${s.columns_mobile}`}>{list.map((p) => <ProductCard p={p} stock={ctx.stock?.[p.slug] ?? null} rate={ctx.rate ?? null} />)}</div>
-        : <div class="card empty"><b>No products to show</b>{ctx.editor ? 'Publish products in Admin → Products.' : 'Check back soon.'}</div>}
+        : <div class="card empty"><b>{t('No products to show')}</b>{ctx.editor ? 'Publish products in Admin → Products.' : 'Check back soon.'}</div>}
     </div>
   ));
 };
@@ -250,7 +251,7 @@ const ProductRecommendations: SectionFC = ({ n, ctx }) => {
   const list = (ctx.related ?? []).slice(0, s.count);
   if (!list.length) {
     // On the storefront an empty list draws nothing; the editor says why the section is blank.
-    return ctx.editor ? wrap(n, ctx, 't-products related', <div class="t-wrap"><div class="card empty"><b>No related products</b>Related products appear once your catalog has similar items.</div></div>) : null;
+    return ctx.editor ? wrap(n, ctx, 't-products related', <div class="t-wrap"><div class="card empty"><b>{t('No related products')}</b>{t('Related products appear once your catalog has similar items.')}</div></div>) : null;
   }
   return wrap(n, ctx, 't-products related', (
     <div class="t-wrap">
@@ -265,28 +266,28 @@ const ProductReviews: SectionFC = ({ n, ctx }) => {
   const r = ctx.reviews;
   if (!r) {
     // Reviews off: nothing on the storefront; the editor says how to turn them on.
-    return ctx.editor ? wrap(n, ctx, 't-reviews', <div class="t-wrap"><div class="card empty"><b>Product reviews are off</b>Turn them on in Admin → Settings → Product reviews. Until then this section shows nothing.</div></div>) : null;
+    return ctx.editor ? wrap(n, ctx, 't-reviews', <div class="t-wrap"><div class="card empty"><b>{t('Product reviews are off')}</b>{t('Turn them on in Admin → Settings → Product reviews. Until then this section shows nothing.')}</div></div>) : null;
   }
   const base = `/shop/${r.slug}`;
   return wrap(n, ctx, 't-reviews', (
     <div class="t-wrap reviews" id="reviews">
       <div class="t-head">
         {s.heading ? <h2 class="t-heading">{s.heading}</h2> : null}
-        {r.rating ? <div class="reviews-sum"><span class="reviews-avg">{roundRating(r.rating.avg).toFixed(1)}</span><Stars r={r.rating} count={false} /><span class="muted">{r.rating.count} review{r.rating.count === 1 ? '' : 's'}</span></div> : null}
+        {r.rating ? <div class="reviews-sum"><span class="reviews-avg">{roundRating(r.rating.avg).toFixed(1)}</span><Stars r={r.rating} count={false} /><span class="muted">{r.rating.count === 1 ? t('1 review') : t('{n} reviews', { n: r.rating.count })}</span></div> : null}
       </div>
-      {r.sent ? <p class="notice" role="status">Thank you! Your review will appear once the shop has read it.</p> : null}
+      {r.sent ? <p class="notice" role="status">{t('Thank you! Your review will appear once the shop has read it.')}</p> : null}
       {r.list.length ? (
         <div>{r.list.map((x) => <ReviewItem x={x} store={r.store} />)}</div>
       ) : (!r.rating && s.empty_text ? <p class="muted">{s.empty_text}</p> : null)}
       {r.page > 1 || r.more ? (
-        <nav class="reviews-more" aria-label="More reviews">
-          {r.page > 1 ? <a class="btn btn-soft" href={`${base}${r.page > 2 ? `?reviews=${r.page - 1}` : ''}#reviews`}>Newer reviews</a> : null}
-          {r.more ? <a class="btn btn-soft" href={`${base}?reviews=${r.page + 1}#reviews`} rel="nofollow">Older reviews</a> : null}
+        <nav class="reviews-more" aria-label={t('More reviews')}>
+          {r.page > 1 ? <a class="btn btn-soft" href={`${base}${r.page > 2 ? `?reviews=${r.page - 1}` : ''}#reviews`}>{t('Newer reviews')}</a> : null}
+          {r.more ? <a class="btn btn-soft" href={`${base}?reviews=${r.page + 1}#reviews`} rel="nofollow">{t('Older reviews')}</a> : null}
         </nav>
       ) : null}
       {s.show_form && r.form && !r.sent ? (
         <details class="review-write" open={r.form.error ? true : undefined}>
-          <summary class="btn">Write a review</summary>
+          <summary class="btn">{t('Write a review')}</summary>
           <ReviewForm {...r.form} />
         </details>
       ) : null}
@@ -298,13 +299,13 @@ const BlogPosts: SectionFC = ({ n, ctx }) => {
   const s = n.settings;
   const blog = (ctx.blogs ?? []).find((b) => b.handle === s.blog) ?? ctx.blogs?.[0];
   const posts = blog ? (ctx.articles ?? []).filter((a) => a.blog === blog.handle).slice(0, s.count) : [];
-  const date = (ms: number | null) => (ms ? new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
+  const date = (ms: number | null) => (ms ? new Date(ms).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
   const car = s.layout === 'carousel';
   return wrap(n, ctx, 't-products t-blog', (
     <div class="t-wrap">
-      {s.heading || s.view_all ? <div class="t-head">{s.heading ? <h2 class="t-heading">{s.heading}</h2> : <span />}{s.view_all && blog ? <a href={`/blogs/${blog.handle}`}>View all →</a> : null}</div> : null}
+      {s.heading || s.view_all ? <div class="t-head">{s.heading ? <h2 class="t-heading">{s.heading}</h2> : <span />}{s.view_all && blog ? <a href={`/blogs/${blog.handle}`}>{t('View all →')}</a> : null}</div> : null}
       {posts.length ? (
-        <div class={car ? 'article-grid car' : 'article-grid'} style={car ? undefined : `grid-template-columns:repeat(${s.columns},minmax(0,1fr))`} tabindex={car ? 0 : undefined} role={car ? 'group' : undefined} aria-label={car ? s.heading || 'Blog posts' : undefined}>
+        <div class={car ? 'article-grid car' : 'article-grid'} style={car ? undefined : `grid-template-columns:repeat(${s.columns},minmax(0,1fr))`} tabindex={car ? 0 : undefined} role={car ? 'group' : undefined} aria-label={car ? s.heading || t('Blog posts') : undefined}>
           {posts.map((a) => (
             <a class="article-card" href={`/blogs/${a.blog}/${a.handle}`}>
               {s.show_image ? (a.image ? <Img src={imgUrl(a.image)} alt="" sizes={SIZES.column} /> : <span class="ph" aria-hidden="true" />) : null}
@@ -314,7 +315,7 @@ const BlogPosts: SectionFC = ({ n, ctx }) => {
             </a>
           ))}
         </div>
-      ) : <div class="card empty"><b>No blog posts to show</b>{ctx.editor ? 'Write posts in Admin → Online store → Blog posts.' : ''}</div>}
+      ) : <div class="card empty"><b>{t('No blog posts to show')}</b>{ctx.editor ? 'Write posts in Admin → Online store → Blog posts.' : ''}</div>}
     </div>
   ));
 };
@@ -329,7 +330,7 @@ const CollectionList: SectionFC = ({ n, ctx }) => {
   });
   return wrap(n, ctx, 't-products t-collections', (
     <div class="t-wrap">
-      {s.heading || s.view_all ? <div class="t-head">{s.heading ? <h2 class="t-heading">{s.heading}</h2> : <span />}{s.view_all ? <a href="/collections">View all →</a> : null}</div> : null}
+      {s.heading || s.view_all ? <div class="t-head">{s.heading ? <h2 class="t-heading">{s.heading}</h2> : <span />}{s.view_all ? <a href="/collections">{t('View all →')}</a> : null}</div> : null}
       {items.length ? (
         <div class="p-grid" style={`--cols:${s.columns};--cols-m:2`}>
           {items.map(({ col, count, image }: { col: Collection; count: number; image: string | null }) => (
@@ -339,7 +340,7 @@ const CollectionList: SectionFC = ({ n, ctx }) => {
             </a>
           ))}
         </div>
-      ) : <div class="card empty"><b>No collections to show</b>{ctx.editor ? 'Create collections in Admin → Collections.' : ''}</div>}
+      ) : <div class="card empty"><b>{t('No collections to show')}</b>{ctx.editor ? 'Create collections in Admin → Collections.' : ''}</div>}
     </div>
   ));
 };
@@ -401,8 +402,8 @@ const Collapsible: SectionFC = ({ n, ctx }) => (
 const SignupForm: FC<{ tag?: string; button?: string }> = ({ tag, button }) => (
   <form class="t-signup" method="post" action="/api/cms/newsletter">
     {tag ? <input type="hidden" name="tag" value={tag} /> : null}
-    <input type="email" name="email" required placeholder="you@example.com" aria-label="Email" autocomplete="email" />
-    <button class="btn btn-primary" type="submit">{button || 'Subscribe'}</button>
+    <input type="email" name="email" required placeholder="you@example.com" aria-label={t('Email')} autocomplete="email" />
+    <button class="btn btn-primary" type="submit">{button || t('Subscribe')}</button>
   </form>
 );
 
@@ -477,7 +478,7 @@ const Hero: SectionFC = ({ n, ctx, index }) => {
 const Gallery: SectionFC = ({ n, ctx }) => {
   const s = n.settings;
   const tiles = visible(n.blocks, ctx);
-  if (!tiles.length) return ctx.editor ? wrap(n, ctx, 't-gallery', <div class="t-wrap"><div class="card empty"><b>No pictures</b>Add a picture in the editor.</div></div>) : null;
+  if (!tiles.length) return ctx.editor ? wrap(n, ctx, 't-gallery', <div class="t-wrap"><div class="card empty"><b>{t('No pictures')}</b>{t('Add a picture in the editor.')}</div></div>) : null;
   return wrap(n, ctx, 't-gallery', (
     <>
       {s.heading || s.text ? (
@@ -505,7 +506,7 @@ const Gallery: SectionFC = ({ n, ctx }) => {
 const Panels: SectionFC = ({ n, ctx }) => {
   const s = n.settings;
   const panels = visible(n.blocks, ctx);
-  if (!panels.length) return ctx.editor ? wrap(n, ctx, 't-panels-sec', <div class="t-wrap"><div class="card empty"><b>No panels</b>Add a panel in the editor.</div></div>) : null;
+  if (!panels.length) return ctx.editor ? wrap(n, ctx, 't-panels-sec', <div class="t-wrap"><div class="card empty"><b>{t('No panels')}</b>{t('Add a panel in the editor.')}</div></div>) : null;
   return wrap(n, ctx, 't-panels-sec', (
     <div class="t-wrap">
       {s.heading ? <h2 class="t-heading">{s.heading}</h2> : null}
@@ -540,7 +541,7 @@ const Panels: SectionFC = ({ n, ctx }) => {
 const Slogans: SectionFC = ({ n, ctx }) => {
   const s = n.settings;
   const phrases = visible(n.blocks, ctx).filter((b) => b.settings.text);
-  if (!phrases.length) return ctx.editor ? wrap(n, ctx, 't-slogans', <div class="t-wrap"><div class="card empty"><b>No phrases</b>Add a phrase in the editor.</div></div>) : null;
+  if (!phrases.length) return ctx.editor ? wrap(n, ctx, 't-slogans', <div class="t-wrap"><div class="card empty"><b>{t('No phrases')}</b>{t('Add a phrase in the editor.')}</div></div>) : null;
   return wrap(n, ctx, 't-slogans', (
     <div data-slogans data-autoplay={s.autoplay ? String(s.interval) : undefined}>
       <div class="t-wrap">
@@ -696,7 +697,7 @@ const Chip: FC<{ label: string; note?: string; tone: string; cls?: string; style
 const FeatureGrid: SectionFC = ({ n, ctx }) => {
   const s = n.settings;
   const cards = visible(n.blocks, ctx);
-  if (!cards.length) return ctx.editor ? wrap(n, ctx, 't-fgrid', <div class="t-wrap"><div class="card empty"><b>No features</b>Add a feature in the editor.</div></div>) : null;
+  if (!cards.length) return ctx.editor ? wrap(n, ctx, 't-fgrid', <div class="t-wrap"><div class="card empty"><b>{t('No features')}</b>{t('Add a feature in the editor.')}</div></div>) : null;
   return wrap(n, ctx, `t-fgrid lay-${s.layout} card-${s.card_style}`, (
     <div class="t-wrap">
       {s.heading ? <h2 class="t-fgrid-h">{s.heading}</h2> : null}
@@ -743,7 +744,7 @@ const Timeline: SectionFC = ({ n, ctx, index }) => {
                 <div class="t-tl-body">
                   <h3 class="t-tl-title">{o.title}</h3>
                   {paragraphs(o.text).map((p) => <p>{p}</p>)}
-                  {o.code ? <div class="t-code-box"><button type="button" class="t-copy" data-copy-code>Copy</button><pre><code>{o.code}</code></pre></div> : null}
+                  {o.code ? <div class="t-code-box"><button type="button" class="t-copy" data-copy-code>{t('Copy')}</button><pre><code>{o.code}</code></pre></div> : null}
                   {o.link_label && o.link ? <a class="t-panel-link" href={o.link}>{o.link_label}</a> : null}
                 </div>
                 {src ? <figure class="t-tl-pic" data-scroll={ctx.editor ? undefined : ''}><Img src={src} alt={o.alt || ''} sizes={SIZES.half} /></figure> : null}
@@ -751,7 +752,7 @@ const Timeline: SectionFC = ({ n, ctx, index }) => {
             );
           })}
         </ol>
-      ) : ctx.editor ? <div class="card empty"><b>No steps</b>Add a step in the editor.</div> : null}
+      ) : ctx.editor ? <div class="card empty"><b>{t('No steps')}</b>{t('Add a step in the editor.')}</div> : null}
     </div>
   ));
 };
@@ -817,8 +818,8 @@ const Pricing: SectionFC = ({ n, ctx }) => {
 
 const Cell: FC<{ v: string }> = ({ v }) => {
   const x = String(v ?? '').trim();
-  if (/^yes$/i.test(x)) return <td class="yes"><span aria-hidden="true">✓</span><span class="sr-only">Yes</span></td>;
-  if (/^no$/i.test(x)) return <td class="no"><span aria-hidden="true">✗</span><span class="sr-only">No</span></td>;
+  if (/^yes$/i.test(x)) return <td class="yes"><span aria-hidden="true">✓</span><span class="sr-only">{t('Yes')}</span></td>;
+  if (/^no$/i.test(x)) return <td class="no"><span aria-hidden="true">✗</span><span class="sr-only">{t('No')}</span></td>;
   return <td>{x || '—'}</td>;
 };
 
@@ -854,7 +855,7 @@ const Code: SectionFC = ({ n, ctx }) => {
       {s.heading ? <h2 class="t-heading">{s.heading}</h2> : null}
       {paragraphs(s.text).map((p) => <p class="t-sub">{p}</p>)}
       <div class="t-code-box">
-        <button type="button" class="t-copy" data-copy-code>Copy</button>
+        <button type="button" class="t-copy" data-copy-code>{t('Copy')}</button>
         <pre><code>{s.code}</code></pre>
       </div>
       {s.caption ? <p class="t-code-cap">{s.caption}</p> : null}
@@ -888,15 +889,15 @@ const Header: SectionFC = ({ n, ctx }) => {
     <header id={`s-${n.id}`} class={`t-header scheme-${s.color_scheme}${s.sticky ? ' sticky' : ''}${s.show_line ? ' line' : ''}${s.logo_position === 'center' ? ' center' : ''}`} {...ed(ctx, 'section', n)}>
       <div class="t-wrap">
         <details class="t-menu">
-          <summary aria-label="Menu"><Icon name="menu" /></summary>
-          <nav class="t-menu-panel" aria-label="Menu">{links.map((l) => <a href={l.url} aria-current={isOn(l.url) ? 'true' : undefined}>{l.label}</a>)}</nav>
+          <summary aria-label={t('Menu')}><Icon name="menu" /></summary>
+          <nav class="t-menu-panel" aria-label={t('Menu')}>{links.map((l) => <a href={l.url} aria-current={isOn(l.url) ? 'true' : undefined}>{l.label}</a>)}</nav>
         </details>
         <a href="/" class="t-logo">{logo ? <img src={logo} srcset={imageSrcSet(logo) || undefined} sizes={imageSrcSet(logo) ? SIZES.logo : undefined} alt={ctx.settings.store_name} /> : ctx.settings.store_name}</a>
-        <nav class="t-nav" aria-label="Main">{links.map((l) => <a href={l.url} class={isOn(l.url)} aria-current={isOn(l.url) ? 'true' : undefined}>{l.label}</a>)}</nav>
+        <nav class="t-nav" aria-label={t('Main')}>{links.map((l) => <a href={l.url} class={isOn(l.url)} aria-current={isOn(l.url) ? 'true' : undefined}>{l.label}</a>)}</nav>
         <div class="s-icons">
-          {s.show_search !== false ? <a class={`s-icon${ctx.active === 'search' ? ' on' : ''}`} href="/search" aria-label="Search"><Icon name="search" /></a> : null}
-          {s.show_account !== false ? <a class={`s-icon${ctx.active === 'account' ? ' on' : ''}`} href={ctx.customer ? '/account' : '/account/login'} aria-label={ctx.customer ? 'Your account' : 'Sign in'}><Icon name="user" /></a> : null}
-          {s.show_cart !== false ? <a class={`s-icon${ctx.active === 'cart' ? ' on' : ''}`} href="/shop/cart" aria-label="Cart" data-cart-link><Icon name="bag" /><span class="dot" data-cart-count hidden></span></a> : null}
+          {s.show_search !== false ? <a class={`s-icon${ctx.active === 'search' ? ' on' : ''}`} href="/search" aria-label={t('Search')}><Icon name="search" /></a> : null}
+          {s.show_account !== false ? <a class={`s-icon${ctx.active === 'account' ? ' on' : ''}`} href={ctx.customer ? '/account' : '/account/login'} aria-label={ctx.customer ? t('Your account') : t('Sign in')}><Icon name="user" /></a> : null}
+          {s.show_cart !== false ? <a class={`s-icon${ctx.active === 'cart' ? ' on' : ''}`} href="/shop/cart" aria-label={t('Cart')} data-cart-link><Icon name="bag" /><span class="dot" data-cart-count hidden></span></a> : null}
           {s.cta_label && s.cta_link ? <a class="btn btn-primary t-header-cta" href={s.cta_link}>{s.cta_label}</a> : null}
         </div>
       </div>
@@ -928,9 +929,9 @@ const Footer: SectionFC = ({ n, ctx }) => {
         </div>
         <div class="t-footer-bottom">
           <span>{s.copyright || `© ${new Date().getFullYear()} ${ctx.settings.store_name}`}</span>
-          {s.show_policies !== false && ctx.policies?.length ? <nav class="t-policies" aria-label="Policies">{ctx.policies.map((p) => <a href={p.path}>{p.title}</a>)}</nav> : null}
+          {s.show_policies !== false && ctx.policies?.length ? <nav class="t-policies" aria-label={t('Policies')}>{ctx.policies.map((p) => <a href={p.path}>{p.title}</a>)}</nav> : null}
           {s.show_social ? <Social theme={ctx.theme} /> : null}
-          <a class="powered-by" href={SOURCE_URL} rel="noopener"><span class="powered-mark" aria-hidden="true">{raw(BITPIFY_MARK_SVG)}</span>Powered by <strong>Bitpify</strong></a>
+          <a class="powered-by" href={SOURCE_URL} rel="noopener"><span class="powered-mark" aria-hidden="true">{raw(BITPIFY_MARK_SVG)}</span>{t('Powered by')} <strong>Bitpify</strong></a>
         </div>
       </div>
     </footer>
@@ -950,25 +951,25 @@ const PasswordMain: SectionFC = ({ n, ctx }) => {
   const s = n.settings;
   const logo = s.show_logo ? logoUrl(ctx.theme) : null;
   const name = s.heading || ctx.settings.store_name;
-  const message = (ctx.settings.storefront_message || DEFAULT_PASSWORD_MESSAGE).slice(0, 500);
+  const message = (ctx.settings.storefront_message || t(DEFAULT_PASSWORD_MESSAGE)).slice(0, 500);
   const pw = ctx.password ?? { next: '/' };
   return wrap(n, ctx, 't-password', (
     <div class="t-wrap t-password-card">
       {logo ? <img class="t-password-logo" src={logo} alt={ctx.settings.store_name} /> : null}
       <h1 class={logo && !s.heading ? 'sr-only' : 't-heading'}>{name}</h1>
       {paragraphs(message).map((p) => <p>{p}</p>)}
-      {s.show_signup ? <SignupForm tag="password-page" button={s.signup_button || 'Notify me'} /> : null}
+      {s.show_signup ? <SignupForm tag="password-page" button={s.signup_button || t('Notify me')} /> : null}
       <details class="t-password-enter" open={!!pw.error}>
-        <summary>{s.password_label || 'Enter using password'}</summary>
+        <summary>{s.password_label || t('Enter using password')}</summary>
         <form method="post" action="/password" class="t-password-form">
           <input type="hidden" name="next" value={pw.next} />
-          <label for="pw" class="lbl">Password</label>
+          <label for="pw" class="lbl">{t('Password')}</label>
           <input id="pw" name="password" type="password" required maxlength={100} autocomplete="current-password" aria-invalid={pw.error ? 'true' : undefined} aria-describedby={pw.error ? 'pw-error' : undefined} />
           {pw.error ? <p id="pw-error" class="field-error" role="alert">{pw.error}</p> : null}
-          <button class="btn" type="submit">Enter</button>
+          <button class="btn" type="submit">{t('Enter')}</button>
         </form>
       </details>
-      {s.show_owner_link ? <p class="t-password-owner">Are you the store owner? <a href="/admin">Log in here</a></p> : null}
+      {s.show_owner_link ? <p class="t-password-owner">{t('Are you the store owner?')} <a href="/admin">{t('Log in here')}</a></p> : null}
     </div>
   ));
 };

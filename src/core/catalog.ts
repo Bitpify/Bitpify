@@ -10,6 +10,7 @@ import config from 'bitpify-store-config';
 import type { ProductSpec } from './config.ts';
 import type { ProductKind } from './digital.ts';
 import { checkAmount, termsOf, type PwywTerms } from './pwyw.ts';
+import { numberLocale } from '../i18n/index.ts';
 
 type D1Database = import('@cloudflare/workers-types').D1Database;
 
@@ -433,7 +434,7 @@ export function resetCatalogSeedForTests(): void {
 }
 
 export function formatMoney(cents: number, currency: string = CURRENCY): string {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(cents / 100);
+  return new Intl.NumberFormat(numberLocale(), { style: 'currency', currency }).format(cents / 100);
 }
 
 /** URL for an image reference: uploads are served from /media/…, site paths as they are. */

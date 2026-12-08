@@ -19,14 +19,19 @@ export function readWrangler(text) {
   // PUBLIC_URL from the top-level [vars] only, not an [env.*.vars] table of another environment.
   const vars = text.split(/^\s*\[vars\]\s*$/m)[1]?.split(/^\s*\[/m)[0] ?? '';
   const url = vars.match(/^\s*PUBLIC_URL\s*=\s*"(https?:\/\/[^"]+)"/m)?.[1];
-  return clean(database, dir, table, url);
+  // Top-level compatibility_flags only (before the first [table]).
+  const top = text.split(/^\s*\[/m)[0];
+  const flags = top.match(/^\s*compatibility_flags\s*=\s*\[([^\]]*)\]/m)?.[1] ?? '';
+  return clean(database, dir, table, url, /"nodejs_compat(?:_v2)?"/.test(flags));
 }
 
-const clean = (database, dir, table, url) => ({
+const clean = (database, dir, table, url, nodejsCompat) => ({
   database: typeof database === 'string' && NAME.test(database) ? database : undefined,
   migrationsDir: typeof dir === 'string' && dir ? dir : 'migrations',
   migrationsTable: typeof table === 'string' && NAME.test(table) ? table : 'd1_migrations',
   url: typeof url === 'string' && /^https?:\/\//.test(url) ? url.replace(/\/+$/, '') : undefined,
+  /** The `nodejs_compat` flag, which Bitpify needs from 1.4.0 (languages use AsyncLocalStorage). */
+  nodejsCompat: nodejsCompat === true,
 });
 
 /** JSON with comments and trailing commas, as wrangler.jsonc allows. Strings are kept as they are (a URL's // too). */
@@ -55,7 +60,8 @@ export function parseJsonc(text) {
 export function readWranglerJson(text) {
   const j = parseJsonc(text);
   const db = Array.isArray(j?.d1_databases) ? j.d1_databases.find((d) => d?.binding === 'DB') : undefined;
-  return clean(db?.database_name, db?.migrations_dir, db?.migrations_table, j?.vars?.PUBLIC_URL);
+  const flags = Array.isArray(j?.compatibility_flags) ? j.compatibility_flags : [];
+  return clean(db?.database_name, db?.migrations_dir, db?.migrations_table, j?.vars?.PUBLIC_URL, flags.includes('nodejs_compat') || flags.includes('nodejs_compat_v2'));
 }
 
 /** Pick the reader by file name. */
