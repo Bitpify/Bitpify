@@ -8,6 +8,7 @@
  */
 import { FALLBACKS, FONT_LIBRARY, SYSTEM_FONT, UNICODE_RANGES } from './fonts.ts';
 import { sanitizeCss, type Scheme, type Theme } from './schema.ts';
+import { mutedMix } from './contrast.ts';
 
 /** Relative luminance of #rrggbb, 0 (black) to 1 (white). */
 export function luminance(hex: string): number {
@@ -20,10 +21,12 @@ const alpha = (a: string, pct: number) => `color-mix(in srgb,var(${a}) ${pct}%,t
 
 function schemeCss(s: Scheme): string {
   const dark = luminance(s.background) < 0.35;
+  // Muted text is mixed only as far as stays readable (WCAG AA) on this scheme's background and panels.
+  const muted = mutedMix(s);
   return `.scheme-${s.id}{--bg:${s.background};--text:${s.text};--accent:${s.accent};--accent-ink:${s.accentText};`
     + `--bg-2:${mix('--bg', 97, '--text')};--surface:${mix('--bg', 95, '--text')};--surface-2:${mix('--bg', 92.5, '--text')};--surface-3:${mix('--bg', 89.5, '--text')};`
     + `--border:${mix('--bg', 88, '--text')};--border-2:${mix('--bg', 81, '--text')};`
-    + `--text-2:${mix('--text', 68, '--bg')};--text-3:${mix('--text', 46, '--bg')};`
+    + `--text-2:${mix('--text', muted.text2, '--bg')};--text-3:${mix('--text', muted.text3, '--bg')};`
     + `--accent-2:${mix('--accent', 84, '--text')};--accent-soft:${alpha('--accent', 13)};--accent-line:${alpha('--accent', 36)};`
     + `color-scheme:${dark ? 'dark' : 'light'};background-color:var(--bg);color:var(--text)}`;
 }
