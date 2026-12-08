@@ -4,6 +4,9 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Fixed
+- **Draft release**: publishing a draft pushes its tag, which started the workflow again and failed on the existing release, leaving a red run after every release. On a tag push it now sees the release already exists and stops without an error. A manual run for an existing version still fails, as before. No migration.
+
 ## 1.3.0 — 2026-12-08
 
 Page caching for the storefront and a read-only catalog for AI shopping agents (UCP), both off by default; `npm run upgrade:check` before an upgrade; release drafts from the CHANGELOG; and an accessibility pass that makes muted text readable on every colour scheme and the theme editor usable from the keyboard. No migration: `wrangler d1 migrations apply` has nothing new to run. Two new dev dependencies for the tests (`ajv`, `ajv-formats`): run `npm ci`.

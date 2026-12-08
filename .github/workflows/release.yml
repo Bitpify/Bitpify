@@ -62,6 +62,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
         run: |
           # Releases only come from main: the commit must be on it (a tag pushed from another branch is refused).
           status="$(gh api "repos/$REPO/compare/main...$SHA" --jq .status)"
@@ -72,6 +73,12 @@ jobs:
           # Drafts have no tag yet, so look through the list rather than by tag. A failed listing stops here.
           tags="$(gh api "repos/$REPO/releases" --paginate --jq '.[].tag_name')"
           if grep -qxF "v$VERSION" <<< "$tags"; then
+            # Publishing a draft pushes its tag, which starts this workflow again: nothing to do, and not an error.
+            if [ "$EVENT" = "push" ]; then
+              echo "::notice::Release v$VERSION already exists (its tag was just pushed by publishing it). Nothing to do."
+              echo "Release v$VERSION already exists; nothing drafted." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
             echo "::error::A release v$VERSION already exists (draft or published). Delete the draft first to redo it."
             exit 1
           fi
