@@ -12,7 +12,7 @@ Security hardening from the internal 1.4.0 audit: three low findings and one bug
 - **Prefixed `POST`s to a language that is off** now get a plain 404 instead of an error.
 
 ### Added
-- **Monthly limit for machine translation.** Every *Translate with Google* button, staff's included, stops at the owner's monthly character limit (default 500,000, Google's free allowance; 0 = no limit), set under Online store → Preferences → Languages → *Translate missing text*. Translate pages show how much is used this month. Characters are reserved before each request and given back if Google fails.
+- **Monthly limit for machine translation (low: staff could spend the owner's Google credit without a cap).** Every *Translate with Google* button, staff's included, stops at the owner's monthly character limit (default 500,000, Google's free allowance; 0 = no limit), set under Online store → Preferences → Languages → *Translate missing text*. Translate pages show how much is used this month. Characters are reserved before each request and given back if Google fails.
 
 ### Upgrading from 1.4.0
 1. `git pull && npm ci`, then `npm run upgrade:check`.
