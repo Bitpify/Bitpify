@@ -11,7 +11,7 @@ Found in an internal review. Each issue needed a signed-in staff member; no outs
 - **Create order → Already paid** is now owner-only, and the option is hidden for staff.
 - Hardening:
   - the newsletter form's return address must be this exact origin, not just start with it;
-  - links starting `/\` are refused in Markdown and flash messages.
+  - links starting `/\` are refused in Markdown, flash messages, redirect targets and store-config links.
 
 ## 1.3.0 — 2026-12-08
 

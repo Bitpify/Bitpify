@@ -26,7 +26,7 @@ export function validateRedirect(i: RedirectInput): RedirectOk | { ok: false; er
   if (/^https?:\/\//i.test(to)) {
     try { target = new URL(to).toString(); } catch { return { ok: false, error: 'The new URL is not a valid address.' }; }
     if (!/^https:/i.test(target)) return { ok: false, error: 'Use an https:// address for the new URL.' };
-  } else if (!to.startsWith('/') || to.startsWith('//') || /\s/.test(to)) {
+  } else if (!/^\/(?![/\\])/.test(to) || /\s/.test(to)) {
     return { ok: false, error: 'The new URL is a path on this shop (/shop/new-name) or a full https:// address.' };
   }
   const f = normalizePath(from);

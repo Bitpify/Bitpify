@@ -25,3 +25,8 @@ test("bad redirects are refused with a reason", () => {
     ["/old", "http://example.com"], ["/old", "/old"], ["/old/", "/old"], ["/admin/x", "/new"], ["/api/cms/orders", "/new"], ["/", "/new"], ["/with space", "/new"],
   ]) assert.equal(v(from, to).ok, false, `${from} -> ${to}`);
 });
+
+test("a target starting /\\ is refused: browsers read it as //host", () => {
+  assert.equal(v("/old", "/\\evil.example").ok, false);
+  assert.equal(v("/old", "/shop/new").ok, true);
+});
