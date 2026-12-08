@@ -47,7 +47,6 @@ No migration: the new settings have defaults.
 - No migration: the order language column came with part 3.
 - English email wording was tidied while it moved into the catalogues: typographic apostrophes, and the paid email now says "1 license key is on the way: we’ll email it shortly." (was "1 license key(s) will follow by email.").
 
-
 ## 1.3.1 — 2026-12-08
 
 A security release: a signed-in staff member could reach owner-only actions (refunds, marking paid, erasing an order, deleting a customer) and export without the *Export* permission. Upgrading from 1.3.0 is recommended for every shop with staff accounts. No migration: `wrangler d1 migrations apply` has nothing new to run.

@@ -677,7 +677,7 @@ export const uk: Record<string, string> = {
   "the confirmations under “Before you send”": "підтвердження в розділі «Перед надсиланням»",
   "{date}. You pay now; we ship when it is ready.": "{date}. Ви платите зараз; ми відправляємо, щойно буде готово.",
   "{items} are sold out and were left out of the cart.": "Розпродано: {items}. Ці товари не додано до кошика.",
-  "{items} is sold out and was left out of the cart.": "Розпродано: {items}. Ці товари не додано до кошика.",
+  "{items} is sold out and was left out of the cart.": "Розпродано: {items}. Цей товар не додано до кошика.",
   "{label} {area}": "{label} {area}",
   "{label} {note}": "{label} {note}",
   "{link} and we’ll let you know when it opens.": "{link}, і ми повідомимо, коли відкриється.",
