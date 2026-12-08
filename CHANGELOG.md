@@ -9,6 +9,9 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 - Read-only: no cart, checkout or payment through UCP; agents send buyers to the product page. Agents see what any visitor sees: active products, prices in the store currency (BTC-priced products at the current rate, left out while there is no rate) and whether each item is in stock. Pay-what-you-want products are left out. Nothing while the store is password protected.
 - Requests need the `UCP-Agent` and `Request-Id` headers and are limited per IP. No migration.
 
+### Added: upgrade check
+- **`npm run upgrade:check`** shows, before you upgrade, the version running at your shop (from `/health`, when `CORE_VERSION` is set), which migrations `wrangler d1 migrations apply` will run, and the release notes you are crossing. It only reads. It stops (exit 1) when the database is ahead of your checkout or a migration needs a manual step, marked by a `-- upgrade:` line in its header. A test keeps every 1.x migration free of such steps. See README → Upgrading.
+
 ### Fixed
 - **Tests**: the sealed-secret test changes a byte of the authentication tag for certain. It wrote `AA` over the end, which left the value unchanged when the last tag byte was already 0, so about 1 CI run in 256 failed for no reason.
 
