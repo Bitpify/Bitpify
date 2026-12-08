@@ -511,11 +511,14 @@ Search from your own site with `GET /api/cms/search?q=<words>&limit=20`. It retu
 Read [CHANGELOG.md](CHANGELOG.md) for every version you are skipping, then:
 
 ```bash
-npx wrangler d1 time-travel info bitpify          # note the bookmark: your restore point
 git pull && npm ci
+npm run upgrade:check                             # what will change; stops you if a step needs more than the two below
+npx wrangler d1 time-travel info bitpify          # note the bookmark: your restore point
 npx wrangler d1 migrations apply bitpify --remote # applies only the new migrations, in order
 npx wrangler deploy
 ```
+
+`upgrade:check` only reads. It shows the version running at your `PUBLIC_URL` (the `CORE_VERSION` variable, if you set it), the migrations that `migrations apply` will run, and the release notes you are crossing. It exits with 1 if the database is ahead of your checkout or a migration says it needs a manual step, and with 2 if it could not check. It reads `wrangler.toml`, or `wrangler.jsonc` on a copy made with the Deploy to Cloudflare button (once Cloudflare has filled in its `database_id`), and works on Windows too. `--local` checks the `wrangler dev` database; `--config` and `--url` point it elsewhere (a `wrangler.jsonc` usually has no `PUBLIC_URL`: pass `--url`).
 
 Migrations run before the deploy. So far they only add tables and columns, so the running version keeps working until the new one replaces it; the changelog says so if a release ever breaks that.
 

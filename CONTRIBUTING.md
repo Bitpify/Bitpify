@@ -70,8 +70,15 @@ Open the pull request against `main`.
 - If the change touches a trust boundary in [docs/threat-model.md](docs/threat-model.md), name the row it affects.
 - Keep secrets, customer data and personal data out of the diff, the description and the logs. Report vulnerabilities through GitHub private vulnerability reporting, as [SECURITY.md](SECURITY.md) describes. Do not open a public issue for them.
 - Behaviour changes belong in [CHANGELOG.md](CHANGELOG.md).
+- Migrations only add: tables, columns with a default, indexes. One that needs anything beyond `wrangler d1 migrations apply` (a backfill script, a step between applying and deploying) starts with a `-- upgrade: <what to do>` header line, so `npm run upgrade:check` stops people at it, and it only ships with a new major version (`test/upgrade-check.test.ts` holds 1.x to that).
 
 A pull request from a branch of this repository gets one advisory review comment from an automated reviewer (`.github/workflows/claude-review.yml`, rules in [REVIEW.md](REVIEW.md)). It is advice only (not an approval) and does not run automatically for pull requests from forks (a maintainer may start one by hand, which sends that pull request's content to the review API). The maintainers review for correctness and for the threat model. CI has to pass before merge. Once [CLA.md](CLA.md) is in force, a pull request from outside the allowlist also needs the CLA comment above.
+
+## Releasing (maintainers)
+
+1. A release pull request bumps `version` in `package.json` and turns `## Unreleased` into `## <version> — <date>` with a one-paragraph summary (migrations to apply, anything an upgrader must know). Merge it.
+2. Actions → **Draft release** → Run workflow, with the version. It drafts the GitHub release `v<version>` on `main` from that CHANGELOG section, signed off "Author: MrCryptHODL Coding and others / Co-authored-by: Claude (Anthropic)". It refuses if `package.json` or the CHANGELOG don't match, the commit is not on `main`, or the release already exists. Pushing a tag `v<version>` (on a `main` commit) does the same.
+3. Read the draft and press **Publish**. That creates the tag (if you didn't push it) and starts the deploy-template sync.
 
 ## Conduct
 
