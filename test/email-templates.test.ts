@@ -64,3 +64,41 @@ test("templateSubject strips line breaks", () => {
   assert.equal(templateSubject(JSON.stringify({ paid: { subject: "a\nb" } }), "paid", {}), "a b");
   assert.ok(templateBody("", "paid", { order: "X", store: "S" }, (s) => s).html.includes("X"));
 });
+
+test("the built-in wording in lib/mail.ts says exactly what TEMPLATES says in English", async () => {
+  const { TEMPLATES, TEMPLATE_KEYS } = await import("../src/core/emailTemplates.ts");
+  const { builtInTemplate } = await import("../src/lib/mail.ts");
+  for (const k of TEMPLATE_KEYS) {
+    const b = builtInTemplate(k);
+    assert.equal(b.subject, TEMPLATES[k].subject, `${k} subject`);
+    assert.equal(b.body.replace(/’/g, "'"), TEMPLATES[k].body.replace(/’/g, "'"), `${k} body`);
+  }
+});
+
+test("order emails speak the order's language, or the default when it is missing or off", async () => {
+  const { orderLang } = await import("../src/lib/mail.ts");
+  const s = { ...DEFAULT_SETTINGS, store_name: "Shop", default_language: "en", languages: "fr,de" };
+  assert.equal(orderLang(s, { lang: "fr" }), "fr");
+  assert.equal(orderLang(s, { lang: null }), "en");
+  assert.equal(orderLang(s, { lang: "it" }), "en", "a language that is off falls back to the default");
+  assert.equal(orderLang({ ...s, default_language: "de", languages: "en" }, {}), "de");
+  const fr = orderPaidEmail(s, { ...o, lang: "fr" }, [], "https://x.example/s");
+  assert.doesNotMatch(fr.subject, /Payment received/);
+  assert.match(orderPaidEmail(s, o, [], "https://x.example/s").subject, /Payment received — order BP-1/);
+});
+
+test("an email the owner reworded keeps the owner's wording in every language", async () => {
+  const s = { ...withTpl({ paid: { subject: "Paid {order}" } }), languages: "fr" };
+  assert.equal(orderPaidEmail(s, { ...o, lang: "fr" }, [], "https://x.example/s").subject, "Paid BP-1");
+});
+
+test("buyer values are filled in once: a name or tracking number that looks like a placeholder stays as typed", async () => {
+  const { recoveryEmail, orderLang } = await import("../src/lib/mail.ts");
+  const s = { ...DEFAULT_SETTINGS, store_name: "Shop", contact_email: "shop@example.com" };
+  const m = recoveryEmail(s, "{store} {email}", [], "https://x.example/c");
+  assert.match(m.text, /Hi \{store\}, your cart at Shop/);
+  const sh = orderShippedEmail(s, { ...o, tracking_number: "{order}<b>" }, "l");
+  assert.match(sh.text, /Tracking: \{order\}<b>/);
+  assert.match(sh.html, /\{order\}&lt;b&gt;/);
+  for (const bad of ["fr;", "../x", "FR", "", "constructor", "__proto__"]) assert.equal(orderLang({ ...s, languages: "fr" }, { lang: bad }), "en", bad);
+});

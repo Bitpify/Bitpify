@@ -33,14 +33,17 @@ test("every catalogue key is a text the code still uses", () => {
   }
 });
 
-test("the French catalogue covers every storefront text, with the same placeholders", () => {
-  const fr = CATALOGUES.fr ?? {};
-  const ph = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(",");
-  for (const k of [...serverKeys, ...clientKeys]) {
-    assert.ok(k in fr, `fr is missing "${k}"`);
-    assert.equal(ph(fr[k]), ph(k), `fr placeholders differ for "${k}"`);
-  }
-});
+for (const lang of ["fr", "de", "es", "pt", "it", "uk"] as const) {
+  test(`the ${lang} catalogue covers every storefront text, with the same placeholders`, () => {
+    const cat = CATALOGUES[lang] ?? {};
+    const ph = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(",");
+    for (const k of [...serverKeys, ...clientKeys]) {
+      assert.ok(k in cat, `${lang} is missing "${k}"`);
+      assert.ok(cat[k].trim(), `${lang} has an empty "${k}"`);
+      assert.equal(ph(cat[k]), ph(k), `${lang} placeholders differ for "${k}"`);
+    }
+  });
+}
 
 // ── t(), tj(), withLang ─────────────────────────────────────────────────
 test("t() is English outside a request and in English, translated inside withLang", () => {

@@ -1271,7 +1271,7 @@ if (!REGTEST) {
   ok(one(`SELECT COUNT(*) n FROM license_keys WHERE order_id = '${dId}'`).n === 2, 'one key per unit, as far as the pool goes');
   const paidMail = fs.readFileSync(LOG, 'utf8').slice(-6000);
   const dlUrl = lastLink(`http://localhost:8787/download/${dId}/${pf.id}\\?t=[a-f0-9]{32}`);
-  ok(!!dlUrl && /License key: FG-AAAA-000[12]/.test(paidMail) && paidMail.includes('Your downloads are ready.') && paidMail.includes('1 license key(s) will follow'), 'the payment email has the download link, the keys, and says one key follows');
+  ok(!!dlUrl && /License key: FG-AAAA-000[12]/.test(paidMail) && paidMail.includes('Your downloads are ready.') && paidMail.includes('1 license key is on the way'), 'the payment email has the download link, the keys, and says one key follows');
   r = await new Browser().get(guestLinkFor(dId));
   ok(r.text.includes('Field Guide (2026).pdf') && r.text.includes('FG-AAAA-000') && r.text.includes('0 of 2 downloads used') && r.text.includes('Downloads ready') && !r.text.includes('Request a return'), 'the order page lists the file and shows the keys');
   r = await new Browser().get(guestLinkFor(dId));

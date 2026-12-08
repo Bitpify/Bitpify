@@ -19,3 +19,6 @@ export const LANGUAGES = {
 export type Lang = keyof typeof LANGUAGES;
 export const LANG_CODES = Object.keys(LANGUAGES) as Lang[];
 export const isLang = (v: unknown): v is Lang => typeof v === 'string' && Object.prototype.hasOwnProperty.call(LANGUAGES, v);
+
+/** Languages a native speaker has checked. The others are beta: drafted by Claude, marked as such in the admin (docs/i18n.md). */
+export const REVIEWED: readonly Lang[] = ['en'];
