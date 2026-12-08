@@ -2,6 +2,11 @@
 
 All notable changes to Bitpify. Versions follow [Semantic Versioning](https://semver.org/): from 1.0, a database migration that needs anything beyond `wrangler d1 migrations apply` only comes with a new major version.
 
+## Unreleased
+
+### Docs
+- README: the feature overview is a balanced grid of twelve cards with five short bullets each. Languages and search engines have their own cards, details link to the docs, and a note box says what is new in 1.4. Pay what you want is listed with the catalog.
+
 ## 1.4.1 — 2026-12-08
 
 Security hardening from the internal 1.4.0 audit: three low findings and one bug, no high or medium. One additive migration, and **one manual step: update your Cloudflare rate-limit rule** (below).
