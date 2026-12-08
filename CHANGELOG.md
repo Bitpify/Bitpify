@@ -19,6 +19,8 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 No migration: the new settings have defaults.
 
+**Upgrade note:** Bitpify now needs the `nodejs_compat` compatibility flag (`compatibility_flags = ["nodejs_compat"]` in `wrangler.toml`). Bitpify's examples and the Deploy template have had it since 1.0, but nothing used it before: if your own config lacks it, add it before deploying, or the build stops (the running version stays up). `npm run upgrade:check` warns when it is missing.
+
 ### Added: translating your own content (part 3 of 1.4.0)
 - A **Translate** button on every product, collection, page, blog post and policy, and on each blog, while a second language is on. One form per language, with the default language's text under each field. An empty field shows the default language's text.
 - A page in another language shows the translated names, descriptions, titles and text, and search there finds the translated names. Automated collections still match on the default language's names. Order lines, the admin, the API and emails keep the default language.
@@ -28,8 +30,6 @@ No migration: the new settings have defaults.
 - Not yet: product options and variant names, theme section text and machine translation.
 
 **Migration `0056` (`0056_translations.sql`)**, additive: a `translations` table and a nullable `orders.lang` column. Run `wrangler d1 migrations apply` before deploying.
-
-**Upgrade note:** Bitpify now needs the `nodejs_compat` compatibility flag (`compatibility_flags = ["nodejs_compat"]` in `wrangler.toml`). Bitpify's examples and the Deploy template have had it since 1.0, but nothing used it before: if your own config lacks it, add it before deploying, or the build stops (the running version stays up). `npm run upgrade:check` warns when it is missing.
 
 ## 1.3.1 — 2026-12-08
 

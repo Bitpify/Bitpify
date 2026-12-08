@@ -124,7 +124,10 @@ app.use('*', async (c, next) => {
   if (!asked && BACK_OFFICE.test(path)) return next();
   const lang = asked ?? def;
   c.set('lang', lang);
-  await withLang(lang, () => next(), lang === def ? null : lang);
+  // Content translations (core/translations.ts) only on pages that are read: a POST under a prefix (account and
+  // subscription actions, review forms) builds orders and emails from the stored text, never a translation.
+  const reading = c.req.method === 'GET' || c.req.method === 'HEAD';
+  await withLang(lang, () => next(), lang !== def && reading ? lang : null);
   if (!asked && !others.length) return;
   const prefix = prefixFor(lang, def);
   const res = c.res;

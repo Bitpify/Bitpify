@@ -48,10 +48,14 @@ export const TRANSLATABLE: Record<Entity, readonly FieldDef[]> = {
   policy: [{ field: 'body', label: 'Text', max: 100_000, multiline: true, markdown: true }],
 };
 
-/** A translation row's id is at most 80 characters (a slug, a handle, an article id or a policy kind). */
+/** A translation row's id is at most 80 characters: slugs and handles are capped at 80 by their tables' CHECKs (0006, 0009, 0011). */
 const validId = (id: string) => id.length >= 1 && id.length <= 80;
 
-/** Above this many ids, read every translation of the entity in the language rather than binding each id (D1 caps bound parameters at 100). */
+/**
+ * Above this many ids, read every translation of the entity in the language rather than binding each id (D1 caps
+ * bound parameters at 100). Only full catalogue loads get there; the table holds one row per translated field, so a
+ * shop with thousands of translated products would want a paged read here.
+ */
 const MAX_IN = 90;
 
 /** Translations of `ids` in `lang`: id → field → value. Empty values are never stored, so every value here is shown. */
@@ -122,7 +126,11 @@ export const filledCount = (stored: Record<string, StoredTranslation> | undefine
 export function cleanValue(def: FieldDef, raw: unknown): string {
   const s = typeof raw === 'string' ? raw : '';
   const v = def.multiline ? s.replace(/\r\n/g, '\n').trim() : s.replace(/\s+/g, ' ').trim();
-  return v.slice(0, def.max);
+  // By code point, so a cut never splits an emoji or other character outside the BMP.
+  if (v.length <= def.max) return v;
+  let out = '';
+  for (const ch of v) { if (out.length + ch.length > def.max) break; out += ch; }
+  return out;
 }
 
 /**

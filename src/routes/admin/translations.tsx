@@ -140,10 +140,12 @@ export function translateRoutes(entity: Entity) {
     const lang = shopLanguages(c.var.settings).others.find((l) => l === b.lang);
     const action = translatePath(entity, src.id);
     if (!lang) { flash(c, 'err', 'That language is not on.'); return c.redirect(action, 303); }
-    const values: Record<string, unknown> = {};
-    for (const f of TRANSLATABLE[entity]) if (f.field in b) values[f.field] = b[f.field];
+    // Only plain text fields: a file or a repeated field is skipped, never read as an empty value (which would delete).
+    const values: Record<string, string> = {};
+    for (const f of TRANSLATABLE[entity]) if (typeof b[f.field] === 'string') values[f.field] = b[f.field] as string;
     const stmts = saveStatements(c.env.DB, entity, src.id, lang, values);
-    if (stmts.length) await c.env.DB.batch(stmts);
+    if (!stmts.length) { flash(c, 'err', 'Nothing to save.'); return c.redirect(`${action}?lang=${lang}`, 303); }
+    await c.env.DB.batch(stmts);
     await logActivity(c, `${entity} translated: ${src.id} (${lang})`);
     flash(c, 'ok', `${LANGUAGES[lang].name} saved.`);
     return c.redirect(`${action}?lang=${lang}`, 303);

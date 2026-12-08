@@ -58,6 +58,7 @@ test("saving cleans each value, upserts as manual and deletes empty fields", asy
   assert.equal(t.fr?.description, undefined, "emptying a field deletes it");
   assert.equal(t.fr?.name.value, "Lingot d'argent", "fields not sent are left alone");
   assert.equal(cleanValue(TRANSLATABLE.product[0], "x".repeat(500)).length, 120, "capped at the admin's limit");
+  assert.equal(cleanValue(TRANSLATABLE.product[0], "x".repeat(119) + "🪙🪙"), "x".repeat(119), "a cut never splits a character");
   assert.deepEqual(saveStatements(db, "page", "", "fr", { title: "x" }), [], "no id, nothing saved");
 });
 
