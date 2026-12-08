@@ -238,6 +238,8 @@ r.get('/preferences', async (c) => {
               {AVAILABLE.map((l) => <label class="check"><input type="checkbox" name="languages" value={l} checked={langs.others.includes(l)} /> {LANGUAGES[l].name} <span class="muted">/{l}/</span>{l === 'en' ? null : <span class="muted"> · draft translation, to be checked by a native speaker</span>}</label>)}
             </fieldset>
             <label class="check"><input type="checkbox" name="language_switcher" value="1" checked={!!s.language_switcher} /> Show a language switcher at the bottom of every page</label>
+            <label class="check"><input type="checkbox" name="machine_translation_approval" value="1" checked={!!s.machine_translation_approval} /> Show machine translations only after someone approves them</label>
+            {langs.others.length && c.var.admin?.role === 'owner' ? <span class="hint">Machine drafts: <a href="/admin/theme/translate">Translate missing text</a> (needs a Google Cloud Translation API key).</span> : null}
             <span class="hint">The default language is never listed twice. Turning a language off makes its addresses answer “not found”.</span>
             <div class="mt-16"><button class="btn btn-primary" type="submit">Save</button></div>
           </div>
@@ -261,7 +263,9 @@ r.post('/preferences/languages', async (c) => {
   const list = ([] as unknown[]).concat(body.languages ?? []).map(String);
   const next = shopLanguages({ default_language: String(body.default_language ?? ''), languages: list.join(',') });
   const before = shopLanguages(c.var.settings);
-  await saveSettings(c.env.DB, { default_language: next.def, languages: next.others.join(','), language_switcher: body.language_switcher === '1' ? 1 : 0 });
+  const approval = body.machine_translation_approval === '1' ? 1 : 0;
+  await saveSettings(c.env.DB, { default_language: next.def, languages: next.others.join(','), language_switcher: body.language_switcher === '1' ? 1 : 0, machine_translation_approval: approval });
+  if (approval !== (c.var.settings.machine_translation_approval ? 1 : 0)) await logActivity(c, `Online store: machine translations ${approval ? 'need approval' : 'show at once'}`);
   const names = (l: { def: Lang; others: Lang[] }) => [l.def, ...l.others].map((x) => LANGUAGES[x].name).join(', ');
   if (names(before) !== names(next)) await logActivity(c, `Online store: languages ${names(next)} (default ${LANGUAGES[next.def].name})`);
   flash(c, 'ok', next.others.length ? `Saved. The shop is in ${names(next)}.` : `Saved. The shop is in ${LANGUAGES[next.def].name} only.`);

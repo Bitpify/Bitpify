@@ -8,7 +8,7 @@
  * stored ones (`localize`); a field with no translation shows the default language's text.
  */
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
-import { contentLang, isLang, type Lang } from '../i18n/index.ts';
+import { contentLang, contentShowsMachine, isLang, type Lang } from '../i18n/index.ts';
 
 export type Entity = 'product' | 'collection' | 'page' | 'blog' | 'article' | 'policy';
 export type FieldDef = { field: string; label: string; max: number; multiline?: boolean; markdown?: boolean };
@@ -54,15 +54,18 @@ const validId = (id: string) => id.length >= 1 && id.length <= 80;
 /** Ids bound per query (D1 caps bound parameters at 100): a long list is read in chunks, in one batch. */
 const CHUNK = 90;
 
-/** Translations of `ids` in `lang`: id → field → value. Empty values are never stored, so every value here is shown. */
-export async function readTranslations(db: D1Database, entity: Entity, ids: readonly string[], lang: Lang): Promise<Map<string, Record<string, string>>> {
+/**
+ * Translations of `ids` in `lang`: id → field → value. Empty values are never stored, so every value here is shown.
+ * `manualOnly` leaves out machine translations nobody has approved (the machine_translation_approval setting).
+ */
+export async function readTranslations(db: D1Database, entity: Entity, ids: readonly string[], lang: Lang, opts: { manualOnly?: boolean } = {}): Promise<Map<string, Record<string, string>>> {
   const wanted = [...new Set(ids)].filter(validId);
   const out = new Map<string, Record<string, string>>();
   if (!wanted.length) return out;
   const chunks: string[][] = [];
   for (let i = 0; i < wanted.length; i += CHUNK) chunks.push(wanted.slice(i, i + CHUNK));
   const read = await db.batch<{ entity_id: string; field: string; value: string }>(chunks.map((ids) =>
-    db.prepare(`SELECT entity_id, field, value FROM translations WHERE entity = ?1 AND lang = ?2 AND entity_id IN (${ids.map((_, i) => `?${i + 3}`).join(', ')})`)
+    db.prepare(`SELECT entity_id, field, value FROM translations WHERE entity = ?1 AND lang = ?2${opts.manualOnly ? " AND source = 'manual'" : ''} AND entity_id IN (${ids.map((_, i) => `?${i + 3}`).join(', ')})`)
       .bind(entity, lang, ...ids)));
   const fields = new Set(TRANSLATABLE[entity].map((f) => f.field));
   for (const r of read.flatMap((x) => x.results ?? [])) {
@@ -81,7 +84,7 @@ export async function readTranslations(db: D1Database, entity: Entity, ids: read
  */
 export async function localize<T extends object>(db: D1Database, entity: Entity, items: T[], idOf: (x: T) => string, lang: Lang | null = contentLang()): Promise<T[]> {
   if (!lang || !items.length) return items;
-  const tr = await readTranslations(db, entity, items.map(idOf), lang);
+  const tr = await readTranslations(db, entity, items.map(idOf), lang, { manualOnly: !contentShowsMachine() });
   if (!tr.size) return items;
   return items.map((x) => {
     const values = tr.get(idOf(x));
@@ -149,3 +152,62 @@ export function saveStatements(db: D1Database, entity: Entity, id: string, lang:
   return out;
 }
 
+
+// ── Machine translations (lib/machineTranslate.ts) ───────────────────────
+
+/** An entity's default-language text, by translatable field (the loaded object's own properties). */
+export function sourceValues(entity: Entity, item: object): Record<string, string> {
+  const o = item as Record<string, unknown>;
+  return Object.fromEntries(TRANSLATABLE[entity].map(({ field }) => [field, typeof o[field] === 'string' ? o[field] as string : '']));
+}
+
+/**
+ * The fields a machine translation would fill: those with text in the default language and nothing in `lang`, plus,
+ * with `redo`, those holding a machine translation. A translation someone wrote or approved is never replaced.
+ */
+export function fieldsToTranslate(entity: Entity, source: Record<string, string>, stored: Record<string, StoredTranslation> | undefined, redo = false): FieldDef[] {
+  return TRANSLATABLE[entity].filter((f) => {
+    if (!(source[f.field] ?? '').trim()) return false;
+    const cur = stored?.[f.field];
+    return !cur || (redo && cur.source === 'machine');
+  });
+}
+
+/**
+ * Statements that save machine translations, as `source = 'machine'`. The upsert changes only a row that is still a
+ * machine translation: a translation someone saved meanwhile is kept.
+ */
+export function machineStatements(db: D1Database, entity: Entity, id: string, lang: Lang, values: Record<string, string>, now = Date.now()): D1PreparedStatement[] {
+  if (!validId(id)) return [];
+  const out: D1PreparedStatement[] = [];
+  for (const def of TRANSLATABLE[entity]) {
+    if (!(def.field in values)) continue;
+    const v = cleanValue(def, values[def.field]);
+    if (!v) continue;
+    out.push(db.prepare(`INSERT INTO translations (entity, entity_id, field, lang, value, source, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, 'machine', ?6)
+        ON CONFLICT (entity, entity_id, lang, field) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE translations.source = 'machine'`)
+      .bind(entity, id, def.field, lang, v, now));
+  }
+  return out;
+}
+
+/** Marks machine translations of these fields as approved: they then show even when approval is required. */
+export function approveStatements(db: D1Database, entity: Entity, id: string, lang: Lang, fields: readonly string[], now = Date.now()): D1PreparedStatement[] {
+  if (!validId(id)) return [];
+  const known = new Set(TRANSLATABLE[entity].map((f) => f.field));
+  return fields.filter((f) => known.has(f)).map((f) =>
+    db.prepare("UPDATE translations SET source = 'manual', updated_at = ?5 WHERE entity = ?1 AND entity_id = ?2 AND lang = ?3 AND field = ?4 AND source = 'machine'")
+      .bind(entity, id, lang, f, now));
+}
+
+/** Every stored translation in `lang`: "entity:id" → field → stored value. */
+export async function langTranslations(db: D1Database, lang: Lang): Promise<Map<string, Record<string, StoredTranslation>>> {
+  const { results } = await db.prepare('SELECT entity, entity_id, field, value, source, updated_at FROM translations WHERE lang = ?1')
+    .bind(lang).all<{ entity: string; entity_id: string; field: string; value: string; source: 'manual' | 'machine'; updated_at: number }>();
+  const out = new Map<string, Record<string, StoredTranslation>>();
+  for (const r of results ?? []) {
+    const k = `${r.entity}:${r.entity_id}`;
+    (out.get(k) ?? out.set(k, {}).get(k)!)[r.field] = { value: r.value, source: r.source, updatedAt: r.updated_at };
+  }
+  return out;
+}

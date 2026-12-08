@@ -49,7 +49,7 @@ import taxes from './taxes';
 import analytics from './analytics';
 import orderTools from './orderTools';
 import { blogAdmin, contentApi, pagesAdmin, policiesAdmin } from './content';
-import { translateRoutes } from './translations';
+import { bulkTranslateRoutes, translateRoutes } from './translations';
 import customers from './customers';
 import redirects from './redirects';
 import webhooks from './webhooks';
@@ -719,6 +719,8 @@ admin.route('/blog/blogs', translateRoutes('blog'));
 admin.route('/settings/policies', translateRoutes('policy'));
 admin.route('/products/reviews', reviewsAdmin);
 admin.route('/products', products);
+// Before the theme routes, so /theme/translate is not read as a theme page. Owner only (routes/admin/translations.tsx).
+admin.route('/theme/translate', bulkTranslateRoutes());
 admin.route('/theme', theme);
 admin.route('/collections', collections);
 admin.route('/discounts', discounts);

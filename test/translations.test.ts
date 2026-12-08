@@ -141,3 +141,30 @@ test("a Translate page needs the permission of the item's own page", async () =>
   assert.deepEqual(required("/collections/silver/translate"), ["products"]);
   for (const p of ["/pages/about/translate", "/blog/posts/1/translate", "/blog/blogs/news/translate", "/settings/policies/refund/translate"]) assert.deepEqual(required(p), ["content"], p);
 });
+
+test("machine translations: saved as machine, never over a manual one, approvable, hidden while approval is required", async () => {
+  const { approveStatements, fieldsToTranslate, machineStatements, sourceValues } = await import("../src/core/translations.ts");
+  await db.prepare("INSERT OR IGNORE INTO products (slug, name, price_cents, description, status, created_at, updated_at) VALUES ('gold-coin', 'Gold coin', 9000, 'A coin.', 'active', 1, 1)").run();
+  await save("product", "gold-coin", "fr", { name: "Pièce d'or" });
+  const src = sourceValues("product", { name: "Gold coin", description: "A coin.", seoTitle: "", preorderNote: 7 });
+  assert.deepEqual(src, { name: "Gold coin", description: "A coin.", preorderNote: "", seoTitle: "", seoDescription: "" }, "only string fields, empty otherwise");
+  let stored = (await entityTranslations(db, "product", "gold-coin")).fr;
+  assert.deepEqual(fieldsToTranslate("product", src, stored).map((f) => f.field), ["description"], "only fields with text and no translation");
+  await db.batch(machineStatements(db, "product", "gold-coin", "fr", { name: "MACHINE", description: "Une pièce." }, NOW));
+  stored = (await entityTranslations(db, "product", "gold-coin")).fr;
+  assert.equal(stored?.name.value, "Pièce d'or", "a manual translation is never replaced");
+  assert.equal(stored?.description.source, "machine");
+  assert.deepEqual(fieldsToTranslate("product", src, stored).map((f) => f.field), [], "nothing left to fill");
+  assert.deepEqual(fieldsToTranslate("product", src, stored, true).map((f) => f.field), ["description"], "redo picks machine translations only");
+  await db.batch(machineStatements(db, "product", "gold-coin", "fr", { description: "Une pièce d'or." }, NOW));
+  assert.equal((await entityTranslations(db, "product", "gold-coin")).fr?.description.value, "Une pièce d'or.", "a machine translation can be redone");
+
+  const show = async (machine: boolean) => (await withLang("fr", () => getProduct(db, "gold-coin"), "fr", machine))?.description;
+  assert.equal(await show(true), "Une pièce d'or.", "shown by default");
+  assert.equal(await show(false), "A coin.", "hidden while approval is required");
+  await db.batch(approveStatements(db, "product", "gold-coin", "fr", ["description", "bogus"], NOW));
+  assert.equal((await entityTranslations(db, "product", "gold-coin")).fr?.description.source, "manual", "approved");
+  assert.equal(await show(false), "Une pièce d'or.", "an approved translation shows even when approval is required");
+  const { required } = await import("../src/lib/permissions.ts");
+  assert.deepEqual(required("/products/gold-coin/translate/machine"), ["products"], "Translate with Google needs the item's permission");
+});

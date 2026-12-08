@@ -3,7 +3,7 @@
 
 /**
  * Integration keys that the owner can paste into Settings instead of setting
- * Worker secrets with wrangler (Resend, ntfy, Telegram, parcel carriers).
+ * Worker secrets with wrangler (Resend, ntfy, Telegram, parcel carriers, Google translation).
  *
  * - Stored encrypted (AES-256-GCM) in D1. The key is derived with HKDF from
  *   PASSWORD_PEPPER, which only ever lives in the Worker's secrets, so a copy
@@ -78,6 +78,10 @@ export const SECRET_GROUPS: SecretGroup[] = [
   {
     id: 'ukrposhta', title: 'Parcel tracking: Ukrposhta', about: 'For parcels shipped with the carrier id ukrposhta. Needs the status-tracking bearer from your Ukrposhta contract.',
     fields: [{ name: 'UKRPOSHTA_BEARER', label: 'StatusTracking bearer', hint: 'A UUID like 11111111-2222-3333-aaaa-bcdef1234567, from your Ukrposhta manager.', check: re(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i, 'A bearer is a UUID like 11111111-2222-3333-aaaa-bcdef1234567.') }],
+  },
+  {
+    id: 'translate', title: 'Machine translation: Google', about: 'A "Translate with Google" button on each Translate page, and Translate missing text under Online store → Preferences → Languages. Only your shop\'s own text is sent to Google, never customer data. Google bills the project the key belongs to.',
+    fields: [{ name: 'GOOGLE_TRANSLATE_API_KEY', label: 'Google Cloud Translation API key', hint: 'In Google Cloud: enable the Cloud Translation API for a project, then APIs & Services → Credentials → Create credentials → API key. Restrict the key to the Cloud Translation API. Starts with AIza.', check: re(/^AIza[0-9A-Za-z_-]{35}$/, 'A Google API key starts with AIza and is 39 characters long.') }],
   },
 ];
 

@@ -4197,6 +4197,25 @@ console.log('Languages (src/i18n)');
   sql("UPDATE cms_settings SET value = '0' WHERE key = 'html_cache'");
   x = await admin.post('/admin/products/silver-bar-1oz/translate', { lang: 'fr', name: '' });
   ok(one("SELECT value v FROM translations WHERE entity = 'product' AND entity_id = 'silver-bar-1oz' AND lang = 'fr' AND field = 'name'")?.v === 'Lingot fin 1 oz' && (await admin.follow(x)).text.includes('Nothing to save'), 'a form with no fields changes nothing and says so');
+  // Machine translation (lib/machineTranslate.ts): off without a Google key; approval hides unapproved drafts.
+  ok((await admin.get('/admin/settings/notifications')).text.includes('name="GOOGLE_TRANSLATE_API_KEY"'), 'the integrations page takes a Google Cloud Translation key');
+  x = await admin.get('/admin/products/silver-bar-1oz/translate?lang=fr');
+  ok(!x.text.includes('Translate with Google'), 'without a key there is no Translate with Google button');
+  x = await admin.post('/admin/products/silver-bar-1oz/translate/machine', { lang: 'fr' });
+  ok(x.status === 303 && (await admin.follow(x)).text.includes('Machine translation is off'), 'and the endpoint says machine translation is off');
+  ok((await admin.get('/admin/theme/translate')).text.includes('Add a Google Cloud Translation API key'), 'Translate missing text asks for the key first');
+  sql(`INSERT INTO translations (entity, entity_id, field, lang, value, source, updated_at) VALUES ('product', 'silver-bar-1oz', 'description', 'fr', 'Brouillon machine.', 'machine', 1)
+    ON CONFLICT (entity, entity_id, lang, field) DO UPDATE SET value = excluded.value, source = 'machine'`);
+  ok((await v.get(`/fr${P}`)).text.includes('Brouillon machine.'), 'a machine translation shows by default');
+  x = await admin.get('/admin/products/silver-bar-1oz/translate?lang=fr');
+  ok(x.text.includes('Machine translation') && x.text.includes('name="approve_description"'), 'the Translate page marks it and offers approval');
+  await admin.post('/admin/theme/preferences/languages', { default_language: 'en', languages: ['fr'], language_switcher: '1', machine_translation_approval: '1' });
+  ok(!(await v.get(`/fr${P}`)).text.includes('Brouillon machine.') && !!one("SELECT 1 x FROM cms_activity WHERE what = 'Online store: machine translations need approval'"), 'with approval required, the draft is hidden (and the change is logged)');
+  await admin.post('/admin/products/silver-bar-1oz/translate', { lang: 'fr', name: 'Lingot fin 1 oz', description: 'Brouillon machine.', had_name: '1', had_description: '1' });
+  ok(one("SELECT source s FROM translations WHERE entity_id = 'silver-bar-1oz' AND lang = 'fr' AND field = 'description'")?.s === 'machine', 'saving the form without ticking approve keeps it a machine translation');
+  await admin.post('/admin/products/silver-bar-1oz/translate', { lang: 'fr', name: 'Lingot fin 1 oz', description: 'Brouillon machine.', had_name: '1', had_description: '1', approve_description: '1' });
+  ok(one("SELECT source s FROM translations WHERE entity_id = 'silver-bar-1oz' AND lang = 'fr' AND field = 'description'")?.s === 'manual' && (await v.get(`/fr${P}`)).text.includes('Brouillon machine.'), 'approved, it shows');
+  await admin.post('/admin/theme/preferences/languages', { default_language: 'en', languages: ['fr'], language_switcher: '1' });
   await admin.post('/admin/pages/new', { title: 'About us', handle: 'about-tr', body: 'We sell silver.', status: 'published' });
   await admin.post('/admin/pages/about-tr/translate', { lang: 'fr', title: 'Qui sommes-nous', body: 'Nous vendons de l argent.' });
   x = await v.get('/fr/pages/about-tr');

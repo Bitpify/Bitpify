@@ -102,7 +102,7 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 - Server-rendered, with canonical links, structured data, a sitemap and a redirects manager
 - Optional page caching for anonymous visitors (off by default; [docs/html-caching.md](docs/html-caching.md))
 - An optional read-only catalog for AI shopping agents, using the Universal Commerce Protocol (UCP; off by default; [docs/ucp.md](docs/ucp.md))
-- Sell in more than one language: each language gets its own addresses (`/fr/shop`), with hreflang links, a sitemap per language and a switcher. Translate your own products, collections, pages, blog and policies with a Translate button on each. French is in as a draft; more languages follow (off by default; [docs/i18n.md](docs/i18n.md))
+- Sell in more than one language: each language gets its own addresses (`/fr/shop`), with hreflang links, a sitemap per language and a switcher. Translate your own products, collections, pages, blog and policies with a Translate button on each, by hand or with Google Cloud Translation (optional, your own key; drafts are marked until approved). French is in as a draft; more languages follow (off by default; [docs/i18n.md](docs/i18n.md))
 
 </td>
 <td width="50%" valign="top">
@@ -583,7 +583,7 @@ Bitpify **1.0** is feature-complete for a small shop, reviewed internally (inclu
 
 **Planned**
 
-- [ ] A multi-language storefront (1.4.0, in progress): addresses, switcher, shop and account text, translations of your own content and a French draft are in; machine translation, German, Spanish, Portuguese, Italian and Ukrainian, theme text and emails come next
+- [ ] A multi-language storefront (1.4.0, in progress): addresses, switcher, shop and account text, translations of your own content, machine translation and a French draft are in; German, Spanish, Portuguese, Italian and Ukrainian, theme text and emails come next
 - [ ] Backorders, price breaks, product modifiers and pre-order deposits
 - [ ] More of the Universal Commerce Protocol (UCP) beyond the read-only catalog shipped in 1.3.0
 - [ ] Gift cards, after a legal check of how stored value is treated

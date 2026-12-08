@@ -39,6 +39,8 @@ export interface Env {
   /** Signs Resend's bounce and complaint webhook (lib/email.ts). Starts with whsec_. */
   RESEND_WEBHOOK_SECRET?: string;
   NP_API_KEY?: string;
+  /** Google Cloud Translation API key (lib/machineTranslate.ts), usually saved in Settings rather than set here. */
+  GOOGLE_TRANSLATE_API_KEY?: string;
   /** DHL Shipment Tracking – Unified API key (lib/carriers.ts). */
   DHL_API_KEY?: string;
   /** Ukrposhta StatusTracking bearer (lib/carriers.ts). */
@@ -327,6 +329,8 @@ export interface Settings {
   languages: string;
   /** 1 = show the language switcher when more than one language is on. */
   language_switcher: number;
+  /** 1 = the storefront shows a machine translation only once someone has approved or edited it (core/translations.ts). */
+  machine_translation_approval: number;
   /** 1 = save checkouts that get an email but no order (Orders → Abandoned checkouts, lib/checkouts.ts). */
   abandoned_checkouts: number;
   /** Phone number at checkout for orders that ship: 'required' (default), 'optional', or 'off' (not asked, never kept). core/store.ts PHONE_POLICY. */
