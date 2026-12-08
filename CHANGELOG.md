@@ -6,7 +6,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## 1.3.1 — 2026-12-08
 
-A security release: staff could reach owner-only money actions, and every upgrade from 1.3.0 is recommended. No migration: `wrangler d1 migrations apply` has nothing new to run.
+A security release: a signed-in staff member could reach owner-only actions (refunds, marking paid, erasing an order, deleting a customer) and export without the *Export* permission. Upgrading from 1.3.0 is recommended for every shop with staff accounts. No migration: `wrangler d1 migrations apply` has nothing new to run.
 
 ### Security: staff permissions
 Found in an internal review. Each issue needed a signed-in staff member; no outside visitor could use it.
