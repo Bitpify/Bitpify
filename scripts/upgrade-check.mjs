@@ -17,11 +17,17 @@ import { dirname, join } from 'node:path';
 import { changelogBetween, compare, manualSteps, migrationFiles, plan, readConfig, rowsOf } from './upgrade-lib.mjs';
 
 const args = process.argv.slice(2);
-const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
+const fail = (s) => { process.stderr.write(`upgrade:check: ${s}\n`); process.exit(2); };
+const opt = (k) => {
+  const i = args.indexOf(k);
+  if (i < 0) return undefined;
+  const v = args[i + 1];
+  if (v === undefined || v.startsWith('--')) fail(`${k} needs a value.`);
+  return v;
+};
 const local = args.includes('--local');
 const config = opt('--config') ?? ['wrangler.toml', 'wrangler.jsonc', 'wrangler.json'].find((f) => existsSync(f)) ?? 'wrangler.toml';
 const say = (s = '') => process.stdout.write(`${s}\n`);
-const fail = (s) => { process.stderr.write(`upgrade:check: ${s}\n`); process.exit(2); };
 
 if (!existsSync(config)) fail(`no wrangler.toml, wrangler.jsonc or wrangler.json here. Run this in your Bitpify folder, or pass --config <file>.`);
 let w;

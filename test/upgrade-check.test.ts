@@ -16,6 +16,8 @@ test("reads the DB binding and PUBLIC_URL from wrangler.toml", () => {
   assert.deepEqual(readWrangler(two), { database: "my-shop", migrationsDir: "migrations", migrationsTable: "d1_migrations", url: "https://a.example.com" });
   assert.equal(readWrangler(`[[d1_databases]]\nbinding = "DB"\ndatabase_name = "x; rm -rf /"\n`).database, undefined, "a name that isn't a plain name is refused");
   assert.equal(readWrangler("").database, undefined);
+  const envs = `[[d1_databases]]\nbinding = "DB"\ndatabase_name = "s"\n[env.staging.vars]\nPUBLIC_URL = "https://staging.example.com"\n[vars]\nPUBLIC_URL = "https://shop.example.com"\n`;
+  assert.equal(readWrangler(envs).url, "https://shop.example.com", "the top-level [vars], not another environment's");
 });
 
 test("reads the Deploy to Cloudflare template's wrangler.jsonc", () => {
@@ -32,6 +34,7 @@ test("plans the pending migrations and spots a database ahead of the code", () =
   assert.deepEqual(plan(files, ["0001_a.sql", "0002_b.sql", "0003_c.sql", "0004_d.sql"]), { pending: [], unknown: ["0004_d.sql"] });
 });
 
+// For 2.0 (a major version may need a manual step): relax the last check to migrations shipped before 2.0.
 test("finds manual steps, and no shipped migration has one (the 1.x promise)", () => {
   assert.deepEqual(manualSteps("-- upgrade: run x first\n-- Upgrade:  then y \nSELECT 1; -- upgrade: not a header? still a line start only\n"), ["run x first", "then y"]);
   assert.deepEqual(manualSteps("-- Upgrading notes are fine\nALTER TABLE t ADD c;"), []);

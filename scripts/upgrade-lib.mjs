@@ -16,7 +16,9 @@ export function readWrangler(text) {
   const database = db ? field(db, 'database_name') : undefined;
   const dir = (db && field(db, 'migrations_dir')) || 'migrations';
   const table = (db && field(db, 'migrations_table')) || 'd1_migrations';
-  const url = text.match(/^\s*PUBLIC_URL\s*=\s*"(https?:\/\/[^"]+)"/m)?.[1];
+  // PUBLIC_URL from the top-level [vars] only, not an [env.*.vars] table of another environment.
+  const vars = text.split(/^\s*\[vars\]\s*$/m)[1]?.split(/^\s*\[/m)[0] ?? '';
+  const url = vars.match(/^\s*PUBLIC_URL\s*=\s*"(https?:\/\/[^"]+)"/m)?.[1];
   return clean(database, dir, table, url);
 }
 
