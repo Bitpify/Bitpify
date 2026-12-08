@@ -7,7 +7,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 Security hardening from the internal 1.4.0 audit. One additive migration.
 
 ### Fixed
-- **Edge rate limit and language prefixes (low).** The README's WAF rule for `POST /account/*` did not match the same pages under a language prefix (`/fr/account/login`), so with a second language on, that per-IP limit no longer applied. The rule now matches any path containing `/account/`. **Update your Cloudflare rule** (README, *Going live*, step 6). The Worker's own sign-in throttles key on IP and email, not on the path, and were never bypassed.
+- **Edge rate limit and language prefixes (low).** The README's WAF rule for `POST /account/*` did not match the same pages under a language prefix (`/fr/account/login`), so with a second language on, that per-IP limit no longer applied. The rule now matches any path containing `/account/`. **Update your Cloudflare rule** (README, *After the first deploy*, step 6). The Worker's own sign-in throttles key on IP and email, not on the path, and were never bypassed.
 - **Language switcher on 404 pages (low).** On an address like `//evil.example` or `/%5Cevil.example`, the shop's 404 page offered a language link to that other site. The switcher now links only storefront pages to themselves, and every other address to each language's home page.
 - **Prefixed `POST`s to a language that is off** now get a plain 404 instead of an error.
 

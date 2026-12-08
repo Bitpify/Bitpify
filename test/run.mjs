@@ -4207,6 +4207,17 @@ console.log('Languages (src/i18n)');
   ok(one("SELECT value v FROM cms_settings WHERE key = 'machine_translation_monthly_chars'")?.v === '12000' && x.text.includes('Limit saved') && !!one("SELECT 1 x FROM cms_activity WHERE what = 'Machine translation limit: 12000 characters a month'"), 'the owner sets the monthly machine translation limit (logged)');
   x = await admin.follow(await admin.post('/admin/theme/translate/limit', { machine_translation_monthly_chars: '-5' }));
   ok(one("SELECT value v FROM cms_settings WHERE key = 'machine_translation_monthly_chars'")?.v === '12000' && x.text.includes('Enter a whole number'), 'a bad limit is refused');
+  x = await staff.post('/admin/theme/translate/limit', { machine_translation_monthly_chars: '0' });
+  ok(x.status === 403 && one("SELECT value v FROM cms_settings WHERE key = 'machine_translation_monthly_chars'")?.v === '12000', 'staff cannot change the limit');
+  // With a key saved and the month's limit used up, a press is refused before anything is sent, and nothing is saved.
+  await admin.post('/admin/settings/integrations/translate', { GOOGLE_TRANSLATE_API_KEY: 'AIza' + 'x'.repeat(35), current: 'correct horse battery' });
+  sql("INSERT INTO machine_translation_usage (month, chars) VALUES (strftime('%Y-%m', 'now'), 12000) ON CONFLICT (month) DO UPDATE SET chars = 12000");
+  x = await admin.post('/admin/products/silver-bar-1oz/translate/machine', { lang: 'fr', redo: '1' });
+  ok(x.status === 303 && (await admin.follow(x)).text.includes('pass the shop&#39;s machine translation limit') && one("SELECT chars c FROM machine_translation_usage")?.c === 12000, 'at the limit, Translate with Google is refused and nothing is reserved');
+  ok((await admin.get('/admin/products/silver-bar-1oz/translate?lang=fr')).text.includes('12,000 of 12,000 characters used this month'), 'the Translate page shows this month’s usage');
+  await admin.post('/admin/settings/integrations/translate', { clear_GOOGLE_TRANSLATE_API_KEY: '1', current: 'correct horse battery' });
+  sql("DELETE FROM machine_translation_usage");
+  sql("DELETE FROM cms_settings WHERE key = 'machine_translation_monthly_chars'");
   sql("UPDATE cms_settings SET value = '0' WHERE key = 'html_cache'");
   x = await admin.post('/admin/products/silver-bar-1oz/translate', { lang: 'fr', name: '' });
   ok(one("SELECT value v FROM translations WHERE entity = 'product' AND entity_id = 'silver-bar-1oz' AND lang = 'fr' AND field = 'name'")?.v === 'Lingot fin 1 oz' && (await admin.follow(x)).text.includes('Nothing to save'), 'a form with no fields changes nothing and says so');

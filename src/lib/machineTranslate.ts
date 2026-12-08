@@ -25,8 +25,15 @@ export interface Translator {
   translate(texts: readonly string[], from: Lang, to: Lang): Promise<string[]>;
 }
 
-/** A failure the admin can show as it is: never holds the key or the text sent. */
-export class TranslateError extends Error {}
+/**
+ * A failure the admin can show as it is: never holds the key or the text sent. `billedChars` is how many of the source
+ * characters went out in requests Google had already answered before the failure (a long text takes several requests):
+ * those are billed, so the budget keeps counting them.
+ */
+export class TranslateError extends Error {
+  readonly billedChars: number;
+  constructor(message: string, billedChars = 0) { super(message); this.billedChars = billedChars; }
+}
 
 type Fetch = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -78,17 +85,22 @@ export function googleTranslator(key: string, fetchFn: Fetch = (u, i) => fetch(u
     freePerMonth: 500_000,
     async translate(texts, from, to) {
       // Each text → segments → protected HTML; requests carry whole segments only.
-      const plans = texts.map((t) => splitText(t).map(protect));
+      const plans = texts.map((t) => splitText(t).map((s) => ({ ...protect(s), source: s.length })));
       const flat = plans.flat();
       const done: string[] = [];
+      let billed = 0;
       for (let i = 0; i < flat.length;) {
         const batch: string[] = [];
         let chars = 0;
+        let source = 0;
         while (i < flat.length && batch.length < MAX_SEGMENTS && (!batch.length || chars + flat[i].html.length <= MAX_REQUEST_CHARS)) {
           chars += flat[i].html.length;
+          source += flat[i].source;
           batch.push(flat[i++].html);
         }
-        done.push(...await call(batch, from, to));
+        try { done.push(...await call(batch, from, to)); }
+        catch (e) { throw new TranslateError(e instanceof Error ? e.message : 'Machine translation failed.', billed); }
+        billed += source;
       }
       let k = 0;
       return plans.map((segs) => segs.map((seg) => restore(done[k++], seg.kept)).join(''));

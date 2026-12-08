@@ -118,7 +118,7 @@ app.use('*', async (c, next) => {
     if (asked === def || !others.includes(asked) || !localizable(path)) {
       // Only reads are routed again: the body of anything else already moved into the unprefixed request, and no
       // form posts to a language that is off. A plain 404, before any route runs.
-      if (c.req.method !== 'GET' && c.req.method !== 'HEAD') return c.text('Not found', 404, { 'cache-control': 'no-store' });
+      if (c.req.method !== 'GET' && c.req.method !== 'HEAD') return c.text('Not found', 404, { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
       let ctx: typeof c.executionCtx | undefined;
       try { ctx = c.executionCtx; } catch { /* none in some test runners */ }
       return app.fetch(originalOf.get(c.req.raw) ?? c.req.raw, c.env, ctx);
