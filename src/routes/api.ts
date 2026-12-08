@@ -32,6 +32,9 @@ import { CURRENCY, productImageUrl } from '../core/catalog';
 
 const api = new Hono<AppEnv>();
 
+/** True when `url` is on this exact origin (a prefix match would also accept https://shop.example.com.evil.example). */
+const sameOriginUrl = (url: string, origin: string) => { try { return new URL(url).origin === origin; } catch { return false; } };
+
 // Unauthenticated per-IP budgets for endpoints that do D1 work per request:
 // the analytics beacon writes rows, store search loads the catalog (and the
 // BTC rate), and a code-less discount preview reads products and discounts.
@@ -300,7 +303,7 @@ api.post('/newsletter', async (c) => {
   if (isJson) return ok ? c.json({ ok: true, status: r }) : c.json({ error: 'invalid_email' }, 400);
   flash(c, ok ? 'ok' : 'err', !ok ? 'Please enter a valid email.' : r === 'pending' ? 'Almost done — check your inbox to confirm.' : 'You’re subscribed.');
   const ref = c.req.header('referer');
-  return c.redirect(ref && ref.startsWith(new URL(c.req.url).origin) ? ref : '/account', 303);
+  return c.redirect(ref && sameOriginUrl(ref, new URL(c.req.url).origin) ? ref : '/account', 303);
 });
 
 /**

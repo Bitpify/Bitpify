@@ -77,7 +77,7 @@ export let OPTIONAL_ACK = FILE_OPTIONAL_ACK;
 export let REASSURANCE: readonly ReassuranceItem[] = FILE_REASSURANCE;
 
 export const REASSURANCE_MAX = 4;
-const safeHref = (h: string) => (h.startsWith('/') && !h.startsWith('//')) || /^https:\/\/[^\s]+$/i.test(h);
+const safeHref = (h: string) => /^\/(?![/\\])/.test(h) || /^https:\/\/[^\s]+$/i.test(h);
 /** Parses the saved JSON; null when empty or not valid (callers then keep the file default). */
 export function parseReassurance(json: string): ReassuranceItem[] | null {
   if (!json.trim()) return null;

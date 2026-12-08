@@ -90,6 +90,8 @@ export function required(path: string): null | Permission[] | 'owner' {
   // Marking paid without a BTCPay payment lets goods leave for nothing; erasing and deleting are final.
   if (/^\/orders\/[^/]+\/(refund|mark-paid|erase)$/.test(p)) return 'owner';
   if (/^\/orders\/[^/]+\/refunds\/[^/]+\/release$/.test(p)) return 'owner';
+  // The payment-issues screen moves money too: refunding, and accepting an underpayment (which marks the order paid).
+  if (/^\/orders\/issues\/[^/]+\/(refund|accept)$/.test(p)) return 'owner';
   if (p === '/customers/delete') return 'owner';
   if (under('/orders')) return ['orders'];
   if (under('/subscriptions')) return ['orders'];
