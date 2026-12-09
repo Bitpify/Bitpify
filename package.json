@@ -38,7 +38,7 @@
     "jsdom": "^31.0.1",
     "miniflare": "4.20260730.0",
     "typescript": "^7.0.2",
-    "wrangler": "^4.169.1"
+    "wrangler": "^4.171.0"
   },
   "engines": {
     "node": ">=22.6"
