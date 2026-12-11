@@ -174,13 +174,13 @@ In order of how bad a loss is:
 
 ### Supply chain (dependencies, CI, deploy machine)
 
-Added 2026-12-11 after the 2026 npm worm campaigns (stolen maintainer and CI tokens, install-time credential theft) and the Ledger Connect Kit precedent (a poisoned script loaded from a CDN).
+Added 2026-12-11 after the 2026 npm worm campaigns (stolen maintainer and CI tokens, install-time credential theft; for example the Shai-Hulud variants reported by [Sonatype](https://www.sonatype.com/blog/shai-hulud-is-back-maintainers-the-target) and [Palo Alto Unit 42](https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/)) and the Ledger Connect Kit precedent of December 2023 (a poisoned package served to sites through a CDN, [Ledger's report](https://www.ledger.com/blog/security-incident-report)). BTCPay Server's own accounts: [August 2026](https://blog.btcpayserver.org/btcpay-server-security-incident-response-and-next-steps/) and [November 2026](https://www.bleepingcomputer.com/news/security/btcpay-server-warns-of-hot-wallet-thefts-targeting-outdated-instances).
 
 | Threat | Mitigation | Code |
 |---|---|---|
-| A poisoned dependency release reaches the storefront | Three runtime dependencies (`hono`, `jose`, `@simplewebauthn/server`). `package-lock.json` pins every package with an integrity hash, all from the npm registry; CI and the README install with `npm ci`. Dependabot waits 7 days before proposing a new version. | `package.json`, `.github/dependabot.yml` |
-| A poisoned script is served from a third-party CDN | The CSP allows scripts only from the shop's own origin and Cloudflare Turnstile, with no inline scripts and no inline handlers. | `src/lib/csp.ts` |
-| A workflow or action is hijacked | Every action is pinned to a full commit hash; workflows default to `contents: read`; no workflow runs pull-request code with secrets; releases are only drafted and a person publishes them. | `.github/workflows/` |
+| A poisoned dependency release reaches the storefront | Three runtime dependencies (`hono`, `jose`, `@simplewebauthn/server`). `package-lock.json` pins every package with an integrity hash, all from the npm registry; CI and the README install with `npm ci`. Dependabot waits 7 days before proposing a new version (pull requests only: a version bumped by hand skips it). | `package.json`, `.github/dependabot.yml` |
+| A poisoned script is served from a third-party CDN | The CSP allows scripts only from the shop's own origin and Cloudflare Turnstile, with no inline scripts and no inline handlers (except pages framed by `SITE_SHELL_URL`, see TB6 and TB7). | `src/lib/csp.ts` |
+| A workflow or action is hijacked | Every action is pinned to a full commit hash; workflows default to `contents: read`; no workflow uses `pull_request_target` to check out pull-request code; forks get no secrets; releases are only drafted and a person publishes them. **One exception:** the `Claude review` workflow holds `ANTHROPIC_API_KEY` and runs the pull request's own copy on same-repo branches, so anyone who can push a branch could read that key. Keep it spend-limited and revocable (see TB6 and TB7). | `.github/workflows/` |
 | Install-time theft on the machine that deploys | **Not prevented by the code.** `wrangler deploy` runs on the operator's computer with a Cloudflare token, which is what install-time worms look for. See Operator assumptions. | n/a |
 | Merchant's BTCPay Server is outdated | **Reported, not prevented.** Bitpify never holds funds, but a BTCPay Server with a hot wallet that is not updated can be drained (BTCPay incidents of August and November 2026). *Test connection* reads the server's version and tells the owner when it is older than 2.4.2 (a note, not a block; it runs when the connection is tested or saved, not continuously). | `src/lib/btcpayConnect.ts` |
 
@@ -216,7 +216,7 @@ Checked and found sound: Access JWT verification; session and cookie handling; s
 The model holds only if the person deploying Bitpify:
 - puts `/admin*` behind a Cloudflare Access application and sets `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD`;
 - keeps `PII_SEAL_PRIVATE_KEY` out of chats, issues and CI, with two offline backups;
-- gives the BTCPay API key only the two permissions above, and uses a strong webhook secret;
+- gives the BTCPay API key only the three invoice permissions (create, view and modify invoices), and uses a strong webhook secret;
 - registers a passkey for every staff member, at least for the owner;
 - gives each staff member only the areas their work needs (Settings → Staff);
 - applies migrations before deploying new code (README → Upgrading);
