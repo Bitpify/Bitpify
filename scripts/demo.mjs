@@ -94,8 +94,9 @@ sql("INSERT INTO cms_settings (key, value) VALUES ('txid_explorer', 'https://exp
   ];
   for (const [name, email, country, lines] of shoppers) {
     const token = randomBytes(24).toString('base64url');
-    await fetch(`${W}/api/cms/checkouts`, { method: 'POST', headers: { connection: 'close', origin: ORIGIN, 'content-type': 'application/json' },
+    const saved = await fetch(`${W}/api/cms/checkouts`, { method: 'POST', headers: { connection: 'close', origin: ORIGIN, 'content-type': 'application/json' },
       body: JSON.stringify({ token, email, name, country, lines: lines.map(([slug, quantity]) => ({ slug, quantity })), discountCode: '' }) });
+    if (saved.status !== 204) throw new Error(`Abandoned checkout not saved: ${saved.status}`);
   }
   const twoHoursAgo = Date.now() - 2 * 3600e3;
   sql(`UPDATE checkouts SET created_at = ${twoHoursAgo}, updated_at = ${twoHoursAgo} WHERE completed_at IS NULL`);
@@ -111,7 +112,7 @@ sql("INSERT INTO cms_settings (key, value) VALUES ('txid_explorer', 'https://exp
   // Local dev prints the confirmation link to the Worker log instead of sending it.
   let link = null;
   for (let i = 0; i < 40 && !link; i++) {
-    const m = [...readFileSync('/tmp/wrangler.log', 'utf8').matchAll(new RegExp(`to=${email}[\\s\\S]*?/account/verify\\?t=([A-Za-z0-9_-]+)`, 'g'))].pop();
+    const m = [...readFileSync('/tmp/wrangler.log', 'utf8').matchAll(new RegExp(`to=${email.replace(/[.]/g, '\\.')}[\\s\\S]*?/account/verify\\?t=([A-Za-z0-9_-]+)`, 'g'))].pop();
     link = m ? m[1] : null; if (!link) await sleep(500);
   }
   if (!link) throw new Error('No confirmation link in /tmp/wrangler.log');
@@ -139,7 +140,8 @@ sql("INSERT INTO cms_settings (key, value) VALUES ('txid_explorer', 'https://exp
   const pdf = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >> endobj\n4 0 obj << /Length 44 >> stream\nBT /F1 24 Tf 72 700 Td (Demo file) Tj ET\nendstream endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n');
   const fd = new FormData();
   fd.append('file', new Blob([pdf], { type: 'application/pdf' }), 'Bitcoin Field Guide.pdf');
-  await fetch(`${W}/admin/products/${slug}/files`, { method: 'POST', headers: { connection: 'close', origin: ORIGIN, cookie: a.cookie() }, body: fd });
+  const upload = await fetch(`${W}/admin/products/${slug}/files`, { method: 'POST', headers: { connection: 'close', origin: ORIGIN, cookie: a.cookie() }, body: fd, redirect: 'manual' });
+  if (upload.status !== 303 && upload.status !== 302) throw new Error(`PDF not uploaded: ${upload.status}`);
   const keys = Array.from({ length: 50 }, () => [0, 1, 2, 3].map(() => randomBytes(3).toString('hex').slice(0, 5).toUpperCase()).join('-'));
   await a.post(`/admin/products/${slug}/keys`, { keys: keys.join('\n') });
   // One unit per key: stock is the number of keys (Stock page).
