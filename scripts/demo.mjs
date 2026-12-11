@@ -112,7 +112,8 @@ sql("INSERT INTO cms_settings (key, value) VALUES ('txid_explorer', 'https://exp
   // Local dev prints the confirmation link to the Worker log instead of sending it.
   let link = null;
   for (let i = 0; i < 40 && !link; i++) {
-    const m = [...readFileSync('/tmp/wrangler.log', 'utf8').matchAll(new RegExp(`to=${email.replace(/[.]/g, '\\.')}[\\s\\S]*?/account/verify\\?t=([A-Za-z0-9_-]+)`, 'g'))].pop();
+    const log = readFileSync('/tmp/wrangler.log', 'utf8'), at = log.lastIndexOf(`to=${email}`);
+    const m = at < 0 ? null : /\/account\/verify\?t=([A-Za-z0-9_-]+)/.exec(log.slice(at));
     link = m ? m[1] : null; if (!link) await sleep(500);
   }
   if (!link) throw new Error('No confirmation link in /tmp/wrangler.log');
