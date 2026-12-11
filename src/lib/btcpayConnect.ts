@@ -77,6 +77,39 @@ export function connectionChecks(app: PaymentAppId): Record<Exclude<BtcpayName, 
   return { BTCPAY_STORE_ID: a.checkStoreId, BTCPAY_API_KEY: a.checkApiKey, BTCPAY_WEBHOOK_SECRET: checkWebhookSecret };
 }
 
+/**
+ * BTCPay Server releases older than this were used in wallet thefts (August and November 2026). Raise it when a newer
+ * security fix ships. The connection test only reports it: an old server is still saved, because stopping a shop from
+ * selling is the owner's call, not ours.
+ */
+export const BTCPAY_MIN_SAFE_VERSION: readonly [number, number, number] = [2, 4, 2];
+
+/** Reads "2.4.7" or "v2.4.7-beta" into numbers. Anything else is null, so odd server text is never shown. */
+export function parseServerVersion(v: unknown): [number, number, number] | null {
+  const m = typeof v === 'string' ? /^v?(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\d)/.exec(v.trim()) : null;
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+/** True when the version is readable and older than {@link BTCPAY_MIN_SAFE_VERSION}. */
+export function isOldServer(v: unknown): boolean {
+  const got = parseServerVersion(v);
+  if (!got) return false;
+  for (let i = 0; i < 3; i++) if (got[i] !== BTCPAY_MIN_SAFE_VERSION[i]) return got[i] < BTCPAY_MIN_SAFE_VERSION[i];
+  return false;
+}
+
+/**
+ * One fixed-wording note about the server's version. Only numbers we parsed ourselves are repeated back. Kept short:
+ * the banner that shows these notes is cut at 300 characters, so an old server's note goes first (see testConnection).
+ */
+export function versionNote(v: unknown): string {
+  const min = BTCPAY_MIN_SAFE_VERSION.join('.');
+  const got = parseServerVersion(v);
+  if (!got) return `Could not read the server's version. Keep BTCPay Server on ${min} or newer.`;
+  if (isOldServer(v)) return `BTCPay Server ${got.join('.')} is older than ${min}, which was used in wallet thefts in 2026. Update it now.`;
+  return `BTCPay Server ${got.join('.')}: keep it on the latest release.`;
+}
+
 export type ConnectionReport = { ok: boolean; problems: string[]; notes: string[] };
 
 /** Reads at most 256 KB of the body, then gives up: a server the owner typed must not be able to make the Worker buffer more. */
@@ -160,6 +193,10 @@ export async function testConnection(
   } catch { problems.push('The store lookup did not answer in time.'); }
 
   if (!problems.length) {
+    let serverVersion: unknown = null;
+    if (app.id === 'btcpay') {
+      try { const si = await get('/api/v1/server/info'); serverVersion = si.ok ? (await readJson(si))?.version : null; } catch { /* unreadable: the note says so */ }
+    }
     try {
       const wh = await get(`/api/v1/stores/${encodeURIComponent(c.storeId)}/webhooks`);
       if (wh.ok) {
@@ -169,6 +206,7 @@ export async function testConnection(
       } else notes.push(`Could not check the webhook (the key has no permission to list webhooks). Make sure ${name} has one pointing at this shop.`);
     } catch { notes.push('Could not check the webhook.'); }
     if (app.id === 'opentill' && opts.shopOrigin) notes.push(await returnAddressNote(get, c.storeId, opts.shopOrigin));
+    if (app.id === 'btcpay') { if (isOldServer(serverVersion)) notes.unshift(versionNote(serverVersion)); else notes.push(versionNote(serverVersion)); }
   }
   return { ok: problems.length === 0, problems, notes };
 }
