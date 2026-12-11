@@ -4,6 +4,9 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Security
+- Supply-chain review (2026-12-11): Dependabot now waits 7 days before proposing a new version; the threat model has a supply-chain section and two new operator assumptions (the deploy computer and Cloudflare token, and keeping BTCPay Server updated); the README security list mentions both. No code change.
+
 ### Docs
 - README: the feature overview is a balanced grid of twelve cards with five short bullets each. Languages and search engines have their own cards, details link to the docs, and a note box says what is new in 1.4. Pay what you want is listed with the catalog. Longer wording (the ntfy and Telegram details, "off by default" on the transaction explorer link) moves to the sections and docs the cards point to.
 

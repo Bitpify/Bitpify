@@ -399,6 +399,7 @@ Replacing an invoice marks the previous one Invalid in BTCPay first, so the buye
 - **Safer passwords.** New passwords are checked against known breaches (only 5 hex characters of the SHA-1 leave the Worker), and shopper sign-in asks for a bot check after repeated failures.
 - **Your data, your call.** Shoppers can download everything held about them and delete their account.
 - **Uploads.** Only raster images, checked by content, served from R2 with a sandboxing CSP.
+- **Small supply chain.** Three runtime dependencies, a lockfile with integrity hashes, CI actions pinned to commits, by default, scripts only from your own shop and Turnstile. Dependabot waits 7 days before proposing a new version. Keep your deploy computer, your Cloudflare token and your BTCPay Server safe too: see [Operator assumptions](docs/threat-model.md#operator-assumptions).
 
 Bitpify has had internal reviews, a [threat model](docs/threat-model.md) and automated scans, but no independent human security audit yet. For key handling, what is not covered, and how to report a vulnerability, see **[SECURITY.md](SECURITY.md)**.
 
