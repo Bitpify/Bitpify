@@ -5,7 +5,8 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 ## Unreleased
 
 ### Security
-- Supply-chain review (2026-12-11): Dependabot now waits 7 days before proposing a new version; the threat model has a supply-chain section and two new operator assumptions (the deploy computer and Cloudflare token, and keeping BTCPay Server updated); the README security list mentions both. No code change.
+- Supply-chain review (2026-12-11): Dependabot now waits 7 days before proposing a new version; the threat model has a supply-chain section and two new operator assumptions (the deploy computer and Cloudflare token, and keeping BTCPay Server updated); the README security list mentions both.
+- *Test connection* now reads the BTCPay Server's version (`GET /api/v1/server/info`) and adds a short note: a server older than 2.4.2, the releases used in the August and November 2026 wallet thefts, is shown first and says to update it now; a newer one says to keep it on the latest release; if the key may not read the version, the note says so. It is a note only: an old server is still saved, nothing is blocked, and only a version number Bitpify parsed itself is shown. Nothing changes for OpenTill. Raise `BTCPAY_MIN_SAFE_VERSION` in `src/lib/btcpayConnect.ts` when a newer security fix ships.
 
 ### Docs
 - README: the feature overview is a balanced grid of twelve cards with five short bullets each. Languages and search engines have their own cards, details link to the docs, and a note box says what is new in 1.4. Pay what you want is listed with the catalog. Longer wording (the ntfy and Telegram details, "off by default" on the transaction explorer link) moves to the sections and docs the cards point to.

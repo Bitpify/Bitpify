@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkApiKey, checkServer, checkStoreId, checkWebhookSecret, testConnection } from '../src/lib/btcpayConnect.ts';
+import { checkApiKey, checkServer, checkStoreId, checkWebhookSecret, isOldServer, parseServerVersion, testConnection, versionNote } from '../src/lib/btcpayConnect.ts';
 
 test('server address: the https origin of a public host, nothing else', () => {
   assert.deepEqual(checkServer('https://pay.example.com/'), { ok: true, value: 'https://pay.example.com' });
@@ -84,4 +84,44 @@ test('connection test: permissions scoped to this store count, another store do 
   const broad = await testConnection(base, { webhookUrl: wh, fetchImpl: respond({ '/api/v1/api-keys/current': J({ permissions: [...GOOD, 'btcpay.server.canmodifyserversettings', 'btcpay.store.canmodifystoresettings'] }), [`/api/v1/stores/${ID}`]: J({ id: ID }), [`/api/v1/stores/${ID}/webhooks`]: J([]) }) });
   assert.equal(broad.ok, true);
   assert.match(broad.notes.join(), /more than Bitpify needs/);
+});
+
+test('server version: parsed to numbers, old servers flagged, odd text never echoed', async () => {
+  assert.deepEqual(parseServerVersion('2.4.7'), [2, 4, 7]);
+  assert.deepEqual(parseServerVersion('v2.4.1-beta+x'), [2, 4, 1]);
+  for (const bad of [undefined, null, 5, '', 'latest', '2.4', '<script>1.2.3', '1234.1.1']) assert.equal(parseServerVersion(bad), null);
+  for (const old of ['2.4.1', '2.3.9', '1.13.5', '0.9.9']) assert.equal(isOldServer(old), true, old);
+  for (const fine of ['2.4.2', '2.4.7', '2.10.0', '3.0.0', 'unreadable', null]) assert.equal(isOldServer(fine), false, String(fine));
+  assert.match(versionNote('2.4.1'), /2\.4\.1 is older than 2\.4\.2.*Update it now/);
+  assert.match(versionNote('2.4.7'), /2\.4\.7: keep it on the latest release/);
+  assert.doesNotMatch(versionNote('2.4.7'), /Update it now/);
+  assert.doesNotMatch(versionNote('2.4.7<img src=x onerror=alert(1)>'), /<|onerror/);
+  assert.match(versionNote('whatever <b>'), /Could not read the server's version/);
+  assert.doesNotMatch(versionNote('whatever <b>'), /<b>/);
+  for (const v of ['2.4.1', '2.4.7', null]) assert.ok(versionNote(v).length < 110, 'short enough for the 300-character banner');
+});
+
+test('connection test: reports the BTCPay version, an old one comes first and never blocks saving', async () => {
+  const routes = (version: unknown, info = true): Record<string, () => Response> => ({
+    '/api/v1/api-keys/current': J({ permissions: [...GOOD, 'btcpay.store.canmodifystoresettings'] }),
+    [`/api/v1/stores/${ID}`]: J({ id: ID }),
+    [`/api/v1/stores/${ID}/webhooks`]: J([{ enabled: true, url: wh }]),
+    ...(info ? { '/api/v1/server/info': J({ version }) } : {}),
+  });
+  const old = await testConnection(base, { webhookUrl: wh, fetchImpl: respond(routes('2.4.1')) });
+  assert.equal(old.ok, true);
+  assert.match(old.notes[0], /BTCPay Server 2\.4\.1 is older than 2\.4\.2/);
+  const fine = await testConnection(base, { webhookUrl: wh, fetchImpl: respond(routes('2.4.7')) });
+  assert.match(fine.notes.at(-1)!, /BTCPay Server 2\.4\.7: keep it on the latest release/);
+  assert.match(fine.notes.join(' '), /webhook pointing at this shop/);
+  const hidden = await testConnection(base, { webhookUrl: wh, fetchImpl: respond(routes(null, false)) });
+  assert.equal(hidden.ok, true);
+  assert.match(hidden.notes.at(-1)!, /Could not read the server's version/);
+  const down = await testConnection(base, { webhookUrl: wh, fetchImpl: (async (url: any) => { if (String(url).endsWith('/server/info')) throw new Error('boom'); return respond(routes('2.4.7'))(url, {}); }) as unknown as typeof fetch });
+  assert.equal(down.ok, true);
+  assert.match(down.notes.at(-1)!, /Could not read the server's version/);
+  const ot = await testConnection(base, { webhookUrl: wh, app: 'opentill', fetchImpl: respond(routes('2.4.1')) });
+  assert.doesNotMatch(ot.notes.join(' '), /BTCPay Server 2\.4\.1/);
+  // The banner is cut at 300 characters: an old server's warning must survive that cut.
+  assert.ok(`The server accepted the connection. ${old.notes.join(' ')}`.slice(0, 300).includes('Update it now'));
 });
