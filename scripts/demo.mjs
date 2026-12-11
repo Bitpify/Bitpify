@@ -55,6 +55,30 @@ for (let i = 0; i <= 8; i++) {
   sql(`UPDATE cms_order_meta SET paid_at = ${Math.min(t, Date.now() - 60e3)} WHERE order_id = '${ids[i]}'`);
   sql(`UPDATE orders SET updated_at = '${new Date(Math.min(t, Date.now() - 60e3)).toISOString()}' WHERE id = '${ids[i]}'`);
 }
+// Two hand-picked collections (Collections page, /collections/silver).
+{
+  const t = Date.now();
+  sql([
+    `INSERT INTO collections (handle, title, description, kind, status, sort, sort_key, created_at, updated_at) VALUES ('silver', 'Silver', 'Bars and rounds in .999 silver.', 'manual', 'active', 'manual', 0, ${t}, ${t}), ('limited-editions', 'Limited editions', 'Small runs, made once.', 'manual', 'active', 'manual', 1, ${t}, ${t})`,
+    `INSERT INTO collection_products (handle, product_slug, position) VALUES ('silver', 'silver-bar-1oz', 0), ('silver', 'silver-round', 1), ('limited-editions', 'gold-chip', 0), ('limited-editions', 'poker-chip-set', 1)`,
+  ].join('; '));
+}
+// Three open payment issues (Orders → Payment issues): overpaid, underpaid, paid after the order closed.
+{
+  const at = Date.now();
+  sql([[ids[2], 'overpaid', 5], [ids[4], 'underpaid', 10], [ids[7], 'late', 15]].map(([id, kind, h]) =>
+    `UPDATE cms_order_meta SET issue = '${kind}', issue_at = ${at - h * 3600e3} WHERE order_id = '${id}'`).join('; '));
+}
+// A draft campaign from the "New drop" template, made through the admin form, then filled in.
+{
+  await a.post('/admin/newsletter/campaigns/new', { template: 'drop' });
+  const cp = sql('SELECT id, blocks FROM cms_campaigns ORDER BY created_at DESC LIMIT 1')[0];
+  const blocks = JSON.parse(cp.blocks).map((b) => (b.t === 'product' ? { ...b, slug: 'silver-bar-1oz' } : b));
+  sql(`UPDATE cms_campaigns SET subject = 'The 2026 silver round is here', preheader = '500 pieces, paid on-chain. First come, first served.', blocks = '${JSON.stringify(blocks).replace(/'/g, "''")}' WHERE id = '${cp.id}'`);
+}
+// Transaction link for buyers (Settings → Payments), so the explorer link shows on the page.
+sql("INSERT INTO cms_settings (key, value) VALUES ('txid_explorer', 'https://explorer.example.com/tx/{txid}') ON CONFLICT(key) DO UPDATE SET value = excluded.value");
+
 console.log(`Demo ready: ${ids.length} orders. Open ${W}/admin — owner@example.com / correct horse battery`);
 
 // Visits for the Home and Analytics charts: cookie-free daily visitors, like the real counter stores them.
