@@ -598,7 +598,7 @@ docs/                threat model, settings map, managed hosting, admin design r
 
 Bitpify **1.0** is feature-complete for a small shop, reviewed internally (including a comparison with industry account-security practice) and tested against a real BTCPay Server. It has not had an independent human security audit yet, so until that is done, run it on a real shop at your own risk.
 
-**Shipped since 1.0:** OpenTill and BTCPay Server as payment apps, with invoices held for your approval (1.1); the privacy shipping kit, pay what you want and tips (1.2); page caching and the UCP product catalog for AI shopping agents, both off by default (1.3); the multi-language storefront, translations and machine translation (1.4). Details in [CHANGELOG.md](CHANGELOG.md).
+**Shipped since 1.0:** OpenTill and BTCPay Server as payment apps, and invoices held for your approval in OpenTill (1.1); the privacy shipping kit, pay what you want and tips (1.2); page caching and the UCP product catalog for AI shopping agents, both off by default (1.3); the multi-language storefront, translations and machine translation (1.4). Details in [CHANGELOG.md](CHANGELOG.md).
 
 **Still open**
 
