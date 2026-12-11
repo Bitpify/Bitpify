@@ -598,6 +598,8 @@ docs/                threat model, settings map, managed hosting, admin design r
 
 Bitpify **1.0** is feature-complete for a small shop, reviewed internally (including a comparison with industry account-security practice) and tested against a real BTCPay Server. It has not had an independent human security audit yet, so until that is done, run it on a real shop at your own risk.
 
+**Shipped since 1.0:** OpenTill and BTCPay Server as payment apps, with invoices held for your approval (1.1); the privacy shipping kit, pay what you want and tips (1.2); page caching and the UCP product catalog for AI shopping agents, both off by default (1.3); the multi-language storefront, translations and machine translation (1.4). Details in [CHANGELOG.md](CHANGELOG.md).
+
 **Still open**
 
 - [ ] Lawyer review of the contributor agreement and the trademark policy, then switch the CLA bot on ([CLA.md](CLA.md), [TRADEMARKS.md](TRADEMARKS.md))
@@ -607,8 +609,8 @@ Bitpify **1.0** is feature-complete for a small shop, reviewed internally (inclu
 **Planned**
 
 - [ ] More languages work (1.4.2): translated product options and variant names, and theme section text you wrote; then native-speaker reviews to take the six beta languages out of beta (the multi-language storefront itself shipped in 1.4.0)
-- [ ] Backorders, price breaks, product modifiers and pre-order deposits
-- [ ] More of the Universal Commerce Protocol (UCP) beyond the read-only catalog shipped in 1.3.0
+- [ ] Backorders, price breaks, product modifiers and pre-order deposits (pre-order notes, such as “Ships in March 2027”, already exist)
+- [ ] The rest of the Universal Commerce Protocol (UCP): cart, checkout and orders for AI shopping agents. Only the read-only catalog is built (1.3.0); agents send the buyer to the product page to pay.
 - [ ] Gift cards, after a legal check of how stored value is treated
 - [ ] **Bitpify.com managed hosting** for merchants who do not want to run their own Cloudflare account. Self-hosting stays free and AGPL.
 
