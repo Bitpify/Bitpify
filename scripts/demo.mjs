@@ -72,7 +72,8 @@ for (let i = 0; i <= 8; i++) {
 // A draft campaign from the "New drop" template, made through the admin form, then filled in.
 {
   await a.post('/admin/newsletter/campaigns/new', { template: 'drop' });
-  const cp = sql('SELECT id, blocks FROM cms_campaigns ORDER BY created_at DESC LIMIT 1')[0];
+  const cp = sql("SELECT id, blocks FROM cms_campaigns WHERE subject = 'Just dropped' ORDER BY created_at DESC LIMIT 1")[0];
+  if (!cp) throw new Error('The demo could not create the campaign (see /tmp/wrangler.log).');
   const blocks = JSON.parse(cp.blocks).map((b) => (b.t === 'product' ? { ...b, slug: 'silver-bar-1oz' } : b));
   sql(`UPDATE cms_campaigns SET subject = 'The 2026 silver round is here', preheader = '500 pieces, paid on-chain. First come, first served.', blocks = '${JSON.stringify(blocks).replace(/'/g, "''")}' WHERE id = '${cp.id}'`);
 }
