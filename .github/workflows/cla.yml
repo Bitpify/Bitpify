@@ -58,7 +58,7 @@ jobs:
           # Unprotected branch. The action creates signatures/cla.json.
           # Do not add that file by hand.
           branch: cla-signatures
-          allowlist: dependabot[bot],github-actions[bot],cursoragent,MrCryptHODL,1hodlclub
+          allowlist: dependabot[bot],github-actions[bot],MrCryptHODL,1hodlclub
           # The action locks on every close when this is true, including a
           # pull request that was not merged. Leave it off.
           lock-pullrequest-aftermerge: "false"
