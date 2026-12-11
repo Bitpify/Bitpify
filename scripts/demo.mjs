@@ -5,12 +5,12 @@
 //   npm run demo   (= ./test/reset.sh && node scripts/demo.mjs)
 // Then open http://127.0.0.1:8787/admin and sign in as owner@example.com /
 // "correct horse battery". Uses the mock BTCPay from test/; nothing leaves your machine.
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 const W = 'http://127.0.0.1:8787', M = 'http://127.0.0.1:9911', ORIGIN = 'http://localhost:8787';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const sql = (q) => JSON.parse(execSync(`npx wrangler d1 execute bitpify-test -c wrangler.test.toml --local --json --command ${JSON.stringify(q).replace(/\$/g, '\\$')}`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }))[0].results;
+const sql = (q) => JSON.parse(execFileSync('npx', ['wrangler', 'd1', 'execute', 'bitpify-test', '-c', 'wrangler.test.toml', '--local', '--json', '--command', q], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }))[0].results;
 class B { jar = new Map();
   store(res) { for (const c of res.headers.getSetCookie?.() || []) { const [kv] = c.split(';'); const i = kv.indexOf('='); this.jar.set(kv.slice(0, i), kv.slice(i + 1)); } }
   async req(m, p, form) { const h = { connection: 'close', cookie: [...this.jar].map(([k, v]) => `${k}=${v}`).join('; ') }; if (m !== 'GET') h.origin = ORIGIN;
@@ -123,6 +123,7 @@ sql("INSERT INTO cms_settings (key, value) VALUES ('txid_explorer', 'https://exp
   });
   if (order.status !== 201) throw new Error(`Subscription order not placed: ${order.status} ${order.text.slice(0, 200)}`);
   const subOrder = JSON.parse(order.text).orderId;
+  if (!/^EXM-[A-Za-z0-9-]+$/.test(subOrder)) throw new Error('Unexpected order id from the order request');
   await a.post(`/admin/orders/${subOrder}/invoice`, { shipping: '25.00' });
   const inv = sql(`SELECT btcpay_invoice_id AS v FROM cms_order_meta WHERE order_id = '${subOrder}'`)[0].v;
   await mock(`/_set/${inv}`, { status: 'Settled' }); await mock(`/_webhook/${inv}`, {});
