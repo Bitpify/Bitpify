@@ -66,7 +66,7 @@ for (let i = 0; i <= 8; i++) {
 // Three open payment issues (Orders → Payment issues): overpaid, underpaid, paid after the order closed.
 {
   const at = Date.now();
-  sql([[ids[2], 'overpaid', 5], [ids[4], 'underpaid', 10], [ids[7], 'late', 15]].map(([id, kind, h]) =>
+  sql([[ids[2], 'overpaid', 5], [ids[8], 'underpaid', 10], [ids[7], 'late', 15]].map(([id, kind, h]) =>
     `UPDATE cms_order_meta SET issue = '${kind}', issue_at = ${at - h * 3600e3} WHERE order_id = '${id}'`).join('; '));
 }
 // A draft campaign from the "New drop" template, made through the admin form, then filled in.
