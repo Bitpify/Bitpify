@@ -44,7 +44,7 @@
   <a href="CONTRIBUTING.md"><b>Contributing</b></a>
 </p>
 
-<img alt="An example store built with Bitpify: home page with the product grid" src=".github/assets/screenshots/shop-home.png" width="100%">
+<img alt="The Bitpify admin on the order list, and a product page on a phone, for the example store Example Mint" src=".github/assets/bitpify-hero.png" width="100%">
 
 </div>
 
