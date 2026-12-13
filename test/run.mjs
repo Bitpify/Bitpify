@@ -4133,7 +4133,7 @@ console.log('Privacy shipping kit');
   const code = (x.text.match(/class="pickup-code">([A-Z0-9]{6})</) || [])[1];
   ok(!!code && x.text.includes(ADDR) && x.text.includes('The buyer sees the address and the pickup code only once the order is paid'), 'kit: staff see the pickup address and the code on the order page');
   x = await admin.get(`/admin/orders/export.csv?ids=${pk.orderId}`);
-  ok(x.status === 200 && /,pickup,\d*,\r?$/m.test(x.text) && !x.text.includes(ADDR) && !x.text.includes(code), 'kit: the order export has the delivery kind, not the address or code');
+  ok(x.status === 200 && /,pickup,\d*,[^,]*,\d*\r?$/m.test(x.text) && !x.text.includes(ADDR) && !x.text.includes(code), 'kit: the order export has the delivery kind, not the address or code');
   x = await admin.get('/admin/orders/export.csv');
   ok(!x.text.includes(ADDR) && !x.text.includes(code), 'kit: nor does the full export');
   ok(!sql('SELECT payload FROM webhook_deliveries').some((d) => d.payload.includes(ADDR) || d.payload.includes(code)) && sql("SELECT 1 x FROM webhook_deliveries WHERE event = 'order.created'").length > 0, 'kit: order.created is queued without the address or code');
@@ -4446,6 +4446,89 @@ console.log('Languages (src/i18n)');
   ok(x.status === 404 && !(await v.get(P)).text.includes('hreflang='), 'turned off, the French addresses answer not found and the alternates go');
   ok(!(await admin.get('/admin/products/silver-bar-1oz')).text.includes('/translate"'), 'with one language, no Translate button');
   sql("DELETE FROM translations");
+}
+
+console.log('Store credit');
+{
+  sql("DELETE FROM cms_login_attempts");
+  const pay = async (id) => { await mock(`/_set/${id}`, { status: 'Settled' }); await mock(`/_webhook/${id}`, { type: 'InvoiceSettled' }); };
+  const slug = 'credit-coin';
+  await admin.post('/admin/products/new', { ...newProduct, slug, name: 'Credit Coin', price: '40.00', status: 'active', mintage: '' });
+  sql(`UPDATE stock SET qty = 20 WHERE slug = '${slug}'`);
+  const EMAIL = 'credit.cust@example.com', CPW = 'a-very-long-password';
+  const cc = new Browser();
+  await cc.post('/account/register', { email: EMAIL, password: CPW, first_name: 'Cara', last_name: 'Credit' });
+  const link = lastLink('http://localhost:8787/account/verify\\?t=[\\w-]+');
+  await cc.post('/account/verify', { t: new URL(link).searchParams.get('t'), password: CPW });
+  const cuId = one(`SELECT id FROM cms_customers WHERE email = '${idx(EMAIL)}'`).id;
+  const balance = () => one(`SELECT COALESCE(SUM(amount_cents), 0) n FROM ledger_entries WHERE account = 'credit:${cuId}'`).n;
+  const order_ = (over = {}) => shopOrder({ lines: [{ slug, qty: 1 }], buyer: { ...shopOrder().buyer, email: EMAIL }, ...over });
+  const place = (over) => cc.req('POST', '/api/cms/orders', { json: order_(over), origin: W });
+
+  // Off by default: nothing anywhere, and it can't be asked for.
+  let x = await cc.get('/account');
+  ok(!x.text.includes('href="/account/credit"') && (await cc.get('/account/credit')).status === 404 && !(await cc.get('/shop/checkout')).text.includes('id="use-credit"'), 'store credit is off by default: no page, no checkout box');
+  ok((await place({ useCredit: true })).status === 409, 'off: asking to use credit is refused');
+  await admin.post('/admin/settings/store-credit', { store_credit: '1' });
+  ok(one("SELECT value v FROM cms_settings WHERE key = 'store_credit'")?.v === '1' && !!one("SELECT 1 x FROM cms_activity WHERE what = 'Store credit: on'"), 'the owner turns it on (logged)');
+
+  // Staff add it, with a reason.
+  const view = `/admin/customers/view?k=${idx(EMAIL)}`;
+  x = await admin.get(view);
+  ok(x.text.includes('name="reason"') && x.text.includes('Save store credit'), 'the customer page offers to change their credit');
+  await admin.post(`/admin/customers/credit?k=${idx(EMAIL)}`, { action: 'add', amount: '10.00', reason: '', once: 'e2e-0' });
+  ok(balance() === 0, 'a reason is required');
+  await admin.post(`/admin/customers/credit?k=${idx(EMAIL)}`, { action: 'add', amount: '10.00', reason: 'late parcel', once: 'e2e-1' });
+  await admin.post(`/admin/customers/credit?k=${idx(EMAIL)}`, { action: 'add', amount: '10.00', reason: 'late parcel', once: 'e2e-1' });
+  ok(balance() === 1000 && !!one(`SELECT 1 x FROM cms_activity WHERE what LIKE 'Store credit: added%account ${cuId}'`), 'added once, although the form was sent twice, and logged');
+  await admin.post(`/admin/customers/credit?k=${idx(EMAIL)}`, { action: 'remove', amount: '10.01', reason: 'too much', once: 'e2e-2' });
+  ok(balance() === 1000, 'more than the balance cannot be removed');
+  x = await cc.get('/account/credit');
+  ok(x.status === 200 && x.text.includes('€10.00') && !x.text.includes('late parcel'), 'the customer sees the balance, not the staff reason');
+  ok((await cc.get('/shop/checkout')).text.includes('id="use-credit"'), 'the checkout offers it');
+  x = await cc.req('POST', '/api/cms/discounts/preview', { json: { lines: [{ slug, qty: 1 }], country: 'Germany', useCredit: true }, origin: W });
+  const prev = JSON.parse(x.text);
+  ok(prev.creditCents === 1000 && prev.dueCents === prev.grandTotalCents - 1000, 'the preview shows what credit pays and what is left', x.text);
+
+  // Part credit: the invoice is for the rest, and cancelling gives it back.
+  x = await place({ useCredit: true });
+  const part = JSON.parse(x.text).orderId;
+  let o = order(part);
+  ok(x.status === 201 && o.tender_cents === 1000 && balance() === 0, 'the credit is held when the order is placed', x.text);
+  let inv = await invoice(o.btcpay_invoice_id);
+  ok(inv.amount === (o.invoice_total_cents / 100).toFixed(2) && o.invoice_total_cents === o.total_cents + o.shipping_cents + (o.vat_mode === 'exclusive' ? o.vat_cents : 0) - 1000, 'the invoice is for the remainder', JSON.stringify(o));
+  x = await admin.get(`/admin/orders/${part}`);
+  ok(x.text.includes('Paid from a balance') && x.text.includes('Order total'), 'the order page shows both parts');
+  await admin.post(`/admin/orders/${part}/close`, { to: 'cancelled' });
+  ok(order(part).status === 'cancelled' && balance() === 1000, 'cancelling returns the credit');
+
+  // All credit: paid with no invoice.
+  await admin.post(`/admin/customers/credit?k=${idx(EMAIL)}`, { action: 'add', amount: '200.00', reason: 'gift', once: 'e2e-3' });
+  const before = (await invoices()).length;
+  x = await place({ useCredit: true });
+  const full = JSON.parse(x.text);
+  o = order(full.orderId);
+  ok(x.status === 201 && o.status === 'paid' && !o.btcpay_invoice_id && (await invoices()).length === before && balance() === 21000 - o.tender_cents, 'covered in full: paid, no invoice', x.text);
+  ok((await cc.get(pathOf(full.checkoutUrl))).text.includes('Store credit'), 'the order page shows what credit paid');
+  const spent = o.tender_cents;
+  await admin.post(`/admin/orders/${full.orderId}/refund`, { amount: (spent / 100).toFixed(2), note: 'back', method: 'bitcoin' });
+  ok(!one(`SELECT 1 x FROM order_refunds WHERE order_id = '${full.orderId}'`), 'an order paid with credit is never refunded in bitcoin');
+  x = await admin.follow(await admin.post(`/admin/orders/${full.orderId}/refund`, { amount: (spent / 100).toFixed(2), note: 'back', method: 'credit' }));
+  ok(balance() === 21000 && one(`SELECT method FROM order_refunds WHERE order_id = '${full.orderId}'`)?.method === 'credit', 'refunded to store credit');
+  await admin.post(`/admin/orders/${full.orderId}/refund`, { amount: '0.01', method: 'credit' });
+  ok(balance() === 21000, 'and never more than was paid');
+
+  // A bitcoin order can be refunded to credit too.
+  x = await place({});
+  const btc = JSON.parse(x.text).orderId;
+  await pay(order(btc).btcpay_invoice_id);
+  ok(order(btc).status === 'paid' && order(btc).tender_cents === 0 && balance() === 21000, 'credit is only used when ticked');
+  await admin.post(`/admin/orders/${btc}/refund`, { amount: '5.00', method: 'credit' });
+  ok(balance() === 21500, 'part of a bitcoin order goes to store credit');
+
+  // Turned off again: hidden, and kept.
+  await admin.post('/admin/settings/store-credit', {});
+  ok((await cc.get('/account/credit')).status === 404 && !(await cc.get('/shop/checkout')).text.includes('id="use-credit"') && balance() === 21500, 'turned off: hidden from customers, balances kept');
 }
 
 // Exit only once stdout has drained: in CI stdout is a pipe, and process.exit() right after a large

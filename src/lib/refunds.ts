@@ -7,16 +7,18 @@ import { CURRENCY } from '../core/catalog';
 import type { Env, OrderView, Settings } from '../types';
 import { createRefund, RefundRefused } from './btcpay';
 import { appOfShop, noRefundMessage } from './paymentApp';
-import { refundEmail, sendMail } from './mail';
-import { addEvent, invoiceTotal } from './orders';
+import { creditRefundEmail, refundEmail, sendMail } from './mail';
+import { addEvent, bitcoinDue, ERASED, invoiceTotal } from './orders';
+import { creditAccount } from '../core/ledger';
+import { creditAccountForOrder, creditOn } from './credit';
 import { money } from './util';
 import { emitWebhook } from './webhooks';
 import { revokeAccess } from './digital';
 
-export type RefundRow = { id: number; amount_cents: number; currency: string; pull_payment_id: string; view_link: string; note: string; created_by: string; created_at: number };
+export type RefundRow = { id: number; amount_cents: number; currency: string; pull_payment_id: string; view_link: string; note: string; created_by: string; created_at: number; method?: string };
 
 export async function listRefunds(db: D1Database, orderId: string): Promise<RefundRow[]> {
-  return (await db.prepare('SELECT id, amount_cents, currency, pull_payment_id, view_link, note, created_by, created_at FROM order_refunds WHERE order_id = ?1 ORDER BY id').bind(orderId).all<RefundRow>()).results ?? [];
+  return (await db.prepare('SELECT id, amount_cents, currency, pull_payment_id, view_link, note, created_by, created_at, method FROM order_refunds WHERE order_id = ?1 ORDER BY id').bind(orderId).all<RefundRow>()).results ?? [];
 }
 
 /** How long a refund claim may wait for BTCPay's answer before it counts as interrupted. */
@@ -47,6 +49,64 @@ export async function exchangedCents(db: D1Database, orderId: string): Promise<n
 /** An order that was paid through a BTCPay invoice this shop knows can be refunded from here. */
 export const canRefund = (o: Pick<OrderView, 'status' | 'btcpay_invoice_id'>) => !!o.btcpay_invoice_id && (o.status === 'paid' || o.status === 'shipped');
 
+/** A refund to a balance needs no payment app: any paid order, also one cancelled after it was paid. */
+export const canRefundToBalance = (o: Pick<OrderView, 'status' | 'paid_at'>) => o.status === 'paid' || o.status === 'shipped' || (o.status === 'cancelled' && !!o.paid_at);
+
+/**
+ * What is still refundable each way. All refunds together never exceed what was paid; bitcoin refunds never exceed
+ * the part paid in bitcoin, so a balance is never turned into bitcoin.
+ */
+export function refundLeft(o: OrderView, rows: Pick<RefundRow, 'amount_cents' | 'method'>[], exchanged = 0): { total: number; bitcoin: number } {
+  const total = refundable(invoiceTotal(o), refundedCents(rows) + exchanged);
+  const sent = refundedCents(rows.filter((r) => r.method !== 'credit'));
+  // An exchange counts against the bitcoin part first, so it can never free up balance money to go out as bitcoin.
+  return { total, bitcoin: Math.min(total, refundable(bitcoinDue(o), sent + exchanged)) };
+}
+
+/**
+ * Refunds an order to the customer's store credit. The refund row and the ledger entry are written in one batch,
+ * and the row only while every refund of the order together stays within what was paid.
+ */
+export async function issueCreditRefund(
+  env: Env, s: Settings, o: OrderView,
+  opts: { cents: number | null; note: string; by: string; emailBuyer: boolean },
+): Promise<{ ok: true; cents: number; emailed: boolean } | { ok: false; error: string }> {
+  // Money that came from a balance can go back to it even after the feature is turned off.
+  if (!creditOn(s) && !o.tender_cents) return { ok: false, error: 'Store credit is off (Settings → Store credit).' };
+  if (!canRefundToBalance(o)) return { ok: false, error: 'Only an order that was paid can be refunded.' };
+  const customerId = await creditAccountForOrder(env.DB, o.id);
+  if (!customerId) return { ok: false, error: 'This buyer has no account with a verified email, so there is nowhere to put the credit.' };
+  const total = invoiceTotal(o);
+  const exchanged = await exchangedCents(env.DB, o.id);
+  const check = checkRefund(opts.cents, total, refundedCents(await listRefunds(env.DB, o.id)) + exchanged);
+  if (!check.ok) return check;
+  const at = Date.now();
+  const [claim] = await env.DB.batch<{ id: number }>([
+    env.DB.prepare(
+      `INSERT INTO order_refunds (order_id, amount_cents, currency, pull_payment_id, view_link, note, created_by, created_at, method)
+       SELECT ?1, ?2, ?3, 'store-credit', '', ?4, ?5, ?6, 'credit'
+       WHERE (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1) + ${exchangedSql} + ?2 <= ?7
+       RETURNING id`,
+    ).bind(o.id, check.cents, CURRENCY, opts.note.slice(0, 300), opts.by, at, total),
+    env.DB.prepare(
+      `INSERT INTO ledger_entries (account, currency, amount_cents, kind, order_id, note, created_by, created_at)
+       SELECT ?1, ?2, ?3, 'refund', ?4, ?5, ?6, ?7 WHERE changes() = 1`,
+    ).bind(creditAccount(customerId), CURRENCY, check.cents, o.id, opts.note.slice(0, 300), opts.by, at),
+  ]);
+  if (!claim?.results?.length) return { ok: false, error: 'That is more than is left to refund: another refund was recorded meanwhile. Reload the order and check what is left.' };
+  const after = refundedCents(await listRefunds(env.DB, o.id));
+  await addEvent(env.DB, o.id, 'refund', `Refund of ${money(check.cents)} added to the customer’s store credit (${money(refundable(total, after + exchanged))} left to refund)${opts.note ? ` · ${opts.note}` : ''}`, opts.by);
+  await emitWebhook(env, 'order.refunded', o.id, { extra: { refund: { amount_cents: check.cents, currency: CURRENCY, method: 'store_credit' } } });
+  if (await revokeAccess(env.DB, o.id)) await addEvent(env.DB, o.id, 'digital', 'Downloads closed by the refund', opts.by);
+  let emailed = false;
+  if (opts.emailBuyer && o.buyer_email && o.buyer_email !== ERASED) {
+    const m = await sendMail(env, { to: o.buyer_email, ...creditRefundEmail(s, o, money(check.cents), `${env.PUBLIC_URL.replace(/\/$/, '')}/account/credit`) });
+    await addEvent(env.DB, o.id, 'email', m.ok ? 'Store credit email sent to the buyer' : `Refund email failed: ${m.error}`);
+    emailed = m.ok;
+  }
+  return { ok: true, cents: check.cents, emailed };
+}
+
 /**
  * Creates the refund in BTCPay, records it, and (when asked) emails the buyer the claim link. Nothing is
  * recorded when BTCPay refuses, so staff can fix the cause (API key permission, payout method) and retry.
@@ -59,18 +119,25 @@ export async function issueRefund(
   if (!app.refunds) return { ok: false, error: noRefundMessage(app) };
   if (!canRefund(o)) return { ok: false, error: 'Only a paid order with a BTCPay invoice can be refunded here.' };
   const total = invoiceTotal(o);
-  const prior = refundedCents(await listRefunds(env.DB, o.id));
+  const paidInBitcoin = bitcoinDue(o);
   const exchanged = await exchangedCents(env.DB, o.id);
-  const check = checkRefund(opts.cents, total, prior + exchanged);
-  if (!check.ok) return check;
+  const left = refundLeft(o, await listRefunds(env.DB, o.id), exchanged);
+  const check = checkRefund(opts.cents, left.bitcoin, 0);
+  if (!check.ok) {
+    if (left.total > 0 && left.bitcoin < left.total && opts.cents !== null && opts.cents > left.bitcoin) {
+      return { ok: false, error: `Only ${money(left.bitcoin)} of this order can be refunded in bitcoin: the rest was paid from a balance, and goes back there.` };
+    }
+    return check;
+  }
   // Claim the amount before asking BTCPay, in one statement that re-adds every refund already recorded: two refunds
   // sent at once can never together exceed what the order was invoiced (and paid), less what exchanges used. The claim is dropped if BTCPay refuses.
   const claim = await env.DB.prepare(
     `INSERT INTO order_refunds (order_id, amount_cents, currency, pull_payment_id, view_link, note, created_by, created_at)
      SELECT ?1, ?2, ?3, '', '', ?4, ?5, ?6
      WHERE (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1) + ${exchangedSql} + ?2 <= ?7
+       AND (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1 AND method = 'bitcoin') + ${exchangedSql} + ?2 <= ?8
      RETURNING id`,
-  ).bind(o.id, check.cents, CURRENCY, opts.note.slice(0, 300), opts.by, Date.now(), total).first<{ id: number }>();
+  ).bind(o.id, check.cents, CURRENCY, opts.note.slice(0, 300), opts.by, Date.now(), total, paidInBitcoin).first<{ id: number }>();
   if (!claim) return { ok: false, error: 'That is more than is left to refund: another refund was recorded meanwhile. Reload the order and check what is left.' };
   let pp: { id: string; viewLink: string };
   try {

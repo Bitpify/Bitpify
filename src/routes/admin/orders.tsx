@@ -18,12 +18,13 @@ import { downloadsEmail, orderShippedEmail, pickupReadyEmail, sendMail, type Dig
 import { pickupFor, pickupForStaff } from '../../lib/pickup';
 import { normalizePickupCode, pickupCodeIndexInput, PICKUP_CODE_RE } from '../../core/shipping';
 import {
-  addEvent, awaitingApproval, canSendInvoice, closeOrder, declineOrder, emailInvoice, erasePii, getLines, getOrder, invoiceTotal, markPaid, ORDER_SELECT, orderLink,
+  addEvent, awaitingApproval, bitcoinDue, canSendInvoice, closeOrder, declineOrder, emailInvoice, erasePii, getLines, getOrder, invoiceTotal, markPaid, ORDER_SELECT, orderLink,
   refreshFromBtcpay, sendInvoice, updateMeta,
 } from '../../lib/orders';
 import { defaultShipping } from '../../lib/settings';
 import { createOrderId, loadProducts, paymentPolicy, productImageUrl, readAllStock, reserveOrder, StockError } from '../../lib/site';
 import { hasLiveTracking, refreshTracking } from '../../lib/tracking';
+import { creditOn } from '../../lib/credit';
 import { CARRIERS, centsToInput, chosenAmountText, fmtDate, isEmail, money, now, parseMoney, str, trackingUrl } from '../../lib/util';
 import { AddressBlock, Banner, EmptyState, FulBadge, Icon, PageHeader, Pager, PayBadge, ProductBadge, orderAddress, Amount } from '../../views/ui';
 import { eidx, openOrders, orderSealKeys, sealOrderPii } from '../../lib/pii';
@@ -156,7 +157,7 @@ r.get('/export.csv', async (c) => {
     : c.env.DB.prepare(`${ORDER_SELECT} ORDER BY o.created_at`)).all<OrderView>();
   await openOrders(results);
   const cols = ['id', 'created_at', 'status', 'flag', 'buyer_name', 'buyer_email', 'buyer_country', 'subtotal_cents', 'discount_cents', 'discount_title', 'total_cents', 'shipping_cents',
-    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind', 'tip_cents', 'discounts'] as const;
+    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind', 'tip_cents', 'discounts', 'tender_cents'] as const;
   const q = (v: any) => {
     let s = String(v ?? '');
     if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
@@ -449,7 +450,11 @@ r.get('/:id', async (c) => {
                 : <><span class="muted">Net excl. VAT{o.tip_cents ? ' and tip' : ''}</span><span><Amount cents={invoiceTotal(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0)} /></span>
                    <span class="muted">VAT included ({formatRate(o.vat_rate_bps)})</span><span><Amount cents={o.vat_cents ?? 0} /></span></>
               ) : null}
-              <span class="grand">Invoice total</span><span class="grand"><Amount cents={invoiceTotal(o)} /></span>
+              <span class="grand">{o.tender_cents ? 'Order total' : 'Invoice total'}</span><span class="grand"><Amount cents={invoiceTotal(o)} /></span>
+              {o.tender_cents ? <>
+                <span class="muted">Paid from a balance</span><span><Amount prefix="−" cents={o.tender_cents} /></span>
+                <span class="grand">Invoice total</span><span class="grand"><Amount cents={bitcoinDue(o)} /></span>
+              </> : null}
             </div>
             {o.stock_release_at && o.status === 'awaiting_payment' ? (
               <p class="muted" style="margin:8px 0 0">Reserved stock goes back at {fmtDate(o.stock_release_at)} unless a payment arrives or you send a new invoice.</p>
@@ -523,7 +528,7 @@ r.get('/:id', async (c) => {
 
           <TagsCard o={o} tags={orderTags} />
           <ReturnsCard o={o} rows={returns} lines={lines} requests={returnRequests} />
-          <RefundsCard o={o} rows={refunds} exchanged={exchanged} owner={isOwner(c.var.admin)} app={appOfShop(c.var.settings, c.env)} />
+          <RefundsCard o={o} rows={refunds} exchanged={exchanged} credit={creditOn(c.var.settings)} owner={isOwner(c.var.admin)} app={appOfShop(c.var.settings, c.env)} />
 
           {/* Timeline */}
           <div class="card">
@@ -668,7 +673,8 @@ r.post('/:id/invoice', async (c) => {
   if (!canSendInvoice(o)) { flash(c, 'err', 'This order already has an open invoice.'); return back(c, o.id); }
   try {
     const fresh = await sendInvoice(c.env, c.var.settings, o, ship, { email: !!f.email, author: who(c) });
-    flash(c, 'ok', `Invoice for ${money(invoiceTotal(fresh))} created${f.email ? ` and emailed to ${o.buyer_email}` : ''}.`);
+    if (fresh.status === 'paid' && !fresh.btcpay_invoice_id) flash(c, 'ok', 'The balance covers this order: it is marked as paid and needs no invoice.');
+    else flash(c, 'ok', `Invoice for ${money(bitcoinDue(fresh))} created${f.email ? ` and emailed to ${o.buyer_email}` : ''}.`);
   } catch (e: any) {
     flash(c, 'err', `BTCPay: ${String(e?.message || e).slice(0, 200)}`);
   }
@@ -824,7 +830,7 @@ r.post('/:id/close', async (c) => {
   const f = await c.req.parseBody();
   const to = f.to === 'expired' ? 'expired' : 'cancelled';
   const ok = await closeOrder(c.env, o, to, !!f.restock, who(c));
-  flash(c, ok ? 'ok' : 'err', ok ? (o.status === 'paid' ? 'Cancelled. Refund it in BTCPay (Invoice → Issue refund).' : `Order ${to}; stock restored.`) : 'Nothing changed — the order moved on meanwhile.');
+  flash(c, ok ? 'ok' : 'err', ok ? (o.status === 'paid' ? (o.tender_cents ? 'Cancelled. Part of it was paid from a balance: refund it from this page.' : 'Cancelled. Refund it in BTCPay (Invoice → Issue refund).') : `Order ${to}; stock restored.`) : 'Nothing changed — the order moved on meanwhile.');
   return back(c, o.id);
 });
 

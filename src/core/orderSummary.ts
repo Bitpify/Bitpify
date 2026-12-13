@@ -26,6 +26,8 @@ export type OrderSummary = {
   discountCents: number;
   /** A tip at checkout (core/pwyw.ts); 0 for none. */
   tipCents: number;
+  /** Paid with store credit; only present when some was used. */
+  tenderCents?: number;
   discountTitle: string | null;
   /** One row per discount; absent on orders from before they were kept. */
   discounts?: { title: string; amountCents: number; freeShipping: boolean }[];
@@ -51,6 +53,7 @@ type SummaryRow = {
   discount_title: string | null;
   discount_lines: string | null;
   tip_cents: number | null;
+  tender_cents?: number;
   vat_rate_bps: number | null;
   vat_cents: number | null;
   vat_mode: string | null;
@@ -96,7 +99,7 @@ export async function readOrderSummary(db: D1Database | null, id: string, token:
   try {
     row = await db
       .prepare(
-        `SELECT id, status, created_at, currency, total_cents, discount_cents, discount_title, discount_lines, tip_cents, vat_rate_bps, vat_cents, vat_mode, receipt_sha256, receipt_expires_at
+        `SELECT id, status, created_at, currency, total_cents, discount_cents, discount_title, discount_lines, tip_cents, tender_cents, vat_rate_bps, vat_cents, vat_mode, receipt_sha256, receipt_expires_at
          FROM orders WHERE id = ?1`,
       )
       .bind(id)
@@ -127,6 +130,8 @@ export async function readOrderSummary(db: D1Database | null, id: string, token:
     discountTitle: row.discount_title ?? null,
     ...(parseOrderDiscounts(row.discount_lines) ? { discounts: parseOrderDiscounts(row.discount_lines)!.map(({ title, amountCents, freeShipping }) => ({ title, amountCents, freeShipping })) } : {}),
     tipCents: row.tip_cents ?? 0,
+    // Only when a balance paid towards the order.
+    ...(row.tender_cents ? { tenderCents: row.tender_cents } : {}),
     tax: row.vat_rate_bps
       ? { rate: formatRate(row.vat_rate_bps), vatCents: row.vat_cents ?? 0, added: row.vat_mode === 'exclusive' }
       : null,

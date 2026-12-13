@@ -13,7 +13,9 @@ import { loadIndexer, loadSealer } from "./seal.ts";
 import { isSameOrigin, json } from "./http.ts";
 import { issueCheckoutInvoice } from "../lib/autoInvoice.ts";
 import { sendReceivedEmail } from "../lib/orderEmails.ts";
-import { getOrder } from "../lib/orders.ts";
+import { getOrder, orderLink } from "../lib/orders.ts";
+import { creditOn } from "../lib/credit.ts";
+import { creditAccount } from "./ledger.ts";
 import { autoInvoiceEnabled } from "./paymentPolicy.ts";
 import type { Env } from "../types";
 import { emitWebhook } from "../lib/webhooks.ts";
@@ -92,6 +94,8 @@ export type ParsedOrder = {
   discountCodes: string[];
   /** The shipping rate the buyer picked (core/shipping.ts), or null for the cheapest. */
   shippingRate: number | null;
+  /** The signed-in buyer asked to pay from their store credit (lib/credit.ts). */
+  useCredit: boolean;
 };
 
 export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
@@ -117,6 +121,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
       discountCodes: [],
       shippingRate: null,
       tip: null,
+      useCredit: false,
     };
   }
 
@@ -194,6 +199,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
     buyerNote: buyerNote as string | null,
     buyerLocker: buyerLocker as string | null,
     ackOptional: ackRecord.optional === true,
+    useCredit: record.useCredit === true,
     lang: isLang(record.lang) && AVAILABLE.includes(record.lang) ? record.lang : null,
     turnstileToken,
     discountCodes,
@@ -480,6 +486,14 @@ export async function placeOrder(input: {
   const mode = taxMode(taxSettings);
   const vat: OrderVat = orderVatForCountry(taxRates, mode, parsed.buyerCountry, picked.lineCents, discountCents, rate?.priceCents ?? 0);
 
+  // Store credit, when the buyer ticked it. Refused rather than ignored when it can't be used: they were shown a
+  // smaller amount to pay. The server decides how much (core/ledger.ts); the browser sends no figure.
+  const tenderAccounts: string[] = [];
+  if (parsed.useCredit) {
+    if (!creditOn(taxSettings) || !input.customer?.verified) return json(409, { error: "balance_changed" });
+    tenderAccounts.push(creditAccount(input.customer.id));
+  }
+
   const receiptToken = createReceiptToken();
   const receiptSha256 = await sha256Hex(receiptToken);
   // Claim the IP slot in the same statement that checks the cap. A count
@@ -527,6 +541,7 @@ export async function placeOrder(input: {
     vat,
     vatMode: vat.rateBps > 0 && mode !== 'off' ? mode : null,
     tip: tip.cents > 0 ? { cents: tip.cents, maxPct: tips.maxPercent } : null,
+    tender: tenderAccounts.length ? { accounts: tenderAccounts, extraDueCents: (rate?.priceCents ?? 0) + (mode === 'exclusive' ? vat.vatCents : 0) } : null,
   });
   try {
     for (let attempt = 1; ; attempt++) {
@@ -544,6 +559,9 @@ export async function placeOrder(input: {
     }
     if (error instanceof StockError && error.code === "invalid") {
       return json(400, { error: "invalid" });
+    }
+    if (error instanceof StockError && error.code === "balance") {
+      return json(409, { error: "balance_changed" });
     }
     if (error instanceof StockError && error.code === "discount") {
       return json(409, { error: "discount_unavailable" });
@@ -590,6 +608,8 @@ export async function placeOrder(input: {
   // One call, after the reservation exists. Failure leaves the order reserved;
   // the buyer then sees the manual-invoice page. See lib/autoInvoice.ts.
   // The IP slot was already claimed above; a failed reserve deletes it.
+  // An order a balance may cover in full is paid inside the next call: announce it first, so order.created comes before order.paid.
+  if (reserved.tenderCents > 0) await emitWebhook({ DB: db }, 'order.created', reserved.id, { ctx: input.ctx });
   let checkoutUrl: string | undefined;
   if (input.autoInvoice !== false) {
     checkoutUrl = await issueCheckoutInvoice({
@@ -625,7 +645,11 @@ export async function placeOrder(input: {
     await db.prepare("INSERT INTO cms_order_meta (order_id, source, updated_at, preorder_note) VALUES (?1, 'web', ?2, ?3) ON CONFLICT(order_id) DO UPDATE SET preorder_note = excluded.preorder_note")
       .bind(reserved.id, Date.now(), preorder.slice(0, 300)).run();
   }
-  await emitWebhook({ DB: db }, 'order.created', reserved.id, { ctx: input.ctx });
+  if (!reserved.tenderCents) await emitWebhook({ DB: db }, 'order.created', reserved.id, { ctx: input.ctx });
+  // Covered in full: there is no invoice to send the buyer to, so they go to their order page, which says it is paid.
+  if (!checkoutUrl && reserved.tenderCents > 0 && (await getOrder(db, reserved.id))?.status !== 'reserved') {
+    checkoutUrl = await orderLink(input.env as unknown as Env, reserved.id);
+  }
   const itemCount = reserved.lines.reduce((sum, line) => sum + line.quantity, 0);
   // Cloudflare cancels a bare fire-and-forget fetch once the response returns.
   // waitUntil keeps it alive; without ctx we await with a short timeout instead.

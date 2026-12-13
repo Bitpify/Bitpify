@@ -767,7 +767,7 @@ function safeUrl(u) {
   function previewDiscount(lines, codes, extra) {
     var seq = ++previewSeq;
     var body = { lines: lines, codes: codes.length ? codes : undefined };
-    if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; if (extra.tip) body.tip = extra.tip; }
+    if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; if (extra.tip) body.tip = extra.tip; if (extra.useCredit) body.useCredit = true; }
     return fetch('/api/cms/discounts/preview', {
       method: 'POST',
       credentials: 'same-origin',
@@ -1157,6 +1157,7 @@ function safeUrl(u) {
       if (appliedCodes.length) payload.discountCodes = appliedCodes;
       var rate = selectedRate();
       if (rate) payload.shippingRate = rate;
+      if (checked('use-credit')) payload.useCredit = true;
       return { payload: payload };
     }
     function showErrors(errors) {
@@ -1234,6 +1235,7 @@ function safeUrl(u) {
           setCodes([]); show(discountError, tr('That discount just ran out, so it was removed. Check the new total and send again.'));
           return;
         }
+        if (r.status === 409 && r.body.error === 'balance_changed') { show(formError, tr('Your balance changed. Check the new total and send again.')); refreshTotals(); return; }
         if (r.status === 409 && r.body.error === 'price_changed') { show(formError, r.body.message || tr('The price of an item changed. Check your cart and send again.')); refreshTotals(); return; }
         if (r.status === 409) { lineError(r.body.slug || '', tr('That quantity is no longer available.')); return; }
         if (r.status === 400) {
@@ -1282,7 +1284,7 @@ function safeUrl(u) {
       var codes = tryCodes || appliedCodes;
       var tip = selectedTip();
       show(document.getElementById('tip-error'), tip === 'bad' ? 'Enter the tip as an amount, like 2.00.' : '');
-      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate(), tip: tip === 'bad' ? null : tip }).then(function (r) {
+      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate(), tip: tip === 'bad' ? null : tip, useCredit: checked('use-credit') }).then(function (r) {
         if (!r) return;
         if (codes.length) {
           if (r.codes) setCodes(r.codes);
@@ -1292,7 +1294,11 @@ function safeUrl(u) {
         setDigitalOnly(r.digitalOnly);
         renderShipping(r.shipping);
         var on = r.discountCents > 0, ship = r.shippingCents !== null && r.shippingCents !== undefined, tipOn = r.tipCents > 0;
-        if (dLines) dLines.hidden = !on && !ship && !tipOn;
+        var creditOn = r.creditCents > 0;
+        if (dLines) dLines.hidden = !on && !ship && !tipOn && !creditOn;
+        var creditRow = document.getElementById('credit-row'), dueRow = document.getElementById('due-row');
+        if (creditRow) { creditRow.hidden = !creditOn; if (creditOn) document.getElementById('credit-fiat').textContent = '−' + fiat(r.creditCents); }
+        if (dueRow) { dueRow.hidden = !creditOn; if (creditOn) document.getElementById('due-fiat').textContent = fiat(r.dueCents); }
         var tipRow = document.getElementById('tip-row');
         if (tipRow) { tipRow.hidden = !tipOn; if (tipOn) document.getElementById('tip-fiat').textContent = fiat(r.tipCents); }
         if (r.tipError) show(document.getElementById('tip-error'), r.tipError);
@@ -1350,6 +1356,8 @@ function safeUrl(u) {
       });
       applyKind();
     }
+    var useCredit = document.getElementById('use-credit');
+    if (useCredit) useCredit.addEventListener('change', function () { refreshTotals(); });
     var countryEl = document.getElementById('f-country');
     if (countryEl) countryEl.addEventListener('change', function () { setError('f-country', ''); refreshTotals(); });
     var shipOpts = document.getElementById('shipping-options');
@@ -1476,6 +1484,12 @@ function safeUrl(u) {
             var pn = document.createElement('span'); pn.textContent = tr('Tip');
             var pp = document.createElement('span'); pp.textContent = fiat(s.tipCents);
             pl.appendChild(pn); pl.appendChild(pp); list.appendChild(pl);
+          }
+          if (s.tenderCents) {
+            var cl = document.createElement('li');
+            var cn = document.createElement('span'); cn.textContent = tr('Store credit');
+            var cp = document.createElement('span'); cp.textContent = fiat(s.tenderCents);
+            cl.appendChild(cn); cl.appendChild(cp); list.appendChild(cl);
           }
           if (s.tax) {
             var tl = document.createElement('li');

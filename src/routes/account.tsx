@@ -26,6 +26,8 @@ import { listShipments } from '../core/shipments';
 import { OrderStatusView } from '../views/order-status';
 import { pickupFor } from '../lib/pickup';
 import { digitalBlock, serveDownload } from '../lib/digital';
+import { closeStatements, creditAccount, entriesOf } from '../core/ledger';
+import { creditBalance, creditOn } from '../lib/credit';
 import { eraseReviewsOf, reviewLinks, reviewsOn } from '../lib/reviews';
 import { eidx, openAddress, openOrders, openRow, sealAddress, sealCustomer, sealRow } from '../lib/pii';
 import { DEFAULT_COUNTRY, PHONE_POLICY, shopLink, STORE_NAME } from '../core/store';
@@ -57,6 +59,7 @@ const AccountShell = (p: { active: string; c: Context<AppEnv>; children: any }) 
     ['profile', '/account/profile', 'Profile & security'],
     ['newsletter', '/account/newsletter', 'Newsletter'],
   ];
+  if (creditOn(p.c.var.settings)) items.splice(1, 0, ['credit', '/account/credit', 'Store credit']);
   return (
     <div class="acc">
       <aside>
@@ -611,7 +614,7 @@ acc.get('/account/orders/:id', requireCustomer, async (c) => {
         </div>
       ) : null}
       <div style="margin-top:10px"><OrderStatusView o={o} lines={await getLines(c.env.DB, o.id)} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'owner')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} full /></div>
-      {o.status === 'shipped' && o.delivery !== 'digital' && (o.shipping_kind !== 'pickup' || o.delivered_at) ? await ReturnRequest(c, o.id) : null}
+      {o.status === 'shipped' && o.delivery !== 'digital' && (o.shipping_kind !== 'pickup' || o.delivered_at) ? await ReturnRequest(c, o.id, creditOn(c.var.settings) || !!o.tender_cents) : null}
     </AccountShell>
   ), { heading: t('My account') });
 });
@@ -620,7 +623,7 @@ acc.get('/account/orders/:id', requireCustomer, async (c) => {
 // The shopper asks; staff decide, record the return and refund in the admin. One open request per order.
 const REQUEST_REASONS: [string, string][] = [['damaged', 'It arrived damaged'], ['wrong_item', 'I received the wrong item'], ['not_as_described', 'It is not as described'], ['changed_mind', 'I changed my mind'], ['other', 'Something else']];
 
-async function ReturnRequest(c: Context<AppEnv>, orderId: string) {
+async function ReturnRequest(c: Context<AppEnv>, orderId: string, credit: boolean) {
   const open = await c.env.DB.prepare("SELECT want, created_at FROM return_requests WHERE order_id = ?1 AND status = 'open'").bind(orderId).first<{ want: string; created_at: number }>();
   if (open) return <div class="card" style="margin-top:16px"><h2 style="margin-top:0">{open.want === 'exchange' ? t('Exchange requested') : t('Return requested')}</h2><p class="muted m-0">{t('You asked on {date}. The shop will reply by email.', { date: fmtDate(open.created_at, false) })}</p></div>;
   return (
@@ -631,7 +634,7 @@ async function ReturnRequest(c: Context<AppEnv>, orderId: string) {
         <div class="field"><label for="rr-want">{t('What would you like?')}</label><select id="rr-want" name="want"><option value="refund">{t('A refund')}</option><option value="exchange">{t('An exchange')}</option></select></div>
         <div class="field"><label for="rr-note">{t('Details (optional)')}</label><textarea id="rr-note" name="note" rows={3} maxlength={500}></textarea><p class="hint">{t('For an exchange, say which item, size or colour you want instead.')}</p></div>
         <button class="btn btn-primary" type="submit">{t('Send request')}</button>
-        <p class="hint">{t('The shop reviews it and replies by email. Refunds are paid back in bitcoin.')}</p>
+        <p class="hint">{credit ? t('The shop reviews it and replies by email. Refunds are paid back in bitcoin or as store credit.') : t('The shop reviews it and replies by email. Refunds are paid back in bitcoin.')}</p>
       </form>
     </details>
   );
@@ -792,6 +795,7 @@ acc.get('/account/profile', requireCustomer, async (c) => {
   const cu = c.var.customer!;
   const totpOn = await hasTotp(c.env.DB, cu.id, 'customer');
   const codesLeft = totpOn ? await recoveryLeft(c.env.DB, cu.id, 'customer') : 0;
+  const credit = await creditBalance(c.env.DB, cu.id);
   return page(c, t('Profile'), (
     <AccountShell active="profile" c={c}>
       <h1 style="margin-bottom:14px">{t('Profile & security')}</h1>
@@ -854,6 +858,7 @@ acc.get('/account/profile', requireCustomer, async (c) => {
       <form method="post" action="/account/delete" class="card" data-confirm={t('Delete your account? Saved addresses are removed and subscriptions are cancelled. Finished orders lose your name, address and email now; orders still on their way keep them until delivery, then they are erased too.')}>
         <h2 style="margin-bottom:6px">{t('Delete account')}</h2>
         <p class="muted">{t('Removes your login, saved addresses and newsletter subscription. Order records we must keep for accounting stay.')}</p>
+        {credit > 0 ? <p class="banner">{t('You have {amount} of store credit. Deleting the account gives it up.', { amount: money(credit) })}</p> : null}
         <div class="field" style="max-width:320px"><label for="password-3">{t('Password')}</label><input id="password-3" type="password" name="current" required /></div>
         <button class="btn btn-critical" type="submit">{t('Delete my account')}</button>
       </form>
@@ -1091,12 +1096,16 @@ acc.post('/account/data', requireCustomer, async (c) => {
     account: { email: cu.email, first_name: cu.first_name, last_name: cu.last_name, phone: cu.phone, email_verified: !!cu.email_verified_at, two_step_sign_in: await hasTotp(c.env.DB, cu.id, 'customer') },
     addresses: addresses.map((a) => ({ name: a.name, phone: a.phone, address: a.address, city: a.city, postal_code: a.postal_code, country: a.country, default: !!a.is_default })),
     newsletter: await subscriberStatus(c.env.DB, cu.email_key!),
+    store_credit: {
+      balance_cents: await creditBalance(c.env.DB, cu.id),
+      entries: (await entriesOf(c.env.DB, creditAccount(cu.id), 1000)).map((e) => ({ at: new Date(e.created_at).toISOString(), amount_cents: e.amount_cents, currency: e.currency, kind: e.kind, order: e.order_id })),
+    },
     subscriptions: await Promise.all((await withItems(c.env, (await c.env.DB.prepare('SELECT * FROM subscriptions WHERE customer_id = ? ORDER BY created_at DESC').bind(cu.id).all<Subscription>()).results)).map(async (x) => ({
       id: x.id, item: x.item_name, quantity: x.quantity, schedule: schedule(x), discount_percent: x.discount_pct, status: x.status,
       next_renewal: x.next_at ? new Date(x.next_at).toISOString() : null, orders_made: x.cycles + 1, deliver_to: await openSubPii(x),
     }))),
     orders: await Promise.all(orders.map(async (o) => ({
-      id: o.id, placed: o.created_at, status: o.status, currency: o.currency, total_cents: o.total_cents, subtotal_cents: o.subtotal_cents, discount_cents: o.discount_cents, discounts: orderDiscounts(o), tip_cents: o.tip_cents,
+      id: o.id, placed: o.created_at, status: o.status, currency: o.currency, ...(o.tender_cents ? { paid_from_balance_cents: o.tender_cents } : {}), total_cents: o.total_cents, subtotal_cents: o.subtotal_cents, discount_cents: o.discount_cents, discounts: orderDiscounts(o), tip_cents: o.tip_cents,
       shipping_to: o.pii_erased_at ? null : { name: o.buyer_name, address: o.buyer_address, city: o.buyer_city, postal_code: o.buyer_postal_code, country: o.buyer_country, phone: o.buyer_phone },
       note: o.pii_erased_at ? null : o.buyer_note,
       tracking: o.tracking_number ? { carrier: o.tracking_carrier, number: o.tracking_number } : null,
@@ -1128,6 +1137,8 @@ acc.post('/account/delete', requireCustomer, async (c) => {
   await eraseReviewsOf(c.env.DB, cu.email_key ?? await eidx(cu.email));
   await cancelForCustomer(c.env, cu.id);
   await c.env.DB.batch([
+    // Store credit goes with the account (the delete button says so); its entries keep no note.
+    ...closeStatements(c.env.DB, creditAccount(cu.id), now()),
     c.env.DB.prepare("UPDATE cms_subscribers SET status = 'unsubscribed', updated_at = ? WHERE email = ?").bind(now(), cu.email_key),
     c.env.DB.prepare("DELETE FROM cms_sessions WHERE kind = 'customer' AND subject_id = ?").bind(cu.id),
     c.env.DB.prepare('DELETE FROM cms_customers WHERE id = ?').bind(cu.id),
@@ -1226,6 +1237,36 @@ acc.post('/account/subscriptions/:id/:action', requireCustomer, async (c) => {
   const r = await act(c.env, c.var.settings, sub, action, 'customer');
   flash(c, r.ok ? 'ok' : 'err', r.msg);
   return c.redirect(`/account/subscriptions#${sub.id}`, 303);
+});
+
+// ── Store credit (lib/credit.ts) ─────────────────────────────────────────
+const CREDIT_LABELS: Record<string, string> = { adjust: 'Changed by the shop', hold: 'Used on an order', release: 'Returned from a cancelled order', excess: 'Refund', refund: 'Refund' };
+
+acc.get('/account/credit', requireCustomer, async (c) => {
+  const cu = c.var.customer!;
+  if (!creditOn(c.var.settings)) return c.notFound();
+  const verified = !!cu.email_verified_at;
+  const balance = verified ? await creditBalance(c.env.DB, cu.id) : 0;
+  const history = verified ? await entriesOf(c.env.DB, creditAccount(cu.id), 100) : [];
+  return page(c, t('Store credit'), (
+    <AccountShell active="credit" c={c}>
+      <h1 style="margin-bottom:14px">{t('Store credit')}</h1>
+      <div class="card">
+        <div class="spread"><h2>{t('Balance')}</h2><b>{money(balance)}</b></div>
+        <p class="muted" style="margin:6px 0 0">{t('Tick “Use my store credit” at checkout to pay with it. What it does not cover is paid in Bitcoin.')}</p>
+      </div>
+      {history.length ? (
+        <div class="card">
+          {history.map((x) => (
+            <div class="spread" style="padding:6px 0;border-bottom:1px solid var(--border)">
+              <span>{t(CREDIT_LABELS[x.kind] ?? 'Changed by the shop')}{x.order_id ? ` · ${x.order_id}` : ''}<span class="muted"> · {fmtDate(x.created_at, false)}</span></span>
+              <b>{x.amount_cents < 0 ? '−' : '+'}{money(Math.abs(x.amount_cents))}</b>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </AccountShell>
+  ), { heading: t('My account') });
 });
 
 // ── Newsletter preference ────────────────────────────────────────────────

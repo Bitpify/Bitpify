@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
+import { planTender } from '../core/ledger';
+import { creditBalance, creditOn } from '../lib/credit';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { Address, AppEnv } from '../types';
@@ -239,9 +241,15 @@ api.post('/discounts/preview', async (c) => {
   const vat = country.trim()
     ? orderVatForCountry(await loadTaxRates(c.env.DB), mode, country, r.lineCents, r.discountCents, shippingCents ?? 0)
     : { rateBps: 0, vatCents: 0, netCents: 0 };
+  const grandTotalCents = r.subtotalCents - r.discountCents + tipCents + (shippingCents ?? 0) + (mode === 'exclusive' ? vat.vatCents : 0);
+  // What store credit would pay of that, for the signed-in customer who ticked it. Checkout works it out again.
+  const credit = body?.useCredit === true && creditOn(c.var.settings) && c.var.customer?.email_verified_at
+    ? planTender([{ account: 'credit', cents: await creditBalance(c.env.DB, c.var.customer.id) }], grandTotalCents).reduce((n, p) => n + p.cents, 0)
+    : 0;
   return c.json({
     shipping, shippingCents, digitalOnly,
-    grandTotalCents: r.subtotalCents - r.discountCents + tipCents + (shippingCents ?? 0) + (mode === 'exclusive' ? vat.vatCents : 0),
+    grandTotalCents,
+    ...(credit > 0 ? { creditCents: credit, dueCents: grandTotalCents - credit } : {}),
     subtotalCents: r.subtotalCents, discountCents: r.discountCents, totalCents: r.subtotalCents - r.discountCents + tipCents,
     tipCents, tipError: tipped.ok ? null : tipped.error, lineErrors,
     tax: vat.rateBps > 0 ? { rate: formatRate(vat.rateBps), vatCents: vat.vatCents, added: mode === 'exclusive' } : null,

@@ -142,8 +142,11 @@ function itemsTable(o: OrderView, lines: OrderLine[]) {
   const vat = o.vat_rate_bps
     ? row(th(o.vat_mode === 'exclusive' ? 'VAT ({rate}), added at checkout' : 'Includes {rate} VAT', { rate: esc(formatRate(o.vat_rate_bps)) }), money(o.vat_cents ?? 0))
     : '';
+  // Part or all of it paid from a balance: the whole amount, what the balance paid and what is left in Bitcoin.
+  const whole = o.tender_cents ? bitcoinPart(o) + o.tender_cents : o.total_cents + (o.shipping_cents ?? 0);
+  const paidFrom = o.tender_cents ? `${row(esc(t('Store credit')), `−${money(o.tender_cents)}`)}${row(esc(t('To pay in Bitcoin')), money(bitcoinPart(o)))}` : '';
   return `<table width="100%" style="font-size:14px;border-collapse:collapse">${rows}${disc}${tip}${ship}${vat}
-<tr><td style="font-weight:700;padding-top:6px">${esc(t('Total'))}</td><td align="right" style="font-weight:700;padding-top:6px">${money(o.total_cents + (o.shipping_cents ?? 0))}</td></tr></table>${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>${esc(t('Pre-order:'))}</b> ${th('{note}. We ship when it is ready.', { note: esc(o.preorder_note) })}</p>` : ''}`;
+<tr><td style="font-weight:700;padding-top:6px">${esc(t('Total'))}</td><td align="right" style="font-weight:700;padding-top:6px">${money(whole)}</td></tr>${paidFrom}</table>${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>${esc(t('Pre-order:'))}</b> ${th('{note}. We ship when it is ready.', { note: esc(o.preorder_note) })}</p>` : ''}`;
 }
 
 export function verifyEmail(s: Settings, href: string): Omit<Mail, 'to'> {
@@ -214,7 +217,9 @@ export const staffResetEmail = english(function staffResetEmail(s: Settings, hre
   };
 });
 
-const total = (o: OrderView) => money(o.total_cents + (o.shipping_cents ?? 0));
+/** The Bitcoin part of an order a balance paid towards: what was invoiced, or what is left before an invoice exists. */
+const bitcoinPart = (o: OrderView) => o.invoice_total_cents ?? Math.max(0, o.total_cents + (o.shipping_cents ?? 0) - (o.tender_cents ?? 0));
+const total = (o: OrderView) => money(o.tender_cents ? bitcoinPart(o) : o.total_cents + (o.shipping_cents ?? 0));
 
 export const invoiceEmail = inOrderLang(function invoiceEmail(s: Settings, o: OrderView, lines: OrderLine[], checkout: string, statusLink: string): Omit<Mail, 'to'> {
   const n = paymentPolicy.confirmationsBeforeShipment;
@@ -318,6 +323,16 @@ export const refundEmail = inOrderLang(function refundEmail(s: Settings, o: Orde
     html: shell(s, t('Your refund is ready to claim'),
       `${tp.html}${btn(claimLink, t('Claim your refund'))}<p style="color:#71717a;font-size:13px">${esc(t('Only you should have this link. The amount is converted to Bitcoin at the rate when it is sent.'))}</p>`),
     text: `${tp.custom ? `${tp.text}\n\n` : ''}${t('We refunded {amount} of order {order}. Claim it by entering your Bitcoin address here: {link}', { amount, order: o.id, link: claimLink })}\n${t('We send it after a quick check. Keep this link private.')}`,
+  };
+});
+
+/** A refund that went to the buyer's store credit instead of bitcoin (lib/refunds.ts). */
+export const creditRefundEmail = inOrderLang(function creditRefundEmail(s: Settings, o: OrderView, amount: string, link: string): Omit<Mail, 'to'> {
+  const line = t('We refunded {amount} of order {order} to your store credit. You can use it at checkout when you are signed in.', { amount, order: o.id });
+  return {
+    subject: t('Store credit added'),
+    html: shell(s, t('Store credit added'), `<p>${esc(line)}</p>${btn(link, t('View your store credit'))}`),
+    text: `${line}\n${link}`,
   };
 });
 
