@@ -169,12 +169,12 @@ api.post('/discounts/preview', async (c) => {
   if (!codes) return c.json({ error: 'invalid', codeError: 'This code isn’t valid.' }, 400);
   // One try is claimed per code before it is looked up, and given back unless the code turns out not to exist.
   const tries = new Map<string, number>();
+  const ipKeyD = codes.length ? await ipKey(c, 'discount') : '';
   if (codes.length) {
-    const ipKeyD = await ipKey(c, 'discount');
     for (const code of codes) {
       const slot = await claimIpSlot(c.env.DB, ipKeyD, 20, now(), 15 * 60_000);
       if (slot === null) {
-        for (const id of tries.values()) await c.env.DB.prepare('DELETE FROM cms_login_attempts WHERE rowid = ?1').bind(id).run();
+        for (const id of tries.values()) await c.env.DB.prepare('DELETE FROM cms_login_attempts WHERE rowid = ?1 AND key = ?2').bind(id, ipKeyD).run();
         return c.json({ error: 'rate_limited', codeError: 'Too many tries. Wait a few minutes.' }, 429);
       }
       tries.set(code, slot);
@@ -202,7 +202,7 @@ api.post('/discounts/preview', async (c) => {
   const picked = await pickDiscounts(c.env.DB, products, lines, codes, null, (goodsCents) =>
     digitalOnly ? 0 : zones ? freeShippingValue(zones, country, goodsCents - subs.cents, weightG, want, lines.some((l) => l.plan != null)) : null);
   const invalid = new Set(picked.codeErrors.filter((e) => e.message === 'This code isn’t valid.').map((e) => e.code));
-  for (const [code, id] of tries) if (!invalid.has(code)) await c.env.DB.prepare('DELETE FROM cms_login_attempts WHERE rowid = ?1').bind(id).run();
+  for (const [code, id] of tries) if (!invalid.has(code)) await c.env.DB.prepare('DELETE FROM cms_login_attempts WHERE rowid = ?1 AND key = ?2').bind(id, ipKeyD).run();
   const r = { ...picked, discountCents: Math.min(picked.subtotalCents, picked.discountCents + subs.cents) };
   // Tip on the goods after discounts, priced as checkout prices it.
   const tips = tipSettings(c.var.settings);

@@ -155,13 +155,15 @@ function productHit(d: Discount, lines: CartLine[], claimed: boolean[]): { cents
   const maxUses = d.maxUsesPerOrder ?? 1;
   let amount = 0;
   let uses = 0;
+  let buyFrom = 0;
+  let getFrom = units.length - 1;
   while (uses < maxUses) {
     const buy: number[] = [];
-    for (let i = 0; i < units.length && buy.length < d.buyQty; i++) if (!used[i] && inTarget(units[i], d.buyTargets)) buy.push(i);
+    for (; buyFrom < units.length && buy.length < d.buyQty; buyFrom++) if (!used[buyFrom] && inTarget(units[buyFrom], d.buyTargets)) buy.push(buyFrom);
     if (buy.length < d.buyQty) break;
     buy.forEach((i) => (used[i] = true));
     const get: number[] = [];
-    for (let i = units.length - 1; i >= 0 && get.length < d.getQty; i--) if (!used[i] && !claimed[units[i].at] && inTarget(units[i], d.targets)) get.push(i);
+    for (; getFrom >= 0 && get.length < d.getQty; getFrom--) if (!used[getFrom] && !claimed[units[getFrom].at] && inTarget(units[getFrom], d.targets)) get.push(getFrom);
     if (!get.length) { buy.forEach((i) => (used[i] = false)); break; }
     get.forEach((i) => { used[i] = true; hit.add(units[i].at); amount += Math.floor((units[i].unitCents * Math.min(100, d.value)) / 100); });
     uses++;
