@@ -2124,8 +2124,14 @@ console.log('Contact form');
   ok(r.loc === '/pages/about-us', 'sending after a mistake returns to that page', String(r.loc));
   r = await shopper.post('/contact', hi, { headers: { referer: `${W}/contact` } });
   ok(r.loc === '/', 'never back to /contact, which has no page', String(r.loc));
-  r = await shopper.post('/contact', { ...hi, back: '//evil.example' });
-  ok(r.loc === '/', 'a return address leaving the shop is ignored', String(r.loc));
+  for (const back of ['//evil.example', '/\\evil.example', '\\\\evil.example', 'https:evil.example', '/\t/evil.example']) {
+    sql('DELETE FROM cms_login_attempts');
+    r = await shopper.post('/contact', { ...hi, back });
+    ok(r.loc === '/', 'a return address leaving the shop is ignored', `${JSON.stringify(back)} ${r.loc}`);
+  }
+  sql('DELETE FROM cms_login_attempts');
+  r = await shopper.post('/contact', hi, { headers: { referer: `${W}/pages/contact` } });
+  ok(r.loc === '/pages/contact', 'a page called contact is returned to', String(r.loc));
   r = await shopper.post('/contact', hi, { headers: { referer: 'https://evil.example/x' } });
   ok(r.status === 303 && r.loc === '/', 'a foreign referrer is not followed');
   ok((await shopper.req('POST', '/contact', { form: hi, origin: 'https://evil.example' })).status === 403, 'another site cannot post the form');

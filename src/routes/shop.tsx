@@ -416,7 +416,8 @@ shop.post('/contact', async (c) => {
       } catch { /* no referrer */ }
     }
     path = safeNext(path);
-    return /\/contact\/?(\?|$)/.test(path) ? '/' : path;
+    // Only the form's own address (also under a language prefix): a page called /pages/contact is a fine place to return to.
+    return /^(\/[a-z]{2})?\/contact\/?(\?|$)/.test(path) ? '/' : path;
   })();
   const fail = (field: 'email' | 'message' | 'form', text: string, status = 400) =>
     page(c, t('Contact us'), (
