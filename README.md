@@ -90,6 +90,9 @@ Open <http://127.0.0.1:8787> for the shop. The admin is at <http://127.0.0.1:878
 Everything below ships in the box and is covered by the test suite. [CHANGELOG.md](CHANGELOG.md) has the detail behind each line.
 
 > [!NOTE]
+> **On `main`, not yet in a release:** collection filters, [discounts that combine](#combining-discounts), [exchanges](#exchanges), [store credit and gift cards](#store-credit-and-gift-cards) (both off until you turn them on), header sub-links and a contact form. Upgrading needs migrations 0058 to 0061; see [CHANGELOG.md](CHANGELOG.md).
+
+> [!NOTE]
 > **New in 1.4:** sell in up to seven languages (off until you turn one on), each at its own addresses, with your content translated by hand or drafted by Google Cloud Translation. 1.4.1 adds a monthly limit on those drafts. See [docs/i18n.md](docs/i18n.md) and the [CHANGELOG](CHANGELOG.md).
 
 <table>
@@ -98,8 +101,9 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 
 **🛍️ Storefront**
 
-- Home, shop grid, collections, product pages, blog and pages
-- Search across products, collections, pages and posts
+- Home, shop grid, collections, product pages, blog and pages, with header sub-links
+- Filter by price, options and stock, with no JavaScript needed
+- Search across products, collections, pages and posts, and a contact form that stores nothing
 - Cart page or slide-in drawer, with discount codes
 - Prices in BTC first with your currency underneath, or fixed BTC prices
 - A password page while you build
@@ -173,7 +177,7 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 - Badges, tabs, tags, saved views and bulk actions
 - Draft orders, and edit a request before you invoice it
 - Partial shipments, tracking per parcel, packing slips and invoices
-- Returns with restock and refund, and [exchanges](#exchanges)
+- Returns with restock and refund, and [exchanges](#exchanges) with a new invoice for a dearer item
 - Order emails at every step, with wording you can change
 
 </td>
@@ -205,7 +209,8 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 
 **💌 Selling and marketing**
 
-- Discount codes and automatic discounts: amount off, buy X get Y, free shipping, and combinations you allow (up to 5 codes on an order)
+- Discount codes and automatic discounts: amount off, buy X get Y, free shipping, and [combinations you allow](#combining-discounts)
+- [Store credit and gift cards](#store-credit-and-gift-cards), off until you turn them on
 - Subscribe and save: every renewal gets its own Bitcoin invoice
 - Bitpify Email: block-built campaigns, scheduling and automations
 - Click counts with no open pixel; bounces unsubscribe automatically
@@ -378,10 +383,6 @@ stateDiagram-v2
 
 Refunds are issued from the order page: Bitpify creates a BTCPay pull payment for the amount (up to what was paid, minus earlier refunds), and the buyer collects it with their own wallet. Orders can ship in several parcels; the order is “Partly shipped” until the last one goes.
 
-**Store credit.** Off by default (Settings → Store credit). Customers with a verified email can hold a balance that pays part or all of an order; the Bitcoin invoice is for the rest. Staff with the *Store credit* permission add or remove it with a reason, and the owner can refund an order to it. Outstanding credit is money you owe your customers: check how to book it, and the rules on expiry and cash refunds where you sell.
-
-**Gift cards.** Off by default (Settings → Gift cards). Set a product’s Delivery to *Gift card*: once an order for it is fully paid, a code is emailed to the buyer, and whoever has it can pay with it at checkout, in one go or bit by bit. Only a keyed hash of each code is stored, so a lost code is replaced (from the buyer’s order), not looked up. What a card paid is refunded to the card, never in bitcoin; void a card before refunding its purchase. A card can’t buy a gift card. Outstanding cards are money you owe their holders: check how to book them, and the rules on expiry where you sell. Keep `PII_INDEX_KEY`: changing it voids every code.
-
 **Checkout invoices.** `payment.autoInvoice` defaults to **on**. As soon as checkout reserves the stock, Bitpify creates one BTCPay invoice and sends the buyer to it. Set it to `false` to approve each order by hand: checkout then takes the order request even before BTCPay is connected, the buyer gets a "We received your order" email at once (nothing is charged), and the order stays reserved until a staff member approves it (quotes shipping and creates the invoice) or declines it (the order is cancelled, the stock goes back on sale and the buyer is emailed). Approving needs BTCPay to be connected. A request nobody decides on expires like any other (48 hours by default). Payment terms can also be changed by the owner in Settings → Payments.
 
 If BTCPay is down or returns an error, the order **stays reserved**, staff get a notification, and the buyer sees a “we’ll email you an invoice” page. The every-minute job retries up to five times (the checkout attempt counts), waiting 1 minute, then 5, 15 and 60. After the fifth failure, staff send the invoice by hand. A request still reserved after 48 hours expires: its stock goes back and the buyer’s details are erased (change the window, or set `0` to keep requests, under Settings → Privacy).
@@ -393,6 +394,20 @@ Replacing an invoice marks the previous one Invalid in BTCPay first, so the buye
 **Processing** means BTCPay has seen the transaction and is waiting for `confirmationsBeforeShipment`. The order becomes paid when BTCPay reports **Settled**.
 
 </details>
+
+### Combining discounts
+
+Each discount says which others it may combine with: product discounts (amount off products, buy X get Y), order discounts and free shipping. Two apply together only when each allows the other. Product discounts come off first, at most one per cart line, then order discounts on what is left, and the total never goes below zero. A shopper can enter up to 5 codes; automatic discounts take part, and the order gets the allowed set that saves the most.
+
+### Store credit and gift cards
+
+Both are off by default. Each is a balance that pays part or all of an order; the Bitcoin invoice is for the rest, and an order covered in full is paid with no invoice.
+
+- **Store credit** (Settings → Store credit) is held by a customer account with a verified email. Staff with the *Store credit and gift cards* permission add or remove it with a reason, and the owner can refund an order to it.
+- **Gift cards** (Settings → Gift cards): set a product's Delivery to *Gift card*. Once an order for it is fully paid, a code is emailed to the buyer, and whoever has it can pay with it at checkout, in one go or bit by bit. A card can't buy a gift card.
+- **Codes can't be read back.** Only a keyed hash of each code is stored, so a lost code is replaced from the buyer's order. Keep `PII_INDEX_KEY`: changing it voids every code.
+- **Refunds stay where they came from.** What a card paid goes back to the card, and what a balance paid is never refunded in bitcoin. Void a card before refunding its purchase.
+- **Before you turn them on:** outstanding balances are money you owe your customers. Check how to book them, and the rules on expiry and cash refunds where you sell. Neither feature has had an independent security audit.
 
 ### Exchanges
 
@@ -621,12 +636,15 @@ Bitpify **1.0** is feature-complete for a small shop, reviewed internally (inclu
 - [ ] Accessibility: a screen-reader pass (NVDA, VoiceOver) on the storefront, checkout and admin. Contrast, focus rings and keyboard paths are checked by tests since 1.3.0.
 - [ ] Human security audit of payments, the BTCPay webhook, admin sign-in and customer-data encryption, then fixes
 
+**On `main`, for the next release:** collection filters, combining discounts, exchanges, store credit, gift cards, header sub-links and the contact form.
+
 **Planned**
 
 - [ ] More languages work (1.4.2): translated product options and variant names, and theme section text you wrote; then native-speaker reviews to take the six beta languages out of beta (the multi-language storefront itself shipped in 1.4.0)
-- [ ] Backorders, price breaks, product modifiers and pre-order deposits (pre-order notes, such as “Ships in March 2027”, already exist)
+- [ ] Quantity price breaks and wholesale prices, backorders and product bundles
+- [ ] Custom fields, scoped API tokens, editing a paid order and a shopping product feed
+- [ ] Product modifiers and pre-order deposits (pre-order notes, such as “Ships in March 2027”, already exist)
 - [ ] The rest of the Universal Commerce Protocol (UCP): cart, checkout and orders for AI shopping agents. Only the read-only catalog is built (1.3.0); agents send the buyer to the product page to pay.
-- [ ] Gift cards, after a legal check of how stored value is treated
 - [ ] **Bitpify.com managed hosting** for merchants who do not want to run their own Cloudflare account. Self-hosting stays free and AGPL.
 
 Everything already shipped is in [CHANGELOG.md](CHANGELOG.md).
