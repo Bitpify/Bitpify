@@ -512,7 +512,7 @@ export async function refreshChange(env: Env, s: Settings, orderId: string, minA
     if (inv) await applyChangeInvoice(env, s, edit, inv);
   } catch (e) {
     // Stamped too, so one invoice that always fails does not stay at the head of the cron's queue.
-    await checked();
+    await checked().catch(() => undefined);
     console.error('change refresh failed', orderId, e instanceof Error ? e.name : 'Error');
   }
 }
