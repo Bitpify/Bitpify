@@ -4,7 +4,7 @@
 /** @jsxImportSource hono/jsx */
 import type { FC } from 'hono/jsx';
 import type { OrderLine, OrderView, Settings } from '../types';
-import { awaitingApproval, bitcoinDue, invoiceTotal } from '../lib/orders';
+import { awaitingApproval, bitcoinDue, invoiceTotal, orderValue } from '../lib/orders';
 import { formatRate } from '../core/vat';
 import { paymentPolicy, productImageUrl } from '../lib/site';
 import { CARRIERS, chosenAmountText, fmtDate, money, relTime, trackingUrl } from '../lib/util';
@@ -96,7 +96,7 @@ export const PickupCard: FC<{ o: OrderView; p: PickupView; contact: string }> = 
   );
 };
 
-export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings; full?: boolean; parcels?: ShipmentRow[]; digital?: DigitalBlock | null; reviewLinks?: { name: string; url: string }[]; pickup?: PickupView | null; exchange?: { replaces: string | null; replacedBy: string[] } }> = ({ o, lines, s, full = false, parcels = [], digital = null, reviewLinks = [], pickup = null, exchange }) => {
+export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings; full?: boolean; parcels?: ShipmentRow[]; digital?: DigitalBlock | null; reviewLinks?: { name: string; url: string }[]; pickup?: PickupView | null; exchange?: { replaces: string | null; replacedBy: string[] }; change?: { due_cents: number; value_cents: number; checkout_link: string | null; items: { name: string; quantity: number }[] } | null; owed?: number }> = ({ o, lines, s, full = false, parcels = [], digital = null, reviewLinks = [], pickup = null, exchange, change = null, owed = 0 }) => {
   const email = o.pii_erased_at ? '' : full ? o.buyer_email : maskEmail(o.buyer_email);
   const policy = paymentPolicy;
   const invoiced = o.status !== 'reserved' && !awaitingApproval(o);
@@ -134,6 +134,16 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
       {exchange?.replaces ? <div class="notice">{t('This order replaces items you returned from order {id}.', { id: exchange.replaces })}</div> : null}
       {exchange?.replacedBy.map((id) => <div class="notice">{t('Items from this order are being exchanged. The replacement is order {id}.', { id })}</div>)}
 
+      {change && o.status === 'paid' ? (
+        <div class="card" data-change>
+          <div class="spread">
+            <div><h2>{t('A change to your order is waiting for payment')}</h2><div class="muted">{t('Pay the difference of {amount} in on-chain Bitcoin. Your order ships once it is paid.', { amount: money(change.due_cents) })}</div></div>
+            {change.checkout_link ? <a class="btn btn-primary btn-lg" href={change.checkout_link}>{t('Pay the difference')}</a> : null}
+          </div>
+          <p class="mt-8"><b>{t('Your order after the change:')}</b> {change.items.map((i) => `${i.quantity} × ${i.name}`).join(', ')}. {t('New order total: {amount}', { amount: money(change.value_cents) })}</p>
+        </div>
+      ) : null}
+      {owed && !closed ? <div class="notice">{t('The items of this order were changed: {amount} is owed to you and the shop refunds it separately.', { amount: money(owed) })}</div> : null}
       {o.status === 'reserved' ? (
         <div class="card"><h2>{t('Order request received')}</h2><p class="muted" style="margin:4px 0 0">{t('Your items are reserved. We\'ll email an on-chain Bitcoin invoice with the shipping cost included.')}</p></div>
       ) : null}
@@ -236,10 +246,11 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
             <span class="muted">{t('Shipping')}</span><span>{o.shipping_cents != null ? money(o.shipping_cents) : t('Quoted with the invoice')}</span>
             {o.vat_rate_bps ? (o.vat_mode === 'exclusive'
               ? <><span class="muted">{t('VAT ({rate})', { rate: formatRate(o.vat_rate_bps) })}</span><span>{money(o.vat_cents ?? 0)}</span></>
-              : <><span class="muted">{o.tip_cents ? t('Net excl. VAT and tip') : t('Net excl. VAT')}</span><span>{money(invoiceTotal(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0))}</span>
+              : <><span class="muted">{o.tip_cents ? t('Net excl. VAT and tip') : t('Net excl. VAT')}</span><span>{money(orderValue(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0))}</span>
                  <span class="muted">{t('VAT included ({rate})', { rate: formatRate(o.vat_rate_bps) })}</span><span>{money(o.vat_cents ?? 0)}</span></>
             ) : null}
-            <span class="grand">{t('Total')}</span><span class="grand">{money(invoiceTotal(o))}</span>
+            <span class="grand">{t('Total')}</span><span class="grand">{money(orderValue(o))}</span>
+            {orderValue(o) !== invoiceTotal(o) ? <><span class="muted">{t('Paid')}</span><span>{money(invoiceTotal(o))}</span></> : null}
             {o.tender_cents ? <><span class="muted">{t('Balance applied')}</span><span>−{money(o.tender_cents)}</span><span class="muted">{t('To pay in Bitcoin')}</span><span>{money(bitcoinDue(o))}</span></> : null}
           </div>
         </div>
@@ -274,7 +285,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
           ) : null}
         </div>
       </div>
-      {o.status === 'awaiting_payment' ? <div data-autoreload="30" hidden></div> : null}
+      {o.status === 'awaiting_payment' || change ? <div data-autoreload="30" hidden></div> : null}
     </div>
   );
 };

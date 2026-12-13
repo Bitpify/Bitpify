@@ -18,7 +18,7 @@ import { downloadsEmail, orderShippedEmail, pickupReadyEmail, sendMail, type Dig
 import { pickupFor, pickupForStaff } from '../../lib/pickup';
 import { normalizePickupCode, pickupCodeIndexInput, PICKUP_CODE_RE } from '../../core/shipping';
 import {
-  addEvent, awaitingApproval, bitcoinDue, canSendInvoice, closeOrder, declineOrder, emailInvoice, erasePii, getLines, getOrder, invoiceTotal, markPaid, ORDER_SELECT, orderLink,
+  addEvent, awaitingApproval, bitcoinDue, canSendInvoice, closeOrder, declineOrder, emailInvoice, erasePii, getLines, getOrder, invoiceTotal, markPaid, ORDER_SELECT, orderLink, orderValue,
   refreshFromBtcpay, sendInvoice, updateMeta,
 } from '../../lib/orders';
 import { defaultShipping } from '../../lib/settings';
@@ -35,6 +35,7 @@ import { like, logAccess, logActivity, OrderTable, PAGE_SIZE, pageNum, render, w
 import { loadExchanged, loadOrderTags, giftContext, loadRefunds, loadReturnRequests, loadReturns, RefundsCard, ReturnsCard, TagsCard } from './orderTools';
 import { isOwner } from '../../lib/permissions';
 import { exchangeLinks } from '../../lib/exchanges';
+import { changeView, pendingChange, refreshChange } from '../../lib/orderEdits';
 import { addShipment, clearShipments, listShipments, planParcel, remaining, shippedQuantities } from '../../core/shipments';
 import { can, canOpen } from '../../lib/permissions';
 import { emitWebhook } from '../../lib/webhooks';
@@ -301,6 +302,9 @@ r.get('/:id', async (c) => {
   if (!o) return c.notFound();
   o = await retryAutoInvoice(c.env, c.var.settings, o);
   o = await refreshFromBtcpay(c.env, c.var.settings, o, 60_000);
+  await refreshChange(c.env, c.var.settings, o.id, 60_000);
+  o = (await getOrder(c.env.DB, o.id))!;
+  const change = await changeView(c.env.DB, o.id);
   if (!o.pii_erased_at) await logAccess(c, 'Viewed order', o.id);
   const s = c.var.settings;
   const policy = paymentPolicy;
@@ -349,7 +353,7 @@ r.get('/:id', async (c) => {
         <div>
           {/* Items + fulfillment */}
           <div class="card">
-            <div class="card-h"><h2 class="hstack">{o.status === 'paid' ? <span class="badge b-warn">Unfulfilled</span> : null} {qty} item{qty === 1 ? '' : 's'}</h2>{o.status === 'reserved' && !links.replaces ? <a class="btn" href={`/admin/orders/${o.id}/edit`}>Edit</a> : null}</div>
+            <div class="card-h"><h2 class="hstack">{o.status === 'paid' ? <span class="badge b-warn">Unfulfilled</span> : null} {qty} item{qty === 1 ? '' : 's'}</h2>{o.status === 'reserved' && !links.replaces ? <a class="btn" href={`/admin/orders/${o.id}/edit`}>Edit</a> : null}{o.status === 'paid' && !change && !links.replaces && isOwner(c.var.admin) ? <a class="btn" href={`/admin/orders/${o.id}/change`}>Change items</a> : null}</div>
             <div class="lines">
               {lines.map((l) => (
                 <div class="line">
@@ -360,6 +364,20 @@ r.get('/:id', async (c) => {
                 </div>
               ))}
             </div>
+            {change ? (
+              <div class="card-section" data-change-pending>
+                <h3 class="mb-4">A change is waiting for payment</h3>
+                <p class="m-0">{change.summary}</p>
+                <dl class="kv">
+                  <dt>Buyer pays</dt><dd><b>{money(change.due_cents)}</b></dd>
+                  <dt>New order total</dt><dd>{money(change.value_cents)}</dd>
+                  {change.invoice_id ? <><dt>Invoice</dt><dd class="mono">{change.invoice_id}</dd><dt>Invoice status</dt><dd>{change.invoice_status}</dd></> : null}
+                  {change.checkout_link ? <><dt>Payment link</dt><dd><button type="button" class="btn btn-plain" style="height:24px;padding:0 6px" data-copy={change.checkout_link}>Copy link</button></dd></> : null}
+                </dl>
+                <p class="hint">The items above are still the ones to ship if the change is cancelled or its invoice runs out. The order can’t ship, be refunded or take a return while this waits.</p>
+                {isOwner(c.var.admin) ? <form method="post" action={`/admin/orders/${o.id}/change/cancel`} data-confirm="Cancel the change? Its invoice is voided and the held stock goes back."><button class="btn btn-critical" type="submit">Cancel the change</button></form> : null}
+              </div>
+            ) : null}
             {pickup && (o.status === 'paid' || o.status === 'shipped') ? (
               <div class="card-section">
                 <h3 class="mb-8">Pickup</h3>
@@ -368,7 +386,7 @@ r.get('/:id', async (c) => {
                   <dt>Status</dt><dd>{o.status === 'paid' ? 'To prepare' : o.delivered_at ? `Picked up ${fmtDate(o.delivered_at)}` : `Ready since ${fmtDate(o.shipped_at ?? 0)}`}</dd>
                 </dl>
                 <p class="hint">Hand the order over only to someone who gives this code. You can also find the order by typing the code in the Orders search.</p>
-                {o.status === 'paid' ? (
+                {o.status === 'paid' && change ? <p class="muted mt-8">Ready for pickup opens once the change is paid or cancelled.</p> : o.status === 'paid' ? (
                   <form method="post" action={`/admin/orders/${o.id}/pickup-ready`} class="spread mt-8">
                     <label class="check"><input type="checkbox" name="notify" value="1" checked /> Email the buyer that it is ready</label>
                     <button class="btn btn-primary" type="submit">Ready for pickup</button>
@@ -381,7 +399,7 @@ r.get('/:id', async (c) => {
                 )}
               </div>
             ) : null}
-            {o.status === 'paid' && !pickup ? (
+            {o.status === 'paid' && !pickup && !change ? (
               <form method="post" action={`/admin/orders/${o.id}/ship`} class="card-section">
                 <h3 class="mb-12">{shipments.length ? 'Ship the rest' : 'Ship this order'}</h3>
                 {shipLines.length < lines.length ? <p class="muted mt-0">Digital items are delivered by download; only the items below ship.</p> : null}
@@ -451,10 +469,11 @@ r.get('/:id', async (c) => {
               <span class="muted">Shipping{o.shipping_rate ? ` (${o.shipping_rate})` : ''}{o.free_shipping ? ' (free shipping discount)' : ''}</span><span>{o.shipping_cents != null ? <Amount cents={o.shipping_cents} /> : o.shipping_quote_cents != null ? <><Amount cents={o.shipping_quote_cents} /> <span class="subtle">picked at checkout</span></> : 'not quoted yet'}</span>
               {o.vat_rate_bps ? (o.vat_mode === 'exclusive'
                 ? <><span class="muted">VAT ({formatRate(o.vat_rate_bps)})</span><span><Amount cents={o.vat_cents ?? 0} /></span></>
-                : <><span class="muted">Net excl. VAT{o.tip_cents ? ' and tip' : ''}</span><span><Amount cents={invoiceTotal(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0)} /></span>
+                : <><span class="muted">Net excl. VAT{o.tip_cents ? ' and tip' : ''}</span><span><Amount cents={orderValue(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0)} /></span>
                    <span class="muted">VAT included ({formatRate(o.vat_rate_bps)})</span><span><Amount cents={o.vat_cents ?? 0} /></span></>
               ) : null}
-              <span class="grand">{o.tender_cents ? 'Order total' : 'Invoice total'}</span><span class="grand"><Amount cents={invoiceTotal(o)} /></span>
+              <span class="grand">{o.tender_cents || orderValue(o) !== invoiceTotal(o) ? 'Order total' : 'Invoice total'}</span><span class="grand"><Amount cents={orderValue(o)} /></span>
+              {orderValue(o) !== invoiceTotal(o) ? <><span class="muted">Paid</span><span><Amount cents={invoiceTotal(o)} /></span></> : null}
               {o.tender_cents ? <>
                 <span class="muted">Paid from a balance</span><span><Amount prefix="−" cents={o.tender_cents} /></span>
                 <span class="grand">Invoice total</span><span class="grand"><Amount cents={bitcoinDue(o)} /></span>
@@ -621,6 +640,8 @@ r.get('/:id', async (c) => {
   ));
 });
 
+const CHANGE_WAITS = 'A change to this order is waiting for payment. Cancel it first, or wait until it is paid.';
+
 const load = (c: Context<AppEnv>) => getOrder(c.env.DB, c.req.param('id')!);
 
 /** The lines a parcel can hold: the physical ones, or every line when none is physical. */
@@ -729,6 +750,7 @@ r.post('/:id/ship', async (c) => {
   if (!tracking) { flash(c, 'err', 'Enter a tracking number.'); return back(c, o.id); }
   if (o.status !== 'paid') { flash(c, 'err', 'Only paid orders can be shipped.'); return back(c, o.id); }
   if (o.shipping_kind === 'pickup') { flash(c, 'err', 'A pickup order is not shipped: use Ready for pickup.'); return back(c, o.id); }
+  if (await pendingChange(c.env.DB, o.id)) { flash(c, 'err', CHANGE_WAITS); return back(c, o.id); }
   const db = c.env.DB;
   const lines = physicalLines(await getLines(db, o.id));
   // `qty_<n>` fields (n = the line's position among the lines that ship) put only some items in this parcel; none means everything that is left.
@@ -764,6 +786,7 @@ r.post('/:id/pickup-ready', async (c) => {
   if (o.shipping_kind !== 'pickup' || o.status !== 'paid') { flash(c, 'err', 'Only a paid pickup order can be made ready for pickup.'); return back(c, o.id); }
   const f = await c.req.parseBody();
   const db = c.env.DB;
+  if (await pendingChange(db, o.id)) { flash(c, 'err', CHANGE_WAITS); return back(c, o.id); }
   const res = await db.prepare("UPDATE orders SET status = 'shipped', updated_at = ? WHERE id = ? AND status = 'paid'").bind(new Date().toISOString(), o.id).run();
   if (!res.meta.changes) { flash(c, 'err', 'Only a paid pickup order can be made ready for pickup.'); return back(c, o.id); }
   await updateMeta(db, o.id, { shipped_at: now(), delivered_at: null });
@@ -839,6 +862,7 @@ r.post('/:id/close', async (c) => {
   const o = await load(c); if (!o) return c.notFound();
   const f = await c.req.parseBody();
   const to = f.to === 'expired' ? 'expired' : 'cancelled';
+  if (o.status === 'paid' && await pendingChange(c.env.DB, o.id)) { flash(c, 'err', CHANGE_WAITS); return back(c, o.id); }
   const ok = await closeOrder(c.env, o, to, !!f.restock, who(c));
   flash(c, ok ? 'ok' : 'err', ok ? (o.status === 'paid' ? (o.tender_cents ? 'Cancelled. Part of it was paid from a balance: refund it from this page.' : 'Cancelled. Refund it in BTCPay (Invoice → Issue refund).') : `Order ${to}; stock restored.`) : 'Nothing changed — the order moved on meanwhile.');
   return back(c, o.id);

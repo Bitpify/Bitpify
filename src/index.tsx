@@ -7,6 +7,7 @@ import { policyLinks } from './core/content';
 import type { AppEnv, Env, OrderView } from './types';
 import { loadCustomer, loadFlash, sameOrigin } from './lib/auth';
 import { sendCampaignBatch } from './lib/newsletter';
+import { refreshChanges } from './lib/orderEdits';
 import { retryAutoInvoices, releaseInvoicesPastGrace } from './lib/autoInvoice';
 import { ORDER_SELECT, refreshFromBtcpay } from './lib/orders';
 import { loadSettings } from './lib/settings';
@@ -312,6 +313,9 @@ async function scheduled(ev: ScheduledController, env: Env) {
        AND (m.invoice_checked_at IS NULL OR m.invoice_checked_at < ?) AND (m.updated_at > ? OR (m.invoice_hold = 'pending' AND m.invoice_status = 'New' AND COALESCE(m.flag, '') <> 'needs_attention')) ORDER BY m.invoice_checked_at LIMIT 25`,
   ).bind(t - 4 * 60_000, t - 3 * 86400_000).all<OrderView>();
   for (const o of await openOrders(open)) await refreshFromBtcpay(env, s, o, 0);
+
+  // Invoices for the difference of a changed paid order (lib/orderEdits.ts), the same way.
+  await refreshChanges(env, s).catch((e) => console.error('order changes', e instanceof Error ? e.name : 'Error'));
 
   // Checkout invoices that BTCPay refused, then stock whose expiry grace has elapsed.
   await retryAutoInvoices(env, s).catch((e) => console.error('invoice retry', e instanceof Error ? e.name : 'Error'));

@@ -191,6 +191,8 @@ export interface OrderMeta {
   shipped_at: number | null;
   delivered_at: number | null;
   pii_erased_at: number | null;
+  /** What the order is worth after its paid items were changed (lib/orderEdits.ts); null: never changed. */
+  edited_value_cents?: number | null;
   customer_id: string | null;
   /** "Ships in March 2027": the pre-order note(s) the order was placed with; '' = none. */
   preorder_note: string;

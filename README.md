@@ -90,7 +90,7 @@ Open <http://127.0.0.1:8787> for the shop. The admin is at <http://127.0.0.1:878
 Everything below ships in the box and is covered by the test suite. [CHANGELOG.md](CHANGELOG.md) has the detail behind each line.
 
 > [!NOTE]
-> **On `main`, not yet in a release:** collection filters, [discounts that combine](#combining-discounts), [exchanges](#exchanges), [store credit and gift cards](#store-credit-and-gift-cards) (both off until you turn them on), header sub-links and a contact form. Upgrading needs migrations 0058 to 0061; see [CHANGELOG.md](CHANGELOG.md).
+> **On `main`, not yet in a release:** collection filters, [discounts that combine](#combining-discounts), [exchanges](#exchanges), [store credit and gift cards](#store-credit-and-gift-cards) (both off until you turn them on), [changes to a paid order](#changing-a-paid-order), header sub-links and a contact form. Upgrading needs migrations 0058 to 0061 and 0067; see [CHANGELOG.md](CHANGELOG.md).
 
 > [!NOTE]
 > **New in 1.4:** sell in up to seven languages (off until you turn one on), each at its own addresses, with your content translated by hand or drafted by Google Cloud Translation. 1.4.1 adds a monthly limit on those drafts. See [docs/i18n.md](docs/i18n.md) and the [CHANGELOG](CHANGELOG.md).
@@ -178,6 +178,7 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 - Draft orders, and edit a request before you invoice it
 - Partial shipments, tracking per parcel, packing slips and invoices
 - Returns with restock and refund, and [exchanges](#exchanges) with a new invoice for a dearer item
+- [Change the items of a paid order](#changing-a-paid-order) before it ships
 - Order emails at every step, with wording you can change
 
 </td>
@@ -420,6 +421,16 @@ On a shipped order (a pickup order once collected), *Returns → Exchange* swaps
 
 Not covered: digital items, an order that is itself a replacement, orders not fully shipped, and orders whose buyer details were already erased (30 days after delivery).
 
+### Changing a paid order
+
+Before anything of a paid order has shipped, the owner can add, remove or swap its lines: *Change items* on the order page. Check the price, then confirm.
+
+- **Prices:** lines already on the order keep the price the buyer paid, also when you raise their quantity; added products use today's price. An order with a discount can't be changed, because it doesn't record which line the discount came off. Shipping and any tip stay as they are.
+- **Equal or cheaper:** items, stock and totals change at once. The difference is owed to the buyer: the order page shows it and pre-fills *Refunds* with it (to Bitcoin, store credit or a gift card as for any refund). Nothing is sent by itself.
+- **Dearer:** the extra stock is held and the buyer is emailed a second Bitcoin invoice for the difference. The order cannot ship until it is paid, and the items change only then. If the invoice expires, or you cancel the change, the order stays as it was. Money that arrives on a dropped invoice is listed under *Payment issues*.
+
+Not supported, and refused with the reason: shipped or partly shipped orders; orders with a refund, return or open payment issue; pre-orders, subscription orders, exchange replacements; digital items and gift cards; adding pay-what-you-want items; a difference under 1.00; a higher total on an order paid fully with store credit or a gift card, or with a payment app that holds invoices for manual approval. The VAT rate and shipping price are not re-quoted, and no outbound webhook is sent for a change.
+
 ## Security and privacy
 
 - **Encrypted at rest.** Names, emails, addresses and phones are sealed (X25519, HKDF-SHA256, AES-256-GCM, a fresh key per record, bound to its table and row) before they reach D1. Emails get an HMAC blind index, so no plaintext address is stored.
@@ -616,7 +627,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0061_gift_cards)
+migrations/          D1 schema (0001_shop … 0067_paid_order_edits)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules
@@ -642,7 +653,7 @@ Bitpify **1.0** is feature-complete for a small shop, reviewed internally (inclu
 
 - [ ] More languages work (1.4.2): translated product options and variant names, and theme section text you wrote; then native-speaker reviews to take the six beta languages out of beta (the multi-language storefront itself shipped in 1.4.0)
 - [ ] Quantity price breaks and wholesale prices, backorders and product bundles
-- [ ] Custom fields, scoped API tokens, editing a paid order and a shopping product feed
+- [ ] Custom fields, scoped API tokens and a shopping product feed
 - [ ] Product modifiers and pre-order deposits (pre-order notes, such as “Ships in March 2027”, already exist)
 - [ ] The rest of the Universal Commerce Protocol (UCP): cart, checkout and orders for AI shopping agents. Only the read-only catalog is built (1.3.0); agents send the buyer to the product page to pay.
 - [ ] **Bitpify.com managed hosting** for merchants who do not want to run their own Cloudflare account. Self-hosting stays free and AGPL.

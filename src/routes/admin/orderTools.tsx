@@ -17,10 +17,11 @@ import { addOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags'
 import { MAX_TAGS_PER_ORDER, parseOrderTags } from '../../core/orderTags';
 import { appOfShop, noRefundMessage } from '../../lib/paymentApp';
 import type { PaymentApp } from '../../core/paymentApps';
-import { canRefund, canRefundToBalance, exchangedCents, giftContext, isInterruptedRefund, issueCardRefund, issueCreditRefund, issueRefund, listRefunds, refundLeft, releaseInterruptedRefund, type GiftContext, type RefundRow } from '../../lib/refunds';
+import { canRefund, canRefundToBalance, exchangedCents, giftContext, isInterruptedRefund, issueCardRefund, issueCreditRefund, issueRefund, listRefunds, refundedCents, refundLeft, releaseInterruptedRefund, type GiftContext, type RefundRow } from '../../lib/refunds';
 import { listReturnRows, returnedPieces } from '../../lib/exchanges';
 import { tenderOfOrder } from '../../core/ledger';
-import { addEvent, closeOrder, getLines, getOrder, invoiceTotal, ORDER_SELECT } from '../../lib/orders';
+import { owedCents, pendingChange } from '../../lib/orderEdits';
+import { addEvent, closeOrder, getLines, getOrder, invoiceTotal, ORDER_SELECT, orderValue } from '../../lib/orders';
 import { openOrders } from '../../lib/pii';
 import { chosenAmountText, fmtDate, money, parseMoney, str } from '../../lib/util';
 import { AddressBlock, Banner, Icon, PageHeader, orderAddress } from '../../views/ui';
@@ -163,6 +164,9 @@ export const loadExchanged = (c: Context<AppEnv>, id: string) => exchangedCents(
 /** Refunds card: what was refunded, what is left, and (owner only) a form to refund through BTCPay. */
 
 export const RefundsCard = ({ o, rows, owner, app, credit = false, gift, exchanged = 0 }: { o: OrderView; rows: RefundRow[]; owner: boolean; app?: PaymentApp; credit?: boolean; gift?: GiftContext; exchanged?: number }) => {
+  // After a change of items made the order cost less than was paid: the forms start with what is still owed.
+  const owed = owedCents(o, refundedCents(rows));
+  const start = (max: number) => ((owed ? Math.min(owed, max) : max) / 100).toFixed(2);
   // Back to store credit: while the feature is on, and always for an order a balance paid towards.
   const toCredit = (credit || !!o.tender_cents) && canRefundToBalance(o) && invoiceTotal(o) > 0;
   const { total: left, bitcoin, credit: asCredit, card } = refundLeft(o, rows, gift, exchanged);
@@ -171,6 +175,7 @@ export const RefundsCard = ({ o, rows, owner, app, credit = false, gift, exchang
   return (
     <div class="card">
       <div class="card-h"><h2>Refunds</h2>{left > 0 ? <span class="muted">{money(left)} left to refund</span> : <span class="badge b-ok">{exchanged ? 'Nothing left to refund' : 'Refunded in full'}</span>}</div>
+      {owed ? <p class="m-0" data-owed><b>{money(owed)}</b> is owed to the buyer since the items of this order were changed. Send it with the form below.</p> : null}
       {exchanged ? <p class="muted m-0">{money(exchanged)} of this payment went into an exchange and can’t be refunded here.</p> : null}
       {rows.map((x) => (
         <div class="card-section mt-0">
@@ -194,7 +199,7 @@ export const RefundsCard = ({ o, rows, owner, app, credit = false, gift, exchang
       {owner && canRefund(o) && bitcoin > 0 && !(app && !app.refunds) ? (
         <form method="post" action={`/admin/orders/${o.id}/refund`} class="card-section">
           <div class="row">
-            <div class="field"><label for="rf-amount">Refund amount</label><input id="rf-amount" type="text" name="amount" inputmode="decimal" value={(bitcoin / 100).toFixed(2)} /></div>
+            <div class="field"><label for="rf-amount">Refund amount</label><input id="rf-amount" type="text" name="amount" inputmode="decimal" value={start(bitcoin)} /></div>
             <div class="field"><label for="rf-note">Note</label><input id="rf-note" type="text" name="note" maxlength={300} placeholder="Optional" /></div>
           </div>
           <label class="check"><input type="checkbox" name="email" value="1" checked /> Email the buyer the claim link</label>
@@ -206,7 +211,7 @@ export const RefundsCard = ({ o, rows, owner, app, credit = false, gift, exchang
         <form method="post" action={`/admin/orders/${o.id}/refund`} class="card-section">
           <input type="hidden" name="method" value="gift" />
           <div class="row">
-            <div class="field"><label for="rg-amount">Amount back to gift card ····{gift!.card!.last4}</label><input id="rg-amount" type="text" name="amount" inputmode="decimal" value={(card / 100).toFixed(2)} /></div>
+            <div class="field"><label for="rg-amount">Amount back to gift card ····{gift!.card!.last4}</label><input id="rg-amount" type="text" name="amount" inputmode="decimal" value={start(card)} /></div>
             <div class="field"><label for="rg-note">Note</label><input id="rg-note" type="text" name="note" maxlength={300} placeholder="Optional" /></div>
           </div>
           <label class="check"><input type="checkbox" name="email" value="1" checked /> Email the buyer about it</label>
@@ -217,7 +222,7 @@ export const RefundsCard = ({ o, rows, owner, app, credit = false, gift, exchang
         <form method="post" action={`/admin/orders/${o.id}/refund`} class="card-section">
           <input type="hidden" name="method" value="credit" />
           <div class="row">
-            <div class="field"><label for="rc-amount">Amount to store credit</label><input id="rc-amount" type="text" name="amount" inputmode="decimal" value={(asCredit / 100).toFixed(2)} /></div>
+            <div class="field"><label for="rc-amount">Amount to store credit</label><input id="rc-amount" type="text" name="amount" inputmode="decimal" value={start(asCredit)} /></div>
             <div class="field"><label for="rc-note">Note</label><input id="rc-note" type="text" name="note" maxlength={300} placeholder="Optional" /></div>
           </div>
           <label class="check"><input type="checkbox" name="email" value="1" checked /> Email the buyer about the credit</label>
@@ -315,6 +320,7 @@ r.get('/:id/return', async (c) => {
   const o = await load(c);
   if (!o) return c.notFound();
   if (o.status !== 'paid' && o.status !== 'shipped') { flash(c, 'err', 'Returns are recorded on paid or shipped orders.'); return back(c, o.id); }
+  if (await pendingChange(c.env.DB, o.id)) { flash(c, 'err', 'A change to this order is waiting for payment. Cancel it first.'); return back(c, o.id); }
   const [lines, rows] = await Promise.all([getLines(c.env.DB, o.id), loadReturns(c, o.id)]);
   const returned = returnedPieces(rows);
   return render(c, `Return ${o.id}`, 'orders', (
@@ -350,6 +356,7 @@ r.post('/:id/return', async (c) => {
   const o = await load(c);
   if (!o) return c.notFound();
   const b = await c.req.parseBody();
+  if (await pendingChange(c.env.DB, o.id)) { flash(c, 'err', 'A change to this order is waiting for payment. Cancel it first.'); return back(c, o.id); }
   const lines = await getLines(c.env.DB, o.id);
   const refund = parseMoney(b.refund) ?? -1;
   if (refund < 0 || refund > invoiceTotal(o)) { flash(c, 'err', `Enter a refund between 0 and ${money(invoiceTotal(o))}.`); return c.redirect(`/admin/orders/${o.id}/return`, 303); }
@@ -425,11 +432,12 @@ const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller }: { o: O
           {o.vat_rate_bps ? (o.vat_mode === 'exclusive'
             ? <tr><td>VAT ({formatRate(o.vat_rate_bps)}), added at checkout</td><td class="num">{money(o.vat_cents ?? 0)}</td></tr>
             : <>
-              <tr><td>Net excl. VAT{o.tip_cents ? ' and tip' : ''}</td><td class="num">{money(invoiceTotal(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0))}</td></tr>
+              <tr><td>Net excl. VAT{o.tip_cents ? ' and tip' : ''}</td><td class="num">{money(orderValue(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0))}</td></tr>
               <tr><td>VAT included ({formatRate(o.vat_rate_bps)})</td><td class="num">{money(o.vat_cents ?? 0)}</td></tr>
             </>
           ) : null}
-          <tr class="grand"><td>Total</td><td class="num">{money(invoiceTotal(o))}</td></tr>
+          <tr class="grand"><td>Total</td><td class="num">{money(orderValue(o))}</td></tr>
+          {orderValue(o) !== invoiceTotal(o) ? <tr><td>Paid</td><td class="num">{money(invoiceTotal(o))}</td></tr> : null}
           {tender.giftCents ? <tr><td>Gift card</td><td class="num">−{money(tender.giftCents)}</td></tr> : null}
           {tender.creditCents ? <tr><td>Store credit</td><td class="num">−{money(tender.creditCents)}</td></tr> : null}
           {used ? <tr class="grand"><td>{paid ? 'Paid in bitcoin' : 'To pay in bitcoin'}</td><td class="num">{money(inBitcoin)}</td></tr> : null}

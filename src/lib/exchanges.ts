@@ -22,6 +22,7 @@ import type { Env, OrderView, Settings } from '../types';
 import { btcpayReady, ensureInvoice } from './autoInvoice';
 import { exchangeEmail, orderLang, sendMail } from './mail';
 import { addEvent, getLines, getOrder, orderLink } from './orders';
+import { owedCents } from './orderEdits';
 import { orderSealKeys } from './pii';
 import { exchangedCents, giftContext, listRefunds, refundedCents } from './refunds';
 import { money } from './util';
@@ -69,6 +70,7 @@ export async function exchangeBlocked(db: D1Database, o: OrderView): Promise<str
   if (o.pii_erased_at) return 'The buyer’s details were erased, so nothing can be sent. Create a new order with the address they give you.';
   if (o.flag === 'needs_attention') return 'This order’s payment needs attention first.';
   if (o.currency !== CURRENCY) return `This order is in ${o.currency}, not the shop currency.`;
+  if (owedCents(o, refundedCents(await listRefunds(db, o.id)))) return `Refund the ${money(owedCents(o, refundedCents(await listRefunds(db, o.id))))} owed from the change to this order first.`;
   if ((await exchangeLinks(db, o.id)).replaces) return 'This order is itself a replacement. Record a return and create a new order instead.';
   return null;
 }

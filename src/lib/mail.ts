@@ -257,6 +257,41 @@ export const exchangeEmail = inOrderLang(function exchangeEmail(s: Settings, o: 
   };
 });
 
+type ChangedLine = { name: string; quantity: number };
+const changedList = (lines: ChangedLine[]) => ({
+  html: `<p><b>${esc(t('Your order after the change:'))}</b></p><ul>${lines.map((l) => `<li>${esc(l.name)} × ${l.quantity}</li>`).join('')}</ul>`,
+  text: `${t('Your order after the change:')}\n${lines.map((l) => `- ${l.name} × ${l.quantity}`).join('\n')}`,
+});
+
+/** The shop changed a paid order and the new items cost more: the invoice for the difference (lib/orderEdits.ts). */
+export const orderChangeInvoiceEmail = inOrderLang(function orderChangeInvoiceEmail(s: Settings, o: OrderView, lines: ChangedLine[], due: string, total: string, pay: string, href: string): Omit<Mail, 'to'> {
+  const intro = t('The shop changed order {order}. Please pay the difference of {amount} in on-chain Bitcoin. Your order ships once it is paid.', { order: o.id, amount: due });
+  const not = t('If you did not ask for this change, do not pay, and write to {email}.', { email: s.contact_email });
+  const list = changedList(lines);
+  const worth = t('New order total: {amount}', { amount: total });
+  return {
+    subject: t('A change to your order {order}', { order: o.id }),
+    html: shell(s, t('Your order was changed'), `<p>${esc(intro)}</p>${list.html}<p>${esc(worth)}</p>${btn(pay, t('Pay the difference'))}<p>${link(href, t('View order status'))}</p><p style="color:#71717a;font-size:13px">${esc(rateHoldSentence())} ${esc(not)}</p>`),
+    text: `${intro}\n\n${list.text}\n${worth}\n\n${pay}\n${rateHoldSentence()}\n${not}\n${t('Status: {link}', { link: href })}`,
+  };
+});
+
+/** A change to a paid order applied: after its difference was paid, or with nothing to pay (`owed`: left to refund). */
+export const orderChangedEmail = inOrderLang(function orderChangedEmail(s: Settings, o: OrderView, lines: ChangedLine[], total: string, paid: string, owed: string, href: string): Omit<Mail, 'to'> {
+  const said = [
+    t('Order {order} was changed.', { order: o.id }),
+    paid ? t('We received your payment of {amount} for the change.', { amount: paid }) : '',
+    owed ? t('The shop owes you {amount} and will refund it to you separately.', { amount: owed }) : '',
+  ].filter(Boolean);
+  const list = changedList(lines);
+  const worth = t('New order total: {amount}', { amount: total });
+  return {
+    subject: t('Your order {order} was changed', { order: o.id }),
+    html: shell(s, t('Your order was changed'), `${said.map((x) => `<p>${esc(x)}</p>`).join('')}${list.html}<p>${esc(worth)}</p>${btn(href, t('View order status'))}`),
+    text: `${said.join('\n')}\n\n${list.text}\n${worth}\n\n${t('Status: {link}', { link: href })}`,
+  };
+});
+
 /** Sent when staff decline an order request. `reason` is the note typed at the time; it is escaped and shown under the template text. */
 export const orderDeclinedEmail = inOrderLang(function orderDeclinedEmail(s: Settings, o: OrderView, lines: OrderLine[], reason: string): Omit<Mail, 'to'> {
   const tp = tpl(s, 'declined', vOrder(s, o));
