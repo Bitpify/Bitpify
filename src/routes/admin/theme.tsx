@@ -13,7 +13,8 @@ import { flash } from '../../lib/auth';
 import { loadProducts, productImageUrl } from '../../core/catalog';
 import { loadCollections } from '../../core/collections';
 import { loadBlogs, loadPages, publishedPolicies } from '../../core/content';
-import { PAY_INFO_PATH } from '../../core/store';
+import { PAY_INFO_PATH, SHOP_URL } from '../../core/store';
+import { FEED_PATH } from '../../core/productFeed';
 import { listThemeImages, mediaConfigured, storeFont, storeImage, MAX_UPLOAD_BYTES } from '../../lib/media';
 import { fmtDate, relTime } from '../../lib/util';
 import { Icon, PageHeader } from '../../views/ui';
@@ -255,6 +256,15 @@ r.get('/preferences', async (c) => {
           </div>
         </Annotated>
       </form>
+      <form method="post" action="/admin/theme/preferences/feed">
+        <Annotated id="product-feed" title="Product feed" about="A list of your products that shopping comparison services can read, in the common RSS 2.0 product feed format. It holds what any visitor sees: active products with a picture, their prices in your store currency and whether they are in stock. Some shopping services require at least one conventional payment method and may reject a Bitcoin-only shop, so acceptance is not guaranteed.">
+          <div class="card">
+            <label class="check"><input type="checkbox" name="product_feed" value="1" checked={!!s.product_feed} /> Publish a product feed</label>
+            <span class="hint">Address to give the service: <code>{SHOP_URL}{FEED_PATH}</code>. Left out: products without a picture, pay-what-you-want products, gift cards, and BTC-priced products while there is no rate. While the store is password protected, the address answers “not found”.</span>
+            <div class="mt-16"><button class="btn btn-primary" type="submit">Save</button></div>
+          </div>
+        </Annotated>
+      </form>
     </div>
   ));
 });
@@ -271,6 +281,16 @@ r.post('/preferences/languages', async (c) => {
   if (names(before) !== names(next)) await logActivity(c, `Online store: languages ${names(next)} (default ${LANGUAGES[next.def].name})`);
   flash(c, 'ok', next.others.length ? `Saved. The shop is in ${names(next)}.` : `Saved. The shop is in ${LANGUAGES[next.def].name} only.`);
   return c.redirect('/admin/theme/preferences#languages', 303);
+});
+
+r.post('/preferences/feed', async (c) => {
+  const body = await c.req.parseBody();
+  const on = body.product_feed === '1' ? 1 : 0;
+  const before = c.var.settings;
+  await saveSettings(c.env.DB, { product_feed: on });
+  if (!!before.product_feed !== !!on) await logActivity(c, `Online store: product feed ${on ? 'turned on' : 'turned off'}`);
+  flash(c, 'ok', on ? 'Saved. The product feed is published.' : 'Saved. The product feed is turned off.');
+  return c.redirect('/admin/theme/preferences#product-feed', 303);
 });
 
 r.post('/preferences/agents', async (c) => {

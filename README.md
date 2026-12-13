@@ -142,6 +142,7 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 - Search titles and descriptions per product, collection, page and post
 - A redirects manager, and optional page caching ([docs](docs/html-caching.md))
 - Optional read-only catalog for AI shopping agents, UCP ([docs](docs/ucp.md))
+- Optional product feed for shopping services ([docs](docs/product-feed.md))
 
 </td>
 </tr>
@@ -361,6 +362,7 @@ Prices always come from the products table, never from the browser. BTCPay only 
 | `/api/cms/*` | Checkout, order summary, discount and shipping preview, store search, analytics beacon, BTCPay and Resend webhooks, checkout prefill, newsletter |
 | `/email/*` | Bitpify Email click counter: counts the click on a link, then redirects |
 | `/.well-known/ucp`, `/ucp/catalog/*` | UCP profile and read-only catalog search for AI shopping agents, when turned on (Online store → Preferences → AI shopping agents) |
+| `/product-feed.xml` | Product feed for shopping comparison services, when turned on (Online store → Preferences → Product feed). Some services require a conventional payment method and may reject a Bitcoin-only shop, so acceptance is not guaranteed ([docs](docs/product-feed.md)) |
 
 </details>
 
