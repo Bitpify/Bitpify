@@ -90,7 +90,7 @@ Open <http://127.0.0.1:8787> for the shop. The admin is at <http://127.0.0.1:878
 Everything below ships in the box and is covered by the test suite. [CHANGELOG.md](CHANGELOG.md) has the detail behind each line.
 
 > [!NOTE]
-> **On `main`, not yet in a release:** collection filters, [discounts that combine](#combining-discounts), [exchanges](#exchanges), [store credit and gift cards](#store-credit-and-gift-cards) (both off until you turn them on), header sub-links and a contact form. Upgrading needs migrations 0058 to 0061; see [CHANGELOG.md](CHANGELOG.md).
+> **On `main`, not yet in a release:** collection filters, [discounts that combine](#combining-discounts), [exchanges](#exchanges), [store credit and gift cards](#store-credit-and-gift-cards) (both off until you turn them on), [changes to a paid order](#changing-a-paid-order), header sub-links and a contact form. Upgrading needs migrations 0058 to 0061 and 0067; see [CHANGELOG.md](CHANGELOG.md).
 
 > [!NOTE]
 > **New in 1.4:** sell in up to seven languages (off until you turn one on), each at its own addresses, with your content translated by hand or drafted by Google Cloud Translation. 1.4.1 adds a monthly limit on those drafts. See [docs/i18n.md](docs/i18n.md) and the [CHANGELOG](CHANGELOG.md).
@@ -627,7 +627,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0061_gift_cards)
+migrations/          D1 schema (0001_shop … 0067_paid_order_edits)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules
@@ -653,7 +653,7 @@ Bitpify **1.0** is feature-complete for a small shop, reviewed internally (inclu
 
 - [ ] More languages work (1.4.2): translated product options and variant names, and theme section text you wrote; then native-speaker reviews to take the six beta languages out of beta (the multi-language storefront itself shipped in 1.4.0)
 - [ ] Quantity price breaks and wholesale prices, backorders and product bundles
-- [ ] Custom fields, scoped API tokens, editing a paid order and a shopping product feed
+- [ ] Custom fields, scoped API tokens and a shopping product feed
 - [ ] Product modifiers and pre-order deposits (pre-order notes, such as “Ships in March 2027”, already exist)
 - [ ] The rest of the Universal Commerce Protocol (UCP): cart, checkout and orders for AI shopping agents. Only the read-only catalog is built (1.3.0); agents send the buyer to the product page to pay.
 - [ ] **Bitpify.com managed hosting** for merchants who do not want to run their own Cloudflare account. Self-hosting stays free and AGPL.
