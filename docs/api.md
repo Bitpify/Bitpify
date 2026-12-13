@@ -93,7 +93,7 @@ Only in the admin: creating and deleting products, options, photos, files, tags,
 | `GET /inventory/{key}` | `inventory:read` |
 | `PATCH /inventory/{key}` | `inventory:write` |
 
-The `key` is the product slug, or `slug:variantid` for a variant. `available` is what buyers can order now: units held by unpaid orders are already taken off.
+The `key` is the product slug, or `slug:variantid` for a variant. `available` is what is in stock and free to order now: units held by unpaid orders are already taken off. An item that may be [backordered](../README.md#backorders) also has `backorder_date`; it can be ordered beyond `available`. The date is set in the admin, not here. After a change, `available` is what is left once waiting backorders have taken their units.
 
 Change it in one of two ways:
 
@@ -109,7 +109,7 @@ A count stays from 0 to 100000. Gift card products are changed in the admin.
 | `GET /orders?status=&before=&limit=` | `orders:read` |
 | `GET /orders/{id}` | `orders:read` |
 
-`status` is `reserved`, `awaiting_payment`, `paid`, `shipped`, `cancelled` or `expired`. An order has `id`, `status`, `currency`, `subtotal_cents`, `discount_cents`, `tip_cents`, `total_cents` (goods after discounts, plus tip), `shipping_cents`, `shipping_kind`, `vat_cents`, `vat_rate_bps`, `vat_mode`, `amount_total_cents` (what the buyer pays in all), `tender_cents` (the part paid from a balance), `country`, `created_at`, `updated_at` and `items` (`key`, `sku`, `title`, `quantity`, `unit_price_cents`, `line_cents`). Refunds are not included.
+`status` is `reserved`, `awaiting_payment`, `paid`, `shipped`, `cancelled` or `expired`. An order has `id`, `status`, `currency`, `subtotal_cents`, `discount_cents`, `tip_cents`, `total_cents` (goods after discounts, plus tip), `shipping_cents`, `shipping_kind`, `vat_cents`, `vat_rate_bps`, `vat_mode`, `amount_total_cents` (what the buyer pays in all), `tender_cents` (the part paid from a balance), `country`, `created_at`, `updated_at` and `items` (`key`, `sku`, `title`, `quantity`, `unit_price_cents`, `line_cents`, and on a backordered line `backorder_quantity` and `backorder_date`). Refunds are not included.
 
 **No buyer data.** Names, email addresses, street addresses, phone numbers, notes, tracking numbers and receipt links are not in the API. They stay sealed; use the admin, where each view is logged.
 

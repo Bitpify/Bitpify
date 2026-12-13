@@ -17,7 +17,8 @@ One item for each thing that can be bought: a product, or each of its variants (
 | `link` | The product page, opened on that variant |
 | `g:image_link`, `g:additional_image_link` | Full addresses of the pictures (the variant's own first) |
 | `g:price`, `g:sale_price` | The price the shop shows, in the store currency; a struck-through price becomes `g:price` and the current one `g:sale_price` |
-| `g:availability` | `in_stock`, `out_of_stock`, or `preorder` for a product with a pre-order note |
+| `g:availability` | `in_stock`, `out_of_stock`, `preorder` for a product with a pre-order note, or `backorder` for a sold-out item that takes [backorders](../README.md#backorders) |
+| `g:availability_date` | The ship date, for `backorder` items only |
 | `g:brand`, `g:gtin`, `g:product_type` | Vendor, the barcode when it is a valid GTIN, product type |
 | `g:color`, `g:size`, `g:material` | Variant options with those names (`Colour` too) |
 
