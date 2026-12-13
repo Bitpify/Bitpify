@@ -350,7 +350,7 @@ export async function ensureInvoice(
     }
   }
   const vat = await orderVatForCountry(await loadTaxRates(env.DB), mode, o.buyer_country,
-    lines.map((l) => l.line_cents), o.discount_cents ?? 0, shippingCents);
+    lines.map((l) => (l.giftCard ? 0 : l.line_cents)), o.discount_cents ?? 0, shippingCents);
   // What the buyer owes, and the part a balance does not cover: only that part is invoiced, and payments are matched
   // against the invoice, so a smaller one is never taken for it.
   const due = o.total_cents + shippingCents + (mode === 'exclusive' ? vat.vatCents : 0);

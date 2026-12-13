@@ -15,6 +15,7 @@ import { issueCheckoutInvoice } from "../lib/autoInvoice.ts";
 import { sendReceivedEmail } from "../lib/orderEmails.ts";
 import { getOrder, orderLink } from "../lib/orders.ts";
 import { creditOn } from "../lib/credit.ts";
+import { giftCardsOn, redeemableGiftCard } from "../lib/giftcards.ts";
 import { creditAccount } from "./ledger.ts";
 import { autoInvoiceEnabled } from "./paymentPolicy.ts";
 import type { Env } from "../types";
@@ -96,6 +97,8 @@ export type ParsedOrder = {
   shippingRate: number | null;
   /** The signed-in buyer asked to pay from their store credit (lib/credit.ts). */
   useCredit: boolean;
+  /** A gift card code to pay with (lib/giftcards.ts), as typed. */
+  giftCode: string | null;
 };
 
 export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
@@ -122,6 +125,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
       shippingRate: null,
       tip: null,
       useCredit: false,
+      giftCode: null,
     };
   }
 
@@ -200,6 +204,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
     buyerLocker: buyerLocker as string | null,
     ackOptional: ackRecord.optional === true,
     useCredit: record.useCredit === true,
+    giftCode: record.giftCard == null || record.giftCard === "" ? null : String(record.giftCard).slice(0, 64),
     lang: isLang(record.lang) && AVAILABLE.includes(record.lang) ? record.lang : null,
     turnstileToken,
     discountCodes,
@@ -250,7 +255,9 @@ export async function pickDiscounts(
     return price ? [{ slug: l.slug, quantity: l.quantity, unitPriceCents: price.cents, chosen: price.chosen }] : [];
   });
   const subtotalCents = priced.reduce((n, l) => n + l.unitPriceCents * l.quantity, 0);
-  const lineCents = priced.map((l) => l.unitPriceCents * l.quantity);
+  // A gift card is money, not goods: no VAT when it is sold (it is due when the card is spent), and no discount.
+  const isGift = (slug: string) => !!bySlug.get(splitKey(slug).slug)?.giftCard;
+  const lineCents = priced.map((l) => (isGift(l.slug) ? 0 : l.unitPriceCents * l.quantity));
   const live = await loadLiveDiscounts(db);
   if (!live.length) {
     const codeErrors = codes.map((code) => ({ code, message: "This code isn’t valid." }));
@@ -260,7 +267,7 @@ export async function pickDiscounts(
   // Free shipping still applies to the order.
   const [usage, cart] = await Promise.all([
     loadUsage(db, live.map((d) => d.id), emailIdx),
-    cartLines(db, priced.filter((l) => !l.chosen), products, live),
+    cartLines(db, priced.filter((l) => !l.chosen && !isGift(l.slug)), products, live),
   ]);
   const r = chooseDiscounts(live, codes, cart, Date.now(), usage, shippingCentsFor(subtotalCents));
   const discountCents = Math.min(subtotalCents, r.applied.reduce((n, a) => n + a.amountCents, 0));
@@ -489,6 +496,22 @@ export async function placeOrder(input: {
   // Store credit, when the buyer ticked it. Refused rather than ignored when it can't be used: they were shown a
   // smaller amount to pay. The server decides how much (core/ledger.ts); the browser sends no figure.
   const tenderAccounts: string[] = [];
+  // Gift cards on sale: only while the shop sells them, and paid in bitcoin only (a balance never buys a new card).
+  const giftLines = parsed.lines.filter((l) => products.get(splitKey(l.slug).slug)!.giftCard);
+  if (giftLines.length) {
+    const bad = giftLines.find((l) => {
+      const p = products.get(splitKey(l.slug).slug)!;
+      return !giftCardsOn(taxSettings) || l.plan != null || p.pwyw || p.priceUnit === "btc";
+    });
+    if (bad) return json(400, { error: "invalid", field: "lines.slug", slug: bad.slug });
+    if (parsed.useCredit || parsed.giftCode) return json(400, { error: "invalid", field: "balance", message: "Gift cards are paid in Bitcoin: store credit and gift cards can’t be used on an order that buys one." });
+  }
+  // A wrong, spent or disabled code all get the same answer (lib/giftcards.ts). The card is spent before store credit.
+  if (parsed.giftCode) {
+    const card = await redeemableGiftCard(db, input.env.PII_INDEX_KEY, ip, parsed.giftCode);
+    if (!card.ok) return card.reason === "rate" ? json(429, { error: "gift_card_rate_limited" }) : json(400, { error: "invalid", field: "giftCard" });
+    tenderAccounts.push(card.account);
+  }
   if (parsed.useCredit) {
     if (!creditOn(taxSettings) || !input.customer?.verified) return json(409, { error: "balance_changed" });
     tenderAccounts.push(creditAccount(input.customer.id));

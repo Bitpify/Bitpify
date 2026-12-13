@@ -162,6 +162,7 @@ export type ReservedOrder = {
     lineCents: number;
     variantTitle: string | null;
     chosen: ChosenAmount | null;
+    giftCard: boolean;
   }>;
 };
 
@@ -324,6 +325,7 @@ export async function pricedLines(db: D1Database, lines: readonly ReserveLineInp
         lineCents: priced.unitCents * line.quantity,
         variantTitle: item.title,
         chosen: priced.chosen,
+        giftCard: !!product.giftCard,
       };
     }
     return {
@@ -333,6 +335,7 @@ export async function pricedLines(db: D1Database, lines: readonly ReserveLineInp
       lineCents: item.priceCents * line.quantity,
       variantTitle: item.title,
       chosen: null,
+      giftCard: !!product.giftCard,
     };
   });
 }
@@ -559,11 +562,11 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
 function insertLine(db: D1Database, orderId: string, line: ReservedOrder["lines"][number]): D1PreparedStatement {
   return db
     .prepare(
-      `INSERT INTO order_lines (order_id, slug, quantity, unit_price_cents, line_cents, variant_title, chosen_amount, chosen_unit, chosen_min, chosen_max)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
+      `INSERT INTO order_lines (order_id, slug, quantity, unit_price_cents, line_cents, variant_title, chosen_amount, chosen_unit, chosen_min, chosen_max, gift_card)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`,
     )
     .bind(orderId, line.slug, line.quantity, line.unitPriceCents, line.lineCents, line.variantTitle,
-      line.chosen?.amount ?? null, line.chosen?.unit ?? null, line.chosen?.min ?? null, line.chosen?.max ?? null);
+      line.chosen?.amount ?? null, line.chosen?.unit ?? null, line.chosen?.min ?? null, line.chosen?.max ?? null, line.giftCard ? 1 : 0);
 }
 
 /** Aborts the batch (pwyw_guard, migrations/0055) unless the product still takes this amount on these terms. */
@@ -656,7 +659,9 @@ export async function editReservedOrder(
     return { ...l, unitPriceCents: keep.unit_price_cents, lineCents: keep.unit_price_cents * l.quantity, chosen };
   });
   const subtotalCents = lines.reduce((n, l) => n + l.lineCents, 0);
-  const discountCents = Math.min(current.discount_cents ?? 0, subtotalCents);
+  // A gift card is never discounted and carries no VAT (core/placeOrder.ts pickDiscounts).
+  const goodsCents = lines.map((l) => (l.giftCard ? 0 : l.lineCents));
+  const discountCents = Math.min(current.discount_cents ?? 0, goodsCents.reduce((a, b) => a + b, 0));
   const kept = parseOrderDiscounts(current.discount_lines);
   const discountRows = kept && capDiscounts(kept, discountCents);
   // The buyer's tip stays, but never above its cap on the edited goods.
@@ -665,8 +670,8 @@ export async function editReservedOrder(
   // New lines, same rate and mode: restamp the VAT of the edited shape (the
   // invoice stamps it again with the shipping it actually sends).
   const vat = current.vat_mode === 'exclusive'
-    ? orderVatAdded(lines.map((l) => l.lineCents), discountCents, current.shipping_quote_cents ?? 0, current.vat_rate_bps ?? 0)
-    : orderVat(lines.map((l) => l.lineCents), discountCents, current.shipping_quote_cents ?? 0, current.vat_rate_bps ?? 0);
+    ? orderVatAdded(goodsCents, discountCents, current.shipping_quote_cents ?? 0, current.vat_rate_bps ?? 0)
+    : orderVat(goodsCents, discountCents, current.shipping_quote_cents ?? 0, current.vat_rate_bps ?? 0);
   const now = new Date().toISOString();
   const statements: D1PreparedStatement[] = [
     // Still a request? Otherwise abort everything.

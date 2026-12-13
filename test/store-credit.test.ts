@@ -220,7 +220,7 @@ test("refunds never exceed what was paid, and the balance part never goes back i
   assert.equal((await issueRefund(env(), ON, o, { cents: 1, note: "", by: "owner", emailBuyer: false, fetchImpl: btc })).ok, false);
 
   o = (await getOrder(db as never, orderId))!;
-  assert.deepEqual(refundLeft(o, await listRefunds(db as never, orderId)), { total: total - inBitcoin, bitcoin: 0 });
+  assert.deepEqual(refundLeft(o, await listRefunds(db as never, orderId)), { total: total - inBitcoin, bitcoin: 0, credit: total - inBitcoin, card: 0 });
   const both = await Promise.all([1, 2].map(() => issueCreditRefund(env(), ON, o, { cents: total - inBitcoin, note: "", by: "owner", emailBuyer: false })));
   assert.equal(both.filter((r) => r.ok).length, 1);
   assert.equal(await balance(cu), total - inBitcoin);
@@ -259,7 +259,8 @@ test("after an exchange, the bitcoin refund limit shrinks by what the exchange u
   const paid = await markPaid(env(), ON, (await getOrder(db as never, o.id))!);
   // 59.00: 20.00 from credit, 39.00 in bitcoin. An exchange used 30.00 of it.
   await db.prepare("INSERT INTO order_returns (order_id, lines, reason, note, restocked, refund_cents, author, created_at, exchange_order_id, credit_cents) VALUES (?1, '[]', 'other', '', 0, 0, 'owner', 0, 'gone', 3000)").bind(o.id).run();
-  assert.deepEqual(refundLeft(paid, [], 3000), { total: 2900, bitcoin: 900 });
+  const left = refundLeft(paid, [], undefined, 3000);
+  assert.deepEqual([left.total, left.bitcoin], [2900, 900]);
   assert.equal((await issueRefund(env(), ON, paid, { cents: 901, note: "", by: "owner", emailBuyer: false, fetchImpl: btc })).ok, false);
   assert.equal((await issueRefund(env(), ON, paid, { cents: 900, note: "", by: "owner", emailBuyer: false, fetchImpl: btc })).ok, true);
   assert.equal((await issueRefund(env(), ON, paid, { cents: 1, note: "", by: "owner", emailBuyer: false, fetchImpl: btc })).ok, false);

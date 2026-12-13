@@ -29,6 +29,7 @@ import { loadTaxRates, orderVatForCountry } from '../core/vat';
 import { IMAGE_REF_RE, keySlugSql, splitKey } from '../core/catalog';
 import { money, now } from './util';
 import { onOrderPaid } from './subscriptions';
+import { issueGiftCards } from './giftcards';
 import { digitalBlock, onPaidDigital, revokeAccess } from './digital';
 import { htmlCacheBump } from '../core/htmlCacheVersion';
 import { pickupFor } from './pickup';
@@ -53,19 +54,19 @@ export async function getOrder(db: D1Database, id: string): Promise<OrderView | 
 
 export async function getLines(db: D1Database, id: string): Promise<OrderLine[]> {
   const { results } = await db
-    .prepare(`SELECT l.slug, l.quantity, l.unit_price_cents, l.line_cents, l.variant_title, l.chosen_amount, l.chosen_unit, l.chosen_min, l.chosen_max, p.name AS pname, p.images AS pimages, p.weight_g AS pweight, p.kind AS pkind, v.image AS vimage, v.sku AS vsku
+    .prepare(`SELECT l.slug, l.quantity, l.unit_price_cents, l.line_cents, l.variant_title, l.chosen_amount, l.chosen_unit, l.chosen_min, l.chosen_max, l.gift_card, p.name AS pname, p.images AS pimages, p.weight_g AS pweight, p.kind AS pkind, v.image AS vimage, v.sku AS vsku
               FROM order_lines l
               LEFT JOIN products p ON p.slug = ${keySlugSql('l.slug')}
               LEFT JOIN product_variants v ON instr(l.slug, ':') > 0 AND v.product_slug = p.slug AND v.id = substr(l.slug, instr(l.slug, ':') + 1)
               WHERE l.order_id = ? ORDER BY l.slug`)
     .bind(id)
-    .all<Omit<OrderLine, 'name' | 'image' | 'weightG' | 'digital'> & { pname: string | null; pimages: string | null; pweight: number | null; pkind: string | null; vimage: string | null; vsku: string | null }>();
-  return results.map(({ pname, pimages, pweight, pkind, vimage, vsku, ...l }) => {
+    .all<Omit<OrderLine, 'name' | 'image' | 'weightG' | 'digital' | 'giftCard'> & { gift_card: number; pname: string | null; pimages: string | null; pweight: number | null; pkind: string | null; vimage: string | null; vsku: string | null }>();
+  return results.map(({ pname, pimages, pweight, pkind, vimage, vsku, gift_card, ...l }) => {
     let image: string | null = vimage && IMAGE_REF_RE.test(vimage) ? vimage : null;
     if (!image) try { const first = JSON.parse(pimages ?? '[]')[0]; image = typeof first === 'string' && IMAGE_REF_RE.test(first) ? first : null; } catch { /* none */ }
     const base = pname ?? splitKey(l.slug).slug;
     const digital = pkind === 'digital';
-    return { ...l, weightG: digital ? null : pweight ?? null, digital, sku: vsku ?? '', name: l.variant_title ? `${base} — ${l.variant_title}` : base, image };
+    return { ...l, weightG: digital ? null : pweight ?? null, digital, giftCard: gift_card === 1, sku: vsku ?? '', name: l.variant_title ? `${base} — ${l.variant_title}` : base, image };
   });
 }
 
@@ -310,7 +311,7 @@ async function onInvoiceApproved(env: Env, s: Settings, o: OrderView, rec: Issue
     const mode = (o.vat_mode ?? 'off') as 'off' | 'inclusive' | 'exclusive';
     const lines = await getLines(env.DB, o.id);
     const rates = await loadTaxRates(env.DB);
-    const vatFor = (ship: number) => orderVatForCountry(rates, mode, o.buyer_country, lines.map((l) => l.line_cents), o.discount_cents ?? 0, ship);
+    const vatFor = (ship: number) => orderVatForCountry(rates, mode, o.buyer_country, lines.map((l) => (l.giftCard ? 0 : l.line_cents)), o.discount_cents ?? 0, ship);
     let shipping = Math.max(0, approved + tender - o.total_cents);
     let vat = await vatFor(shipping);
     if (mode === 'exclusive') {
@@ -472,6 +473,8 @@ export async function markPaid(env: Env, s: Settings, o: OrderView, note = '', a
   const lines = await getLines(env.DB, o.id);
   // Digital products: downloads open, keys are assigned, and an order with nothing to ship is delivered now.
   const digital = await onPaidDigital(env, s, o, lines);
+  // Gift cards are made only now, and their codes emailed. A failure here is finished by the every-minute job.
+  if (lines.some((l) => l.giftCard)) await issueGiftCards(env, s, o.id).catch((e) => console.error('gift cards', o.id, e instanceof Error ? e.name : 'Error'));
   const paid = (await getOrder(env.DB, o.id))!;
   const block = digital.has ? await digitalBlock(env, o.id, 'email').catch(() => null) : null;
   // A pickup order is paid now: its pickup address, instructions and code go in this email (and never in an earlier one).

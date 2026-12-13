@@ -232,6 +232,8 @@ export interface OrderLine {
   weightG: number | null;
   /** A digital product: downloaded, never shipped. */
   digital: boolean;
+  /** This line sold gift cards (order_lines.gift_card): no VAT, no discount, and codes once paid. */
+  giftCard?: boolean;
   /**
    * Pay what you want (core/pwyw.ts): what the buyer chose for one item, in chosen_unit's minor units (cents of the
    * store currency, or sats), and the bounds it was accepted under. All null on a fixed-price line.
@@ -347,6 +349,8 @@ export interface Settings {
   tips_enabled: number;
   /** 1: customers with an account can hold store credit and spend it at checkout (lib/credit.ts). */
   store_credit: number;
+  /** 1: gift card products can be sold (lib/giftcards.ts). Cards already sold can be spent either way. */
+  gift_cards: number;
   /** Up to three suggested tip percentages, "5,10,15". */
   tip_percents: string;
   /** 1 = the buyer may also type their own tip amount. */

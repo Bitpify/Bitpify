@@ -4509,7 +4509,7 @@ console.log('Store credit');
   const full = JSON.parse(x.text);
   o = order(full.orderId);
   ok(x.status === 201 && o.status === 'paid' && !o.btcpay_invoice_id && (await invoices()).length === before && balance() === 21000 - o.tender_cents, 'covered in full: paid, no invoice', x.text);
-  ok((await cc.get(pathOf(full.checkoutUrl))).text.includes('Store credit'), 'the order page shows what credit paid');
+  ok((await cc.get(pathOf(full.checkoutUrl))).text.includes('Balance applied'), 'the order page shows what credit paid');
   const spent = o.tender_cents;
   await admin.post(`/admin/orders/${full.orderId}/refund`, { amount: (spent / 100).toFixed(2), note: 'back', method: 'bitcoin' });
   ok(!one(`SELECT 1 x FROM order_refunds WHERE order_id = '${full.orderId}'`), 'an order paid with credit is never refunded in bitcoin');
@@ -4526,9 +4526,110 @@ console.log('Store credit');
   await admin.post(`/admin/orders/${btc}/refund`, { amount: '5.00', method: 'credit' });
   ok(balance() === 21500, 'part of a bitcoin order goes to store credit');
 
+  // With exchanges: what a balance paid counts as paid, and an exchange uses it up like money.
+  x = await place({ useCredit: true });
+  const xo = JSON.parse(x.text).orderId;
+  await admin.post(`/admin/orders/${xo}/ship`, { carrier: 'usps', tracking: 'CREDIT-X' });
+  ok(order(xo).status === 'shipped' && order(xo).tender_cents > 0 && !order(xo).btcpay_invoice_id, 'an order paid from credit ships', JSON.stringify(order(xo)));
+  const swap = { [`ret_${slug}`]: '1', key_0: slug, qty_0: '1', reason: 'other' };
+  x = await admin.post(`/admin/orders/${xo}/exchange`, { ...swap, step: 'preview' });
+  const xh = Object.fromEntries([...x.text.matchAll(/name="(expect_due|expect_credit|seen)" value="(\d+)"/g)].map((m) => [m[1], m[2]]));
+  ok(xh.expect_due === '0' && xh.expect_credit === '4000', 'exchange: an equal swap of a credit-paid item costs nothing', JSON.stringify(xh));
+  await admin.post(`/admin/orders/${xo}/exchange`, { ...swap, ...xh, step: 'confirm' });
+  const paidFor = order(xo).tender_cents;
+  await admin.post(`/admin/orders/${xo}/refund`, { amount: (paidFor / 100).toFixed(2), method: 'credit' });
+  ok(!one(`SELECT 1 x FROM order_refunds WHERE order_id = '${xo}'`), 'exchange: what it used cannot also be refunded to credit');
+
   // Turned off again: hidden, and kept.
   await admin.post('/admin/settings/store-credit', {});
-  ok((await cc.get('/account/credit')).status === 404 && !(await cc.get('/shop/checkout')).text.includes('id="use-credit"') && balance() === 21500, 'turned off: hidden from customers, balances kept');
+  ok((await cc.get('/account/credit')).status === 404 && !(await cc.get('/shop/checkout')).text.includes('id="use-credit"') && balance() === 21500 - paidFor, 'turned off: hidden from customers, balances kept');
+}
+
+console.log('Gift cards');
+{
+  sql("DELETE FROM cms_login_attempts");
+  const pay = async (id) => { await mock(`/_set/${id}`, { status: 'Settled' }); await mock(`/_webhook/${id}`, { type: 'InvoiceSettled' }); };
+  const slug = 'gift-e2e', goods = 'gift-goods';
+  const EMAIL = 'gift.buyer@example.com';
+  const buyer = { ...shopOrder().buyer, email: EMAIL };
+  const shopper = new Browser();
+  const place = (lines, over = {}) => shopper.req('POST', '/api/cms/orders', { json: shopOrder({ lines, buyer, ...over }), origin: W });
+  const buys = [{ slug, qty: 1 }], wants = [{ slug: goods, qty: 1 }];
+  await admin.post('/admin/products/new', { ...newProduct, slug: goods, name: 'Gift Goods', price: '40.00', status: 'active', mintage: '' });
+  sql(`UPDATE stock SET qty = 20 WHERE slug = '${goods}'`);
+
+  // Off by default.
+  ok(!(await admin.get('/admin/products/new')).text.includes('value="gift"') && !(await shopper.get('/shop/checkout')).text.includes('id="gift-code"'), 'gift cards are off by default: no product kind, no code box');
+  await admin.post('/admin/settings/gift-cards', { gift_cards: '1' });
+  ok(!!one("SELECT 1 x FROM cms_activity WHERE what = 'Gift cards: on'") && (await admin.get('/admin/products/new')).text.includes('value="gift"'), 'the owner turns them on (logged)');
+  await admin.post('/admin/products/new', { ...newProduct, slug, name: 'Gift Card', price: '100.00', status: 'active', mintage: '', kind: 'gift' });
+  sql(`UPDATE stock SET qty = 20 WHERE slug = '${slug}'`);
+  ok(one(`SELECT kind || gift_card v FROM products WHERE slug = '${slug}'`)?.v === 'digital1', 'a gift card product is saved');
+
+  // Bought: nothing exists until it is paid.
+  let x = await place(buys);
+  const bought = JSON.parse(x.text).orderId;
+  ok(x.status === 201 && !one(`SELECT 1 x FROM gift_cards WHERE order_id = '${bought}'`), 'no card when the order is placed', x.text);
+  await pay(order(bought).btcpay_invoice_id);
+  const code = lastLink('\\b(?:[0-9A-Z]{5}-){3}[0-9A-Z]{5}\\b');
+  const card = one(`SELECT * FROM gift_cards WHERE order_id = '${bought}'`);
+  const balance = () => one(`SELECT COALESCE(SUM(amount_cents), 0) n FROM ledger_entries WHERE account = 'gift:${card.id}'`).n;
+  ok(!!code && card?.last4 === code.slice(-4) && balance() === 10000 && !JSON.stringify(card).includes(code.replace(/-/g, '')), 'paid: one card, emailed, only a hash kept', JSON.stringify(card));
+  ok((await shopper.get('/shop/checkout')).text.includes('id="gift-code"'), 'the checkout has a code box');
+  x = await place(buys, { giftCard: code });
+  ok(x.status === 400 && JSON.parse(x.text).field === 'balance', 'a gift card cannot buy a gift card', x.text);
+
+  // Spent: preview, then part of an order.
+  const preview = async (giftCard) => JSON.parse((await shopper.req('POST', '/api/cms/discounts/preview', { json: { lines: wants, country: 'Germany', giftCard }, origin: W })).text);
+  let p = await preview(code.toLowerCase());
+  ok(p.giftCents === p.grandTotalCents && p.dueCents === 0, 'the preview shows what the card pays', JSON.stringify(p));
+  p = await preview('AAAAA-AAAAA-AAAAA-AAAAA');
+  ok(p.giftError === 'invalid' && !p.giftCents, 'a wrong code is refused', JSON.stringify(p));
+  x = await place(wants, { giftCard: code });
+  const full = JSON.parse(x.text).orderId;
+  let o = order(full);
+  ok(x.status === 201 && o.status === 'paid' && !o.btcpay_invoice_id && balance() === 10000 - o.tender_cents, 'covered in full: paid with no invoice, the rest stays on the card', x.text);
+  const spent = o.tender_cents;
+  await admin.post(`/admin/orders/${full}/refund`, { amount: (spent / 100).toFixed(2), method: 'bitcoin' });
+  ok(!one(`SELECT 1 x FROM order_refunds WHERE order_id = '${full}'`), 'never refunded in bitcoin');
+  await admin.post(`/admin/orders/${full}/refund`, { amount: (spent / 100).toFixed(2), method: 'gift' });
+  ok(balance() === 10000, 'refunded back onto the card');
+
+  // Staff disable it; the answer is the same as for a wrong code.
+  await admin.post(`/admin/gift-cards/${card.id}/disable`, {});
+  x = await place(wants, { giftCard: code });
+  ok(x.status === 400 && JSON.parse(x.text).field === 'giftCard' && balance() === 10000, 'a disabled card cannot be spent', x.text);
+  await admin.post(`/admin/gift-cards/${card.id}/enable`, {});
+  x = await admin.get('/admin/gift-cards');
+  ok(x.status === 200 && x.text.includes(card.last4) && !x.text.includes(code), 'the list shows the last 4 characters only');
+
+  // Refunding the purchase: void first.
+  await admin.post(`/admin/orders/${bought}/refund`, { amount: '100.00', method: 'bitcoin' });
+  ok(!one(`SELECT 1 x FROM order_refunds WHERE order_id = '${bought}'`), 'the purchase is not refunded while the card can be spent');
+  await admin.post(`/admin/gift-cards/${card.id}/void`, {});
+  ok(balance() === 0 && !!one(`SELECT 1 x FROM cms_activity WHERE what LIKE 'Gift card%voided%'`), 'voided (logged)');
+
+  // With stacked discounts and exchanges: a card is never discounted, and its value can't also pay for a replacement.
+  await admin.post('/admin/discounts/new?type=order', dForm({ method: 'automatic', title: 'GiftTen', value: '10' }));
+  x = await place([...buys, ...wants]);
+  const mixed = JSON.parse(x.text).orderId;
+  ok(x.status === 201 && order(mixed).discount_cents === 400, 'a discount skips the gift card line', JSON.stringify(order(mixed)));
+  sql("DELETE FROM discounts WHERE title = 'GiftTen'");
+  await pay(order(mixed).btcpay_invoice_id);
+  await admin.post(`/admin/orders/${mixed}/ship`, { carrier: 'usps', tracking: 'GIFT-X' });
+  const goodsRefund = order(mixed).invoice_total_cents - 10000;
+  await admin.post(`/admin/orders/${mixed}/refund`, { amount: (goodsRefund / 100).toFixed(2), method: 'bitcoin' });
+  ok(one(`SELECT SUM(amount_cents) n FROM order_refunds WHERE order_id = '${mixed}'`)?.n === goodsRefund, 'everything but the card value is refundable', String(goodsRefund));
+  x = await admin.post(`/admin/orders/${mixed}/exchange`, { [`ret_${goods}`]: '1', key_0: goods, qty_0: '1', reason: 'other', step: 'preview' });
+  ok(/name="expect_credit" value="0"/.test(x.text) && /name="expect_due" value="4000"/.test(x.text), 'exchange: after the goods were refunded, the card value pays for nothing');
+
+  // Guessing is limited.
+  sql("DELETE FROM cms_login_attempts");
+  let last;
+  for (let i = 0; i < 11; i++) last = await preview(`AAAAA-AAAAA-AAAAA-AAAA${i % 10}`);
+  ok(last.giftError === 'rate', 'wrong codes are rate limited', JSON.stringify(last));
+  sql("DELETE FROM cms_login_attempts");
+  await admin.post('/admin/settings/gift-cards', {});
 }
 
 // Exit only once stdout has drained: in CI stdout is a pipe, and process.exit() right after a large

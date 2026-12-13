@@ -23,7 +23,7 @@ import { btcpayReady, ensureInvoice } from './autoInvoice';
 import { exchangeEmail, orderLang, sendMail } from './mail';
 import { addEvent, getLines, getOrder, orderLink } from './orders';
 import { orderSealKeys } from './pii';
-import { exchangedCents, listRefunds, refundedCents } from './refunds';
+import { exchangedCents, giftContext, listRefunds, refundedCents } from './refunds';
 import { money } from './util';
 import { emitWebhook } from './webhooks';
 
@@ -84,6 +84,7 @@ export type Quote = ExchangeMoney & {
   replacement: (ItemQty & { name: string; lineCents: number })[];
   subtotalCents: number;
   seen: number;
+  lockedCents: number;
   tax: { mode: TaxMode; rateBps: number; vatCents: number };
 };
 
@@ -125,9 +126,12 @@ export async function quoteExchange(db: D1Database, s: Settings, o: OrderView, i
   }
   const mode = taxMode(s);
   const rates = await loadTaxRates(db);
-  const spent = refundedCents(await listRefunds(db, o.id)) + await exchangedCents(db, o.id);
+  // Value still out on gift cards this order bought can't pay for a replacement too.
+  const locked = (await giftContext(db, o.id)).lockedCents;
+  const spent = refundedCents(await listRefunds(db, o.id)) + await exchangedCents(db, o.id) + locked;
   const m = priceExchange({
-    bought: lines.map((l) => ({ slug: l.slug, quantity: l.quantity, lineCents: l.line_cents })),
+    // Gift card lines are never discounted, so none of the order's discount belongs to them.
+    bought: lines.map((l) => ({ slug: l.slug, quantity: l.quantity, lineCents: l.giftCard ? 0 : l.line_cents })),
     orderDiscountCents: o.discount_cents ?? 0,
     returned,
     soldTax: { mode: (o.vat_mode ?? 'off') as TaxMode, rateBps: o.vat_rate_bps ?? 0 },
@@ -140,7 +144,7 @@ export async function quoteExchange(db: D1Database, s: Settings, o: OrderView, i
   return {
     ok: true,
     quote: {
-      ...m, returned: named, replacement, seen: rows.length,
+      ...m, lockedCents: locked, returned: named, replacement, seen: rows.length,
       subtotalCents: replacement.reduce((n, l) => n + l.lineCents, 0),
       tax: { mode, rateBps: vat.rateBps, vatCents: vat.vatCents },
     },
@@ -208,7 +212,7 @@ export async function createExchange(env: Env, s: Settings, o: OrderView, input:
              OR (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1) + ${exchangedSql} > ?3
              OR ${overReturnedSql}
              OR (SELECT subtotal_cents FROM orders WHERE id = ?4) <> ?5`,
-      ).bind(o.id, quote.seen + 1, paidCents(o), id, quote.subtotalCents),
+      ).bind(o.id, quote.seen + 1, paidCents(o) - quote.lockedCents, id, quote.subtotalCents),
       db.prepare('INSERT INTO cms_order_meta (order_id, source, shipping_cents, paid_at, customer_id, updated_at) VALUES (?1, \'admin\', 0, ?2, ?3, ?4)')
         .bind(id, free ? at : null, o.customer_id ?? null, at),
       ...(free ? [db.prepare("UPDATE orders SET status = 'paid' WHERE id = ?1").bind(id)] : []),

@@ -34,6 +34,7 @@ import { withSecrets } from './lib/secrets';
 import { STORE_CSS_URL, stylesheet } from './views/assets';
 import { sendOrderEmails } from './lib/orderEmails';
 import { runSubscriptions } from './lib/subscriptions';
+import { issuePendingGiftCards } from './lib/giftcards';
 import { click, resendWebhook, runAutomations } from './lib/email';
 import { sendReviewRequests } from './lib/reviews';
 import { deliverDueWebhooks } from './lib/webhooks';
@@ -319,6 +320,7 @@ async function scheduled(ev: ScheduledController, env: Env) {
     return 0;
   });
   if (released > 0) console.log('released stock for expired invoices', released);
+  await issuePendingGiftCards(env, s).catch((e) => console.error('gift cards', e instanceof Error ? e.name : 'Error'));
   if (!suspended) await runSubscriptions(env, s, t).catch((e) => console.error('subscriptions', e instanceof Error ? e.name : 'Error'));
   await deliverDueWebhooks(env).catch((e) => console.error('webhooks', e instanceof Error ? e.name : 'Error'));
   if (minute % 5 === 0) await sendOrderEmails(env, s, t).catch((e) => console.error('order emails', e instanceof Error ? e.name : 'Error'));

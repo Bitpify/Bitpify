@@ -48,6 +48,9 @@ test("areas map to their paths, and exports need the area and export", () => {
   assert.equal(allowed(staff("credit"), "/customers/credit", "POST"), false);
   assert.equal(allowed(staff("customers,credit"), "/customers/credit", "POST"), true);
   assert.equal(required("/settings/store-credit"), "owner");
+  assert.deepEqual(required("/gift-cards/abc/void"), ["credit"]);
+  assert.equal(allowed(staff("orders"), "/gift-cards", "GET"), false);
+  assert.equal(required("/settings/gift-cards"), "owner");
 });
 
 test("prefixes match whole segments only", () => {

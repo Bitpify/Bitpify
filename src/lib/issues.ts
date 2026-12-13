@@ -19,7 +19,7 @@ import type { Env, Issue, OrderView, Settings } from '../types';
 import { createRefund, type RefundVariant } from './btcpay';
 import { appOfShop, noRefundMessage } from './paymentApp';
 import { refundEmail, sendMail } from './mail';
-import { addEvent, closeOrder, getOrder, ISSUE_LABELS, markPaid } from './orders';
+import { addEvent, closeOrder, getOrder, ISSUE_LABELS, markPaid, getLines } from './orders';
 import { now } from './util';
 
 export type IssueAction = 'accept' | 'refund' | 'resolve';
@@ -72,6 +72,8 @@ export async function resolveIssue(env: Env, o: OrderView, note: string, by: str
 export async function acceptUnderpayment(env: Env, s: Settings, o: OrderView, note: string, by: string): Promise<Result> {
   if (!issueActions(o).includes('accept')) return { ok: false, error: 'Only an unpaid order with an underpayment can be accepted.' };
   const reason = note.trim() ? `accepted underpayment: ${note.trim().slice(0, 200)}` : 'accepted underpayment';
+  // A gift card is only made for an order paid in full: its value is money the shop then owes.
+  if ((await getLines(env.DB, o.id)).some((l) => l.giftCard)) return { ok: false, error: 'This order buys a gift card, so it can’t be accepted short. Refund the partial payment, or wait for the rest.' };
   // Resolve first: if two people press it, only one marks the order paid.
   if (!(await settle(env, o, `Underpayment accepted${note.trim() ? ` (${note.trim().slice(0, 200)})` : ''}`, by))) return { ok: false, error: 'This issue was resolved meanwhile.' };
   await markPaid(env, s, (await getOrder(env.DB, o.id))!, reason, by);
