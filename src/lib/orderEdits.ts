@@ -463,7 +463,7 @@ export async function applyChangeInvoice(env: Env, s: Settings, edit: EditRow, i
   }
 }
 
-/** The owner drops a waiting change. Refused while a payment for it is on its way. */
+/** The owner drops a waiting change. Refused while a payment of the amount due is on its way; any other amount goes to Payment issues. */
 export async function cancelChange(env: Env, s: Settings, orderId: string, author: string, fetchImpl?: typeof fetch): Promise<{ ok: true } | { ok: false; error: string }> {
   const edit = await pendingChange(env.DB, orderId);
   if (!edit) return { ok: false, error: 'No change is waiting for payment on this order.' };
@@ -511,6 +511,8 @@ export async function refreshChange(env: Env, s: Settings, orderId: string, minA
     await checked();
     if (inv) await applyChangeInvoice(env, s, edit, inv);
   } catch (e) {
+    // Stamped too, so one invoice that always fails does not stay at the head of the cron's queue.
+    await checked();
     console.error('change refresh failed', orderId, e instanceof Error ? e.name : 'Error');
   }
 }

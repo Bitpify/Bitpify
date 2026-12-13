@@ -20,6 +20,8 @@ test("unknown admin paths are owner-only (fail closed)", () => {
   const all = staff(PERMISSIONS.map(([p]) => p).join(","));
   assert.equal(allowed(all, "/something-new"), false);
   assert.equal(allowed(all, "/settings/staff/add"), false);
+  assert.equal(required("/settings/custom-fields"), "owner");
+  assert.equal(allowed(all, "/settings/custom-fields"), false);
 });
 
 test("every staff member opens home, search, the settings index and their own sign-in settings", () => {
