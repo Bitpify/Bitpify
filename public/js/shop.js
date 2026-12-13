@@ -69,6 +69,25 @@ function safeUrl(u) {
     if (f && f.dataset && f.dataset.confirm && !confirm(f.dataset.confirm)) e.preventDefault();
   });
 
+  // Header sub-menus are <details>: also close them on a click elsewhere and on Escape.
+  function closeDrops(keep) {
+    document.querySelectorAll('.t-drop[open]').forEach(function (d) { if (d !== keep) d.open = false; });
+  }
+  document.addEventListener('click', function (e) { closeDrops(e.target.closest && e.target.closest('.t-drop')); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    var open = document.querySelector('.t-drop[open]');
+    if (!open) return;
+    var inside = open.contains(document.activeElement);
+    closeDrops(null);
+    if (inside) open.querySelector('summary').focus();
+  });
+  // Tabbing out of an open sub-menu closes it too.
+  document.addEventListener('focusout', function (e) {
+    var d = e.target.closest && e.target.closest('.t-drop');
+    if (d && e.relatedTarget && !d.contains(e.relatedTarget)) d.open = false;
+  });
+
   // "Buy again" on an account order: put its lines in the cart (slug~qty,…) and open it.
   // The cart page caps to stock and the server re-prices at checkout.
   document.addEventListener('click', function (e) {

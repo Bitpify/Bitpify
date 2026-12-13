@@ -26,7 +26,7 @@ import { roundRating } from '../core/reviews';
 import { ContactForm } from '../views/contact';
 import { imageSrcSet, SIZES } from '../core/images';
 import { countParts } from './figures';
-import { SOCIAL, videoSource, type Group, type Node, type Theme } from './schema';
+import { SOCIAL, videoSource, type Group, type Link, type Node, type Theme } from './schema';
 import { themeCss, THEME_CSS } from './css';
 import { dateLocale, t } from '../i18n/index.ts';
 
@@ -895,17 +895,32 @@ const AnnouncementBar: SectionFC = ({ n, ctx }) => {
 const Header: SectionFC = ({ n, ctx }) => {
   const s = n.settings;
   const logo = logoUrl(ctx.theme);
-  const links = s.menu as { label: string; url: string }[];
+  const links = s.menu as Link[];
   const isOn = (url: string) => (ctx.active === 'shop' && url === '/shop' ? 'on' : '');
   return (
     <header id={`s-${n.id}`} class={`t-header scheme-${s.color_scheme}${s.sticky ? ' sticky' : ''}${s.show_line ? ' line' : ''}${s.logo_position === 'center' ? ' center' : ''}`} {...ed(ctx, 'section', n)}>
       <div class="t-wrap">
         <details class="t-menu">
           <summary aria-label={t('Menu')}><Icon name="menu" /></summary>
-          <nav class="t-menu-panel" aria-label={t('Menu')}>{links.map((l) => <a href={l.url} aria-current={isOn(l.url) ? 'true' : undefined}>{l.label}</a>)}</nav>
+          <nav class="t-menu-panel" aria-label={t('Menu')}>{links.map((l) => (<>
+            <a href={l.url} aria-current={isOn(l.url) ? 'true' : undefined}>{l.label}</a>
+            {l.links?.map((k) => <a class="sub" href={k.url} aria-current={isOn(k.url) ? 'true' : undefined}>{k.label}</a>)}
+          </>))}</nav>
         </details>
         <a href="/" class="t-logo">{logo ? <img src={logo} srcset={imageSrcSet(logo) || undefined} sizes={imageSrcSet(logo) ? SIZES.logo : undefined} alt={ctx.settings.store_name} /> : ctx.settings.store_name}</a>
-        <nav class="t-nav" aria-label={t('Main')}>{links.map((l) => <a href={l.url} class={isOn(l.url)} aria-current={isOn(l.url) ? 'true' : undefined}>{l.label}</a>)}</nav>
+        <nav class="t-nav" aria-label={t('Main')}>{links.map((l) => {
+          const a = <a href={l.url} class={isOn(l.url)} aria-current={isOn(l.url) ? 'true' : undefined}>{l.label}</a>;
+          // The link stays a link; the arrow next to it opens the sub-links (no script needed; one open at a time).
+          return l.links?.length ? (
+            <span class="t-nav-item">
+              {a}
+              <details class="t-drop" name="t-drop">
+                <summary aria-label={t('Show the {name} menu', { name: l.label })}></summary>
+                <ul>{l.links.map((k) => <li><a href={k.url} class={isOn(k.url)} aria-current={isOn(k.url) ? 'true' : undefined}>{k.label}</a></li>)}</ul>
+              </details>
+            </span>
+          ) : a;
+        })}</nav>
         <div class="s-icons">
           {s.show_search !== false ? <a class={`s-icon${ctx.active === 'search' ? ' on' : ''}`} href="/search" aria-label={t('Search')}><Icon name="search" /></a> : null}
           {s.show_account !== false ? <a class={`s-icon${ctx.active === 'account' ? ' on' : ''}`} href={ctx.customer ? '/account' : '/account/login'} aria-label={ctx.customer ? t('Your account') : t('Sign in')}><Icon name="user" /></a> : null}

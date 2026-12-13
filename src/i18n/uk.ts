@@ -854,4 +854,5 @@ export const uk: Record<string, string> = {
   "Write a message first.": "Спершу напишіть повідомлення.",
   "Too many messages from here just now. Try again in a while.": "Забагато повідомлень звідси. Спробуйте трохи пізніше.",
   "Your message couldn’t be sent. Please write to {email} instead.": "Не вдалося надіслати повідомлення. Напишіть, будь ласка, на {email}.",
+  "Show the {name} menu": "Показати меню «{name}»",
 };

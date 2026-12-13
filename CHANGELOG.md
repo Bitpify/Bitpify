@@ -5,6 +5,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 ## Unreleased
 
 ### Added
+- **Nested menus.** A link in the header menu can have up to 8 sub-links (one level). On a computer an arrow beside the link opens them, and the link itself still works; on a phone they are listed, indented, in the menu. Add them in the theme editor under *Header → Menu → Add sub-link*. Footer menus stay one level. Existing menus need no change. No migration.
 - **Contact form.** A theme section, *Contact form*, for the home page or a page template: make a custom template in the theme editor, add the section, and give your Contact page that template. A shopper sends their name (optional), email and message; it is emailed to the store's contact address with the shopper as the reply address, and **nothing is stored** in the shop. It has a honeypot, the Turnstile check and an attempt limit, answers only while the live theme shows the section, and works in all seven storefront languages. It needs email sending and Turnstile set up. No migration. If you use the rate-limit rule from the install steps, add `/contact` to it.
 
 ### Security
