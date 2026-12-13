@@ -31,6 +31,23 @@ test("every setting in every schema has a usable default", () => {
   }
 });
 
+test("header menu: one level of sub-links, cleaned like links; footer menus stay flat", () => {
+  const t = clone(base);
+  const header = t.groups.header.find((n) => n.type === "header")!;
+  header.settings.menu = [{ label: "Shop", url: "/shop", links: [
+    { label: "Coins", url: "/collections/coins", links: [{ label: "Too deep", url: "/x" }] },
+    { label: "Bad", url: "javascript:alert(1)" },
+    ...Array.from({ length: 12 }, (_, i) => ({ label: `More ${i}`, url: "/shop" })),
+  ] }];
+  const menu = normalizeTheme(t, base).groups.header.find((n) => n.type === "header")!.settings.menu;
+  assert.equal(menu[0].links.length, 7, "eight are read, the unsafe one is dropped");
+  assert.deepEqual(menu[0].links[0], { label: "Coins", url: "/collections/coins" }, "no third level");
+  const footer = t.groups.footer.flatMap((n) => n.blocks ?? []).find((b) => b.type === "links")!;
+  footer.settings.links = [{ label: "A", url: "/a", links: [{ label: "B", url: "/b" }] }];
+  const out = normalizeTheme(t, base).groups.footer.flatMap((n) => n.blocks ?? []).find((b) => b.type === "links")!;
+  assert.deepEqual(out.settings.links, [{ label: "A", url: "/a" }]);
+});
+
 test("links: site paths, https, mailto and anchors only", () => {
   assert.equal(safeUrl("/shop"), "/shop");
   assert.equal(safeUrl("https://example.com/a?b=1"), "https://example.com/a?b=1");

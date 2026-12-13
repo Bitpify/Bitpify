@@ -36,7 +36,7 @@ export type Setting =
   | { id: string; type: 'collection'; label: string; info?: string }
   | { id: string; type: 'collections'; label: string; max: number; info?: string }
   | { id: string; type: 'blog'; label: string; info?: string }
-  | { id: string; type: 'links'; label: string; max: number; info?: string }
+  | { id: string; type: 'links'; label: string; max: number; info?: string; /** How many sub-links each link may have (one level only). */ sub?: number }
   | { id: string; type: 'css'; label: string; info?: string }
   | { id: string; type: 'header'; label: string };
 
@@ -62,7 +62,7 @@ export type SectionSchema = {
   blocks?: BlockSchema[];
 };
 
-export type Link = { label: string; url: string };
+export type Link = { label: string; url: string; links?: Link[] };
 export type Node = { id: string; type: string; hidden?: boolean; settings: Record<string, any>; blocks?: Node[] };
 export type Scheme = { id: string; name: string; background: string; text: string; accent: string; accentText: string };
 export type CustomFont = { id: string; name: string; ref: string };
@@ -218,7 +218,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
     settings: [
       scheme('scheme-1'),
       { id: 'logo_position', type: 'select', label: 'Logo position', options: opts(['left', 'Left'], ['center', 'Center']), default: 'left' },
-      { id: 'menu', type: 'links', label: 'Menu', max: 8, info: 'Paths like /shop, or full https:// links.' },
+      { id: 'menu', type: 'links', label: 'Menu', max: 8, sub: 8, info: 'Paths like /shop, or full https:// links. Sub-links open under their link.' },
       { id: 'show_search', type: 'checkbox', label: 'Show search icon', default: true },
       { id: 'show_account', type: 'checkbox', label: 'Show account icon', default: true },
       { id: 'show_cart', type: 'checkbox', label: 'Show cart icon', default: true, info: 'Turn off for a site that sells nothing, such as a company or project site.' },
@@ -734,12 +734,23 @@ function coerce(s: Setting, v: unknown, ctx: Ctx): unknown {
     case 'collection': return typeof v === 'string' && SLUG_RE.test(v) ? v : '';
     case 'blog': return typeof v === 'string' && SLUG_RE.test(v) ? v : '';
     case 'collections': return Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && SLUG_RE.test(x)))].slice(0, s.max) : [];
-    case 'links': return Array.isArray(v)
-      ? v.slice(0, s.max).map((l: any) => ({ label: oneLine(l?.label, 60), url: safeUrl(l?.url) })).filter((l) => l.label && l.url)
-      : [];
+    case 'links': return links(v, s.max, s.sub ?? 0);
     case 'css': return sanitizeCss(v);
     case 'header': return undefined;
   }
+}
+
+/** Cleaned links; a link without a label or a safe address is dropped, with its sub-links. */
+function links(v: unknown, max: number, sub: number): Link[] {
+  if (!Array.isArray(v)) return [];
+  const out: Link[] = [];
+  for (const l of v.slice(0, max)) {
+    const label = oneLine(l?.label, 60), url = safeUrl(l?.url);
+    if (!label || !url) continue;
+    const children = sub ? links(l?.links, sub, 0) : [];
+    out.push(children.length ? { label, url, links: children } : { label, url });
+  }
+  return out;
 }
 
 /** Custom CSS can't contain `<` (so it can never close its <style> tag) or @import. */

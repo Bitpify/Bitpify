@@ -791,14 +791,24 @@
     return h('div', { class: 'f' }, h('span', { class: 'lbl', text: def.label }), h('div', { class: 'list' }, rows, add), def.info ? h('span', { class: 'info', text: def.info }) : null);
   }
   function linksField(def, list, key, onset) {
-    var rows = list.map(function (l, i) {
-      var upd = function (k, val) { var c = clone(list); c[i][k] = val; onset(c, { key: key + ':' + i + ':' + k, structure: false }); };
-      return h('div', { class: 'li' },
+    // at = [i] for a link, [i, j] for its j-th sub-link.
+    var siblings = function (c, at) { return at.length === 1 ? c : c[at[0]].links; };
+    var change = function (fn) { var c = clone(list); fn(c); onset(c, { key: '', panel: true }); };
+    var row = function (l, at) {
+      var n = at[at.length - 1];
+      var upd = function (k, val) { var c = clone(list); siblings(c, at)[n][k] = val; onset(c, { key: key + ':' + at.join(':') + ':' + k, structure: false }); };
+      return h('div', { class: at.length > 1 ? 'li sub' : 'li' },
         h('div', { class: 'grow' },
           h('input', { type: 'text', value: l.label, placeholder: 'Label', maxlength: 60, 'aria-label': 'Link label', oninput: function (e) { upd('label', e.target.value); } }),
           h('input', { type: 'text', value: l.url, list: 'te-links', placeholder: '/shop or https://…', maxlength: 300, 'aria-label': 'Link address', oninput: function (e) { upd('url', e.target.value); } })),
-        h('button', { type: 'button', class: 'mini', 'aria-label': 'Move up', disabled: i === 0, onclick: function () { var c = clone(list); c.splice(i - 1, 0, c.splice(i, 1)[0]); onset(c, { key: '', panel: true }); } }, icon('up')),
-        h('button', { type: 'button', class: 'mini', 'aria-label': 'Remove link', onclick: function () { var c = clone(list); c.splice(i, 1); onset(c, { key: '', panel: true }); } }, icon('x')));
+        h('button', { type: 'button', class: 'mini', 'aria-label': 'Move up', disabled: n === 0, onclick: function () { change(function (c) { var s = siblings(c, at); s.splice(n - 1, 0, s.splice(n, 1)[0]); }); } }, icon('up')),
+        h('button', { type: 'button', class: 'mini', 'aria-label': 'Remove link', onclick: function () { change(function (c) { siblings(c, at).splice(n, 1); }); } }, icon('x')));
+    };
+    var rows = list.map(function (l, i) {
+      if (!def.sub) return row(l, [i]);
+      var kids = l.links || [];
+      return h('div', { class: 'list' }, row(l, [i]), kids.map(function (k, j) { return row(k, [i, j]); }),
+        h('button', { type: 'button', class: 'add block', disabled: kids.length >= def.sub, onclick: function () { change(function (c) { c[i].links = (c[i].links || []).concat([{ label: 'New link', url: '/' }]); }); } }, icon('plus'), 'Add sub-link'));
     });
     return h('div', { class: 'f' }, h('span', { class: 'lbl', text: def.label }),
       h('div', { class: 'list' }, rows,

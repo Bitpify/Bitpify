@@ -100,6 +100,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--sel);box-shadow:0 0 0
 .li img{width:30px;height:30px;border-radius:5px;object-fit:contain;background:var(--surface-2)}
 .li .grow{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
 .li .grow input{height:28px}
+.li.sub{margin-left:20px}
 .mini{border:0;background:none;color:var(--text-2);width:24px;height:24px;border-radius:6px;cursor:pointer;display:grid;place-items:center;padding:0;flex:none}
 .mini:hover{background:var(--surface-3);color:var(--text)}
 .mini[disabled]{opacity:.3;cursor:default}

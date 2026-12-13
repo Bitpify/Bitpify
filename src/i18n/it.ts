@@ -854,4 +854,5 @@ export const it: Record<string, string> = {
   "Write a message first.": "Scrivi prima un messaggio.",
   "Too many messages from here just now. Try again in a while.": "Troppi messaggi da qui in questo momento. Riprova più tardi.",
   "Your message couldn’t be sent. Please write to {email} instead.": "Non è stato possibile inviare il messaggio. Scrivi a {email}.",
+  "Show the {name} menu": "Mostra il menu {name}",
 };

@@ -170,6 +170,15 @@ html:not(.js) .t-announce-items > :first-child{display:block}
 .t-nav{display:flex;gap:20px;flex-wrap:wrap}
 .t-nav a{color:var(--text-2);font-weight:550}
 .t-nav a:hover,.t-nav a.on{color:var(--text)}
+.t-nav-item{position:relative;display:flex;align-items:center;gap:2px}
+.t-drop summary{list-style:none;cursor:pointer;width:24px;height:24px;display:grid;place-items:center;border-radius:6px;color:var(--text-2)}
+.t-drop summary::-webkit-details-marker{display:none}
+.t-drop summary::after{content:'';width:6px;height:6px;margin-top:-3px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.t-drop[open] summary::after{margin-top:3px;transform:rotate(225deg)}
+.t-drop summary:hover{color:var(--text)}
+.t-drop ul{position:absolute;left:-10px;top:calc(100% + 8px);z-index:40;min-width:200px;max-width:280px;margin:0;padding:6px;list-style:none;background:var(--bg);border:1px solid var(--border);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.18)}
+.t-drop li a{display:block;padding:8px 10px;border-radius:8px}
+.t-drop li a:hover{background:var(--surface)}
 .t-header .s-icons{margin-left:auto}
 .t-header.center .t-wrap{display:grid;grid-template-columns:1fr auto 1fr}
 .t-header.center .t-logo{grid-column:2;grid-row:1;justify-content:center}
@@ -181,6 +190,7 @@ html:not(.js) .t-announce-items > :first-child{display:block}
 .t-menu summary svg{width:22px;height:22px}
 .t-menu-panel{position:absolute;left:0;right:0;top:100%;padding:12px 20px 20px;background:var(--bg);border-bottom:1px solid var(--border);display:flex;flex-direction:column}
 .t-menu-panel a{padding:12px 0;border-bottom:1px solid var(--border);color:var(--text);font-size:16px;font-weight:600}
+.t-menu-panel a.sub{padding-left:18px;font-size:15px;font-weight:500;color:var(--text-2)}
 .t-social{display:flex;gap:10px;flex-wrap:wrap}
 .t-social a{display:grid;place-items:center;width:32px;height:32px;border-radius:999px;color:var(--text-2)}
 .t-social a:hover{color:var(--text);background:var(--surface-2)}

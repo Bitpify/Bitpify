@@ -2144,6 +2144,21 @@ console.log('Contact form');
   sql('DELETE FROM cms_login_attempts');
 }
 
+// ── Nested header menu ──
+{
+  const before = structuredClone(t4.groups.header);
+  const hd = t4.groups.header.find((n) => n.type === 'header');
+  hd.settings.menu = [{ label: 'Shop', url: '/shop', links: [{ label: 'Silver <b>', url: '/shop?sort=new' }, { label: 'Bad', url: 'javascript:alert(1)' }] }, { label: 'Paying', url: '/pay-with-bitcoin' }];
+  await admin.req('POST', '/admin/theme/draft', { json: t4 });
+  await admin.post('/admin/theme/publish', {});
+  r = await visitor.get('/shop');
+  ok(r.text.includes('class="t-drop"') && r.text.includes('aria-label="Show the Shop menu"') && r.text.includes('Silver &lt;b&gt;') && !r.text.includes('javascript:alert'), 'a header link shows its sub-links, escaped, with unsafe ones dropped');
+  ok((r.text.match(/class="t-drop"/g) ?? []).length === 1 && r.text.includes('class="sub"'), 'only links with sub-links get the arrow; the phone menu lists them indented');
+  t4.groups.header = before;
+  await admin.req('POST', '/admin/theme/draft', { json: t4 });
+  await admin.post('/admin/theme/publish', {});
+}
+
 // ── Cart drawer ──
 r = await visitor.get('/shop/silver-bar-1oz');
 ok(!r.text.includes('data-cart-drawer') && r.text.includes('data-cart-link'), 'by default the cart is a page: no drawer markup, and the header link is ready for one');
