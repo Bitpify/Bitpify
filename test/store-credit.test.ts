@@ -259,7 +259,8 @@ test("after an exchange, the bitcoin refund limit shrinks by what the exchange u
   const paid = await markPaid(env(), ON, (await getOrder(db as never, o.id))!);
   // 59.00: 20.00 from credit, 39.00 in bitcoin. An exchange used 30.00 of it.
   await db.prepare("INSERT INTO order_returns (order_id, lines, reason, note, restocked, refund_cents, author, created_at, exchange_order_id, credit_cents) VALUES (?1, '[]', 'other', '', 0, 0, 'owner', 0, 'gone', 3000)").bind(o.id).run();
-  assert.deepEqual(refundLeft(paid, [], 3000), { total: 2900, bitcoin: 900 });
+  const left = refundLeft(paid, [], undefined, 3000);
+  assert.deepEqual([left.total, left.bitcoin], [2900, 900]);
   assert.equal((await issueRefund(env(), ON, paid, { cents: 901, note: "", by: "owner", emailBuyer: false, fetchImpl: btc })).ok, false);
   assert.equal((await issueRefund(env(), ON, paid, { cents: 900, note: "", by: "owner", emailBuyer: false, fetchImpl: btc })).ok, true);
   assert.equal((await issueRefund(env(), ON, paid, { cents: 1, note: "", by: "owner", emailBuyer: false, fetchImpl: btc })).ok, false);

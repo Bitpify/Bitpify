@@ -209,7 +209,7 @@ export async function issueRefund(
      SELECT ?1, ?2, ?3, '', '', ?4, ?5, ?6
      WHERE (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1) + ${exchangedSql} + ?2 <= ?7
        AND (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1 AND method = 'bitcoin') + ${exchangedSql} + ?2 <= ?8
-       AND (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1 AND method <> 'gift') + ?2 <= ?7 - ${PAID_BY_CARD_SQL} - ${LOCKED_SQL}
+       AND (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1 AND method <> 'gift') + ${exchangedSql} + ?2 <= ?7 - ${PAID_BY_CARD_SQL} - ${LOCKED_SQL}
      RETURNING id`,
   ).bind(o.id, check.cents, CURRENCY, opts.note.slice(0, 300), opts.by, Date.now(), total, paidInBitcoin).first<{ id: number }>();
   if (!claim) return { ok: false, error: 'That is more than is left to refund: another refund was recorded meanwhile. Reload the order and check what is left.' };

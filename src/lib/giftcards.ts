@@ -5,6 +5,8 @@
  * Gift cards (migrations/0061), balances on the ledger of core/ledger.ts. A card is made only for a paid order, its
  * code is emailed once and never stored: the database keeps a keyed hash and the last 4 characters.
  */
+import { notifyOwner } from '../core/notify';
+import { CMS_URL } from '../core/store';
 import { CURRENCY } from '../core/catalog';
 import { balanceOf, giftAccount } from '../core/ledger';
 import { claimIpSlot } from '../core/placeOrder';
@@ -86,6 +88,8 @@ async function emailCodes(env: Env, s: Settings, o: OrderView, cards: { id: stri
   await addEvent(env.DB, o.id, 'email', m.ok
     ? `Gift card${cards.length === 1 ? '' : 's'} emailed to the buyer`
     : `Gift card email failed: ${m.error}. Use "Send a new code" on the card.`);
+  // The buyer has paid and has no code, and nothing sends it again by itself: tell the owner.
+  if (!m.ok) await notifyOwner(env, { title: `⚠️ ${o.id}: gift card not sent`, body: `${o.id} is paid, but the gift card email failed. Use "Send a new code" on the card.\n${CMS_URL}/admin/orders/${o.id}` });
   return m.ok;
 }
 

@@ -497,10 +497,13 @@ export async function placeOrder(input: {
   // smaller amount to pay. The server decides how much (core/ledger.ts); the browser sends no figure.
   const tenderAccounts: string[] = [];
   // Gift cards on sale: only while the shop sells them, and paid in bitcoin only (a balance never buys a new card).
-  const giftLine = parsed.lines.find((l) => products.get(splitKey(l.slug).slug)!.giftCard);
-  if (giftLine) {
-    const p = products.get(splitKey(giftLine.slug).slug)!;
-    if (!giftCardsOn(taxSettings) || giftLine.plan != null || p.pwyw || p.priceUnit === "btc") return json(400, { error: "invalid", field: "lines.slug", slug: giftLine.slug });
+  const giftLines = parsed.lines.filter((l) => products.get(splitKey(l.slug).slug)!.giftCard);
+  if (giftLines.length) {
+    const bad = giftLines.find((l) => {
+      const p = products.get(splitKey(l.slug).slug)!;
+      return !giftCardsOn(taxSettings) || l.plan != null || p.pwyw || p.priceUnit === "btc";
+    });
+    if (bad) return json(400, { error: "invalid", field: "lines.slug", slug: bad.slug });
     if (parsed.useCredit || parsed.giftCode) return json(400, { error: "invalid", field: "balance", message: "Gift cards are paid in Bitcoin: store credit and gift cards can’t be used on an order that buys one." });
   }
   // A wrong, spent or disabled code all get the same answer (lib/giftcards.ts). The card is spent before store credit.
