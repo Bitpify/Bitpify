@@ -4,6 +4,9 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+### Added
+- **Contact form.** A theme section, *Contact form*, for the home page or a page template: make a custom template in the theme editor, add the section, and give your Contact page that template. A shopper sends their name (optional), email and message; it is emailed to the store's contact address with the shopper as the reply address, and **nothing is stored** in the shop. It has a honeypot, the Turnstile check and an attempt limit, answers only while the live theme shows the section, and works in all seven storefront languages. It needs email sending and Turnstile set up. No migration. If you use the rate-limit rule from the install steps, add `/contact` to it.
+
 ### Security
 - Supply-chain review (2026-12-11): Dependabot now waits 7 days before proposing a new version; the threat model has a supply-chain section and two new operator assumptions (the deploy computer and Cloudflare token, and keeping BTCPay Server updated); the README security list mentions both.
 - *Test connection* now reads the BTCPay Server's version (`GET /api/v1/server/info`) and adds a short note: a server older than 2.4.2, the releases used in the August and November 2026 wallet thefts, is shown first and says to update it now; a newer one says to keep it on the latest release; if the key may not read the version, the note says so. It is a note only: an old server is still saved, nothing is blocked, and only a version number Bitpify parsed itself is shown. Nothing changes for OpenTill. Raise `BTCPAY_MIN_SAFE_VERSION` in `src/lib/btcpayConnect.ts` when a newer security fix ships.

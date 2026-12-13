@@ -846,4 +846,12 @@ export const es: Record<string, string> = {
   "until {date}": "hasta el {date}",
   "{carrier} tracking number: {tracking}": "Número de seguimiento de {carrier}: {tracking}",
   "{n} license keys are on the way: we’ll email them shortly.": "{n} claves de licencia están en camino: te las enviaremos por correo en breve.",
+  "Message": "Mensaje",
+  "Send message": "Enviar mensaje",
+  "Contact us": "Contacto",
+  "Thanks, your message has been sent.": "Gracias, tu mensaje se ha enviado.",
+  "Enter the email address we can answer you at.": "Escribe el correo electrónico donde podemos responderte.",
+  "Write a message first.": "Escribe primero un mensaje.",
+  "Too many messages from here just now. Try again in a while.": "Demasiados mensajes desde aquí ahora mismo. Inténtalo de nuevo más tarde.",
+  "Your message couldn’t be sent. Please write to {email} instead.": "No se ha podido enviar tu mensaje. Escribe a {email}.",
 };

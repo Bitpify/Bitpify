@@ -50,6 +50,8 @@ export interface Mail {
   html: string;
   text: string;
   headers?: Record<string, string>;
+  /** Where a reply goes, when not back to the sender. */
+  replyTo?: string;
 }
 
 /** True when emails can actually leave (Resend key set), or this request is local dev. */
@@ -74,7 +76,7 @@ export async function sendMail(env: Env, m: Mail): Promise<{ ok: boolean; error?
     const r = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: MAIL.from || env.MAIL_FROM, to: [m.to], subject: m.subject, html: m.html, text: m.text, headers: m.headers }),
+      body: JSON.stringify({ from: MAIL.from || env.MAIL_FROM, to: [m.to], subject: m.subject, html: m.html, text: m.text, headers: m.headers, reply_to: m.replyTo }),
     });
     if (!r.ok) return { ok: false, error: `resend ${r.status}: ${(await r.text()).slice(0, 200)}` };
     return { ok: true };
@@ -428,6 +430,18 @@ export const orderShippedEmail = inOrderLang(function orderShippedEmail(s: Setti
     html: shell(s, part ? t('Part of your order is on its way') : t('Your order is on its way'),
       `${tp.html}${tUrl ? `<p>${link(tUrl, t('Track with {carrier}', { carrier }))}</p>` : ''}${btn(href, t('View order status'))}`),
     text: `${tp.custom ? `${tp.text}\n\n` : ''}${part ? t('Part of order {order} shipped with {carrier}.', { order: o.id, carrier }) : t('Order {order} shipped with {carrier}.', { order: o.id, carrier })} ${t('Tracking: {number}', { number: o.tracking_number ?? '' })}${tUrl ? `\n${tUrl}` : ''}\n${t('Status: {link}', { link: href })}`,
+  };
+});
+
+/** A shopper's message from the contact form, for the merchant. Staff emails stay English. */
+export const contactFormEmail = english(function contactFormEmail(s: Settings, m: { name: string; email: string; message: string }): Omit<Mail, 'to'> {
+  const from = m.name ? `${m.name} <${m.email}>` : m.email;
+  const note = 'Reply to this email to answer. Bitpify does not keep a copy of this message.';
+  return {
+    subject: `${s.store_name}: new message from the contact form`,
+    html: shell(s, 'New message', `<p><b>From:</b> ${esc(from)}</p><p style="white-space:pre-wrap">${esc(m.message)}</p>`, note),
+    text: `From: ${from}\n\n${m.message}\n\n${note}`,
+    replyTo: m.email,
   };
 });
 

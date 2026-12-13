@@ -374,6 +374,15 @@ export const SECTIONS: Record<string, SectionSchema> = {
       scheme('scheme-2'),
     ],
   },
+  'contact-form': {
+    type: 'contact-form', name: 'Contact form', groups: ['home', 'page'], limit: 1,
+    settings: [
+      { id: 'heading', type: 'text', label: 'Heading', default: 'Contact us', max: 120 },
+      { id: 'text', type: 'textarea', label: 'Text', default: '', max: 600, info: 'Messages are emailed to your store’s contact email and are not stored in the shop. Needs email sending and the Turnstile bot check to be set up.' },
+      { id: 'button_label', type: 'text', label: 'Button label', default: '', max: 30, info: 'Empty shows “Send message” in the shopper’s language.' },
+      scheme('scheme-1'),
+    ],
+  },
   hero: {
     type: 'hero', name: 'Hero', groups: ['home', 'page', 'password'], limit: 1,
     settings: [
@@ -680,7 +689,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
 };
 
 // "Panel" is a shared setting: added just before the colour scheme of the content sections that sit on the page width.
-for (const type of ['rich-text', 'featured-products', 'collection-list', 'image-with-text', 'blog-posts', 'multicolumn', 'collapsible-content', 'newsletter', 'feature-grid', 'logo-list', 'stats', 'pricing', 'comparison', 'code']) {
+for (const type of ['rich-text', 'featured-products', 'collection-list', 'image-with-text', 'blog-posts', 'multicolumn', 'collapsible-content', 'newsletter', 'contact-form', 'feature-grid', 'logo-list', 'stats', 'pricing', 'comparison', 'code']) {
   const list = SECTIONS[type].settings;
   list.splice(list.findIndex((x) => x.type === 'color_scheme'), 0, PANEL);
 }
