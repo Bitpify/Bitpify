@@ -9,7 +9,7 @@ import { flash } from '../../lib/auth';
 import { loadProducts } from '../../core/catalog';
 import { loadCollections } from '../../core/collections';
 import { htmlCacheBump } from '../../core/htmlCacheVersion';
-import { MAX_TIERS, rowToRule, type PriceRule, type PriceRuleRow, type Tier } from '../../core/priceRules';
+import { MAX_RULE_SEGMENTS, MAX_TIERS, rowToRule, type PriceRule, type PriceRuleRow, type Tier } from '../../core/priceRules';
 import { centsToInput, money, parseMoney, str } from '../../lib/util';
 import { Icon, PageHeader } from '../../views/ui';
 import { TargetPicker } from './discounts';
@@ -47,7 +47,7 @@ function parseTiers(text: string, kind: 'percent' | 'fixed'): Tier[] | string {
     const m = /^(\d{1,4})\s*[=:]\s*([0-9.,]+)$/.exec(row);
     const qty = m ? Number(m[1]) : 0;
     const value = !m ? null : kind === 'percent' ? (/^\d+$/.test(m[2]) ? Number(m[2]) : null) : parseMoney(m[2]);
-    if (!qty || value === null || value < 1 || value > (kind === 'percent' ? 100 : 100_000_000)) {
+    if (!qty || value === null || value < 1 || value > (kind === 'percent' ? 99 : 100_000_000)) {
       return kind === 'percent' ? `“${row}” isn’t a price break. Write quantity = percent off, e.g. 10 = 5.` : `“${row}” isn’t a price break. Write quantity = price each, e.g. 10 = 49.90.`;
     }
     if (out.some((t) => t.qty === qty)) return `Quantity ${qty} is listed twice.`;
@@ -102,6 +102,14 @@ function validate(f: Form, opts: Options): (string | number | null)[] | string {
   return [title, f.segment || null, JSON.stringify({ kind, ids: kind === 'all' ? [] : ids }), valueKind, JSON.stringify(tiers), minOrder, f.allowDiscounts ? 1 : 0, f.active ? 1 : 0];
 }
 
+/** An error when this rule would name one segment too many across all rules. */
+async function tooManySegments(c: Context<AppEnv>, segment: string, ownId: number): Promise<string | null> {
+  if (!segment) return null;
+  const { results } = await c.env.DB.prepare('SELECT DISTINCT segment_id AS id FROM price_rules WHERE segment_id IS NOT NULL AND id <> ?1').bind(ownId).all<{ id: string }>();
+  const used = new Set((results ?? []).map((x) => x.id));
+  return used.has(segment) || used.size < MAX_RULE_SEGMENTS ? null : `Price rules can use up to ${MAX_RULE_SEGMENTS} different segments. Reuse one of those.`;
+}
+
 const Fields = ({ f, opts }: { f: Form; opts: Options }) => (
   <>
     <div class="card">
@@ -124,7 +132,7 @@ const Fields = ({ f, opts }: { f: Form; opts: Options }) => (
       <h2 class="mb-12">Price breaks</h2>
       <div class="field" style="max-width:240px"><label for="p-kind">Type</label><select id="p-kind" name="value_kind"><option value="percent" selected={f.valueKind !== 'fixed'}>Percentage off</option><option value="fixed" selected={f.valueKind === 'fixed'}>Price each (one product)</option></select></div>
       <div class="field"><label for="p-tiers">Breaks</label><textarea id="p-tiers" name="tiers" rows={5} required placeholder={'10 = 5\n50 = 12'}>{f.tiers}</textarea><span class="hint">One per line: quantity = percent off, or quantity = price each. Variants of a product count together. Use 1 = … for a wholesale price from the first item.</span></div>
-      <div class="field" style="max-width:240px"><label for="p-min">Minimum order</label><input id="p-min" type="text" inputmode="decimal" name="min_order" value={f.minOrder} placeholder="None" /><span class="hint">The rule applies only when the cart reaches this amount at normal prices.</span></div>
+      <div class="field" style="max-width:240px"><label for="p-min">Minimum order</label><input id="p-min" type="text" inputmode="decimal" name="min_order" value={f.minOrder} placeholder="None" /><span class="hint">The rule applies only when the goods it can price reach this amount at normal prices. Gift cards, subscriptions and pay-what-you-want items don’t count.</span></div>
       <label class="check"><input type="checkbox" name="allow_discounts" value="1" checked={f.allowDiscounts} /> Discounts can be used on top of this price</label>
       <div class="field" style="margin-top:12px;max-width:240px"><label for="p-active">Status</label><select id="p-active" name="active"><option value="1" selected={f.active}>Enabled</option><option value="0" selected={!f.active}>Disabled</option></select></div>
     </div>
@@ -184,7 +192,8 @@ r.get('/new', async (c) => NewPage(c, blank, await options(c)));
 r.post('/new', async (c) => {
   const [f, opts] = [await readForm(c), await options(c)];
   const row = validate(f, opts);
-  if (typeof row === 'string') return NewPage(c, f, opts, row);
+  const full = await tooManySegments(c, f.segment, 0);
+  if (typeof row === 'string' || full) return NewPage(c, f, opts, typeof row === 'string' ? row : full!);
   const now = Date.now();
   const [out] = await c.env.DB.batch<{ id: number }>([
     c.env.DB.prepare(
@@ -226,7 +235,8 @@ r.post('/:id', async (c) => {
   if (!rule) return c.notFound();
   const [f, opts] = [await readForm(c), await options(c)];
   const row = validate(f, opts);
-  if (typeof row === 'string') return EditPage(c, rule, f, opts, row);
+  const full = await tooManySegments(c, f.segment, rule.id);
+  if (typeof row === 'string' || full) return EditPage(c, rule, f, opts, typeof row === 'string' ? row : full!);
   await c.env.DB.batch([
     c.env.DB.prepare(
       `UPDATE price_rules SET title = ?1, segment_id = ?2, targets = ?3, value_kind = ?4, tiers = ?5, min_order_cents = ?6, allow_discounts = ?7, active = ?8, updated_at = ?9 WHERE id = ?10`,

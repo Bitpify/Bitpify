@@ -408,7 +408,7 @@ Each discount says which others it may combine with: product discounts (amount o
 
 ### Price rules
 
-*Discounts → Price rules* lowers the price of products from a quantity up, for everyone or for the signed-in customers (verified email) in one saved segment, with an optional minimum order. Variants of a product count together. Where several rules fit, the buyer gets the lowest price; rules don't add up, and each says whether discount codes can be used on top. Pay-what-you-want, gift card and subscription lines keep their normal price, and staff-created orders are not repriced.
+*Discounts → Price rules* lowers the price of products from a quantity up, for everyone or for the signed-in customers (verified email) in one saved segment, with an optional minimum order (gift card, subscription and pay-what-you-want lines don't count towards it). Variants of a product count together. Where several rules fit, the buyer gets the lowest price; rules don't add up, and each says whether discount codes can be used on top. Pay-what-you-want, gift card and subscription lines keep their normal price, and staff-created orders are not repriced.
 
 ### Store credit and gift cards
 
@@ -644,7 +644,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0067_paid_order_edits)
+migrations/          D1 schema (0001_shop … 0068_price_rules)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules

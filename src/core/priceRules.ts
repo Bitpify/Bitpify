@@ -31,6 +31,8 @@ export type PriceRule = {
 };
 
 export const MAX_TIERS = 10;
+/** Each segment named by a rule costs a query on the people list for a signed-in buyer. */
+export const MAX_RULE_SEGMENTS = 5;
 
 export type PriceRuleRow = {
   id: number; title: string; segment_id: string | null; targets: string; value_kind: string; tiers: string;

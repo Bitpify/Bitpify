@@ -38,8 +38,8 @@ async function place(qty: number, customer: { id: string; verified: boolean } | 
   });
   assert.equal(res.status, 201, await res.clone().text());
   const { orderId } = (await res.json()) as { orderId: string };
-  const order = await db.prepare("SELECT subtotal_cents, discount_cents, total_cents, discount_lines FROM orders WHERE id = ?1").bind(orderId)
-    .first<{ subtotal_cents: number; discount_cents: number; total_cents: number; discount_lines: string | null }>();
+  const order = await db.prepare("SELECT subtotal_cents, discount_cents, total_cents, vat_cents, shipping_quote_cents, discount_lines FROM orders WHERE id = ?1").bind(orderId)
+    .first<{ subtotal_cents: number; discount_cents: number; total_cents: number; vat_cents: number | null; shipping_quote_cents: number | null; discount_lines: string | null }>();
   const rows = (JSON.parse(order!.discount_lines ?? "[]") as Array<{ title: string; amountCents: number }>).map((r) => [r.title, r.amountCents]);
   return { ...order!, rows };
 }
@@ -94,4 +94,15 @@ test("a code comes off the lowered price, unless the rule says no", async () => 
   await db.prepare("UPDATE price_rules SET allow_discounts = 0").run();
   const res = await place(1, null, ["TEN"]);
   assert.equal(res.discount_cents, 590, "below the break, the code works as usual");
+});
+
+test("VAT is worked out on the price paid: a break comes off once", async () => {
+  await db.prepare("INSERT INTO cms_settings(key, value) VALUES ('tax_mode', 'inclusive')").run();
+  await db.prepare("INSERT OR REPLACE INTO tax_rates(country, rate_bps, updated_at) VALUES ('PT', 2100, 0)").run();
+  await addRule("Bulk", [{ qty: 10, value: 20 }]);
+  const o = await place(10);
+  assert.equal(o.total_cents, 47_200);
+  const paid = o.total_cents + (o.shipping_quote_cents ?? 0);
+  assert.ok(Math.abs((o.vat_cents ?? 0) - Math.round((paid * 2100) / 12_100)) <= 1, `vat ${o.vat_cents} on ${paid}`);
+  await db.prepare("DELETE FROM cms_settings WHERE key = 'tax_mode'").run();
 });

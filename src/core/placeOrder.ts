@@ -240,7 +240,7 @@ export function unitPriceOf(p: Product | undefined, l: { slug: string; amount?: 
  * lines get. Shared by checkout and the cart/checkout preview, so the buyer sees
  * exactly what the order gets. `subtotalCents` is at normal prices; `breakCents`
  * comes off it first, then `discountCents`. `lineCents` is each priced line's
- * gross, for per-line VAT extraction. `shippingCentsFor` is what free shipping
+ * gross at normal prices, for per-line VAT extraction: the breaks reach VAT through the order's discount total. `shippingCentsFor` is what free shipping
  * would save on goods of this value (null: not known yet). `customerId` is a
  * signed-in customer with a verified email: only they get segment prices.
  */
@@ -280,10 +280,6 @@ export async function pickDiscounts(
   const breaks = applyPriceRules(cart.filter((l) => !onPlan.has(l.key)), rules, segments);
   const soldAt = new Map(breaks.lines.map((l) => [l.key, l]));
   const forDiscounts = cart.map((l) => soldAt.get(l.key) ?? l).filter((l) => !breaks.noDiscount.has(l.key));
-  priced.forEach((l, i) => {
-    const sold = soldAt.get(l.slug);
-    if (sold) lineCents[i] = sold.unitCents * l.quantity;
-  });
   const r = chooseDiscounts(live, codes, forDiscounts, Date.now(), usage, shippingCentsFor(subtotalCents - breaks.breakCents));
   const discountCents = Math.min(subtotalCents - breaks.breakCents, r.applied.reduce((n, a) => n + a.amountCents, 0));
   return { applied: r.applied, waiting: r.waiting, codeErrors: r.errors, subtotalCents, discountCents, breaks: breaks.breaks, breakCents: breaks.breakCents, freeShipping: r.applied.some((a) => a.freeShipping), lineCents };
