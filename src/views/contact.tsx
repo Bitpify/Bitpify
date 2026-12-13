@@ -14,6 +14,8 @@ export const MAX_CONTACT_MESSAGE = 4000;
 
 export type ContactAttempt = {
   values: { name: string; email: string; message: string };
+  /** The page to return to once it is sent. */
+  back: string;
   error: { field: 'email' | 'message' | 'form'; text: string };
 };
 
@@ -23,6 +25,7 @@ export const ContactForm: FC<{ siteKey: string; button?: string; attempt?: Conta
   const bad = (f: string) => (attempt?.error.field === f ? { 'aria-invalid': 'true' as const, 'aria-describedby': `ct-${f}-err` } : {});
   return (
     <form class="t-contact-form" method="post" action="/contact">
+      {attempt ? <input type="hidden" name="back" value={attempt.back} /> : null}
       {attempt?.error.field === 'form' ? <p class="notice err" role="alert">{attempt.error.text}</p> : null}
       <div class="field">
         <label for="ct-name">{t('Name')} <span class="muted">{t('(optional)')}</span></label>

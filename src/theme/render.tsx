@@ -65,7 +65,7 @@ export type RenderCtx = {
   /** The page itself (product, product grid or page text), drawn by a template's main section. */
   main?: Child;
   /** The Turnstile site key for the contact form; empty in local development. */
-  turnstileKey?: string;
+  turnstileKey: string;
   /** The password page: where to go after the password, and a wrong-password message. */
   password?: { next: string; error?: string };
 };
@@ -424,7 +424,7 @@ const Contact: SectionFC = ({ n, ctx }) =>
     <div class="t-wrap">
       {n.settings.heading ? <h2 class="t-heading">{n.settings.heading}</h2> : null}
       {paragraphs(n.settings.text).map((p) => <p>{p}</p>)}
-      <ContactForm siteKey={ctx.editor ? '' : (ctx.turnstileKey ?? '')} button={n.settings.button_label} />
+      <ContactForm siteKey={ctx.editor ? '' : ctx.turnstileKey} button={n.settings.button_label} />
     </div>
   ));
 
