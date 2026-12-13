@@ -117,6 +117,8 @@ export interface SiteOrder {
   subtotal_cents: number | null;
   discount_cents: number;
   discount_title: string | null;
+  /** Every discount the order got (core/discounts.ts, OrderDiscount[] as JSON); null on older orders. */
+  discount_lines: string | null;
   free_shipping: number;
   /** Shipping rate picked at checkout, and its price then (NULL on older orders). */
   shipping_rate: string | null;

@@ -5,6 +5,7 @@ import { keySlugSql } from "./catalog.ts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { receiptTokenMatches } from "./receipt.ts";
 import { isOrderId } from "./stock.ts";
+import { parseOrderDiscounts } from "./discounts.ts";
 import { formatRate } from "./vat.ts";
 
 export type OrderSummaryLine = {
@@ -26,6 +27,8 @@ export type OrderSummary = {
   /** A tip at checkout (core/pwyw.ts); 0 for none. */
   tipCents: number;
   discountTitle: string | null;
+  /** One row per discount; absent on orders from before they were kept. */
+  discounts?: { title: string; amountCents: number; freeShipping: boolean }[];
   /** The VAT this order carries (tax-inclusive prices), when its country has a rate. */
   tax: { rate: string; vatCents: number; added: boolean } | null;
   lines: OrderSummaryLine[];
@@ -46,6 +49,7 @@ type SummaryRow = {
   total_cents: number;
   discount_cents: number | null;
   discount_title: string | null;
+  discount_lines: string | null;
   tip_cents: number | null;
   vat_rate_bps: number | null;
   vat_cents: number | null;
@@ -92,7 +96,7 @@ export async function readOrderSummary(db: D1Database | null, id: string, token:
   try {
     row = await db
       .prepare(
-        `SELECT id, status, created_at, currency, total_cents, discount_cents, discount_title, tip_cents, vat_rate_bps, vat_cents, vat_mode, receipt_sha256, receipt_expires_at
+        `SELECT id, status, created_at, currency, total_cents, discount_cents, discount_title, discount_lines, tip_cents, vat_rate_bps, vat_cents, vat_mode, receipt_sha256, receipt_expires_at
          FROM orders WHERE id = ?1`,
       )
       .bind(id)
@@ -121,6 +125,7 @@ export async function readOrderSummary(db: D1Database | null, id: string, token:
     totalCents: row.total_cents,
     discountCents: row.discount_cents ?? 0,
     discountTitle: row.discount_title ?? null,
+    ...(parseOrderDiscounts(row.discount_lines) ? { discounts: parseOrderDiscounts(row.discount_lines)!.map(({ title, amountCents, freeShipping }) => ({ title, amountCents, freeShipping })) } : {}),
     tipCents: row.tip_cents ?? 0,
     tax: row.vat_rate_bps
       ? { rate: formatRate(row.vat_rate_bps), vatCents: row.vat_cents ?? 0, added: row.vat_mode === 'exclusive' }

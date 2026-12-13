@@ -104,7 +104,8 @@ export async function saveCheckout(env: Env, input: {
   const id = existing?.id ?? `c_${randomToken(12)}`;
   const pii = await sealRow('checkouts', id, { email, name: input.name.slice(0, 200) } satisfies CheckoutPii);
   const country = input.country.slice(0, 80) || null;
-  const code = /^[A-Za-z0-9_-]{1,40}$/.test(input.discountCode) ? input.discountCode.toUpperCase() : null;
+  // The codes entered, comma separated.
+  const code = /^[A-Za-z0-9_-]{1,40}(,[A-Za-z0-9_-]{1,40}){0,4}$/.test(input.discountCode) ? input.discountCode.toUpperCase() : null;
   const lines = JSON.stringify(input.lines);
   if (existing) {
     await env.DB.prepare(

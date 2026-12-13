@@ -127,7 +127,7 @@ r.get('/:id', async (c) => {
               </tbody>
             </table>
             <div class="spread" style="padding:12px 16px"><b>Subtotal</b><b><Amount cents={priced.subtotalCents} /></b></div>
-            {x.discount_code ? <p class="muted" style="padding:0 16px 12px;margin:0">Discount code entered: <span class="mono">{x.discount_code}</span></p> : null}
+            {x.discount_code ? <p class="muted" style="padding:0 16px 12px;margin:0">Discount code entered: <span class="mono">{x.discount_code.replaceAll(',', ', ')}</span></p> : null}
           </div>
           {x.order_id ? <div class="card"><p class="m-0">This checkout became <a href={`/admin/orders/${x.order_id}`}>order {x.order_id}</a>{x.recovered ? ' after a recovery email' : ''}.</p></div> : null}
         </div>

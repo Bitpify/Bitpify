@@ -1478,7 +1478,8 @@ sql(`UPDATE stock SET qty = 50 WHERE slug IN ('${WHITE}', '${GREEN}', '${RED}')`
 const priceOf = (slug) => one(`SELECT price_cents FROM products WHERE slug = '${slug}'`).price_cents;
 const gP = priceOf(GREEN), wP = priceOf(WHITE), rP = priceOf(RED);
 const preview = (lines, code) => visitor.req('POST', '/api/cms/discounts/preview', { json: { lines, code }, origin: W }).then((x) => ({ status: x.status, ...JSON.parse(x.text) }));
-const dForm = (over = {}) => ({ method: 'code', code: '', title: '', value_kind: 'percent', value: '10', min_kind: 'none', min_value: '', usage_limit: '', starts_at: '', ends_at: '', active: '1', ...over });
+// The combination boxes as the form has them ticked for a new discount: an amount discount with free shipping.
+const dForm = (over = {}) => ({ combines_shipping: '1', method: 'code', code: '', title: '', value_kind: 'percent', value: '10', min_kind: 'none', min_value: '', usage_limit: '', starts_at: '', ends_at: '', active: '1', ...over });
 r = await admin.get('/admin/discounts/new');
 ok(r.status === 200 && r.text.includes('Amount off products') && r.text.includes('Buy X get Y') && r.text.includes('Free shipping'), 'creating a discount starts with the four Shopify types');
 {
@@ -1556,7 +1557,7 @@ r = await admin.post('/admin/discounts/new?type=order', dForm({ code: 'HALF', va
 pr = await preview([{ slug: WHITE, qty: 2 }, { slug: GREEN, qty: 1 }], 'HALF');
 ok(pr.discountCents === Math.floor((2 * wP + gP) / 2) && pr.title === 'HALF', 'one amount discount per order: the bigger one wins');
 
-await admin.post('/admin/discounts/new?type=shipping', dForm({ method: 'automatic', title: 'Free shipping over 300', min_kind: 'amount', min_value: '300' }));
+await admin.post('/admin/discounts/new?type=shipping', dForm({ method: 'automatic', title: 'Free shipping over 300', min_kind: 'amount', min_value: '300', combines_product: '1', combines_order: '1' }));
 ok(!(await preview([{ slug: GREEN, qty: 1 }], null)).freeShipping, 'free shipping waits for its minimum');
 pr = await preview([{ slug: RED, qty: 2 }], null);
 ok(pr.freeShipping === true && pr.shippingTitle === 'Free shipping over 300' && pr.discountCents === 0, 'free shipping once the minimum is met');
@@ -1588,6 +1589,76 @@ let last;
 for (let i = 0; i < 21; i++) last = await preview([{ slug: GREEN, qty: 1 }], `GUESS${i}X`);
 ok(last.status === 429, 'guessing codes is throttled', String(last.status));
 sql("DELETE FROM cms_login_attempts WHERE key LIKE 'discount:%'");
+
+console.log('Stacking discounts');
+{
+  // Only the discounts of this block are on; the others are switched back on afterwards.
+  const was = sql('SELECT id FROM discounts WHERE active = 1').map((x) => x.id);
+  sql('UPDATE discounts SET active = 0');
+  r = await admin.get('/admin/discounts/new?type=order');
+  ok(r.text.includes('name="combines_product"') && r.text.includes('name="combines_order"') && /name="combines_shipping"[^>]*checked/.test(r.text) && !/name="combines_order"[^>]*checked/.test(r.text), 'the discount form has the combination boxes, ticked as discounts behaved before');
+  ok(!(await admin.get('/admin/discounts/new?type=shipping')).text.includes('name="combines_shipping"'), 'free shipping can’t combine with free shipping');
+  const stackAll = { combines_product: '1', combines_order: '1', combines_shipping: '1' };
+  await admin.post('/admin/discounts/new?type=products', dForm({ ...stackAll, code: 'STACKP', value: '50', target_kind: 'products', target_products: GREEN, usage_limit: '1' }));
+  await admin.post('/admin/discounts/new?type=order', dForm({ ...stackAll, code: 'STACKO', value: '10' }));
+  await admin.post('/admin/discounts/new?type=order', dForm({ code: 'ALONE', value: '1' }));
+  const lines = [{ slug: GREEN, qty: 1 }, { slug: WHITE, qty: 1 }];
+  const p50 = Math.floor(gP / 2), o10 = Math.floor((gP + wP - p50) / 10);
+  const stacked = (codes) => visitor.req('POST', '/api/cms/discounts/preview', { json: { lines, codes }, origin: W }).then((x) => JSON.parse(x.text));
+  let pv = await stacked(['STACKP', 'STACKO', 'ALONE']);
+  ok(pv.discountCents === p50 + o10 && pv.discounts.map((d) => d.title).join() === 'STACKP,STACKO' && pv.codes.join() === 'STACKP,STACKO' && pv.codeErrors.length === 1 && pv.codeErrors[0].code === 'ALONE', 'combined codes stack (product first, order on the rest); one that may not is reported', JSON.stringify(pv));
+  ok((await visitor.req('POST', '/api/cms/discounts/preview', { json: { lines, codes: ['A01', 'A02', 'A03', 'A04', 'A05', 'A06'] }, origin: W })).status === 400, 'more than five codes are refused');
+  sql('DELETE FROM cms_login_attempts');
+  const wrongTries = () => sql("SELECT COUNT(*) AS n FROM cms_login_attempts WHERE key LIKE 'discount%'")[0].n;
+  await stacked(['STACKP', 'STACKO', 'ALONE']);
+  ok(wrongTries() === 0, 'codes that exist are not counted against the visitor, alone or together', String(wrongTries()));
+  await stacked(['STACKP', 'NOPE1', 'NOPE2']);
+  ok(wrongTries() === 2, 'each unknown code in a request counts as one try', String(wrongTries()));
+  r = await checkout(shopOrder({ lines, buyer: dEmail(30), discountCodes: ['STACKP', 'STACKO', 'ALONE'] }));
+  ok(r.status === 400 && JSON.parse(r.text).field === 'discountCode' && JSON.parse(r.text).code === 'ALONE', 'checkout names the code it can’t use', r.text);
+  r = await checkout(shopOrder({ lines, buyer: dEmail(30), discountCodes: ['STACKP', 'STACKO'] }));
+  const { orderId: st, receiptToken: stT } = JSON.parse(r.text);
+  const so = order(st);
+  ok(r.status === 201 && so.discount_cents === p50 + o10 && so.total_cents === gP + wP - p50 - o10 && so.discount_title === 'STACKP, STACKO' && one(`SELECT COUNT(*) n FROM discount_redemptions WHERE order_id = '${st}'`).n === 2, 'the order gets both and records both uses', r.text);
+  const sum = JSON.parse((await visitor.get(`/api/cms/orders/${st}/summary?t=${encodeURIComponent(stT)}`)).text);
+  ok(sum.discounts?.length === 2 && sum.discounts[0].amountCents === p50, 'the order-received summary lists each discount', JSON.stringify(sum.discounts));
+  r = await admin.get(`/admin/orders/${st}`);
+  ok(r.text.includes('Discount (STACKP)') && r.text.includes('Discount (STACKO)'), 'the admin order lists each discount');
+  r = await admin.get(`/admin/orders/export.csv?ids=${st}`);
+  ok(r.text.includes(`STACKP ${p50}; STACKO ${o10}`), 'the CSV lists each discount', r.text);
+  pv = await stacked(['STACKP']);
+  ok(pv.discountCents === 0 && pv.codeError === 'This discount has been used up.', 'the usage limit of a stacked code was claimed');
+  await admin.post(`/admin/orders/${st}/close`, { to: 'cancelled' });
+  ok((await stacked(['STACKP', 'STACKO'])).discountCents === p50 + o10, 'cancelling gives every use back');
+  // The storefront script itself, on the real cart and checkout pages.
+  const { JSDOM: StackDOM, VirtualConsole: StackVC } = await import('jsdom');
+  const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+  for (const [path, input, apply, tags, rows] of [['/shop/cart', '#cart-code', '#cart-code-apply', '#cart-code-tag', '#cart-discount'], ['/shop/checkout', '#discount-code', '#discount-apply', '#discount-tag', '#discount-row']]) {
+    sql("DELETE FROM cms_login_attempts WHERE key LIKE 'preview:%'");
+    const page = await visitor.get(path);
+    const dom = new StackDOM(page.text, { url: `${W}${path}`, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: new StackVC() });
+    const w = dom.window, d = w.document;
+    w.fetch = async (u, init = {}) => {
+      const url = String(u).replace(W, '');
+      const x = init.method === 'POST' ? await visitor.req('POST', url, { json: JSON.parse(init.body), origin: W }) : await visitor.get(url);
+      return { ok: x.status === 200, status: x.status, json: async () => JSON.parse(x.text) };
+    };
+    w.localStorage.setItem('bitpifyCart', JSON.stringify({ lines: [{ slug: GREEN, quantity: 1 }, { slug: WHITE, quantity: 1 }] }));
+    w.eval(fs.readFileSync(new URL('../public/js/shop.js', import.meta.url), 'utf8'));
+    await wait(500);
+    const enter = async (code) => { d.querySelector(input).value = code; d.querySelector(apply).click(); await wait(500); };
+    await enter('stackp');
+    await enter('stacko');
+    await enter('alone');
+    ok(d.querySelectorAll(`${tags} .discount-tag`).length === 2 && d.querySelectorAll(`${rows} > div`).length === 2 && w.sessionStorage.getItem('bitpify.discount') === 'STACKP,STACKO', `${path}: two codes are kept and shown with a row each; one that may not combine is not`, d.querySelector(tags).textContent);
+    d.querySelector(`${tags} .link-btn`).click();
+    await wait(500);
+    ok(d.querySelectorAll(`${tags} .discount-tag`).length === 1 && d.querySelectorAll(`${rows} > div`).length === 1 && w.sessionStorage.getItem('bitpify.discount') === 'STACKO', `${path}: each code can be removed on its own`);
+    w.close();
+  }
+  sql("DELETE FROM discounts WHERE code IN ('STACKP', 'STACKO', 'ALONE')");
+  if (was.length) sql(`UPDATE discounts SET active = 1 WHERE id IN (${was.join()})`);
+}
 
 console.log('Pages, blog and policies');
 r = await admin.post('/admin/pages/new', { title: 'About us', handle: '', status: 'published', seo_title: '', seo_description: '',
@@ -1705,7 +1776,7 @@ const heavy = (await sPrev([{ slug: WHITE, qty: 2 }], 'Germany')).shipping.rates
 r = await checkout(shopOrder({ lines: [{ slug: WHITE, qty: 2 }], buyer: { ...shopOrder().buyer, email: 'heavy@example.com' }, shippingRate: heavy.id }));
 const heavyOrder = order(JSON.parse(r.text).orderId);
 ok(r.status === 201 && heavyOrder.shipping_rate === 'Heavy over 500 g' && heavyOrder.shipping_cents === 4500, 'the buyer can pick the heavy rate at checkout', JSON.stringify({ rate: heavyOrder.shipping_rate, cents: heavyOrder.shipping_cents }));
-await admin.post('/admin/discounts/new?type=shipping', dForm({ code: 'SHIPFREE' }));
+await admin.post('/admin/discounts/new?type=shipping', dForm({ code: 'SHIPFREE', combines_product: '1', combines_order: '1' }));
 sp = await visitor.req('POST', '/api/cms/discounts/preview', { json: { lines: [{ slug: GREEN, qty: 1 }], country: 'Germany', code: 'SHIPFREE' }, origin: W }).then((x) => JSON.parse(x.text));
 ok(sp.freeShipping && sp.shippingCents === 0 && sp.shipping.rates.every((x) => x.priceCents === 0), 'a free-shipping code makes the rates free');
 
@@ -4018,7 +4089,7 @@ console.log('Privacy shipping kit');
   const code = (x.text.match(/class="pickup-code">([A-Z0-9]{6})</) || [])[1];
   ok(!!code && x.text.includes(ADDR) && x.text.includes('The buyer sees the address and the pickup code only once the order is paid'), 'kit: staff see the pickup address and the code on the order page');
   x = await admin.get(`/admin/orders/export.csv?ids=${pk.orderId}`);
-  ok(x.status === 200 && /,pickup,\d*\r?$/m.test(x.text) && !x.text.includes(ADDR) && !x.text.includes(code), 'kit: the order export has the delivery kind, not the address or code');
+  ok(x.status === 200 && /,pickup,\d*,\r?$/m.test(x.text) && !x.text.includes(ADDR) && !x.text.includes(code), 'kit: the order export has the delivery kind, not the address or code');
   x = await admin.get('/admin/orders/export.csv');
   ok(!x.text.includes(ADDR) && !x.text.includes(code), 'kit: nor does the full export');
   ok(!sql('SELECT payload FROM webhook_deliveries').some((d) => d.payload.includes(ADDR) || d.payload.includes(code)) && sql("SELECT 1 x FROM webhook_deliveries WHERE event = 'order.created'").length > 0, 'kit: order.created is queued without the address or code');

@@ -37,6 +37,7 @@ import { emitWebhook } from '../../lib/webhooks';
 import { explorerUrl, txidList } from '../../lib/txid';
 import { addOrderTags, allOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags';
 import { parseOrderTags } from '../../core/orderTags';
+import { orderDiscounts } from '../../core/discounts';
 
 const r = new Hono<AppEnv>();
 
@@ -154,13 +155,15 @@ r.get('/export.csv', async (c) => {
     : c.env.DB.prepare(`${ORDER_SELECT} ORDER BY o.created_at`)).all<OrderView>();
   await openOrders(results);
   const cols = ['id', 'created_at', 'status', 'flag', 'buyer_name', 'buyer_email', 'buyer_country', 'subtotal_cents', 'discount_cents', 'discount_title', 'total_cents', 'shipping_cents',
-    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind', 'tip_cents'] as const;
+    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind', 'tip_cents', 'discounts'] as const;
   const q = (v: any) => {
     let s = String(v ?? '');
     if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const rows = results.map((o) => cols.map((k) => q((o as any)[k])).join(','));
+  // Every discount the order got: "SAVE10 500; Free shipping (free shipping)", amounts in minor units like the other columns.
+  const discounts = (o: OrderView) => orderDiscounts(o).map((d) => `${d.title ?? ''} ${d.freeShipping ? '(free shipping)' : d.amountCents}`.trim()).join('; ');
+  const rows = results.map((o) => cols.map((k) => q(k === 'discounts' ? discounts(o) : (o as any)[k])).join(','));
   await logAccess(c, 'Exported orders CSV', `${results.length} orders`);
   return c.body([cols.join(','), ...rows].join('\n'), 200, {
     'content-type': 'text/csv; charset=utf-8',
@@ -434,7 +437,7 @@ r.get('/:id', async (c) => {
             <div class="card-h"><h2 class="hstack"><PayBadge o={o} /> Payment</h2></div>
             <div class="totals">
               <span class="muted">Items</span><span><Amount cents={o.subtotal_cents ?? o.total_cents} /></span>
-              {o.discount_cents ? <><span class="muted">Discount{o.discount_title ? ` (${o.discount_title})` : ''}</span><span><Amount prefix="−" cents={o.discount_cents} /></span></> : null}
+              {orderDiscounts(o).map((d) => <><span class="muted">Discount{d.title ? ` (${d.title})` : ''}</span><span>{d.freeShipping ? 'Free shipping' : <Amount prefix="−" cents={d.amountCents} />}</span></>)}
               {o.tip_cents ? <><span class="muted">Tip from the buyer</span><span><Amount cents={o.tip_cents} /></span></> : null}
               <span class="muted">Shipping{o.shipping_rate ? ` (${o.shipping_rate})` : ''}{o.free_shipping ? ' (free shipping discount)' : ''}</span><span>{o.shipping_cents != null ? <Amount cents={o.shipping_cents} /> : o.shipping_quote_cents != null ? <><Amount cents={o.shipping_quote_cents} /> <span class="subtle">picked at checkout</span></> : 'not quoted yet'}</span>
               {o.vat_rate_bps ? (o.vat_mode === 'exclusive'

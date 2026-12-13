@@ -455,9 +455,9 @@ export const CartPage: FC = () => (
               <button type="button" class="btn" id="cart-code-apply">{t('Apply')}</button>
             </div>
             <p class="field-error" id="cart-code-error" role="alert" hidden></p>
-            <p class="discount-tag" id="cart-code-tag" hidden><span id="cart-code-name"></span><button type="button" class="link-btn" id="cart-code-remove" aria-label={t('Remove the discount code')}>{t('Remove')}</button></p>
+            <div class="discount-tags" id="cart-code-tag" hidden></div>
           </div>
-          <div class="spread summary-discount" id="cart-discount" hidden><span class="muted" id="cart-discount-label">{t('Discount')}</span><span id="cart-discount-fiat"></span></div>
+          <div id="cart-discount" hidden></div>
           <div class="spread summary-total"><span>{t('Total')}</span><b id="cart-total">{formatMoney(0)}</b></div>
           <p class="hint free-ship" id="free-shipping" hidden></p>
           <a id="checkout-btn" class="btn btn-primary sf-block" href="/shop/checkout" aria-disabled="true">{t('Checkout')}</a>
@@ -570,12 +570,12 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
               <button type="button" class="btn" id="discount-apply">{t('Apply')}</button>
             </div>
             <p class="field-error" id="discount-error" role="alert" hidden></p>
-            <p class="discount-tag" id="discount-tag" hidden><span id="discount-tag-code"></span><button type="button" class="link-btn" id="discount-remove" aria-label={t('Remove the discount code')}>{t('Remove')}</button></p>
+            <div class="discount-tags" id="discount-tag" hidden></div>
           </div>
           {tips?.enabled ? <TipBox t={tips} /> : null}
           <div class="sub-lines" id="discount-lines" hidden>
             <div class="spread"><span class="muted">{t('Subtotal')}</span><span id="subtotal-fiat"></span></div>
-            <div class="spread discount-line" id="discount-row"><span class="muted" id="discount-label">{t('Discount')}</span><span id="discount-fiat"></span></div>
+            <div id="discount-row"></div>
             <div class="spread" id="tip-row" hidden><span class="muted">{t('Tip')}</span><span id="tip-fiat"></span></div>
             <div class="spread" id="shipping-row" hidden><span class="muted" id="shipping-label">{t('Shipping')}</span><span id="shipping-fiat"></span></div>
             <div class="spread" id="tax-row" hidden><span class="muted" id="tax-label">{t('Includes VAT')}</span><span id="tax-fiat"></span></div>

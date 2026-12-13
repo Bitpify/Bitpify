@@ -102,6 +102,18 @@ export function quoteShipping(zones: Zone[], country: string, subtotalCents: num
   return { ok: true, code, zone, rates: rates.map((r) => ({ id: r.id, name: r.name, priceCents: freeShipping ? 0 : r.priceCents, kind: r.kind, area: r.area })) };
 }
 
+/**
+ * What free shipping would save on this order: the price of the picked rate (or
+ * the default one). 0 when nothing is quoted. For weighing discounts that don't
+ * combine with free shipping (core/discounts.ts).
+ */
+export function freeShippingValue(zones: Zone[], country: string, goodsCents: number, weightG: number, rateId: number | null, addressOnly: boolean): number {
+  const quote = quoteShipping(zones, country, goodsCents, false, weightG);
+  if (!quote.ok) return 0;
+  const rates = addressOnly ? quote.rates.filter((r) => r.kind === 'ship') : quote.rates;
+  return (rates.find((r) => r.id === rateId) ?? defaultRate(rates))?.priceCents ?? 0;
+}
+
 /** What the buyer of a paid pickup order is told: where and how to collect it. */
 export type PickupDetails = { area: string; address: string; instructions: string };
 

@@ -721,22 +721,52 @@ function safeUrl(u) {
     if (l.amount !== null && l.amount !== undefined) out.amount = l.amount;
     return out;
   }
-  /** The discount row's label: codes and automatic discounts, the subscription saving, or both. */
-  function discountLabel(r) {
-    var sub = r.subscriptionCents || 0;
-    if (!sub) return r.title || tr('Discount');
-    return r.discountCents > sub ? (r.title || tr('Discount')) + ' + ' + tr('Subscribe and save') : tr('Subscribe and save');
-  }
-
   // ── Discounts ─────────────────────────────────────────────────────────
   // The server prices every discount; this only asks it what the cart would get.
+  // Several codes are kept and sent as one comma separated list.
   var CODE_KEY = 'bitpify.discount';
-  function storedCode() { try { return sessionStorage.getItem(CODE_KEY) || ''; } catch (e) { return ''; } }
-  function storeCode(code) { try { if (code) sessionStorage.setItem(CODE_KEY, code); else sessionStorage.removeItem(CODE_KEY); } catch (e) { /* private mode */ } }
+  var MAX_CODES = 5;
+  function codeList(text) {
+    return String(text || '').toUpperCase().split(',').filter(function (c, i, all) { return /^[A-Z0-9_-]{3,40}$/.test(c) && all.indexOf(c) === i; }).slice(0, MAX_CODES);
+  }
+  function storedCodes() { try { return codeList(sessionStorage.getItem(CODE_KEY)); } catch (e) { return []; } }
+  function storeCodes(codes) { try { if (codes.length) sessionStorage.setItem(CODE_KEY, codes.join(',')); else sessionStorage.removeItem(CODE_KEY); } catch (e) { /* private mode */ } }
+  function codeMessages(r) {
+    // Each message says which code it is about: it may not be the one just typed.
+    var all = (r.codeErrors || []).map(function (e) { return e.code + ': ' + e.message; });
+    return all.length ? all.join(' ') : r.codeError || '';
+  }
+  /** The entered codes, each with its Remove button. */
+  function showCodeTags(box, codes, onRemove) {
+    if (!box) return;
+    box.hidden = !codes.length;
+    box.replaceChildren();
+    codes.forEach(function (code) {
+      var tag = document.createElement('p'); tag.className = 'discount-tag';
+      var name = document.createElement('span'); name.textContent = code;
+      var remove = document.createElement('button'); remove.type = 'button'; remove.className = 'link-btn'; remove.textContent = tr('Remove');
+      remove.setAttribute('aria-label', tr('Remove the discount code') + ' ' + code);
+      remove.addEventListener('click', function () { onRemove(code); });
+      tag.appendChild(name); tag.appendChild(remove); box.appendChild(tag);
+    });
+  }
+  /** One row for each discount the server says these lines get. */
+  function showDiscounts(box, r, rowClass, labelClass) {
+    if (!box) return;
+    var rows = (r.discounts || []).filter(function (d) { return d.amountCents > 0; });
+    box.replaceChildren();
+    rows.forEach(function (d) {
+      var row = document.createElement('div'); row.className = rowClass;
+      var label = document.createElement('span'); label.className = labelClass; label.textContent = d.subscription ? tr('Subscribe and save') : d.title || tr('Discount');
+      var amount = document.createElement('span'); amount.textContent = '−' + fiat(d.amountCents);
+      row.appendChild(label); row.appendChild(amount); box.appendChild(row);
+    });
+    box.hidden = !rows.length;
+  }
   var previewSeq = 0;
-  function previewDiscount(lines, code, extra) {
+  function previewDiscount(lines, codes, extra) {
     var seq = ++previewSeq;
-    var body = { lines: lines, code: code || undefined };
+    var body = { lines: lines, codes: codes.length ? codes : undefined };
     if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; if (extra.tip) body.tip = extra.tip; }
     return fetch('/api/cms/discounts/preview', {
       method: 'POST',
@@ -757,12 +787,13 @@ function safeUrl(u) {
     var message = document.getElementById('cart-message');
     var codeInput = document.getElementById('cart-code');
     var codeError = document.getElementById('cart-code-error');
-    function showCodeTag(code) {
-      var tag = document.getElementById('cart-code-tag'), entry = document.getElementById('cart-code-entry');
-      if (tag) tag.hidden = !code;
-      if (entry) entry.hidden = !!code;
-      var name = document.getElementById('cart-code-name');
-      if (name) name.textContent = code || '';
+    function showCartCodes(codes) {
+      showCodeTags(document.getElementById('cart-code-tag'), codes, function (code) {
+        var rest = storedCodes().filter(function (c) { return c !== code; });
+        storeCodes(rest); showCartCodes(rest); show(codeError, ''); renderCart(); if (codeInput) codeInput.focus();
+      });
+      var entry = document.getElementById('cart-code-entry');
+      if (entry) entry.hidden = codes.length >= MAX_CODES;
     }
     var renderCart = function () {
       var cart = renderLines(true);
@@ -785,18 +816,14 @@ function safeUrl(u) {
       if (cart.removed.length && message && message.hidden) show(message, removedText(cart.removed));
       var dRow = document.getElementById('cart-discount');
       if (!has) { if (dRow) dRow.hidden = true; showFreeShipping(null); return; }
-      var code = storedCode();
-      previewDiscount(cart.lines.map(apiLine), code || null).then(function (r) {
+      var codes = storedCodes();
+      previewDiscount(cart.lines.map(apiLine), codes).then(function (r) {
         if (!r) return;
-        if (code && r.codeError) { storeCode(''); showCodeTag(''); show(codeError, r.codeError); }
-        else if (code && r.code) showCodeTag(r.code);
+        if (codes.length && r.codes) { storeCodes(r.codes); showCartCodes(r.codes); }
+        if (codes.length && r.codeError) show(codeError, codeMessages(r));
         var on = r.discountCents > 0;
-        if (dRow) dRow.hidden = !on;
-        if (on) {
-          document.getElementById('cart-discount-label').textContent = discountLabel(r);
-          document.getElementById('cart-discount-fiat').textContent = '−' + fiat(r.discountCents);
-          if (totalEl) totalEl.textContent = fiat(r.totalCents);
-        }
+        if (dRow) { if (on) showDiscounts(dRow, r, 'spread summary-discount', 'muted'); else dRow.hidden = true; }
+        if (on && totalEl) totalEl.textContent = fiat(r.totalCents);
         showFreeShipping(r);
       });
     };
@@ -809,6 +836,7 @@ function safeUrl(u) {
           : tr('That is the most you can order of one piece.'));
       } else show(message, '');
     };
+    showCartCodes(storedCodes());
     renderCart();
     window.addEventListener('bitpify:cart', renderCart);
     linesEl.addEventListener('click', function (e) {
@@ -835,13 +863,21 @@ function safeUrl(u) {
       if (!/^[A-Z0-9_-]{3,40}$/.test(code)) { show(codeError, tr('This code isn’t valid.')); return; }
       var cart = renderLines(true);
       if (!cart || !cart.lines.length) return;
+      var codes = storedCodes();
+      if (codes.indexOf(code) >= 0) { if (codeInput) codeInput.value = ''; return; }
+      if (codes.length >= MAX_CODES) { show(codeError, tr('You can use up to {n} discount codes on one order.', { n: MAX_CODES })); return; }
       var btn = document.getElementById('cart-code-apply');
       if (btn) btn.disabled = true;
-      previewDiscount(cart.lines.map(apiLine), code).then(function (r) {
+      previewDiscount(cart.lines.map(apiLine), codes.concat(code)).then(function (r) {
         if (btn) btn.disabled = false;
         if (!r) return;
-        if (r.codeError || !r.code) { show(codeError, r.codeError || tr('This code can’t be used on this cart.')); return; }
-        storeCode(r.code);
+        if (!r.codes || r.codes.indexOf(code) < 0) {
+          var mine = (r.codeErrors || []).filter(function (e) { return e.code === code; })[0];
+          show(codeError, (mine && mine.message) || r.codeError || tr('This code can’t be used on this cart.'));
+          return;
+        }
+        // The new code may have replaced an earlier one that saves less: say so.
+        storeCodes(r.codes); showCartCodes(r.codes); show(codeError, codeMessages(r));
         if (codeInput) codeInput.value = '';
         renderCart();
       });
@@ -849,8 +885,6 @@ function safeUrl(u) {
     var cartApply = document.getElementById('cart-code-apply');
     if (cartApply) cartApply.addEventListener('click', applyCartCode);
     if (codeInput) codeInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); applyCartCode(); } });
-    var cartRemove = document.getElementById('cart-code-remove');
-    if (cartRemove) cartRemove.addEventListener('click', function () { storeCode(''); showCodeTag(''); show(codeError, ''); renderCart(); if (codeInput) codeInput.focus(); });
   }
 
   // ── Cart drawer (theme setting "Cart type: Drawer") ───────────────────
@@ -898,12 +932,10 @@ function safeUrl(u) {
     if (cart.removed.length) drawerNote(removedText(cart.removed));
     if (!has) return;
     var seq = ++drawerSeq;
-    previewDiscount(cart.lines.map(apiLine), null).then(function (r) {
+    previewDiscount(cart.lines.map(apiLine), []).then(function (r) {
       if (!r || seq !== drawerSeq || !drawerEl()) return;
       if (r.discountCents > 0) {
-        dq('[data-drawer-discount-label]').textContent = discountLabel(r);
-        dq('[data-drawer-discount-fiat]').textContent = '−' + fiat(r.discountCents);
-        dRow.hidden = false;
+        showDiscounts(dRow, r, 'cd-row', '');
         dq('[data-drawer-total]').textContent = fiat(r.totalCents);
       }
     });
@@ -1122,7 +1154,7 @@ function safeUrl(u) {
       var tip = selectedTip();
       if (tip === 'bad') return { errors: [{ field: 'tip', msg: tr('Enter the tip as an amount, like 2.00, or pick another option.') }] };
       if (tip) payload.tip = tip;
-      if (appliedCode) payload.discountCode = appliedCode;
+      if (appliedCodes.length) payload.discountCodes = appliedCodes;
       var rate = selectedRate();
       if (rate) payload.shippingRate = rate;
       return { payload: payload };
@@ -1187,7 +1219,7 @@ function safeUrl(u) {
         if (r.status === 201 && r.body.orderId && r.body.receiptToken) {
           writeLines([]);
           forgetCheckoutToken();
-          storeCode('');
+          storeCodes([]);
           // The server only returns a checkout URL on the BTCPay origin. Anything else
           // keeps the manual flow: the receipt token stays in the fragment.
           var pay = r.body.checkoutUrl;
@@ -1199,7 +1231,7 @@ function safeUrl(u) {
           return;
         }
         if (r.status === 409 && r.body.error === 'discount_unavailable') {
-          setCode(''); show(discountError, tr('That discount just ran out, so it was removed. Check the new total and send again.'));
+          setCodes([]); show(discountError, tr('That discount just ran out, so it was removed. Check the new total and send again.'));
           return;
         }
         if (r.status === 409 && r.body.error === 'price_changed') { show(formError, r.body.message || tr('The price of an item changed. Check your cart and send again.')); refreshTotals(); return; }
@@ -1208,7 +1240,13 @@ function safeUrl(u) {
           var f = r.body.field || '';
           if (f === 'lines.amount') { lineError(r.body.slug || '', (r.body.message || tr('Check the price you entered.')) + ' ' + tr('Change it on the product page.')); return; }
           if (f === 'tip') { show(document.getElementById('tip-error'), r.body.message || tr('Check the tip.')); refreshTotals(); return; }
-          if (f === 'discountCode') { setCode(''); show(discountError, r.body.message || tr('This code can’t be used on this order.')); return; }
+          if (f === 'discountCode') {
+            setCodes(r.body.code ? appliedCodes.filter(function (c) { return c !== r.body.code; }) : []);
+            var why = r.body.message || tr('This code can’t be used on this order.');
+            show(discountError, why);
+            refreshTotals().then(function () { show(discountError, why); });
+            return;
+          }
           if (f === 'shippingRate') { show(document.getElementById('shipping-error'), r.body.message || tr('Pick a shipping option.')); refreshTotals(); return; }
           if (f === 'buyer.country' && r.body.message) { setError('f-country', r.body.message); document.getElementById('f-country').focus(); return; }
           if (f.indexOf('lines') === 0) lineError(r.body.slug || '', tr('This piece is no longer for sale. Remove it from your cart.'));
@@ -1234,23 +1272,22 @@ function safeUrl(u) {
     });
 
     // Discount code: checked by the server against the current lines.
-    var appliedCode = '';
+    var appliedCodes = [];
     var codeInput = document.getElementById('discount-code');
     var discountError = document.getElementById('discount-error');
-    var refreshTotals = function (tryCode) {
+    var refreshTotals = function (tryCodes) {
       var lines = currentLines();
       var dLines = document.getElementById('discount-lines');
       if (!lines.length) { if (dLines) dLines.hidden = true; showFreeShipping(null); return Promise.resolve(); }
-      var code = tryCode !== undefined ? tryCode : appliedCode;
+      var codes = tryCodes || appliedCodes;
       var tip = selectedTip();
       show(document.getElementById('tip-error'), tip === 'bad' ? 'Enter the tip as an amount, like 2.00.' : '');
-      return previewDiscount(lines, code, { country: clean(val('f-country')), shippingRate: selectedRate(), tip: tip === 'bad' ? null : tip }).then(function (r) {
+      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate(), tip: tip === 'bad' ? null : tip }).then(function (r) {
         if (!r) return;
-        if (code && r.codeError) {
-          show(discountError, r.codeError);
-          if (tryCode === undefined) setCode('');
-          if (r.subtotalCents === undefined) return;
-        } else if (code && r.code) { setCode(r.code); show(discountError, ''); }
+        if (codes.length) {
+          if (r.codes) setCodes(r.codes);
+          show(discountError, r.codeError ? codeMessages(r) : '');
+        }
         if (r.subtotalCents === undefined) return;
         setDigitalOnly(r.digitalOnly);
         renderShipping(r.shipping);
@@ -1262,11 +1299,7 @@ function safeUrl(u) {
         (r.lineErrors || []).forEach(function (x) { lineError(x.slug, x.message + ' ' + tr('Change it on the product page.')); });
         document.getElementById('subtotal-fiat').textContent = fiat(r.subtotalCents);
         var dRow = document.getElementById('discount-row');
-        if (dRow) dRow.hidden = !on;
-        if (on) {
-          document.getElementById('discount-label').textContent = discountLabel(r);
-          document.getElementById('discount-fiat').textContent = '−' + fiat(r.discountCents);
-        }
+        if (dRow) { if (on) showDiscounts(dRow, r, 'spread discount-line', 'muted'); else dRow.hidden = true; }
         var sRow = document.getElementById('shipping-row');
         if (sRow) sRow.hidden = !ship;
         if (ship) {
@@ -1332,36 +1365,37 @@ function safeUrl(u) {
         refreshTotals();
       });
     }
-    function setCode(code) {
-      appliedCode = code || '';
-      storeCode(appliedCode);
-      var tag = document.getElementById('discount-tag');
-      if (tag) tag.hidden = !appliedCode;
-      var tagCode = document.getElementById('discount-tag-code');
-      if (tagCode) tagCode.textContent = appliedCode;
+    function setCodes(codes) {
+      appliedCodes = codes.slice();
+      storeCodes(appliedCodes);
+      showCodeTags(document.getElementById('discount-tag'), appliedCodes, function (code) {
+        setCodes(appliedCodes.filter(function (c) { return c !== code; })); show(discountError, ''); refreshTotals(); if (codeInput) codeInput.focus();
+      });
       var entry = document.querySelector('.discount-entry');
-      if (entry) entry.hidden = !!appliedCode;
-      if (codeInput && appliedCode) codeInput.value = '';
+      if (entry) entry.hidden = appliedCodes.length >= MAX_CODES;
     }
     var applyCode = function () {
       var code = clean(codeInput && codeInput.value).toUpperCase();
       show(discountError, '');
       if (!code) { show(discountError, 'Enter a discount code.'); return; }
       if (!/^[A-Z0-9_-]{3,40}$/.test(code)) { show(discountError, 'This code isn’t valid.'); return; }
+      if (appliedCodes.indexOf(code) >= 0) { if (codeInput) codeInput.value = ''; return; }
+      if (appliedCodes.length >= MAX_CODES) { show(discountError, tr('You can use up to {n} discount codes on one order.', { n: MAX_CODES })); return; }
       var btn = document.getElementById('discount-apply');
       if (btn) btn.disabled = true;
-      refreshTotals(code).then(function () { if (btn) btn.disabled = false; });
+      refreshTotals(appliedCodes.concat(code)).then(function () {
+        if (btn) btn.disabled = false;
+        if (codeInput && appliedCodes.indexOf(code) >= 0) codeInput.value = '';
+      });
     };
     var applyBtn = document.getElementById('discount-apply');
     if (applyBtn) applyBtn.addEventListener('click', applyCode);
     if (codeInput) codeInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); applyCode(); } });
-    var removeBtn = document.getElementById('discount-remove');
-    if (removeBtn) removeBtn.addEventListener('click', function () { setCode(''); show(discountError, ''); refreshTotals(); if (codeInput) codeInput.focus(); });
 
     renderLines(false);
     var fromUrl = new URLSearchParams(location.search).get('discount');
-    var startCode = (fromUrl || storedCode() || '').toUpperCase();
-    if (startCode && /^[A-Z0-9_-]{3,40}$/.test(startCode)) refreshTotals(startCode); else refreshTotals();
+    var startCodes = codeList(fromUrl).concat(storedCodes()).filter(function (c, i, all) { return all.indexOf(c) === i; }).slice(0, MAX_CODES);
+    refreshTotals(startCodes);
     window.addEventListener('bitpify:cart', function () { renderLines(false); refreshTotals(); });
 
     // Signed-in account: fill empty fields from the saved default address.
@@ -1392,7 +1426,7 @@ function safeUrl(u) {
       var email = clean(val('f-email')).toLowerCase();
       var lines = currentLines();
       if (!saveDraft || !EMAIL.test(email) || !lines.length) return;
-      var body = JSON.stringify({ token: checkoutToken(true), email: email, name: clean(val('f-name')), country: clean(val('f-country')), lines: lines, discountCode: appliedCode || '' });
+      var body = JSON.stringify({ token: checkoutToken(true), email: email, name: clean(val('f-name')), country: clean(val('f-country')), lines: lines, discountCode: appliedCodes.join(',') });
       if (body === lastSent) return;
       lastSent = body;
       fetch('/api/cms/checkouts', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: body, keepalive: true }).catch(function () { /* best effort */ });
@@ -1431,12 +1465,12 @@ function safeUrl(u) {
             var price = document.createElement('span'); price.textContent = fiat(l.lineCents);
             li.appendChild(name); li.appendChild(price); list.appendChild(li);
           });
-          if (s.discountCents) {
+          (s.discounts || (s.discountCents ? [{ title: s.discountTitle, amountCents: s.discountCents }] : [])).forEach(function (d) {
             var dl = document.createElement('li');
-            var dn = document.createElement('span'); dn.textContent = tr('Discount') + (s.discountTitle ? ' (' + s.discountTitle + ')' : '');
-            var dp = document.createElement('span'); dp.textContent = '−' + fiat(s.discountCents);
+            var dn = document.createElement('span'); dn.textContent = tr('Discount') + (d.title ? ' (' + d.title + ')' : '');
+            var dp = document.createElement('span'); dp.textContent = d.freeShipping ? tr('Free shipping') : '−' + fiat(d.amountCents);
             dl.appendChild(dn); dl.appendChild(dp); list.appendChild(dl);
-          }
+          });
           if (s.tipCents) {
             var pl = document.createElement('li');
             var pn = document.createElement('span'); pn.textContent = tr('Tip');

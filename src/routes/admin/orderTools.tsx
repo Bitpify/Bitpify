@@ -24,6 +24,7 @@ import { openOrders } from '../../lib/pii';
 import { chosenAmountText, fmtDate, money, parseMoney, str } from '../../lib/util';
 import { AddressBlock, Banner, Icon, PageHeader, orderAddress } from '../../views/ui';
 import { logAccess, render, who } from './common';
+import { orderDiscounts } from '../../core/discounts';
 
 /**
  * Order tools (Shopify: edit order, returns, packing slips, bulk actions).
@@ -365,7 +366,7 @@ const PrintDoc = ({ o, lines, doc, store, url, contact, seller }: { o: OrderView
       {doc === 'invoice' ? (
         <table class="totals"><tbody>
           <tr><td>Subtotal</td><td class="num">{money(o.subtotal_cents ?? o.total_cents)}</td></tr>
-          {o.discount_cents ? <tr><td>Discount{o.discount_title ? ` (${o.discount_title})` : ''}</td><td class="num">−{money(o.discount_cents)}</td></tr> : null}
+          {orderDiscounts(o).map((d) => <tr><td>Discount{d.title ? ` (${d.title})` : ''}</td><td class="num">{d.freeShipping ? 'Free shipping' : `−${money(d.amountCents)}`}</td></tr>)}
           {o.tip_cents ? <tr><td>Tip</td><td class="num">{money(o.tip_cents)}</td></tr> : null}
           <tr><td>Shipping{o.shipping_rate ? ` (${o.shipping_rate})` : ''}</td><td class="num">{o.shipping_cents != null ? money(o.shipping_cents) : 'not quoted yet'}</td></tr>
           {o.vat_rate_bps ? (o.vat_mode === 'exclusive'

@@ -15,6 +15,7 @@ import { formatBytes } from '../core/digital';
 import { explorerUrl, txidList } from '../lib/txid';
 import type { PickupView } from '../lib/pickup';
 import { t, tj } from '../i18n/index.ts';
+import { orderDiscounts } from '../core/discounts';
 
 /** The order's downloads and license keys (lib/digital.ts digitalBlock). */
 export const DownloadsCard: FC<{ d: DigitalBlock; paid: boolean; contact: string }> = ({ d, paid, contact }) => (
@@ -227,7 +228,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
           <hr />
           <div class="totals">
             <span class="muted">{t('Items')}</span><span>{money(o.subtotal_cents ?? o.total_cents)}</span>
-            {o.discount_cents ? <><span class="muted">{t('Discount')}{o.discount_title ? ` (${o.discount_title})` : ''}</span><span>−{money(o.discount_cents)}</span></> : null}
+            {orderDiscounts(o).map((d) => <><span class="muted">{t('Discount')}{d.title ? ` (${d.title})` : ''}</span><span>{d.freeShipping ? t('Free shipping') : `−${money(d.amountCents)}`}</span></>)}
             {o.tip_cents ? <><span class="muted">{t('Tip')}</span><span>{money(o.tip_cents)}</span></> : null}
             <span class="muted">{t('Shipping')}</span><span>{o.shipping_cents != null ? money(o.shipping_cents) : t('Quoted with the invoice')}</span>
             {o.vat_rate_bps ? (o.vat_mode === 'exclusive'

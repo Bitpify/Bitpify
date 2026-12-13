@@ -9,10 +9,14 @@
  * - bxgy: buy X items, get Y items at a percent off (100 = free)
  * - shipping: free shipping (the quote on the invoice becomes 0)
  *
- * One order gets at most one amount discount (the code, or the best
- * automatic one, whichever saves more) and, on top, free shipping.
+ * Combining (migrations/0058_discount_combinations.sql): each discount belongs
+ * to a class (product: products and bxgy; order; shipping) and says which
+ * classes it may combine with. Two discounts apply together only when each
+ * allows the other's class. Product discounts come first, at most one per cart
+ * line; order discounts are computed on what is left; at most one free
+ * shipping. The buyer gets the allowed set that saves the most.
  * Everything is computed on the server from the products table; the
- * browser only ever sends a code.
+ * browser only ever sends codes.
  */
 import { formatMoney, splitKey, type Product } from './catalog.ts';
 import { collectionProducts, loadCollections } from './collections.ts';
@@ -21,6 +25,9 @@ type D1Database = import('@cloudflare/workers-types').D1Database;
 
 export type DiscountType = 'order' | 'products' | 'bxgy' | 'shipping';
 export type Target = { kind: 'all' | 'collections' | 'products'; ids: string[] };
+export type DiscountClass = 'product' | 'order' | 'shipping';
+export const classOf = (type: DiscountType): DiscountClass => (type === 'order' || type === 'shipping' ? type : 'product');
+export type Combines = Record<DiscountClass, boolean>;
 export type Discount = {
   id: number;
   method: 'code' | 'automatic';
@@ -42,10 +49,18 @@ export type Discount = {
   startsAt: number;
   endsAt: number | null;
   active: boolean;
+  /** The classes it may combine with. */
+  combines: Combines;
 };
+
+/** Codes one order can carry. */
+export const MAX_CODES = 5;
+/** Discounts the search for the best combination looks at (2^10 sets at most, to stay within a Worker's CPU time). */
+const MAX_CANDIDATES = 10;
 
 export type CartLine = { key: string; slug: string; quantity: number; unitCents: number; collections: string[] };
 export type Applied = { discount: Discount; amountCents: number; freeShipping: boolean };
+export type CodeError = { code: string; message: string };
 export type Usage = { total: number; byEmail: boolean };
 
 export const CODE_RE = /^[A-Z0-9_-]{3,40}$/;
@@ -66,6 +81,7 @@ export function rowToDiscount(r: any): Discount {
     targets: parseTarget(r.targets), buyTargets: parseTarget(r.buy_targets), buyQty: r.buy_qty, getQty: r.get_qty,
     maxUsesPerOrder: r.max_uses_per_order, minKind: r.min_kind, minValue: r.min_value, usageLimit: r.usage_limit,
     oncePerCustomer: !!r.once_per_customer, startsAt: r.starts_at, endsAt: r.ends_at, active: !!r.active,
+    combines: { product: !!r.combines_product, order: !!r.combines_order, shipping: !!r.combines_shipping },
   };
 }
 
@@ -101,72 +117,219 @@ export function evaluate(d: Discount, lines: CartLine[], now: number, usage?: Us
   if (d.minKind === 'quantity' && qty < d.minValue) return { ok: false, reason: `Add ${d.minValue} or more items to use this discount.` };
 
   if (d.type === 'shipping') return { ok: true, amountCents: 0, freeShipping: true };
-  if (d.type === 'order') {
-    const amount = d.valueKind === 'percent' ? Math.floor((subtotal * d.value) / 100) : d.value;
-    return { ok: true, amountCents: Math.min(subtotal, amount), freeShipping: false };
-  }
+  if (d.type === 'order') return { ok: true, amountCents: orderAmount(d, subtotal), freeShipping: false };
+  const hit = productHit(d, lines, []);
+  if (hit.reason) return { ok: false, reason: hit.reason };
+  return { ok: true, amountCents: Math.min(subtotal, hit.cents), freeShipping: false };
+}
+
+/** An order discount on this subtotal. */
+const orderAmount = (d: Discount, subtotal: number) => Math.min(subtotal, d.valueKind === 'percent' ? Math.floor((subtotal * d.value) / 100) : d.value);
+
+/**
+ * What a product discount takes off, and the lines (by index) it takes it
+ * from. Lines already `claimed` by another product discount get nothing more.
+ */
+function productHit(d: Discount, lines: CartLine[], claimed: boolean[]): { cents: number; lines: number[]; reason?: string } {
+  const none = (reason: string) => ({ cents: 0, lines: [], reason });
+  const total = (i: number) => lines[i].unitCents * lines[i].quantity;
   if (d.type === 'products') {
-    const eligible = lines.filter((l) => inTarget(l, d.targets));
-    const base = eligible.reduce((n, l) => n + l.unitCents * l.quantity, 0);
-    if (!base) return { ok: false, reason: 'This discount doesn’t apply to anything in your cart.' };
-    const amount = d.valueKind === 'percent' ? eligible.reduce((n, l) => n + Math.floor((l.unitCents * l.quantity * d.value) / 100), 0) : Math.min(base, d.value);
-    return { ok: true, amountCents: amount, freeShipping: false };
+    const eligible = lines.map((_, i) => i).filter((i) => !claimed[i] && total(i) > 0 && inTarget(lines[i], d.targets));
+    if (!eligible.length) return none('This discount doesn’t apply to anything in your cart.');
+    if (d.valueKind === 'percent') return { cents: eligible.reduce((n, i) => n + Math.floor((total(i) * d.value) / 100), 0), lines: eligible };
+    // A fixed amount comes off once: it claims only as many lines, dearest first, as it needs.
+    const used: number[] = [];
+    let base = 0;
+    for (const i of [...eligible].sort((x, y) => total(y) - total(x))) {
+      if (base >= d.value) break;
+      used.push(i);
+      base += total(i);
+    }
+    return { cents: Math.min(base, d.value), lines: used };
   }
   // Buy X get Y: per application, the most expensive qualifying units pay, the
   // cheapest qualifying units are discounted (as Shopify does).
-  const units = lines.flatMap((l) => Array.from({ length: l.quantity }, () => l)).sort((a, b) => b.unitCents - a.unitCents);
+  const units = lines.flatMap((l, at) => Array.from({ length: l.quantity }, () => ({ ...l, at }))).sort((a, b) => b.unitCents - a.unitCents);
   const used = new Array(units.length).fill(false);
+  const hit = new Set<number>();
   const maxUses = d.maxUsesPerOrder ?? 1;
   let amount = 0;
   let uses = 0;
+  let buyFrom = 0;
+  let getFrom = units.length - 1;
   while (uses < maxUses) {
     const buy: number[] = [];
-    for (let i = 0; i < units.length && buy.length < d.buyQty; i++) if (!used[i] && inTarget(units[i], d.buyTargets)) buy.push(i);
+    for (; buyFrom < units.length && buy.length < d.buyQty; buyFrom++) if (!used[buyFrom] && inTarget(units[buyFrom], d.buyTargets)) buy.push(buyFrom);
     if (buy.length < d.buyQty) break;
     buy.forEach((i) => (used[i] = true));
     const get: number[] = [];
-    for (let i = units.length - 1; i >= 0 && get.length < d.getQty; i--) if (!used[i] && inTarget(units[i], d.targets)) get.push(i);
+    for (; getFrom >= 0 && get.length < d.getQty; getFrom--) if (!used[getFrom] && !claimed[units[getFrom].at] && inTarget(units[getFrom], d.targets)) get.push(getFrom);
     if (!get.length) { buy.forEach((i) => (used[i] = false)); break; }
-    get.forEach((i) => { used[i] = true; amount += Math.floor((units[i].unitCents * Math.min(100, d.value)) / 100); });
+    get.forEach((i) => { used[i] = true; hit.add(units[i].at); amount += Math.floor((units[i].unitCents * Math.min(100, d.value)) / 100); });
     uses++;
   }
-  if (!uses) return { ok: false, reason: `Add ${d.buyQty + d.getQty} qualifying items to use this discount.` };
-  return { ok: true, amountCents: Math.min(subtotal, amount), freeShipping: false };
+  if (!uses) return none(`Add ${d.buyQty + d.getQty} qualifying items to use this discount.`);
+  return { cents: amount, lines: [...hit] };
+}
+
+/** Both sides must allow it. There is only ever one free shipping. */
+export const canCombine = (a: Discount, b: Discount) => {
+  const x = classOf(a.type), y = classOf(b.type);
+  return !(x === 'shipping' && y === 'shipping') && a.combines[y] && b.combines[x];
+};
+
+/**
+ * What each discount of a set takes off together, or null when one of them
+ * would take off nothing (free shipping is always kept).
+ */
+function solver(lines: CartLine[], subtotal: number) {
+  const memo = new Map<string, ReturnType<typeof productHit>>();
+  const hitOf = (d: Discount, claimed: boolean[]) => {
+    // One digit for every line. `claimed` has holes, which map() skips, so different sets of lines shared a key.
+    const key = `${d.id}:${lines.map((_, i) => (claimed[i] ? 1 : 0)).join('')}`;
+    let h = memo.get(key);
+    if (!h) memo.set(key, (h = productHit(d, lines, claimed)));
+    return h;
+  };
+  // Alone: the share it takes off the lines it uses, and how many those are.
+  const rate = (d: Discount) => {
+    const h = hitOf(d, []);
+    const base = h.lines.reduce((n, i) => n + lines[i].unitCents * lines[i].quantity, 0);
+    return { rate: base ? h.cents / base : 0, count: h.lines.length };
+  };
+  return (set: Discount[]): Map<number, number> | null => {
+    const products = set.filter((d) => classOf(d.type) === 'product').map((d) => ({ d, ...rate(d) }));
+    let best: Map<number, number> | null = null;
+    let bestTotal = -1;
+    // The deepest discount takes its lines first (optimal for percentages); the narrowest first is tried too.
+    const orders = [
+      [...products].sort((a, b) => b.rate - a.rate || a.d.id - b.d.id),
+      ...(products.length > 1 ? [[...products].sort((a, b) => a.count - b.count || b.rate - a.rate || a.d.id - b.d.id)] : []),
+    ];
+    for (const order of orders) {
+      const out = new Map<number, number>();
+      const claimed: boolean[] = [];
+      let total = 0;
+      for (const { d } of order) {
+        const h = hitOf(d, claimed);
+        const cents = Math.min(subtotal - total, h.cents);
+        if (cents <= 0) break;
+        h.lines.forEach((i) => (claimed[i] = true));
+        out.set(d.id, cents);
+        total += cents;
+      }
+      if (out.size === order.length && total > bestTotal) { best = out; bestTotal = total; }
+    }
+    if (!best) return null;
+    // Order discounts: each on what the product discounts left, together never more than that.
+    const left = subtotal - bestTotal;
+    let taken = 0;
+    for (const d of set.filter((x) => x.type === 'order').sort((a, b) => orderAmount(b, left) - orderAmount(a, left) || a.id - b.id)) {
+      const cents = Math.min(left - taken, orderAmount(d, left));
+      if (cents <= 0) return null;
+      best.set(d.id, cents);
+      taken += cents;
+    }
+    for (const d of set) if (d.type === 'shipping') best.set(d.id, 0);
+    return best;
+  };
 }
 
 /**
- * The discounts an order gets: the code (if any, and if it applies) and every
- * automatic discount compete; the largest amount wins. Free shipping from the
- * code or an automatic discount is added on top.
+ * The discounts an order gets. The entered codes and every automatic discount
+ * compete; of all sets whose members may combine, the one saving the most
+ * wins. `shippingCents` is what free shipping would save (null: not known yet,
+ * before a country is picked). Ties: more of the buyer's codes, then free
+ * shipping included, then fewer discounts, then the oldest.
+ *
+ * Every entered code is either applied, waiting (`waiting`: a free-shipping
+ * code that can't be weighed until the shipping price is known) or in `errors`.
  */
-export function chooseDiscounts(all: Discount[], code: string | null, lines: CartLine[], now: number, usage: Record<number, Usage> = {}):
-  { amount: Applied | null; shipping: Applied | null; codeError: string | null } {
-  let codeError: string | null = null;
-  const candidates: Discount[] = all.filter((d) => d.method === 'automatic');
-  if (code) {
-    const d = all.find((x) => x.method === 'code' && x.code === code);
-    if (!d) codeError = 'This code isn’t valid.';
-    else {
-      const r = evaluate(d, lines, now, usage[d.id]);
-      if (r.ok) candidates.push(d); else codeError = r.reason;
-    }
-  }
-  let amount: Applied | null = null;
-  let shipping: Applied | null = null;
-  for (const d of candidates) {
+export function chooseDiscounts(all: Discount[], codes: string[], lines: CartLine[], now: number, usage: Record<number, Usage> = {}, shippingCents: number | null = null):
+  { applied: Applied[]; waiting: string[]; errors: CodeError[] } {
+  const subtotal = lines.reduce((n, l) => n + l.unitCents * l.quantity, 0);
+  const errors: CodeError[] = [];
+  const usable = (d: Discount) => {
     const r = evaluate(d, lines, now, usage[d.id]);
-    if (!r.ok) continue;
-    if (r.freeShipping) { if (!shipping || d.method === 'code') shipping = { discount: d, amountCents: 0, freeShipping: true }; continue; }
-    if (r.amountCents > 0 && (!amount || r.amountCents > amount.amountCents || (r.amountCents === amount.amountCents && d.method === 'code'))) {
-      amount = { discount: d, amountCents: r.amountCents, freeShipping: false };
+    return r.ok && (r.freeShipping || r.amountCents > 0) ? { d, value: r.freeShipping ? shippingCents ?? 0 : r.amountCents } : null;
+  };
+  const entered: Discount[] = [];
+  const candidates: { d: Discount; value: number }[] = [];
+  for (const code of [...new Set(codes)]) {
+    const d = all.find((x) => x.method === 'code' && x.code === code);
+    if (!d) { errors.push({ code, message: 'This code isn’t valid.' }); continue; }
+    const r = evaluate(d, lines, now, usage[d.id]);
+    if (!r.ok) { errors.push({ code, message: r.reason }); continue; }
+    entered.push(d);
+    const u = usable(d);
+    if (u) candidates.push(u);
+  }
+  // Automatic discounts: the best of each class in turn, so a shop with very many still gets a quick answer.
+  const byClass = (['product', 'order', 'shipping'] as const).map((k) =>
+    all.filter((d) => d.method === 'automatic' && classOf(d.type) === k).flatMap((d) => usable(d) ?? []).sort((a, b) => b.value - a.value || a.d.id - b.d.id));
+  while (candidates.length < MAX_CANDIDATES && byClass.some((q) => q.length)) {
+    for (const q of byClass) if (q.length && candidates.length < MAX_CANDIDATES) candidates.push(q.shift()!);
+  }
+  const pool = candidates.map((c) => c.d).sort((a, b) => a.id - b.id);
+
+  const solve = solver(lines, subtotal);
+  let chosen: { set: Discount[]; amounts: Map<number, number>; score: number[] } | null = null;
+  const beats = (a: number[], b: number[]) => { const i = a.findIndex((v, n) => v !== b[n]); return i >= 0 && a[i] > b[i]; };
+  const visit = (from: number, set: Discount[]) => {
+    for (let i = from; i < pool.length; i++) {
+      if (!set.every((d) => canCombine(d, pool[i]))) continue;
+      const next = [...set, pool[i]];
+      const amounts = solve(next);
+      if (amounts) {
+        const free = next.some((d) => d.type === 'shipping');
+        const saved = [...amounts.values()].reduce((n, v) => n + v, 0) + (free ? shippingCents ?? 0 : 0);
+        const score = [saved, next.filter((d) => d.method === 'code').length, free ? 1 : 0, -next.length];
+        // Sets are visited oldest first, so a full tie keeps the earlier one.
+        if (!chosen || beats(score, chosen.score)) chosen = { set: next, amounts, score };
+      }
+      visit(i + 1, next);
     }
+  };
+  visit(0, []);
+  const best = chosen as { set: Discount[]; amounts: Map<number, number> } | null;
+  const applied: Applied[] = (best?.set ?? []).map((discount) => ({ discount, amountCents: best!.amounts.get(discount.id) ?? 0, freeShipping: discount.type === 'shipping' }));
+
+  // A valid code that isn't used: say so, rather than showing a code that changes nothing.
+  const waiting: string[] = [];
+  for (const d of entered) {
+    if (applied.some((a) => a.discount.id === d.id)) continue;
+    if (d.type === 'shipping' && shippingCents === null) { waiting.push(d.code!); continue; }
+    const winner = applied.find((a) => !canCombine(a.discount, d)) ?? applied.find((a) => classOf(a.discount.type) === classOf(d.type));
+    errors.push({ code: d.code!, message: winner ? `This code can’t be combined with ${winner.discount.title}, which saves more.` : 'This code doesn’t apply to your cart.' });
   }
-  // A valid code that lost to a bigger automatic discount isn't used: say so,
-  // rather than showing a code that changes nothing.
-  if (code && !codeError && amount?.discount.code !== code && shipping?.discount.code !== code) {
-    codeError = amount ? `This code can’t be combined with ${amount.discount.title}, which saves more.` : 'This code doesn’t apply to your cart.';
-  }
-  return { amount, shipping, codeError };
+  return { applied, waiting, errors };
+}
+
+/** One discount as an order keeps it (orders.discount_lines). `id` is null for a saving that is not a discount record. */
+export type OrderDiscount = { id: number | null; title: string; code: string | null; amountCents: number; freeShipping: boolean };
+
+/** Cut the amounts, in order, so that together they are never more than `capCents`. Lines left with nothing are dropped. */
+export function capDiscounts(rows: OrderDiscount[], capCents: number): OrderDiscount[] {
+  let left = Math.max(0, capCents);
+  return rows.map((row) => {
+    const amountCents = Math.min(left, Math.max(0, Math.floor(row.amountCents)));
+    left -= amountCents;
+    return { ...row, amountCents };
+  }).filter((row) => row.amountCents > 0 || row.freeShipping);
+}
+
+/** The discounts stored on an order, or null for an order from before they were kept. */
+export function parseOrderDiscounts(text: string | null | undefined): OrderDiscount[] | null {
+  if (!text) return null;
+  try {
+    const rows = JSON.parse(text);
+    return Array.isArray(rows) ? rows.filter((r): r is OrderDiscount => typeof r?.title === 'string' && Number.isSafeInteger(r?.amountCents)) : null;
+  } catch { return null; }
+}
+
+/** The discount rows to show for an order: one per discount it got. */
+export function orderDiscounts(o: { discount_lines?: string | null; discount_cents?: number | null; discount_title?: string | null }): { title: string | null; amountCents: number; freeShipping: boolean }[] {
+  return parseOrderDiscounts(o.discount_lines) ?? (o.discount_cents ? [{ title: o.discount_title ?? null, amountCents: o.discount_cents, freeShipping: false }] : []);
 }
 
 /** Discounts that could apply now (active, in their dates). */
