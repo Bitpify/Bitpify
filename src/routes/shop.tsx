@@ -7,7 +7,7 @@ import { Hono } from 'hono';
 import { planLabel, type Plan } from '../core/subscriptions';
 import type { Context } from 'hono';
 import type { AppEnv } from '../types';
-import { CURRENCY, getProduct, loadProducts, productImageUrl, seedCatalog, type Product } from '../core/catalog';
+import { CURRENCY, getProduct, getProducts, loadProducts, productImageUrl, seedCatalog, splitKey, type Product } from '../core/catalog';
 import { paginate } from '../core/paging';
 import { applyFilters, facetsOf, filterParams, isNarrowed, parseFilters, type Filters } from '../core/filters';
 import { breadcrumbLd, organizationLd, productLd, productSeo, websiteLd } from '../core/seo';
@@ -40,7 +40,7 @@ import { contactFormEmail, sendMail } from '../lib/mail';
 import { ContactForm, MAX_CONTACT_MESSAGE, MAX_CONTACT_NAME } from '../views/contact';
 import { eidx } from '../lib/pii';
 import {
-  CartPage, CheckoutPage, CollectionsPage, PayInfoPage, SORT_OPTIONS, ProductPage, ReceivedPage, SearchPage, shopData, ShopDataScript, ShopIndexPage,
+  CartPage, CheckoutPage, CollectionsPage, PayInfoPage, SORT_OPTIONS, ProductPage, type BundleContent, ReceivedPage, SearchPage, shopData, ShopDataScript, ShopIndexPage,
   type GridLayout, type PageLayout, type ProductLayout,
 } from '../views/shop';
 import type { Theme } from '../theme/schema';
@@ -335,7 +335,22 @@ async function productPage(c: Context<AppEnv>, attempt?: ReviewAttempt, status =
     ]);
     offers = productOffers(line, priceRules, segments);
   }
-  const main = <ProductPage offers={offers} fields={fields} p={p} stock={stock.bySlug} rate={rate} variant={c.req.query('variant')} layout={layout} plans={p.pwyw ? [] : plans} signedIn={!!c.var.customer?.email_verified_at} />;
+  // A bundle lists its items (core/bundles.ts).
+  let contents: BundleContent[] = [];
+  if (p.bundle) {
+    const items = await getProducts(db, p.bundle.items.map((i) => i.key));
+    contents = p.bundle.items.map((i) => {
+      const { slug, variantId } = splitKey(i.key);
+      const item = items.get(slug);
+      const v = variantId ? item?.variants.find((x) => x.id === variantId) : null;
+      return {
+        quantity: i.quantity,
+        name: item ? `${item.name}${v ? ` — ${v.title}` : ''}` : i.name,
+        href: item?.status === 'active' ? `/shop/${slug}${v ? `?variant=${v.id}` : ''}` : null,
+      };
+    });
+  }
+  const main = <ProductPage contents={contents} offers={offers} fields={fields} p={p} stock={stock.bySlug} rate={rate} variant={c.req.query('variant')} layout={layout} plans={p.pwyw ? [] : plans} signedIn={!!c.var.customer?.email_verified_at} />;
   // Automatic related products (core/related.ts): from the full catalog, with their own stock.
   const catalog = d ? d.products : await loadProducts(db, { status: 'active' });
   const relStock = d ? stock.bySlug : (await readShopStock(db, catalog)).bySlug;

@@ -25,11 +25,14 @@ r.get('/', async (c) => {
   await ensureStockRows(db);
   const products = (await loadProducts(db)).filter((p) => p.status !== 'archived');
   const stock = await readAllStock(db);
-  const [held, sold] = await db.batch<{ slug: string; n: number }>([
-    db.prepare("SELECT l.slug, SUM(l.quantity) AS n FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE o.status IN ('reserved','awaiting_payment') GROUP BY l.slug"),
-    db.prepare("SELECT l.slug, SUM(l.quantity) AS n FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE o.status IN ('paid','shipped') GROUP BY l.slug"),
-  ]);
-  const n = (rows: { slug: string; n: number }[], slug: string) => rows.find((x) => x.slug === slug)?.n ?? 0;
+  // An item's units include those inside bundles; a bundle's own row counts the bundles.
+  const counts = (statuses: string) => db.prepare(
+    `SELECT v.slug, SUM(v.units) AS n FROM order_line_stock v JOIN orders o ON o.id = v.order_id WHERE o.status IN (${statuses}) GROUP BY v.slug
+     UNION ALL SELECT l.slug, SUM(l.quantity) AS n FROM order_lines l JOIN orders o ON o.id = l.order_id
+       WHERE o.status IN (${statuses}) AND EXISTS (SELECT 1 FROM order_line_components c WHERE c.order_id = l.order_id AND c.line_slug = l.slug) GROUP BY l.slug`,
+  );
+  const [held, sold] = await db.batch<{ slug: string; n: number }>([counts("'reserved','awaiting_payment'"), counts("'paid','shipped'")]);
+  const n = (rows: { slug: string; n: number }[], slug: string) => rows.reduce((sum, x) => (x.slug === slug ? sum + x.n : sum), 0);
   const s = c.var.settings;
   return render(c, 'Inventory', 'stock', (
     <form class="page" method="post" action="/admin/stock">
@@ -53,7 +56,9 @@ r.get('/', async (c) => {
                   <td class="num">{n(held.results, key)}</td>
                   <td class="num">{n(sold.results, key)}</td>
                   <td>
-                    {qty === undefined
+                    {p.bundle
+                      ? <><b>{qty ?? 0}</b><div class="subtle fs-12">Bundle: from its items</div></>
+                      : qty === undefined
                       ? <span class="badge b-bad">no stock row</span>
                       : <input type="number" name={`qty_${key}`} value={String(qty)} min="0" max="100000"
                           style={qty <= s.low_stock_threshold ? 'border-color:var(--warn)' : ''} aria-label={`${p.name}${title ? ` ${title}` : ''} available`} />}
@@ -73,7 +78,8 @@ r.get('/', async (c) => {
 r.post('/', async (c) => {
   const f = await c.req.parseBody();
   const before = await readAllStock(c.env.DB);
-  const known = new Set((await loadProducts(c.env.DB)).flatMap(purchaseKeys));
+  // A bundle has no count of its own to set.
+  const known = new Set((await loadProducts(c.env.DB)).flatMap((p) => (p.bundle ? [] : purchaseKeys(p))));
   const changes: string[] = [];
   const iso = new Date().toISOString();
   const stmts: D1PreparedStatement[] = [];

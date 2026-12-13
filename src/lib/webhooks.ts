@@ -7,6 +7,7 @@ import { newId } from './crypto';
 import { openSecret, sealSecret } from './secrets';
 import { openOrder } from './pii';
 import type { OrderView } from '../types';
+import { orderComponents } from '../core/bundles';
 
 type Db = Env['DB'];
 type Needs = { DB: Db; PASSWORD_PEPPER?: string };
@@ -131,7 +132,8 @@ export async function emitWebhook(env: Needs, event: string, orderId: string, op
     const order = await env.DB.prepare('SELECT id, status, currency, total_cents, subtotal_cents, discount_cents, tip_cents, tender_cents, buyer_country, created_at FROM orders WHERE id = ?1').bind(orderId).first<OrderRow>();
     if (!order) return null;
     const lines = (await env.DB.prepare('SELECT slug, quantity, unit_price_cents, chosen_amount, chosen_unit FROM order_lines WHERE order_id = ?1 ORDER BY slug').bind(orderId).all<LineRow>()).results;
-    return webhookBody(id, event, t, order, lines, opts.extra);
+    const parts = await orderComponents(env.DB, orderId);
+    return webhookBody(id, event, t, order, lines.map((l) => ({ ...l, components: parts.get(l.slug) })), opts.extra);
   }, opts.ctx, opts.fetchImpl);
 }
 

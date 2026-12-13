@@ -232,7 +232,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
             {lines.map((l) => (
               <div class="line">
                 {l.image ? <img class="thumb" src={productImageUrl(l.image)} alt="" /> : <div class="thumb"><Icon name="image" /></div>}
-                <div style="flex:1;font-weight:600">{l.name}{chosenAmountText(l) ? <div class="muted" style="font-weight:400">{t('Your price: {amount} each', { amount: chosenAmountText(l) ?? '' })}</div> : null}</div>
+                <div style="flex:1;font-weight:600">{l.name}{chosenAmountText(l) ? <div class="muted" style="font-weight:400">{t('Your price: {amount} each', { amount: chosenAmountText(l) ?? '' })}</div> : null}{l.components ? <div class="muted" style="font-weight:400">{l.components.map((x) => `${x.quantity} × ${x.name}`).join(', ')}</div> : null}</div>
                 <div class="muted">× {l.quantity}</div>
                 <div style="min-width:80px;text-align:right">{money(l.line_cents)}</div>
               </div>
