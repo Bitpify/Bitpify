@@ -236,6 +236,8 @@ export interface OrderLine {
   weightG: number | null;
   /** A digital product: downloaded, never shipped. */
   digital: boolean;
+  /** A bundle line: what one unit held when it was ordered (core/bundles.ts). */
+  components?: import('./core/bundles.ts').Component[];
   /** What a price rule took off this line (core/priceRules.ts). */
   break_cents?: number;
   /** Backorder (core/backorders.ts): units not in stock when ordered, how many still are not, and the date promised. */

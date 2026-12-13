@@ -420,7 +420,9 @@ const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller }: { o: O
       <table>
         <thead><tr>{doc === 'slip' ? <th style="width:28px"></th> : null}<th>Item</th><th>SKU</th><th class="num">Qty</th>{doc === 'invoice' ? <><th class="num">Price</th><th class="num">Total</th></> : null}</tr></thead>
         <tbody>{lines.map((l) => (
-          <tr>{doc === 'slip' ? <td><span class="tick" /></td> : null}<td>{l.name}{doc === 'invoice' && chosenAmountText(l) ? <div class="muted">Buyer's price: {chosenAmountText(l)} each</div> : null}{l.backorder_qty && l.backorder_date ? <div class="muted">Backorder: {l.backorder_qty}, ships by {formatShipDate(l.backorder_date, 'en-GB')}</div> : null}</td><td class="mono">{l.sku || '—'}</td><td class="num">{l.quantity}</td>
+          <tr>{doc === 'slip' ? <td><span class="tick" /></td> : null}<td>{l.name}{doc === 'invoice' && chosenAmountText(l) ? <div class="muted">Buyer's price: {chosenAmountText(l)} each</div> : null}{l.backorder_qty && l.backorder_date ? <div class="muted">Backorder: {l.backorder_qty}, ships by {formatShipDate(l.backorder_date, 'en-GB')}</div> : null}
+            {/* A bundle: what to pick for this line, as ordered. */}
+            {l.components?.map((x) => <div class="muted">{x.quantity * l.quantity} × {x.name}</div>)}</td><td class="mono">{l.sku || '—'}</td><td class="num">{l.quantity}</td>
             {doc === 'invoice' ? <><td class="num">{money(l.unit_price_cents)}</td><td class="num">{money(l.line_cents)}</td></> : null}</tr>
         ))}</tbody>
       </table>

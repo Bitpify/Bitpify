@@ -33,6 +33,7 @@ import { giftCardsOn } from '../../lib/giftcards';
 import { centsToInput, money, parseMoney, slugify, str } from '../../lib/util';
 import { cleanBarcode, marginOf } from '../../core/pricing';
 import { PWYW_HARD_MAX, validateTerms, type PwywTerms } from '../../core/pwyw';
+import { bundleNames, bundlesUsing, MAX_BUNDLE_ITEM_QTY, MAX_BUNDLE_ITEMS, saveBundle } from '../../core/bundles';
 
 /** products.pwyw_max: null when the product takes the built-in ceiling. */
 const pwywMaxColumn = (t: PwywTerms | null) => (t && t.max < PWYW_HARD_MAX[t.unit] ? t.max : null);
@@ -349,6 +350,64 @@ const saveBar = (label: string) => (
   </form>
 );
 
+// ── Bundle (core/bundles.ts) ────────────────────────────────────────────
+/**
+ * What this product contains. Its own form, one row per item with a few empty ones: it works without JavaScript.
+ * Shown open for a bundle, folded away for a product that could become one.
+ */
+const BundleCard = ({ p, all, available }: { p: Product; all: Product[]; available: number }) => {
+  const choices = all
+    .filter((x) => x.slug !== p.slug && !x.bundle && x.status !== 'archived' && x.kind === 'physical' && !x.pwyw && !x.preorderNote)
+    .flatMap((x) => (x.variants.length ? x.variants.map((v) => ({ key: v.key, label: `${x.name} — ${v.title}` })) : [{ key: x.slug, label: x.name }]));
+  const items = p.bundle?.items ?? [];
+  const rows = [...items, ...Array.from({ length: Math.max(0, Math.min(3, MAX_BUNDLE_ITEMS - items.length)) }, () => null)];
+  return (
+    <section class="card" id="bundle" aria-labelledby="bundle-h">
+      <div class="card-h"><h2 id="bundle-h">Bundle</h2>{p.bundle ? <span class="muted">{available} available</span> : null}</div>
+      {p.bundle && !p.bundle.sellable ? <div class="flash flash-err" role="alert">This bundle can’t be sold right now: an item is archived, removed or no longer fit for a bundle. Change it below.</div> : null}
+      <details open={!!p.bundle}>
+        <summary>{p.bundle ? 'Items in one bundle' : 'Make this product a bundle'}</summary>
+        <p class="hint">A bundle is sold at its own price and has no stock of its own: selling one takes these quantities out of each item’s stock.{p.bundle ? ' Leave the bundle’s weight empty to ship it at its items’ weights together.' : ' Saving a bundle sets this product’s own stock to 0.'} Orders keep the items they were placed with.</p>
+        <form method="post" action={`/admin/products/${p.slug}/bundle`}>
+          {rows.map((row, i) => (
+            <div class="row">
+              <div class="field"><label for={`bi-${i}`}>Item {i + 1}</label>
+                <select id={`bi-${i}`} name={`item_${i}`}>
+                  <option value="">None</option>
+                  {row && !choices.some((x) => x.key === row.key) ? <option value={row.key} selected>{row.name} (can’t be sold in a bundle)</option> : null}
+                  {choices.map((x) => <option value={x.key} selected={row?.key === x.key}>{x.label}</option>)}
+                </select>
+              </div>
+              <div class="field"><label for={`bq-${i}`}>Quantity</label><input id={`bq-${i}`} type="number" name={`qty_${i}`} min="1" max={MAX_BUNDLE_ITEM_QTY} step="1" value={row ? String(row.quantity) : ''} placeholder="1" /></div>
+            </div>
+          ))}
+          <p class="hint">Up to {MAX_BUNDLE_ITEMS} different items. Save to get more empty rows. Set every item to None to make this an ordinary product again.</p>
+          <button class="btn" type="submit">Save bundle</button>
+        </form>
+      </details>
+    </section>
+  );
+};
+
+r.post('/:slug/bundle', async (c) => {
+  const p = await getProduct(c.env.DB, c.req.param('slug'));
+  if (!p) return c.notFound();
+  const back = `/admin/products/${p.slug}#bundle`;
+  const f = await c.req.parseBody();
+  const items: { key: string; quantity: number }[] = [];
+  for (let i = 0; i < MAX_BUNDLE_ITEMS; i++) {
+    const key = str(f[`item_${i}`], 120);
+    if (!key) continue;
+    const q = str(f[`qty_${i}`], 6);
+    items.push({ key, quantity: q === '' ? 1 : Number(q) });
+  }
+  const res = await saveBundle(c.env.DB, p.slug, items);
+  if (!res.ok) { flash(c, 'err', res.error); return c.redirect(back, 303); }
+  await logActivity(c, items.length ? `bundle saved: ${p.slug} (${items.map((i) => `${i.quantity}× ${i.key}`).join(', ')})` : `bundle removed: ${p.slug}`);
+  flash(c, 'ok', items.length ? 'Bundle saved.' : p.bundle ? 'No longer a bundle. Set its stock on the Stock page.' : 'No changes.');
+  return c.redirect(back, 303);
+});
+
 // ── List ────────────────────────────────────────────────────────────────
 r.get('/', async (c) => {
   const db = c.env.DB;
@@ -379,7 +438,7 @@ r.get('/', async (c) => {
                   <td style="width:56px">{p.image ? <img class="thumb" src={productImageUrl(p.image)} alt="" /> : <div class="thumb"><Icon name="image" /></div>}</td>
                   <td class="nowrap"><a class="strong" href={`/admin/products/${p.slug}`}>{p.name}</a><div class="subtle mono fs-12">/shop/{p.slug}</div></td>
                   <td><ProductBadge status={p.status} /></td>
-                  <td class="num">{p.priceUnit === 'btc' ? <BtcPriceRange p={p} /> : p.minPriceCents === p.maxPriceCents ? <Amount cents={p.minPriceCents} /> : <><Amount cents={p.minPriceCents} /> – <Amount cents={p.maxPriceCents} /></>}{p.variants.length ? <div class="subtle fs-12">{p.variants.length} variants</div> : null}{p.pwyw ? <div class="subtle fs-12">Pay what you want, from this</div> : null}</td>
+                  <td class="num">{p.priceUnit === 'btc' ? <BtcPriceRange p={p} /> : p.minPriceCents === p.maxPriceCents ? <Amount cents={p.minPriceCents} /> : <><Amount cents={p.minPriceCents} /> – <Amount cents={p.maxPriceCents} /></>}{p.variants.length ? <div class="subtle fs-12">{p.variants.length} variants</div> : null}{p.pwyw ? <div class="subtle fs-12">Pay what you want, from this</div> : null}{p.bundle ? <div class="subtle fs-12">Bundle</div> : null}</td>
                   <td class="num">{p.variants.length ? p.variants.reduce((n, v) => n + (stock[v.key] ?? 0), 0) : stock[p.slug] ?? '—'}</td>
                 </tr>
               ))}
@@ -603,7 +662,7 @@ r.post('/new', async (c) => {
 r.get('/:slug', async (c) => {
   const slug = c.req.param('slug');
   // The four reads do not depend on each other: one round trip's time instead of four.
-  const [p, allStock, collections, selectedRows, planRows, files, pool, freeKeys, fieldDefs, fieldValues] = await Promise.all([
+  const [p, allStock, collections, selectedRows, planRows, files, pool, freeKeys, fieldDefs, fieldValues, within, all] = await Promise.all([
     getProduct(c.env.DB, slug),
     readAllStock(c.env.DB),
     collectionChoices(c),
@@ -617,8 +676,12 @@ r.get('/:slug', async (c) => {
     unassignedKeys(c.env.DB, slug, 20),
     loadFieldDefs(c.env.DB, 'product'),
     fieldValuesOf(c.env.DB, 'product', slug),
+    bundlesUsing(c.env.DB, slug),
+    loadProducts(c.env.DB),
   ]);
   if (!p) return c.notFound();
+  // A card to bundle items only where one is possible: physical, fixed price, no variants or plans, not itself an item.
+  const bundleCard = !!p.bundle || (!p.options.length && p.kind === 'physical' && !p.pwyw && !planRows.results.length && !within.length);
   const stock = p.variants.length ? p.variants.reduce((n, v) => n + (allStock[v.key] ?? 0), 0) : allStock[p.slug];
   const media = mediaConfigured(c.env);
   const selected = selectedRows.results.map((x) => x.handle);
@@ -646,6 +709,7 @@ r.get('/:slug', async (c) => {
           {p.kind === 'digital' && !p.giftCard ? <DigitalCard p={p} form={form} files={files} pool={pool} freeKeys={freeKeys} media={media} stock={stock ?? 0} /> : null}
           <OptionsCard p={p} />
           {p.variants.length ? <VariantsCard p={p} stock={allStock} /> : null}
+          {bundleCard ? <BundleCard p={p} all={all} available={stock ?? 0} /> : null}
           <PurchaseOptionsCard p={p} plans={planRows.results} />
           <CustomFieldsCard defs={fieldDefs} stored={fieldValues} formId={FORM} />
           <SearchCard p={form} slug={p.slug} />
@@ -655,7 +719,10 @@ r.get('/:slug', async (c) => {
           <OrganizationCard p={form} collections={collections} selected={selected} />
           <div class="card">
             <div class="card-h"><h2>Stock</h2></div>
-            <p class="m-0">{stock ?? 0} available. <a href="/admin/stock">Change on the Stock page →</a></p>
+            {p.bundle
+              ? <p class="m-0">{stock ?? 0} available, from the stock of its <a href="#bundle">items</a>.</p>
+              : <p class="m-0">{stock ?? 0} available. <a href="/admin/stock">Change on the Stock page →</a></p>}
+            {within.length ? <p class="muted">Part of {bundleNames(within)}.</p> : null}
           </div>
           <div class="card">
             <div class="card-h"><h2>Delete</h2></div>
@@ -715,6 +782,16 @@ r.post('/:slug', async (c) => {
     const used = await c.env.DB.prepare("SELECT (SELECT COUNT(*) FROM subscription_plans WHERE product_slug = ?1 AND active = 1) + (SELECT COUNT(*) FROM subscriptions s JOIN subscription_plans sp ON sp.id = s.plan_id WHERE sp.product_slug = ?1 AND s.status IN ('active','paused','pending')) AS n")
       .bind(p.slug).first<{ n: number }>();
     if ((used?.n ?? 0) > 0) { flash(c, 'err', 'A gift card can’t be sold as a subscription. Remove the subscription plans first (current subscribers must cancel or finish before you switch).'); return c.redirect(`/admin/products/${p.slug}`, 303); }
+  }
+  // Combinations a bundle can't take, in both directions (core/bundles.ts).
+  if (p.bundle && (res.v.kind === 'digital' || res.v.pwyw)) {
+    flash(c, 'err', 'A bundle can’t be digital, a gift card or pay what you want. Empty the bundle first.');
+    return c.redirect(`/admin/products/${p.slug}`, 303);
+  }
+  const within = await bundlesUsing(c.env.DB, p.slug);
+  if (within.length && (res.v.kind === 'digital' || res.v.pwyw || res.v.preorderNote)) {
+    flash(c, 'err', `This product is part of ${bundleNames(within)}, so it can’t be digital, a gift card, pay what you want or a pre-order. Take it out of the bundle first.`);
+    return c.redirect(`/admin/products/${p.slug}`, 303);
   }
   // Without the Cost permission the saved cost stays as it is.
   const v = can(c.var.admin!, 'cost') ? res.v : { ...res.v, costCents: p.costCents };
@@ -780,6 +857,7 @@ r.post('/:slug/plans', async (c) => {
   const p = await getProduct(c.env.DB, c.req.param('slug'));
   if (!p) return c.notFound();
   if (p.giftCard) { flash(c, 'err', 'A gift card can’t be sold as a subscription.'); return c.redirect(`/admin/products/${p.slug}#po-h`, 303); }
+  if (p.bundle) { flash(c, 'err', 'A bundle can’t be sold as a subscription.'); return c.redirect(`/admin/products/${p.slug}#po-h`, 303); }
   if (p.pwyw) { flash(c, 'err', 'A pay-what-you-want product can’t be sold as a subscription: a renewal has nobody to choose its price. Turn off Pay what you want first.'); return c.redirect(`/admin/products/${p.slug}#po-h`, 303); }
   const v = parsePlanForm(await c.req.parseBody());
   if ('error' in v) { flash(c, 'err', v.error, { field: v.field }); return c.redirect(`/admin/products/${p.slug}#po-h`, 303); }
@@ -877,6 +955,7 @@ r.post('/:slug/options', async (c) => {
   }
   const combos = options.length ? cartesian(options.map((o) => o.values)) : [];
   if (combos.length > MAX_VARIANTS) { flash(c, 'err', `That makes ${combos.length} variants; the limit is ${MAX_VARIANTS}.`); return c.redirect(`/admin/products/${p.slug}`, 303); }
+  if (p.bundle && options.length) { flash(c, 'err', 'A bundle can’t have options or variants. Empty the bundle first.'); return c.redirect(`/admin/products/${p.slug}`, 303); }
 
   // Keep variants whose values still exist (same id, price, SKU, photo, stock).
   const { results: existing } = await c.env.DB.prepare('SELECT * FROM product_variants WHERE product_slug = ?1').bind(p.slug)
@@ -900,6 +979,10 @@ r.post('/:slug/options', async (c) => {
       );
     }
   });
+  // A key a bundle holds must stay on sale under that name.
+  const stays = new Set(combos.length ? [...keep].map((id) => `${p.slug}:${id}`) : [p.slug]);
+  const lost = (await bundlesUsing(db, p.slug)).filter((b) => !stays.has(b.key));
+  if (lost.length) { flash(c, 'err', `This would remove an item of ${bundleNames(lost)}. Change the bundle first.`); return c.redirect(`/admin/products/${p.slug}`, 303); }
   for (const v of existing.filter((x) => !keep.has(x.id))) {
     const key = `${p.slug}:${v.id}`;
     stmts.push(
@@ -1125,9 +1208,12 @@ r.post('/:slug/keys/clear', async (c) => {
 r.post('/:slug/delete', async (c) => {
   const p = await getProduct(c.env.DB, c.req.param('slug'));
   if (!p) return c.notFound();
-  const used = await c.env.DB.prepare("SELECT 1 AS x FROM order_lines WHERE slug = ?1 OR slug LIKE ?1 || ':%' LIMIT 1").bind(p.slug).first();
+  const within = await bundlesUsing(c.env.DB, p.slug);
+  if (within.length) { flash(c, 'err', `This product is part of ${bundleNames(within)}. Take it out of the bundle first.`); return c.redirect(`/admin/products/${p.slug}`, 303); }
+  const used = await c.env.DB.prepare("SELECT 1 AS x FROM order_lines WHERE slug = ?1 OR slug LIKE ?1 || ':%' UNION ALL SELECT 1 FROM order_line_components WHERE slug = ?1 OR slug LIKE ?1 || ':%' LIMIT 1").bind(p.slug).first();
   if (used) { flash(c, 'err', 'This product has orders, so it can only be archived.'); return c.redirect(`/admin/products/${p.slug}`, 303); }
   await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM bundle_items WHERE bundle_slug = ?1').bind(p.slug),
     c.env.DB.prepare("DELETE FROM stock WHERE slug = ?1 OR slug LIKE ?1 || ':%'").bind(p.slug),
     c.env.DB.prepare('DELETE FROM product_variants WHERE product_slug = ?1').bind(p.slug),
     c.env.DB.prepare('DELETE FROM products WHERE slug = ?1').bind(p.slug),

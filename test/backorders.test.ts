@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { Miniflare } from "miniflare";
 import { getProduct, loadProducts, seedCatalog } from "../src/core/catalog.ts";
-import { isShipDate, today } from "../src/core/backorders.ts";
+import { isShipDate, readBackorderDates, today } from "../src/core/backorders.ts";
+import { saveBundle } from "../src/core/bundles.ts";
 import { productFeed } from "../src/core/productFeed.ts";
 import { createOrderId, editReservedOrder, ensureStockRows, readShopStock, readStock, recordReturn, reserveOrder, restoreOrder, StockError, type ReserveOrderInput } from "../src/core/stock.ts";
 import { fillBackorders } from "../src/lib/backorders.ts";
@@ -29,7 +30,7 @@ before(async () => {
 });
 
 beforeEach(async () => {
-  for (const table of ["backorder_fills", "cms_order_events", "order_returns", "order_lines", "orders"]) await db.prepare(`DELETE FROM ${table}`).run();
+  for (const table of ["backorder_fills", "order_line_components", "bundle_items", "cms_order_events", "order_returns", "order_lines", "orders"]) await db.prepare(`DELETE FROM ${table}`).run();
   await db.prepare("UPDATE stock SET backorder_date = NULL, qty = 0").run();
   await db.prepare("UPDATE products SET kind = 'physical'").run();
 });
@@ -168,4 +169,34 @@ test("the product feed marks a sold-out item on backorder, with its date", async
   const xml = productFeed({ products: [{ ...p, image: "/x.png", images: ["/x.png"] }], stock: stock.bySlug, backorder: stock.backorder, shopUrl: "https://shop.example.com", currency: "EUR", storeName: "Example", storeDescription: "" });
   assert.match(xml, /<g:availability>backorder<\/g:availability>/);
   assert.match(xml, /<g:availability_date>2099-03-31T00:00:00Z<\/g:availability_date>/);
+});
+
+test("a bundle never backorders: it sells only what its items have, whatever they allow on their own", async () => {
+  await db.prepare("INSERT OR IGNORE INTO products (slug, name, price_cents, status, created_at, updated_at) VALUES ('kit', 'Kit', 1000, 'active', 0, 0)").run();
+  await ensureStockRows(db);
+  assert.deepEqual(await saveBundle(db, "kit", [{ key: WHITE, quantity: 1 }]), { ok: true });
+  // Even with a date left on its own stock row (set before it became a bundle).
+  await set("kit", 0, SOON);
+  await set(WHITE, 0, SOON);
+  await assert.rejects(order([{ slug: "kit", quantity: 1 }]), StockError);
+  assert.equal((await readShopStock(db, await loadProducts(db))).backorder.kit, undefined);
+  assert.equal((await readBackorderDates(db)).kit, undefined);
+
+  // One in stock, wanted both on its own and inside the bundle: the line of its own takes it, the bundle gets nothing.
+  await set(WHITE, 1, SOON);
+  await assert.rejects(order([{ slug: "kit", quantity: 1 }, { slug: WHITE, quantity: 1 }], { seenBackorders: {} }), StockError);
+  assert.equal(await qty(WHITE), 1);
+
+  await set(WHITE, 2, SOON);
+  const a = await order([{ slug: "kit", quantity: 1 }, { slug: WHITE, quantity: 1 }]);
+  assert.equal(await qty(WHITE), 0);
+  assert.equal((await line(a.id, "kit"))!.backorder_qty, 0);
+  await restoreOrder(db, a.id, "cancelled");
+  assert.equal(await qty(WHITE), 2);
+
+  // A backordered line of the item gives back only what it took, with no bundle in the way.
+  const b = await order([{ slug: WHITE, quantity: 3 }]);
+  await assert.rejects(order([{ slug: "kit", quantity: 1 }]), StockError);
+  await restoreOrder(db, b.id, "cancelled");
+  assert.equal(await qty(WHITE), 2);
 });

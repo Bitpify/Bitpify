@@ -27,14 +27,20 @@ r.get('/', async (c) => {
   await ensureStockRows(db);
   const products = (await loadProducts(db)).filter((p) => p.status !== 'archived');
   const stock = await readAllStock(db);
+  // An item's units include those inside bundles; a bundle's own row counts the bundles.
+  const counts = (statuses: string) => db.prepare(
+    `SELECT v.slug, SUM(v.units) AS n FROM order_line_stock v JOIN orders o ON o.id = v.order_id WHERE o.status IN (${statuses}) GROUP BY v.slug
+     UNION ALL SELECT l.slug, SUM(l.quantity) AS n FROM order_lines l JOIN orders o ON o.id = l.order_id
+       WHERE o.status IN (${statuses}) AND EXISTS (SELECT 1 FROM order_line_components c WHERE c.order_id = l.order_id AND c.line_slug = l.slug) GROUP BY l.slug`,
+  );
   const backorder = await readBackorderDates(db);
   const day = today();
   const [held, sold, waiting] = await db.batch<{ slug: string; n: number }>([
-    db.prepare("SELECT l.slug, SUM(l.quantity) AS n FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE o.status IN ('reserved','awaiting_payment') GROUP BY l.slug"),
-    db.prepare("SELECT l.slug, SUM(l.quantity) AS n FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE o.status IN ('paid','shipped') GROUP BY l.slug"),
+    counts("'reserved','awaiting_payment'"),
+    counts("'paid','shipped'"),
     db.prepare(`SELECT l.slug, SUM(${waitingSql('l')}) AS n FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE l.backorder_owed > 0 AND o.status IN ('reserved','awaiting_payment','paid') GROUP BY l.slug`),
   ]);
-  const n = (rows: { slug: string; n: number }[], slug: string) => rows.find((x) => x.slug === slug)?.n ?? 0;
+  const n = (rows: { slug: string; n: number }[], slug: string) => rows.reduce((sum, x) => (x.slug === slug ? sum + x.n : sum), 0);
   const s = c.var.settings;
   return render(c, 'Inventory', 'stock', (
     <form class="page" method="post" action="/admin/stock">
@@ -60,13 +66,15 @@ r.get('/', async (c) => {
                   <td class="num">{n(sold.results, key)}</td>
                   <td class="num">{n(waiting.results, key)}</td>
                   <td>
-                    {qty === undefined
+                    {p.bundle
+                      ? <><b>{qty ?? 0}</b><div class="subtle fs-12">Bundle: from its items</div></>
+                      : qty === undefined
                       ? <span class="badge b-bad">no stock row</span>
                       : <input type="number" name={`qty_${key}`} value={String(qty)} min="0" max="100000"
                           style={qty <= s.low_stock_threshold ? 'border-color:var(--warn)' : ''} aria-label={`${p.name}${title ? ` ${title}` : ''} available`} />}
                   </td>
                   <td>
-                    {qty === undefined || p.kind !== 'physical' ? <span class="subtle">—</span> : (
+                    {qty === undefined || p.kind !== 'physical' || p.bundle ? <span class="subtle">—</span> : (
                       <>
                         <input type="hidden" name={`was_bo_${key}`} value={backorder[key] ?? ''} />
                         <input type="date" name={`bo_${key}`} value={backorder[key] ?? ''} aria-label={`${p.name}${title ? ` ${title}` : ''} backorder ship date`} />
@@ -90,9 +98,10 @@ r.post('/', async (c) => {
   const f = await c.req.parseBody();
   const before = await readAllStock(c.env.DB);
   const products = await loadProducts(c.env.DB);
-  const known = new Set(products.flatMap(purchaseKeys));
+  // A bundle has no count of its own to set, and is never backordered.
+  const known = new Set(products.flatMap((p) => (p.bundle ? [] : purchaseKeys(p))));
   // Ship dates: only fields changed on this page are written, so a change made meanwhile elsewhere stays.
-  const shipped = new Set(products.filter((p) => p.kind === 'physical').flatMap(purchaseKeys));
+  const shipped = new Set(products.filter((p) => p.kind === 'physical' && !p.bundle).flatMap(purchaseKeys));
   const dates: D1PreparedStatement[] = [];
   const dated: string[] = [];
   const badDates: string[] = [];

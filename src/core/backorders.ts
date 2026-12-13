@@ -42,8 +42,8 @@ export const waitingSql = (l: string) => waitingOf(`${l}.quantity`, `${l}.backor
 export const returnedSql = (l: string) => `COALESCE((SELECT SUM(json_extract(j.value, '$.quantity')) FROM order_returns r, json_each(r.lines) j
     WHERE r.order_id = ${l}.order_id AND json_extract(j.value, '$.slug') = ${l}.slug AND ${countedReturnSql('r')}), 0)`;
 
-/** Every ship date set on a key, past ones included (admin and CSV). */
+/** Every ship date set on a key, past ones included (admin and CSV). A bundle has none: it is never backordered. */
 export async function readBackorderDates(db: D1Database): Promise<Record<string, string>> {
-  const { results } = await db.prepare('SELECT slug, backorder_date AS d FROM stock WHERE backorder_date IS NOT NULL').all<{ slug: string; d: string }>();
+  const { results } = await db.prepare('SELECT slug, backorder_date AS d FROM stock WHERE backorder_date IS NOT NULL AND slug NOT IN (SELECT bundle_slug FROM bundle_items)').all<{ slug: string; d: string }>();
   return Object.fromEntries((results ?? []).map((r) => [r.slug, r.d]));
 }

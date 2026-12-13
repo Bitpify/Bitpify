@@ -332,6 +332,7 @@ dialog.modal[open]{animation:modal-in .16s ease-out}
 .p-pre{position:absolute;top:8px;left:8px;padding:2px 8px;border-radius:999px;background:var(--accent,#f7931a);color:#0b0b0c;font-size:12px;font-weight:700}
 .preorder-note{margin:12px 0}
 .price-breaks{margin:10px 0;font-size:.92em}.price-breaks p{margin:0}.price-breaks ul{margin:4px 0 0;padding-left:18px}
+.bundle-contents{margin:10px 0}.bundle-contents p{margin:0}.bundle-contents ul{margin:4px 0 0;padding-left:18px}
 .tag-row{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}.tag-row .chip{padding:0 8px;font-size:12px;color:inherit;text-decoration:none}.tag-row .chip:hover{background:var(--surface-3,var(--border))}
 .chip-x{flex:none;width:24px;height:24px;border:0;border-radius:50%;background:transparent;color:inherit;font-size:16px;line-height:1;cursor:pointer}
 .chip-x:hover,.chip-x:focus-visible{background:rgba(255,255,255,.12)}

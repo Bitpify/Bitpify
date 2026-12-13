@@ -459,7 +459,7 @@ export async function placeOrder(input: {
 
   // Shipping weights count the products' weight; an unweighed product is 0 g.
   // Digital products weigh nothing; a digital-only order has no shipping at all.
-  const weightG = parsed.lines.reduce((n, l) => { const p = products.get(splitKey(l.slug).slug); return n + l.quantity * (p?.kind === "digital" ? 0 : p?.weightG ?? 0); }, 0);
+  const weightG = parsed.lines.reduce((n, l) => { const p = products.get(splitKey(l.slug).slug); return n + l.quantity * (p?.kind === "digital" ? 0 : p?.weightG ?? p?.bundle?.weightG ?? 0); }, 0);
   const [zones, taxRates, taxSettings] = await Promise.all([loadZones(db), loadTaxRates(db), loadSettings(db)]);
 
   // Discounts: computed here from the products table, never sent by the browser.

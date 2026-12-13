@@ -3626,13 +3626,24 @@ for (const p of ['/account', '/account/subscriptions', '/account/addresses', '/a
   ok(mine_.includes('data-backorder') && mine_.includes(year), 'backorder: the buyer sees it on the order page');
   await sleep(500);
   ok(fs.readFileSync(LOG, 'utf8').slice(mark).includes('On backorder: 2'), 'backorder: the order email says so');
-  ok((await admin.get(`/admin/orders/${id}`)).text.includes('On backorder') && (await admin.get(`/admin/orders?q=${id}`)).text.includes('Backorder'), 'backorder: staff see it on the order and in the list');
+  ok((await admin.get(`/admin/orders/${id}`)).text.includes('promised to ship by') && (await admin.get(`/admin/orders?q=${id}`)).text.includes('Backorder'), 'backorder: staff see it on the order and in the list');
   r = await admin.follow(await admin.post('/admin/stock', { 'qty_back-coin': '5' }));
   ok(qty('back-coin') === 3 && line().w === 0 && line().q === 2 && r.text.includes('2 units set aside'), 'backorder: new stock goes to the waiting order before anyone else');
   sql("UPDATE stock SET qty = 0 WHERE slug = 'back-coin'");
   const late = JSON.parse((await order3(1, soon)).text).orderId;
+  // A bundle holding the item never backorders: it sells from the item's stock only.
+  await admin.post('/admin/products/new', { name: 'Back Kit', slug: 'back-kit', price: '12.00', status: 'active', sort: '98', description: 'A set.' });
+  sql("INSERT INTO bundle_items (bundle_slug, slug, quantity) VALUES ('back-kit', 'back-coin', 1)");
+  sql('DELETE FROM cms_login_attempts');
+  r = await checkout(shopOrder({ lines: [{ slug: 'back-kit', qty: 1, backorder: soon }], buyer: { ...shopOrder().buyer, email: 'kit@example.com' } }));
+  ok(r.status === 409 && !(await visitor.get('/shop/back-kit')).text.includes('id="backorder-note"'), 'backorder: a bundle of a backorderable item is sold out with it', `${r.status} ${r.text}`);
+  sql("DELETE FROM bundle_items WHERE bundle_slug = 'back-kit'");
+  sql("UPDATE products SET status = 'draft' WHERE slug = 'back-kit'");
   await admin.post('/admin/stock', { 'bo_back-coin': '', 'was_bo_back-coin': soon });
-  ok((await order3(1, soon)).status === 409 && (await visitor.get('/shop/back-coin')).text.includes('Sold out'), 'backorder: without the date it is sold out again');
+  sql('DELETE FROM cms_login_attempts');
+  r = await order3(1, soon);
+  const after_ = (await visitor.get('/shop/back-coin')).text;
+  ok(r.status === 409 && after_.includes('Sold out') && !after_.includes('id="backorder-note"'), 'backorder: without the date it is sold out again', `${r.status} ${r.text}`);
   await admin.post(`/admin/orders/${late}/close`, { to: 'cancelled' });
   ok(order(late).status === 'cancelled' && qty('back-coin') === 0, 'backorder: cancelling an order gives back no stock it never took', order(late).status);
   await admin.post(`/admin/orders/${id}/close`, { to: 'cancelled' });
@@ -4962,6 +4973,50 @@ console.log('Admin API');
   r = await api('PATCH', `/inventory/${WHITE}`, reader, { adjust: 1 });
   ok(r.status === 403 && r.json.error === 'insufficient_scope' && (await api('GET', '/products', reader)).status === 403 && qty(WHITE) === units, 'a token stays inside its scopes');
   await admin.post('/admin/settings/api/off', {});
+  sql('DELETE FROM cms_login_attempts');
+}
+
+console.log('Bundles');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const product = { description: 'For the bundle checks.', status: 'active', sort: '0', mintage: '', weight: '', specs: '', tags: '', ptype: '' };
+  await admin.post('/admin/products/new', { ...product, name: 'Kit Coin', slug: 'kit-coin', price: '10.00', weight: '30' });
+  await admin.post('/admin/products/new', { ...product, name: 'Kit Case', slug: 'kit-case', price: '5.00' });
+  await admin.post('/admin/products/new', { ...product, name: 'Gift Kit', slug: 'gift-kit', price: '22.00' });
+  await admin.post('/admin/stock', { 'qty_kit-coin': '7', 'qty_kit-case': '4', 'qty_gift-kit': '9' });
+  ok(!(await visitor.get('/shop/gift-kit')).text.includes('This bundle contains'), 'before a merchant makes a bundle, a product page lists no contents');
+  let x = await admin.get('/admin/products/gift-kit');
+  ok(x.text.includes('Make this product a bundle') && x.text.includes('name="item_0"'), 'the product page offers to make it a bundle');
+  strictCsp(x, '/admin/products/gift-kit');
+  x = await admin.post('/admin/products/gift-kit/bundle', { item_0: 'kit-coin', qty_0: '3', item_1: 'kit-case', qty_1: '1' });
+  ok(x.status === 303 && sql("SELECT 1 FROM bundle_items WHERE bundle_slug = 'gift-kit'").length === 2 && qty('gift-kit') === 0, 'a bundle is saved and gives up its own stock count');
+  cspCheck('bundle editor');
+  x = await visitor.get('/shop/gift-kit');
+  ok(x.text.includes('This bundle contains') && x.text.includes('href="/shop/kit-coin"') && x.text.includes('Kit Case') && x.text.includes('2 units available'), 'the product page lists the contents and what they allow');
+  ok((await admin.get('/admin/stock')).text.includes('Bundle: from its items'), 'the Stock page shows a bundle as following its items');
+  const refusedWith = async (res, words) => (await admin.follow(res)).text.includes(words);
+  ok(await refusedWith(await admin.post('/admin/products/kit-coin/bundle', { item_0: 'kit-case', qty_0: '1' }), 'bundle can’t contain a bundle'), 'a bundle’s item can’t become a bundle');
+  ok(await refusedWith(await admin.post('/admin/products/gift-kit', { ...product, name: 'Gift Kit', price: '22.00', kind: 'digital' }), 'can’t be digital'), 'a bundle can’t be made digital');
+  ok(await refusedWith(await admin.post('/admin/products/kit-coin', { ...product, name: 'Kit Coin', price: '10.00', preorder: 'Ships later' }), 'part of “Gift Kit”'), 'an item can’t become a pre-order');
+  ok(await refusedWith(await admin.post('/admin/products/kit-coin/options', { name_0: 'Finish', values_0: 'Proof' }), 'would remove an item'), 'an item can’t get options that drop it');
+  ok(await refusedWith(await admin.post('/admin/products/gift-kit/plans', { interval: 'month', interval_count: '1', discount_pct: '0' }), 'can’t be sold as a subscription'), 'a bundle can’t be a subscription');
+  ok(await refusedWith(await admin.post('/admin/products/kit-coin/delete', {}), 'Take it out of the bundle first'), 'an item can’t be deleted');
+
+  const bundleOrder = (lines, email) => checkout(shopOrder({ lines, buyer: { ...shopOrder().buyer, email } }));
+  x = await bundleOrder([{ slug: 'gift-kit', qty: 2 }, { slug: 'kit-coin', qty: 2 }], 'kit1@example.com');
+  ok(x.status === 409 && qty('kit-coin') === 7 && qty('kit-case') === 4, 'a bundle and its item that together are too many are refused, holding nothing', x.text);
+  x = await bundleOrder([{ slug: 'gift-kit', qty: 2 }, { slug: 'kit-coin', qty: 1 }], 'kit2@example.com');
+  const kitId = x.status === 201 ? JSON.parse(x.text).orderId : null;
+  ok(!!kitId && qty('kit-coin') === 0 && qty('kit-case') === 2, 'checkout takes the items’ stock', x.text);
+  ok((await admin.get(`/admin/orders/${kitId}`)).text.includes('Each contains 3 × Kit Coin, 1 × Kit Case'), 'the order page shows what each bundle contains');
+  ok((await admin.get(`/admin/orders/print?ids=${kitId}&doc=slip`)).text.includes('6 × Kit Coin'), 'the packing slip lists what to pick');
+  ok((await visitor.get('/shop/gift-kit')).text.includes('Sold out'), 'the bundle sells out with its item');
+  // The bundle is edited after the order: cancelling still returns what was ordered.
+  await admin.post('/admin/products/gift-kit/bundle', { item_0: 'kit-case', qty_0: '2' });
+  await admin.post(`/admin/orders/${kitId}/close`, { to: 'cancelled' });
+  ok(qty('kit-coin') === 7 && qty('kit-case') === 4, 'cancelling returns the items as ordered, not as the bundle is now');
+  await admin.post('/admin/products/gift-kit/bundle', { item_0: '', item_1: '' });
+  ok(!(await visitor.get('/shop/gift-kit')).text.includes('This bundle contains') && !sql("SELECT 1 FROM bundle_items WHERE bundle_slug = 'gift-kit'").length, 'emptied, it is an ordinary product again');
   sql('DELETE FROM cms_login_attempts');
 }
 

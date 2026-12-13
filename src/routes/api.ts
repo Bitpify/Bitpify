@@ -194,7 +194,7 @@ api.post('/discounts/preview', async (c) => {
     const priced = chosenPrice(p, l.slug, l.amount);
     return priced.ok ? [] : [{ slug: l.slug, message: priced.error }];
   });
-  const weightG = lines.reduce((n: number, l: { slug: string; quantity: number }) => { const p = kindOf(l.slug); return n + l.quantity * (p?.kind === 'digital' ? 0 : p?.weightG ?? 0); }, 0);
+  const weightG = lines.reduce((n: number, l: { slug: string; quantity: number }) => { const p = kindOf(l.slug); return n + l.quantity * (p?.kind === 'digital' ? 0 : p?.weightG ?? p?.bundle?.weightG ?? 0); }, 0);
   // Every line digital: the checkout asks for no address and quotes no shipping (core/placeOrder.ts).
   const digitalOnly = allDigital(lines.map((l: { slug: string }) => kindOf(l.slug)?.kind));
   // "Subscribe and save" stacks after codes and automatic discounts, as at checkout.

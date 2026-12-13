@@ -869,6 +869,7 @@ export const it: Record<string, string> = {
   "An exchange": "Un cambio",
   "For an exchange, say which item, size or colour you want instead.": "Per un cambio, indica quale articolo, taglia o colore desideri in sostituzione.",
   "Exchange requested": "Cambio richiesto",
+  "This bundle contains": "Questo pacchetto contiene",
   "This order replaces items you returned from order {id}.": "Questo ordine sostituisce articoli che hai reso dall’ordine {id}.",
   "Items from this order are being exchanged. The replacement is order {id}.": "Alcuni articoli di questo ordine sono in fase di cambio. La sostituzione è l’ordine {id}.",
   "We’re sending you a replacement for items from order {order}. It is order {id} and there is nothing to pay.": "Ti inviamo una sostituzione per articoli dell’ordine {order}. È l’ordine {id} e non c’è nulla da pagare.",

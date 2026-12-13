@@ -24,6 +24,8 @@ import { notifyOwner } from '../core/notify';
 import { emitWebhook } from './webhooks';
 import { expiryReleasePolicy, type ExpiryRelease } from '../core/paymentPolicy.ts';
 import { restoreOrder } from './site';
+import { restockOrder } from '../core/stock';
+import { orderComponents } from '../core/bundles';
 import { appOfShop } from './paymentApp';
 import { loadTaxRates, orderVatForCountry } from '../core/vat';
 import { IMAGE_REF_RE, keySlugSql, splitKey } from '../core/catalog';
@@ -63,12 +65,21 @@ export async function getLines(db: D1Database, id: string): Promise<OrderLine[]>
               WHERE l.order_id = ? ORDER BY l.slug`)
     .bind(id)
     .all<Omit<OrderLine, 'name' | 'image' | 'weightG' | 'digital' | 'giftCard'> & { gift_card: number; pname: string | null; pimages: string | null; pweight: number | null; pkind: string | null; vimage: string | null; vsku: string | null }>();
+  const components = await orderComponents(db, id);
+  // A bundle without a weight of its own weighs what its items weigh.
+  const itemWeights = new Map(components.size
+    ? (await db.prepare(
+        `SELECT c.line_slug AS slug, SUM(c.quantity * p.weight_g) AS g FROM order_line_components c
+           JOIN products p ON p.slug = ${keySlugSql('c.slug')} WHERE c.order_id = ?1 GROUP BY c.line_slug`,
+      ).bind(id).all<{ slug: string; g: number | null }>()).results.map((x) => [x.slug, x.g])
+    : []);
   return results.map(({ pname, pimages, pweight, pkind, vimage, vsku, gift_card, ...l }) => {
     let image: string | null = vimage && IMAGE_REF_RE.test(vimage) ? vimage : null;
     if (!image) try { const first = JSON.parse(pimages ?? '[]')[0]; image = typeof first === 'string' && IMAGE_REF_RE.test(first) ? first : null; } catch { /* none */ }
     const base = pname ?? splitKey(l.slug).slug;
     const digital = pkind === 'digital';
-    return { ...l, weightG: digital ? null : pweight ?? null, digital, giftCard: gift_card === 1, sku: vsku ?? '', name: l.variant_title ? `${base} — ${l.variant_title}` : base, image };
+    const contents = components.get(l.slug);
+    return { ...l, ...(contents ? { components: contents } : {}), weightG: digital ? null : pweight ?? itemWeights.get(l.slug) ?? null, digital, giftCard: gift_card === 1, sku: vsku ?? '', name: l.variant_title ? `${base} — ${l.variant_title}` : base, image };
   });
 }
 
@@ -541,10 +552,7 @@ export async function closeOrder(env: Env, o: OrderView, to: 'cancelled' | 'expi
     const iso = new Date().toISOString();
     const stmts = [env.DB.prepare("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'paid'").bind(iso, o.id)];
     if (restockPaid) {
-      stmts.push(env.DB.prepare(
-        `UPDATE stock SET qty = qty + (SELECT quantity - backorder_owed FROM order_lines WHERE order_id = ?1 AND order_lines.slug = stock.slug), updated_at = ?2
-          WHERE changes() = 1 AND slug IN (SELECT slug FROM order_lines WHERE order_id = ?1)`,
-      ).bind(o.id, iso), htmlCacheBump(env.DB));
+      stmts.push(restockOrder(env.DB, o.id, iso, true), htmlCacheBump(env.DB));
     }
     await env.DB.batch(stmts);
     const revoked = await revokeAccess(env.DB, o.id);

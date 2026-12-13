@@ -16,6 +16,10 @@
  * An item with a backorder date (core/backorders.ts) takes what stock there is and records the rest on the line;
  * restore gives back only what was taken. Stock never goes below 0.
  *
+ * A bundle line (core/bundles.ts) takes and returns the stock of its items, not its own. The items are written with
+ * the order (order_line_components), and giving stock back reads the order_line_stock view.
+ * A bundle never backorders: it sells only what its items have in stock.
+ *
  * Restore is idempotent. Stock is added back only when this call moves
  * the order from reserved or awaiting_payment to cancelled or expired,
  * in the same batch as that status change. A second call, or a call on
@@ -33,6 +37,7 @@ import { balanceOf, holdStatements, planTender, releaseStatement, type TenderPar
 import { htmlCacheBump } from "./htmlCacheVersion.ts";
 import { countedReturnSql, overReturnedSql } from "./exchange.ts";
 import { returnedSql, shippedSql, today, waitingOf } from "./backorders.ts";
+import { BUNDLE_STOCK_SQL, bundleGuard, componentStatements, lineStock, orderComponents, type Component } from "./bundles.ts";
 
 /** `<prefix>-` + UTC `YYYYMMDD` + `-` + 8 lowercase hex chars. */
 export const ORDER_ID_PATTERN = new RegExp(`^${ORDER_PREFIX}-\\d{8}-[a-f0-9]{8}$`);
@@ -175,6 +180,8 @@ export type ReservedOrder = {
     variantTitle: string | null;
     chosen: ChosenAmount | null;
     giftCard: boolean;
+    /** A bundle line's items, per unit; empty for any other line. */
+    components: Component[];
   }>;
 };
 
@@ -258,10 +265,14 @@ export async function ensureStockRows(db: D1Database): Promise<void> {
   ]);
 }
 
+/** What is available by stock key. A bundle's figure is what its items allow (core/bundles.ts). */
 export async function readAllStock(db: D1Database): Promise<Record<string, number>> {
-  const result = await db.prepare(`SELECT slug, qty FROM stock`).all<{ slug: string; qty: number }>();
+  const [result, bundles] = await Promise.all([
+    db.prepare(`SELECT slug, qty FROM stock`).all<{ slug: string; qty: number }>(),
+    db.prepare(BUNDLE_STOCK_SQL).all<{ slug: string; qty: number }>(),
+  ]);
   const out: Record<string, number> = {};
-  for (const row of result.results ?? []) {
+  for (const row of [...(result.results ?? []), ...(bundles.results ?? [])]) {
     out[row.slug] = row.qty;
   }
   return out;
@@ -277,7 +288,7 @@ export async function readStock(db: D1Database, slug: string): Promise<number | 
  * also gets an entry under its slug: the sum of its variants (null if any
  * variant's stock is unknown). A failed read shows every key as unknown.
  */
-export async function readShopStock(db: D1Database | null, products: readonly (Pick<Product, "slug" | "variants"> & { kind?: Product["kind"] })[]): Promise<ShopStock> {
+export async function readShopStock(db: D1Database | null, products: readonly (Pick<Product, "slug" | "variants"> & { kind?: Product["kind"]; bundle?: Product["bundle"] })[]): Promise<ShopStock> {
   const keys = (p: Pick<Product, "slug" | "variants">) => (p.variants?.length ? [p.slug, ...purchaseKeys(p)] : [p.slug]);
   const unknown = (): ShopStock => ({ known: false, bySlug: Object.fromEntries(products.flatMap(keys).map((k) => [k, null])), backorder: {} });
   if (!db) return unknown();
@@ -292,7 +303,7 @@ export async function readShopStock(db: D1Database | null, products: readonly (P
     }
     const backorder: Record<string, string> = {};
     for (const p of products) {
-      if (p.kind === "digital") continue;
+      if (p.kind === "digital" || p.bundle) continue;
       for (const key of purchaseKeys(p)) {
         if (!dates[key]) continue;
         backorder[key] = dates[key];
@@ -335,7 +346,11 @@ function optionalField(value: string | null | undefined, label: string, max: num
   return cleaned;
 }
 
-export async function pricedLines(db: D1Database, lines: readonly ReserveLineInput[]): Promise<ReservedOrder["lines"]> {
+/**
+ * Prices these lines from the products table. `recorded` names lines already on an order: a bundle among them keeps
+ * the items it recorded, so whether the bundle can be sold today is not asked.
+ */
+export async function pricedLines(db: D1Database, lines: readonly ReserveLineInput[], recorded?: ReadonlySet<string>): Promise<ReservedOrder["lines"]> {
   if (lines.length === 0) throw new StockError("invalid", "An order needs at least one line.");
   const products = await getProducts(db, lines.map((l) => l.slug));
   const seen = new Set<string>();
@@ -351,6 +366,10 @@ export async function pricedLines(db: D1Database, lines: readonly ReserveLineInp
     if (!Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > MAX_LINE_QTY) {
       throw new StockError("invalid", `Quantity for ${line.slug} must be a whole number from 1 to ${MAX_LINE_QTY}.`);
     }
+    if (product.bundle && !product.bundle.sellable && !recorded?.has(item.key)) {
+      throw new StockError("unavailable", `${product.name} can’t be sold right now: one of its items is archived or no longer fits a bundle.`, item.key);
+    }
+    const components: Component[] = product.bundle?.items.map((i) => ({ slug: i.key, quantity: i.quantity, name: i.name })) ?? [];
     // The buyer's own price: only for a pay-what-you-want product, only inside its terms. Never trusted from the
     // caller: an amount on a fixed-price line is refused, not ignored.
     if (line.amount !== undefined) {
@@ -364,6 +383,7 @@ export async function pricedLines(db: D1Database, lines: readonly ReserveLineInp
         variantTitle: item.title,
         chosen: priced.chosen,
         giftCard: !!product.giftCard,
+        components,
       };
     }
     return {
@@ -374,6 +394,7 @@ export async function pricedLines(db: D1Database, lines: readonly ReserveLineInp
       variantTitle: item.title,
       chosen: null,
       giftCard: !!product.giftCard,
+      components,
     };
   });
 }
@@ -554,12 +575,11 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
     // The product's terms are read before this batch. If staff changed them meanwhile (turned pay what you want
     // off, raised the minimum, lowered the maximum, switched the price unit), the whole order rolls back.
     if (line.chosen) statements.push(pwywGuard(db, line.slug, line.chosen));
+    // Likewise a bundle edited meanwhile: the order holds what the buyer saw, or nothing.
+    if (line.components.length) statements.push(bundleGuard(db, line.slug, line.components), ...componentStatements(db, input.id, line.slug, line.components));
   }
 
-  for (const line of lines) {
-    statements.push(db.prepare(DECREMENT_LINE_SQL).bind(input.id, now, line.slug));
-    statements.push(db.prepare(GUARD_SQL).bind(line.slug));
-  }
+  statements.push(...takeAllStock(db, input.id, lines, now));
   // After the stock guards, which read changes().
   statements.push(...holdStatements(db, input.id, CURRENCY, parts, Date.now()));
   statements.push(...(input.also ?? []));
@@ -585,6 +605,9 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
     if (message.includes("exchange_conflict")) {
       throw new StockError("exchange", "The order changed meanwhile.");
     }
+    if (message.includes("bundle_changed")) {
+      throw new StockError("price_changed", "The contents of a bundle changed while the order was sent.");
+    }
     if (message.includes("pwyw_changed")) {
       throw new StockError("price_changed", "The price terms of an item changed while the order was sent.");
     }
@@ -602,12 +625,46 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
   return { id: input.id, status, totalCents, tipCents, subtotalCents, discountCents, freeShipping, lines, tenderCents: parts.reduce((n, x) => n + x.cents, 0) };
 }
 
+/**
+ * Takes the stock of the lines just written: each decrement is followed by its guard, which reads changes(). A short
+ * item of a bundle is reported as the bundle's line, which is what the buyer has in the cart. Lines of their own go
+ * first: their backordered units were worked out from the stock as it was, and a bundle only takes what is left.
+ */
+function takeAllStock(db: D1Database, orderId: string, lines: ReadonlyArray<{ slug: string; quantity: number; components: Component[] }>, now: string): D1PreparedStatement[] {
+  const own = lines.filter((l) => !l.components.length).flatMap((l) => [
+    db.prepare(DECREMENT_LINE_SQL).bind(orderId, now, l.slug),
+    db.prepare(GUARD_SQL).bind(l.slug),
+  ]);
+  const bundled = lines.filter((l) => l.components.length).flatMap((line) => lineStock(line).flatMap((s) => [
+    db.prepare(DECREMENT_SQL).bind(s.quantity, now, s.slug),
+    db.prepare(GUARD_SQL).bind(line.slug),
+  ]));
+  return [...own, ...bundled];
+}
+
+/**
+ * Gives back all the stock an order's lines hold, bundle items included; backordered units
+ * were never taken, so they aren't given back. `onlyAfterChange`: the statement before it
+ * claimed the order (changes() = 1), so this runs once.
+ */
+export function restockOrder(db: D1Database, orderId: string, now: string, onlyAfterChange = false): D1PreparedStatement {
+  return db
+    .prepare(
+      `UPDATE stock
+       SET qty = qty + (SELECT SUM(v.units) FROM order_line_stock v WHERE v.order_id = ?1 AND v.slug = stock.slug)
+             - COALESCE((SELECT l.backorder_owed FROM order_lines l WHERE l.order_id = ?1 AND l.slug = stock.slug), 0),
+           updated_at = ?2
+       WHERE ${onlyAfterChange ? "changes() = 1 AND " : ""}slug IN (SELECT slug FROM order_line_stock WHERE order_id = ?1)`,
+    )
+    .bind(orderId, now);
+}
+
 /** What an edited line already had: kept even if the item no longer takes backorders. */
 type KeptBackorder = { qty: number; owed: number; date: string | null };
 
 /**
  * One order line, written before its stock is taken. The backordered units are worked out here, inside the batch:
- * what the stock row can't cover, when the item takes backorders (or the line already had them).
+ * what the stock row can't cover, when the item takes backorders (or the line already had them). Never for a bundle.
  */
 function insertLine(db: D1Database, orderId: string, line: ReservedOrder["lines"][number], breakCents = 0, kept?: KeptBackorder): D1PreparedStatement {
   return db
@@ -629,7 +686,7 @@ function insertLine(db: D1Database, orderId: string, line: ReservedOrder["lines"
     )
     .bind(orderId, line.slug, line.quantity, line.unitPriceCents, line.lineCents, line.variantTitle,
       line.chosen?.amount ?? null, line.chosen?.unit ?? null, line.chosen?.min ?? null, line.chosen?.max ?? null, line.giftCard ? 1 : 0, breakCents,
-      splitKey(line.slug).slug, today(), kept?.qty ?? 0, kept?.owed ?? 0, kept?.date ?? null);
+      line.components.length ? "" : splitKey(line.slug).slug, today(), kept?.qty ?? 0, kept?.owed ?? 0, kept?.date ?? null);
 }
 
 /** Aborts the batch (backorder_guard, migrations/0069) when the line is backordered and the buyer saw another date, or none. */
@@ -677,18 +734,7 @@ export async function restoreOrder(
          RETURNING id`,
       )
       .bind(nextStatus, now, orderId),
-    db
-      .prepare(
-        `UPDATE stock
-         SET qty = qty + (
-               SELECT quantity - backorder_owed FROM order_lines
-               WHERE order_id = ?1 AND order_lines.slug = stock.slug
-             ),
-             updated_at = ?2
-         WHERE changes() = 1
-           AND slug IN (SELECT slug FROM order_lines WHERE order_id = ?1)`,
-      )
-      .bind(orderId, now),
+    restockOrder(db, orderId, now, true),
     htmlCacheBump(db),
   ]);
 
@@ -722,14 +768,16 @@ export async function editReservedOrder(
   type OldLine = { slug: string; quantity: number; backorder_qty: number; backorder_owed: number; backorder_date: string | null; break_cents: number; unit_price_cents: number; chosen_amount: number | null; chosen_unit: string | null; chosen_min: number | null; chosen_max: number | null };
   const { results: old } = await db.prepare("SELECT slug, quantity, backorder_qty, backorder_owed, backorder_date, break_cents, unit_price_cents, chosen_amount, chosen_unit, chosen_min, chosen_max FROM order_lines WHERE order_id = ?1").bind(orderId).all<OldLine>();
   const oldLine = new Map((old ?? []).map((l) => [l.slug, l]));
+  const recorded = await orderComponents(db, orderId);
   // Staff never send a chosen amount: a kept line keeps the buyer's price (and its record), a new one is priced as today.
-  const lines = (await pricedLines(db, next.map((l) => ({ slug: l.slug, quantity: l.quantity })))).map((l) => {
+  const lines = (await pricedLines(db, next.map((l) => ({ slug: l.slug, quantity: l.quantity })), new Set(oldLine.keys()))).map((l) => {
     const keep = oldLine.get(l.slug);
     if (!keep) return l;
     const chosen: ChosenAmount | null = keep.chosen_amount != null && (keep.chosen_unit === "fiat" || keep.chosen_unit === "btc")
       ? { amount: keep.chosen_amount, unit: keep.chosen_unit, min: keep.chosen_min ?? 1, max: keep.chosen_max ?? PWYW_HARD_MAX[keep.chosen_unit] }
       : null;
-    return { ...l, unitPriceCents: keep.unit_price_cents, lineCents: keep.unit_price_cents * l.quantity, chosen };
+    // A kept bundle line keeps the items it was ordered with, whatever the bundle holds today.
+    return { ...l, unitPriceCents: keep.unit_price_cents, lineCents: keep.unit_price_cents * l.quantity, chosen, components: recorded.get(l.slug) ?? [] };
   });
   const subtotalCents = lines.reduce((n, l) => n + l.lineCents, 0);
   // A gift card is never discounted and carries no VAT (core/placeOrder.ts pickDiscounts).
@@ -750,10 +798,8 @@ export async function editReservedOrder(
     // Still a request? Otherwise abort everything.
     db.prepare("UPDATE orders SET updated_at = ?2 WHERE id = ?1 AND status = 'reserved'").bind(orderId, now),
     db.prepare("INSERT INTO order_edit_guard (sentinel) SELECT 1 WHERE changes() <> 1"),
-    db.prepare(
-      `UPDATE stock SET qty = qty + (SELECT quantity - backorder_owed FROM order_lines WHERE order_id = ?1 AND order_lines.slug = stock.slug), updated_at = ?2
-       WHERE slug IN (SELECT slug FROM order_lines WHERE order_id = ?1)`,
-    ).bind(orderId, now),
+    restockOrder(db, orderId, now),
+    db.prepare("DELETE FROM order_line_components WHERE order_id = ?1").bind(orderId),
     db.prepare("DELETE FROM order_lines WHERE order_id = ?1").bind(orderId),
   ];
   for (const line of lines) {
@@ -762,10 +808,11 @@ export async function editReservedOrder(
       // A kept line keeps its price-rule saving, in proportion when fewer are left.
       insertLine(db, orderId, line, Math.floor(((before?.break_cents ?? 0) * Math.min(line.quantity, before?.quantity ?? 0)) / Math.max(1, before?.quantity ?? 0)),
         before && { qty: before.backorder_qty, owed: before.backorder_owed, date: before.backorder_date }),
-      db.prepare(DECREMENT_LINE_SQL).bind(orderId, now, line.slug),
-      db.prepare(GUARD_SQL).bind(line.slug),
+      ...(line.components.length && !oldLine.has(line.slug) ? [bundleGuard(db, line.slug, line.components)] : []),
+      ...componentStatements(db, orderId, line.slug, line.components),
     );
   }
+  statements.push(...takeAllStock(db, orderId, lines, now));
   statements.push(
     db.prepare("UPDATE orders SET subtotal_cents = ?2, discount_cents = ?3, total_cents = ?4, vat_rate_bps = ?5, vat_cents = ?6, tip_cents = ?7 WHERE id = ?1")
       .bind(orderId, subtotalCents, discountCents, totalCents, vat.rateBps, vat.vatCents, tipCents),
@@ -784,6 +831,9 @@ export async function editReservedOrder(
   try {
     await db.batch(statements);
   } catch (error) {
+    if (String(error instanceof Error ? error.message : error).includes("bundle_changed")) {
+      throw new StockError("price_changed", "The contents of a bundle changed meanwhile. Try again.");
+    }
     if (String(error instanceof Error ? error.message : error).includes("order_not_editable")) {
       throw new StockError("invalid", "The order moved on meanwhile (invoiced or closed), so it can't be edited.");
     }
@@ -845,8 +895,14 @@ export async function recordReturn(
   if (input.restock) {
     const neverTaken = `COALESCE((SELECT ${waitingOf("quantity", "backorder_owed", "shipped", "(returned - ?1)")} - ${waitingOf("quantity", "backorder_owed", "shipped", "returned")}
         FROM (SELECT l.backorder_owed, l.quantity, ${shippedSql("l")} AS shipped, ${returnedSql("l")} AS returned
-              FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE l.order_id = ?4 AND l.slug = ?3 AND o.status = 'paid')), 0)`;
-    for (const l of lines) stmts.push(db.prepare(`UPDATE stock SET qty = qty + ?1 - ${neverTaken}, updated_at = ?2 WHERE slug = ?3`).bind(l.quantity, new Date(now).toISOString(), l.slug, orderId));
+              FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE l.order_id = ?3 AND l.slug = ?4 AND o.status = 'paid')), 0)`;
+    // A returned bundle goes back as the items the order recorded (it is never backordered).
+    for (const l of lines) {
+      stmts.push(db.prepare(
+        `UPDATE stock SET qty = qty + ?1 * (SELECT v.per_unit FROM order_line_stock v WHERE v.order_id = ?3 AND v.line_slug = ?4 AND v.slug = stock.slug) - ${neverTaken}, updated_at = ?2
+          WHERE slug IN (SELECT slug FROM order_line_stock WHERE order_id = ?3 AND line_slug = ?4)`,
+      ).bind(l.quantity, new Date(now).toISOString(), orderId, l.slug));
+    }
   }
   stmts.push(htmlCacheBump(db));
   let ins: { results: { id: number }[] };

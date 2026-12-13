@@ -14,6 +14,7 @@
  * order's new worth is kept beside it (orderValue).
  */
 import { getProducts, splitKey, CURRENCY } from '../core/catalog';
+import { bundleGuard, lineStock, type Component } from '../core/bundles';
 import { capDiscounts, parseOrderDiscounts } from '../core/discounts';
 import { htmlCacheBump } from '../core/htmlCacheVersion';
 import { notifyOwner } from '../core/notify';
@@ -48,6 +49,8 @@ export type EditRow = {
 type StoredLine = {
   slug: string; quantity: number; unit_price_cents: number; line_cents: number; variant_title: string | null;
   chosen_amount: number | null; chosen_unit: string | null; chosen_min: number | null; chosen_max: number | null;
+  /** A bundle line's items per unit: the order's recorded ones, or today's for a line being added. */
+  components?: Component[];
 };
 
 export const pendingChange = (db: D1Database, orderId: string) =>
@@ -150,7 +153,7 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
   const products = await getProducts(db, extra.map((l) => l.slug));
   if (extra.length) {
     try {
-      priced = await pricedLines(db, extra);
+      priced = await pricedLines(db, extra, new Set(lines.map((l) => l.slug)));
     } catch (e) {
       if (e instanceof StockError) return fail(e.message);
       throw e;
@@ -171,6 +174,7 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
     next.push({
       slug: l.slug, quantity, unit_price_cents: l.unit_price_cents, line_cents: l.unit_price_cents * quantity, variant_title: l.variant_title ?? null,
       chosen_amount: l.chosen_amount ?? null, chosen_unit: l.chosen_unit ?? null, chosen_min: l.chosen_min ?? null, chosen_max: l.chosen_max ?? null, name: l.name,
+      ...(l.components ? { components: l.components } : {}),
     });
   }
   for (const l of priced) {
@@ -179,15 +183,30 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
     next.push({
       slug: l.slug, quantity: l.quantity, unit_price_cents: l.unitPriceCents, line_cents: l.lineCents, variant_title: l.variantTitle,
       chosen_amount: null, chosen_unit: null, chosen_min: null, chosen_max: null, name: l.variantTitle ? `${p.name} — ${l.variantTitle}` : p.name,
+      ...(l.components.length ? { components: l.components } : {}),
     });
   }
   if (!next.length) return fail('An order needs at least one item. To drop it, cancel the order instead.');
   const moves = stockMoves(lines, next);
   if (!moves.added.length && !moves.removed.length) return fail('Nothing changes. Alter a quantity or add a product.');
+  // The stock the new units take: a bundle's items, summed with the same item added on its own.
+  const taken = new Map<string, { quantity: number; name: string }>();
   for (const m of moves.added) {
-    const have = (await db.prepare('SELECT qty FROM stock WHERE slug = ?1').bind(m.slug).first<{ qty: number }>())?.qty ?? 0;
-    if (have < m.quantity) return fail(`Not enough stock of ${next.find((l) => l.slug === m.slug)!.name} (${have} left).`);
+    const line = next.find((l) => l.slug === m.slug)!;
+    for (const x of lineStock({ slug: m.slug, quantity: m.quantity, components: line.components })) {
+      const name = line.components?.find((c) => c.slug === x.slug)?.name ?? line.name;
+      taken.set(x.slug, { quantity: (taken.get(x.slug)?.quantity ?? 0) + x.quantity, name });
+    }
   }
+  for (const [slug, x] of taken) {
+    const have = (await db.prepare('SELECT qty FROM stock WHERE slug = ?1').bind(slug).first<{ qty: number }>())?.qty ?? 0;
+    if (have < x.quantity) return fail(`Not enough stock of ${x.name} (${have} left).`);
+  }
+  // A bundle line being added is listed with nothing to take, so its stock row stays while the change waits.
+  const held = [
+    ...[...taken].map(([slug, x]) => ({ slug, quantity: x.quantity })),
+    ...moves.added.filter((m) => next.find((l) => l.slug === m.slug)!.components?.length && !taken.has(m.slug)).map((m) => ({ slug: m.slug, quantity: 0 })),
+  ];
 
   const terms: EditTerms = {
     shippingCents: o.shipping_cents ?? 0,
@@ -210,7 +229,7 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
   const seen = (await db.prepare('SELECT COUNT(*) AS n FROM order_edits WHERE order_id = ?1').bind(o.id).first<{ n: number }>())!.n;
   return {
     ok: true,
-    quote: { ...totals, lines: next, held: moves.added, before: items(lines), after: items(next), paidCents: paid, dueCents: due, owedCents: Math.max(0, paid - totals.valueCents), seen },
+    quote: { ...totals, lines: next, held, before: items(lines), after: items(next), paidCents: paid, dueCents: due, owedCents: Math.max(0, paid - totals.valueCents), seen },
   };
 }
 
@@ -229,14 +248,21 @@ function applyStatements(db: D1Database, e: EditRow, at: number): D1PreparedStat
     db.prepare('INSERT INTO order_change_guard (sentinel) SELECT 1 WHERE changes() <> 1'),
     // What the change takes off goes back on sale (read before the old lines are removed).
     db.prepare(
-      `UPDATE stock SET qty = qty + (SELECT l.quantity - ${newQty} FROM order_lines l WHERE l.order_id = ?2 AND l.slug = stock.slug), updated_at = ?3
-        WHERE slug IN (SELECT l.slug FROM order_lines l WHERE l.order_id = ?2 AND l.quantity > ${newQty})`,
+      `UPDATE stock SET qty = qty + (SELECT SUM(v.per_unit * (l.quantity - ${newQty})) FROM order_lines l JOIN order_line_stock v ON v.order_id = l.order_id AND v.line_slug = l.slug
+            WHERE l.order_id = ?2 AND v.slug = stock.slug AND l.quantity > ${newQty}), updated_at = ?3
+        WHERE slug IN (SELECT v.slug FROM order_lines l JOIN order_line_stock v ON v.order_id = l.order_id AND v.line_slug = l.slug WHERE l.order_id = ?2 AND l.quantity > ${newQty})`,
     ).bind(e.id, e.order_id, new Date(at).toISOString()),
+    db.prepare('DELETE FROM order_line_components WHERE order_id = ?1').bind(e.order_id),
     db.prepare('DELETE FROM order_lines WHERE order_id = ?1').bind(e.order_id),
     db.prepare(
       `INSERT INTO order_lines (order_id, slug, quantity, unit_price_cents, line_cents, variant_title, chosen_amount, chosen_unit, chosen_min, chosen_max)
        SELECT e.order_id, ${slugOf}, ${field('quantity')}, ${field('unit_price_cents')}, ${field('line_cents')}, ${field('variant_title')}, ${field('chosen_amount')}, ${field('chosen_unit')}, ${field('chosen_min')}, ${field('chosen_max')}
          FROM order_edits e, json_each(e.lines) j WHERE e.id = ?1`,
+    ).bind(e.id),
+    db.prepare(
+      `INSERT INTO order_line_components (order_id, line_slug, slug, quantity, name, position)
+       SELECT e.order_id, ${slugOf}, json_extract(c.value, '$.slug'), json_extract(c.value, '$.quantity'), json_extract(c.value, '$.name'), c.key
+         FROM order_edits e, json_each(e.lines) j, json_each(j.value, '$.components') c WHERE e.id = ?1`,
     ).bind(e.id),
     db.prepare(
       `UPDATE orders SET subtotal_cents = ?2, discount_cents = ?3, discount_lines = ?4, total_cents = ?5, vat_cents = ?6, updated_at = ?7 WHERE id = ?1`,
@@ -316,8 +342,11 @@ export async function createChange(env: Env, s: Settings, o: OrderView, input: C
            OR EXISTS (SELECT 1 FROM order_refunds WHERE order_id = ?1)`,
     ).bind(o.id, quote.paidCents, quote.seen, o.total_cents),
   ];
+  // A bundle edited since the quote read it: nothing happens.
+  const heldBefore = new Set((await getLines(db, o.id)).map((l) => l.slug));
+  for (const l of quote.lines) if (l.components && !heldBefore.has(l.slug)) statements.push(bundleGuard(db, l.slug, l.components));
   for (const h of quote.held) {
-    statements.push(db.prepare(DECREMENT_SQL).bind(h.quantity, iso, h.slug), db.prepare(GUARD_SQL).bind(h.slug));
+    if (h.quantity) statements.push(db.prepare(DECREMENT_SQL).bind(h.quantity, iso, h.slug), db.prepare(GUARD_SQL).bind(h.slug));
   }
   statements.push(...(quote.dueCents ? [htmlCacheBump(db)] : applyStatements(db, row, at)));
   try {
@@ -325,7 +354,7 @@ export async function createChange(env: Env, s: Settings, o: OrderView, input: C
   } catch (e) {
     const m = String((e as Error)?.message ?? e);
     if (m.includes('out_of_stock')) return { ok: false, error: 'Not enough stock. Nothing was changed.' };
-    if (m.includes('order_change_conflict') || m.includes('order_edits_pending') || m.includes('UNIQUE')) return { ok: false, error: CHANGED };
+    if (m.includes('bundle_changed') || m.includes('order_change_conflict') || m.includes('order_edits_pending') || m.includes('UNIQUE')) return { ok: false, error: CHANGED };
     throw e;
   }
 
@@ -464,7 +493,7 @@ export async function applyChangeInvoice(env: Env, s: Settings, edit: EditRow, i
   }
 }
 
-/** The owner drops a waiting change. Refused while a payment for it is on its way. */
+/** The owner drops a waiting change. Refused while a payment of the amount due is on its way; any other amount goes to Payment issues. */
 export async function cancelChange(env: Env, s: Settings, orderId: string, author: string, fetchImpl?: typeof fetch): Promise<{ ok: true } | { ok: false; error: string }> {
   const edit = await pendingChange(env.DB, orderId);
   if (!edit) return { ok: false, error: 'No change is waiting for payment on this order.' };
@@ -479,7 +508,10 @@ export async function cancelChange(env: Env, s: Settings, orderId: string, autho
     }
     if (inv && (inv.status === 'Settled' || inv.status === 'Processing')) {
       await applyChangeInvoice(env, s, edit, inv);
-      return { ok: false, error: 'The buyer’s payment is already there, so the change can’t be cancelled.' };
+      // A payment for another amount never applies the change, so the owner may still drop it: the money stays in Payment issues.
+      if (invoiceAmountMatches({ amount_cents: edit.due_cents, currency: CURRENCY }, inv)) {
+        return { ok: false, error: 'The buyer’s payment is already there, so the change can’t be cancelled.' };
+      }
     }
     if (inv?.status === 'New') return { ok: false, error: 'The payment app did not void the invoice. Try again.' };
     partly = inv?.additionalStatus === 'PaidPartial';
@@ -494,6 +526,7 @@ export async function cancelChange(env: Env, s: Settings, orderId: string, autho
 export async function refreshChange(env: Env, s: Settings, orderId: string, minAgeMs = 20_000, fetchImpl?: typeof fetch): Promise<void> {
   const edit = await pendingChange(env.DB, orderId);
   if (!edit) return;
+  const checked = () => env.DB.prepare('UPDATE order_edits SET invoice_checked_at = ?2 WHERE id = ?1').bind(edit.id, Date.now()).run();
   if (!edit.invoice_id) {
     if (Date.now() - edit.created_at >= ORPHAN_MS && await dropChange(env.DB, edit.id, 'cancelled')) {
       await addEvent(env.DB, orderId, 'edit', 'A change was interrupted before its invoice was saved: it was dropped and the order is as before.');
@@ -501,12 +534,15 @@ export async function refreshChange(env: Env, s: Settings, orderId: string, minA
     return;
   }
   if (edit.invoice_checked_at && Date.now() - edit.invoice_checked_at < minAgeMs) return;
-  if (edit.connection !== connectionOf(env)) return;
+  // Stamped even when there is nothing to ask, so changes that can't be read don't crowd out the others in the cron.
+  if (edit.connection !== connectionOf(env)) { await checked(); return; }
   try {
     const inv = await getInvoice(env, edit.invoice_id, fetchImpl);
-    await env.DB.prepare('UPDATE order_edits SET invoice_checked_at = ?2 WHERE id = ?1').bind(edit.id, Date.now()).run();
+    await checked();
     if (inv) await applyChangeInvoice(env, s, edit, inv);
   } catch (e) {
+    // Stamped too, so one invoice that always fails does not stay at the head of the cron's queue.
+    await checked().catch(() => undefined);
     console.error('change refresh failed', orderId, e instanceof Error ? e.name : 'Error');
   }
 }
