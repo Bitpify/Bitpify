@@ -48,6 +48,7 @@ import shipping from './shipping';
 import taxes from './taxes';
 import analytics from './analytics';
 import orderTools from './orderTools';
+import exchangesAdmin from './exchanges';
 import { blogAdmin, contentApi, pagesAdmin, policiesAdmin } from './content';
 import { bulkTranslateRoutes, translateRoutes } from './translations';
 import customers from './customers';
@@ -707,6 +708,7 @@ admin.get('/search', async (c) => {
 
 admin.route('/orders/abandoned', checkoutsAdmin);
 admin.route('/orders/issues', issuesAdmin);
+admin.route('/orders', exchangesAdmin);
 admin.route('/orders', orderTools);
 admin.route('/orders', orders);
 admin.route('/subscriptions', subscriptionsAdmin);

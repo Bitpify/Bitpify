@@ -96,7 +96,7 @@ export const PickupCard: FC<{ o: OrderView; p: PickupView; contact: string }> = 
   );
 };
 
-export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings; full?: boolean; parcels?: ShipmentRow[]; digital?: DigitalBlock | null; reviewLinks?: { name: string; url: string }[]; pickup?: PickupView | null }> = ({ o, lines, s, full = false, parcels = [], digital = null, reviewLinks = [], pickup = null }) => {
+export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings; full?: boolean; parcels?: ShipmentRow[]; digital?: DigitalBlock | null; reviewLinks?: { name: string; url: string }[]; pickup?: PickupView | null; exchange?: { replaces: string | null; replacedBy: string[] } }> = ({ o, lines, s, full = false, parcels = [], digital = null, reviewLinks = [], pickup = null, exchange }) => {
   const email = o.pii_erased_at ? '' : full ? o.buyer_email : maskEmail(o.buyer_email);
   const policy = paymentPolicy;
   const invoiced = o.status !== 'reserved' && !awaitingApproval(o);
@@ -130,6 +130,9 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
           <div class={`st ${delivered ? 'done' : ''}`}>{digitalOnly ? t('Downloads ready') : isPickup ? t('Picked up') : t('Delivered')}</div>
         </div>
       )}
+
+      {exchange?.replaces ? <div class="notice">{t('This order replaces items you returned from order {id}.', { id: exchange.replaces })}</div> : null}
+      {exchange?.replacedBy.map((id) => <div class="notice">{t('Items from this order are being exchanged. The replacement is order {id}.', { id })}</div>)}
 
       {o.status === 'reserved' ? (
         <div class="card"><h2>{t('Order request received')}</h2><p class="muted" style="margin:4px 0 0">{t('Your items are reserved. We\'ll email an on-chain Bitcoin invoice with the shipping cost included.')}</p></div>

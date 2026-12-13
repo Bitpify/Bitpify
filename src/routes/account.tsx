@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { exchangeLinks } from '../lib/exchanges';
 import { Hono } from 'hono';
 import { raw } from 'hono/html';
 import type { Context } from 'hono';
@@ -609,7 +610,7 @@ acc.get('/account/orders/:id', requireCustomer, async (c) => {
           {again.skipped ? <span class="muted" style="margin-left:10px">{again.skipped === 1 ? t('1 item is no longer available and will be left out.') : t('{n} items are no longer available and will be left out.', { n: again.skipped })}</span> : null}
         </div>
       ) : null}
-      <div style="margin-top:10px"><OrderStatusView o={o} lines={await getLines(c.env.DB, o.id)} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'owner')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} full /></div>
+      <div style="margin-top:10px"><OrderStatusView o={o} lines={await getLines(c.env.DB, o.id)} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'owner')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} full /></div>
       {o.status === 'shipped' && o.delivery !== 'digital' && (o.shipping_kind !== 'pickup' || o.delivered_at) ? await ReturnRequest(c, o.id) : null}
     </AccountShell>
   ), { heading: t('My account') });
@@ -620,14 +621,15 @@ acc.get('/account/orders/:id', requireCustomer, async (c) => {
 const REQUEST_REASONS: [string, string][] = [['damaged', 'It arrived damaged'], ['wrong_item', 'I received the wrong item'], ['not_as_described', 'It is not as described'], ['changed_mind', 'I changed my mind'], ['other', 'Something else']];
 
 async function ReturnRequest(c: Context<AppEnv>, orderId: string) {
-  const open = await c.env.DB.prepare("SELECT reason, created_at FROM return_requests WHERE order_id = ?1 AND status = 'open'").bind(orderId).first<{ reason: string; created_at: number }>();
-  if (open) return <div class="card" style="margin-top:16px"><h2 style="margin-top:0">{t('Return requested')}</h2><p class="muted m-0">{t('You asked on {date}. The shop will reply by email.', { date: fmtDate(open.created_at, false) })}</p></div>;
+  const open = await c.env.DB.prepare("SELECT want, created_at FROM return_requests WHERE order_id = ?1 AND status = 'open'").bind(orderId).first<{ want: string; created_at: number }>();
+  if (open) return <div class="card" style="margin-top:16px"><h2 style="margin-top:0">{open.want === 'exchange' ? t('Exchange requested') : t('Return requested')}</h2><p class="muted m-0">{t('You asked on {date}. The shop will reply by email.', { date: fmtDate(open.created_at, false) })}</p></div>;
   return (
     <details class="card" style="margin-top:16px">
       <summary class="fw-6" style="cursor:pointer">{t('Request a return')}</summary>
       <form method="post" action={`/account/orders/${orderId}/return`} style="margin-top:12px">
         <div class="field"><label for="rr-reason">{t('Reason')}</label><select id="rr-reason" name="reason" required>{REQUEST_REASONS.map(([v, l]) => <option value={v}>{t(l)}</option>)}</select></div>
-        <div class="field"><label for="rr-note">{t('Details (optional)')}</label><textarea id="rr-note" name="note" rows={3} maxlength={500}></textarea></div>
+        <div class="field"><label for="rr-want">{t('What would you like?')}</label><select id="rr-want" name="want"><option value="refund">{t('A refund')}</option><option value="exchange">{t('An exchange')}</option></select></div>
+        <div class="field"><label for="rr-note">{t('Details (optional)')}</label><textarea id="rr-note" name="note" rows={3} maxlength={500}></textarea><p class="hint">{t('For an exchange, say which item, size or colour you want instead.')}</p></div>
         <button class="btn btn-primary" type="submit">{t('Send request')}</button>
         <p class="hint">{t('The shop reviews it and replies by email. Refunds are paid back in bitcoin.')}</p>
       </form>
@@ -646,13 +648,14 @@ acc.post('/account/orders/:id/return', requireCustomer, async (c) => {
   const reason = REQUEST_REASONS.find(([v]) => v === f.reason)?.[0];
   if (!reason) { flash(c, 'err', t('Pick a reason.')); return c.redirect(back, 303); }
   const note = str(f.note, 500);
+  const want = f.want === 'exchange' ? 'exchange' : 'refund';
   await recordFailure(c, 'returnreq', cu.id);
   const r = await c.env.DB.prepare(
-    "INSERT INTO return_requests(order_id, customer_id, reason, note, created_at) SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM return_requests WHERE order_id = ?1 AND status = 'open')",
-  ).bind(o.id, cu.id, reason, note, now()).run();
+    "INSERT INTO return_requests(order_id, customer_id, reason, note, created_at, want) SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS (SELECT 1 FROM return_requests WHERE order_id = ?1 AND status = 'open')",
+  ).bind(o.id, cu.id, reason, note, now(), want).run();
   if (r.meta.changes) {
-    await addEvent(c.env.DB, o.id, 'return', `The buyer asked for a return: ${REQUEST_REASONS.find(([v]) => v === reason)![1].toLowerCase()}`);
-    try { await notifyOwner(c.env, { title: `↩️ Return requested: ${o.id}`, body: REQUEST_REASONS.find(([v]) => v === reason)![1] }, { ctx: c.executionCtx }); } catch { /* no ctx in tests */ }
+    await addEvent(c.env.DB, o.id, 'return', `The buyer asked for ${want === 'exchange' ? 'an exchange' : 'a return'}: ${REQUEST_REASONS.find(([v]) => v === reason)![1].toLowerCase()}`);
+    try { await notifyOwner(c.env, { title: `↩️ ${want === 'exchange' ? 'Exchange' : 'Return'} requested: ${o.id}`, body: REQUEST_REASONS.find(([v]) => v === reason)![1] }, { ctx: c.executionCtx }); } catch { /* no ctx in tests */ }
   }
   flash(c, 'ok', t('Return requested. The shop will reply by email.'));
   return c.redirect(back, 303);
@@ -677,7 +680,7 @@ acc.get('/account/order/:id', async (c) => {
   const cu = c.var.customer;
   return page(c, t('Order {id}', { id: o.id }), (
     <div class="page">
-      <OrderStatusView o={o} lines={await getLines(c.env.DB, o.id)} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'guest')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} />
+      <OrderStatusView o={o} lines={await getLines(c.env.DB, o.id)} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'guest')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} />
       {!cu && !o.pii_erased_at ? (
         <div class="card" style="margin-top:16px">
           <div class="spread">

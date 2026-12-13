@@ -29,8 +29,9 @@ import { AddressBlock, Banner, EmptyState, FulBadge, Icon, PageHeader, Pager, Pa
 import { eidx, openOrders, orderSealKeys, sealOrderPii } from '../../lib/pii';
 import { DEFAULT_COUNTRY, OPTIONAL_ACK } from '../../core/store';
 import { like, logAccess, logActivity, OrderTable, PAGE_SIZE, pageNum, render, who } from './common';
-import { loadOrderTags, loadRefunds, loadReturnRequests, loadReturns, RefundsCard, ReturnsCard, TagsCard } from './orderTools';
+import { loadExchanged, loadOrderTags, loadRefunds, loadReturnRequests, loadReturns, RefundsCard, ReturnsCard, TagsCard } from './orderTools';
 import { isOwner } from '../../lib/permissions';
+import { exchangeLinks } from '../../lib/exchanges';
 import { addShipment, clearShipments, listShipments, planParcel, remaining, shippedQuantities } from '../../core/shipments';
 import { canOpen } from '../../lib/permissions';
 import { emitWebhook } from '../../lib/webhooks';
@@ -319,6 +320,8 @@ r.get('/:id', async (c) => {
   const zoneQuote = o.shipping_cents == null && !o.free_shipping && o.shipping_quote_cents == null
     ? quoteShipping(await shippingZones(c.env.DB, s), o.buyer_country ?? '', o.total_cents - (o.tip_cents ?? 0), false, lines.reduce((a, l) => a + l.quantity * (l.weightG ?? 0), 0)) : null;
   const returns = await loadReturns(c, o.id);
+  const links = await exchangeLinks(c.env.DB, o.id);
+  const exchanged = await loadExchanged(c, o.id);
   const returnRequests = await loadReturnRequests(c, o.id);
   const refunds = await loadRefunds(c, o.id);
   const orderTags = await loadOrderTags(c, o.id);
@@ -333,6 +336,7 @@ r.get('/:id', async (c) => {
         <a class="btn" href={await orderLink(c.env, o.id)} target="_blank" rel="noopener">Customer view ↗</a>
       </PageHeader>
 
+      {links.replaces ? <div class="notice"><b>Exchange:</b> this order replaces items returned from <a class="mono" href={`/admin/orders/${links.replaces}`}>{links.replaces}</a>. It ships free of charge{o.status === 'awaiting_payment' || o.status === 'reserved' ? ', once the difference is paid' : ''}.</div> : null}
       {o.preorder_note ? <div class="notice"><b>Pre-order:</b> {o.preorder_note}. Ship when ready; a part shipment keeps the order open.</div> : null}
       {o.flag === 'needs_attention' ? <Banner tone="err" title="Needs attention.">{o.flag_note || 'Check this order in BTCPay.'}</Banner> : null}
 
@@ -340,7 +344,7 @@ r.get('/:id', async (c) => {
         <div>
           {/* Items + fulfillment */}
           <div class="card">
-            <div class="card-h"><h2 class="hstack">{o.status === 'paid' ? <span class="badge b-warn">Unfulfilled</span> : null} {qty} item{qty === 1 ? '' : 's'}</h2>{o.status === 'reserved' ? <a class="btn" href={`/admin/orders/${o.id}/edit`}>Edit</a> : null}</div>
+            <div class="card-h"><h2 class="hstack">{o.status === 'paid' ? <span class="badge b-warn">Unfulfilled</span> : null} {qty} item{qty === 1 ? '' : 's'}</h2>{o.status === 'reserved' && !links.replaces ? <a class="btn" href={`/admin/orders/${o.id}/edit`}>Edit</a> : null}</div>
             <div class="lines">
               {lines.map((l) => (
                 <div class="line">
@@ -519,7 +523,7 @@ r.get('/:id', async (c) => {
 
           <TagsCard o={o} tags={orderTags} />
           <ReturnsCard o={o} rows={returns} lines={lines} requests={returnRequests} />
-          <RefundsCard o={o} rows={refunds} owner={isOwner(c.var.admin)} app={appOfShop(c.var.settings, c.env)} />
+          <RefundsCard o={o} rows={refunds} exchanged={exchanged} owner={isOwner(c.var.admin)} app={appOfShop(c.var.settings, c.env)} />
 
           {/* Timeline */}
           <div class="card">
