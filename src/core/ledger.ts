@@ -27,6 +27,16 @@ export async function entriesOf(db: D1Database, account: string, limit = 50): Pr
   return (await db.prepare('SELECT * FROM ledger_entries WHERE account = ?1 ORDER BY id DESC LIMIT ?2').bind(account, limit).all<LedgerEntry>()).results ?? [];
 }
 
+/** What an order actually paid (or still pays) from balances, split by kind: holds less anything given back early or released. */
+export async function tenderOfOrder(db: D1Database, orderId: string): Promise<{ giftCents: number; creditCents: number }> {
+  const row = await db.prepare(
+    `SELECT COALESCE(SUM(CASE WHEN account LIKE 'gift:%' THEN -amount_cents ELSE 0 END), 0) AS giftCents,
+            COALESCE(SUM(CASE WHEN account LIKE 'credit:%' THEN -amount_cents ELSE 0 END), 0) AS creditCents
+       FROM ledger_entries WHERE order_id = ?1 AND kind IN ('hold', 'excess', 'release')`,
+  ).bind(orderId).first<{ giftCents: number; creditCents: number }>();
+  return { giftCents: row?.giftCents ?? 0, creditCents: row?.creditCents ?? 0 };
+}
+
 export type TenderPart = { account: string; cents: number };
 
 /**

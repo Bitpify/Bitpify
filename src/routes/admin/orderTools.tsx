@@ -19,6 +19,7 @@ import { appOfShop, noRefundMessage } from '../../lib/paymentApp';
 import type { PaymentApp } from '../../core/paymentApps';
 import { canRefund, canRefundToBalance, exchangedCents, giftContext, isInterruptedRefund, issueCardRefund, issueCreditRefund, issueRefund, listRefunds, refundLeft, releaseInterruptedRefund, type GiftContext, type RefundRow } from '../../lib/refunds';
 import { listReturnRows, returnedPieces } from '../../lib/exchanges';
+import { tenderOfOrder } from '../../core/ledger';
 import { addEvent, closeOrder, getLines, getOrder, invoiceTotal, ORDER_SELECT } from '../../lib/orders';
 import { openOrders } from '../../lib/pii';
 import { chosenAmountText, fmtDate, money, parseMoney, str } from '../../lib/util';
@@ -386,9 +387,14 @@ td{padding:8px 4px;border-bottom:1px solid #eee;vertical-align:top}.num{text-ali
 
 type Doc = 'slip' | 'invoice';
 
-const PrintDoc = ({ o, lines, doc, store, url, contact, seller }: { o: OrderView; lines: OrderLine[]; doc: Doc; store: string; url: string; contact: string; seller: string }) => {
+type Tender = Awaited<ReturnType<typeof tenderOfOrder>>;
+
+const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller }: { o: OrderView; lines: OrderLine[]; tender: Tender; doc: Doc; store: string; url: string; contact: string; seller: string }) => {
   const a = orderAddress(o);
   const pieces = lines.reduce((n, l) => n + l.quantity, 0);
+  const used = [tender.giftCents ? 'gift card' : '', tender.creditCents ? 'store credit' : ''].filter(Boolean).join(' and ');
+  const inBitcoin = Math.max(0, invoiceTotal(o) - tender.giftCents - tender.creditCents);
+  const paid = o.status === 'paid' || o.status === 'shipped';
   return (
     <section class="doc">
       <div class="head">
@@ -424,11 +430,14 @@ const PrintDoc = ({ o, lines, doc, store, url, contact, seller }: { o: OrderView
             </>
           ) : null}
           <tr class="grand"><td>Total</td><td class="num">{money(invoiceTotal(o))}</td></tr>
+          {tender.giftCents ? <tr><td>Gift card</td><td class="num">−{money(tender.giftCents)}</td></tr> : null}
+          {tender.creditCents ? <tr><td>Store credit</td><td class="num">−{money(tender.creditCents)}</td></tr> : null}
+          {used ? <tr class="grand"><td>{paid ? 'Paid in bitcoin' : 'To pay in bitcoin'}</td><td class="num">{money(inBitcoin)}</td></tr> : null}
         </tbody></table>
       ) : <p><b>{pieces}</b> item{pieces === 1 ? '' : 's'} in this parcel.</p>}
       {doc === 'slip' && o.buyer_note ? <><h2>Buyer note</h2><div class="note">{o.buyer_note}</div></> : null}
       <div class="foot">{doc === 'invoice'
-        ? <>Paid in bitcoin, on-chain{o.btcpay_invoice_id ? <> · BTCPay invoice <span class="mono">{o.btcpay_invoice_id}</span></> : null}. {o.status === 'paid' || o.status === 'shipped' ? '' : 'Not paid yet. '}Questions: {contact}</>
+        ? <>{used && !inBitcoin ? `Paid in full by ${used}` : <>Paid {used ? `by ${used} and ` : ''}in bitcoin, on-chain{o.btcpay_invoice_id ? <> · BTCPay invoice <span class="mono">{o.btcpay_invoice_id}</span></> : null}</>}. {paid ? '' : 'Not paid yet. '}Questions: {contact}</>
         : <>Thank you for your order. Questions: {contact}</>}</div>
     </section>
   );
@@ -441,7 +450,7 @@ r.get('/print', async (c) => {
   const { results } = await c.env.DB.prepare(`${ORDER_SELECT} WHERE o.id IN (${ids.map((_, i) => `?${i + 1}`).join(',')}) ORDER BY o.created_at`).bind(...ids).all<OrderView>();
   if (!results.length) return c.notFound();
   await openOrders(results);
-  const all = await Promise.all(results.map(async (o) => ({ o, lines: await getLines(c.env.DB, o.id) })));
+  const all = await Promise.all(results.map(async (o) => ({ o, lines: await getLines(c.env.DB, o.id), tender: await tenderOfOrder(c.env.DB, o.id) })));
   await logAccess(c, doc === 'slip' ? 'Printed packing slips' : 'Printed invoices', results.map((o) => o.id).join(', '));
   const s = c.var.settings;
   const contactPolicy = (await loadPolicies(c.env.DB)).find((p) => p.kind === 'contact')?.body.trim() ?? '';
@@ -453,7 +462,7 @@ r.get('/print', async (c) => {
       <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><meta name="robots" content="noindex" /><title>{title}</title><link rel="icon" href={BITPIFY_FAVICON} /><style>{raw(PRINT_CSS)}</style></head>
       <body>
         <div class="bar"><a href={results.length === 1 ? `/admin/orders/${results[0].id}` : '/admin/orders'}>Back</a><button type="button" data-print>Print</button></div>
-        {all.map(({ o, lines }) => <PrintDoc o={o} lines={lines} doc={doc} store={s.store_name} url={url} contact={s.contact_email} seller={seller} />)}
+        {all.map(({ o, lines, tender }) => <PrintDoc o={o} lines={lines} tender={tender} doc={doc} store={s.store_name} url={url} contact={s.contact_email} seller={seller} />)}
         <script src="/js/admin.js" defer></script>
       </body>
     </html>
