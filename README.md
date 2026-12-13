@@ -156,6 +156,7 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 - Pre-orders, pay what you want, compare-at price and cost per item
 - Collections by hand or by rule (tag, type, price, stock)
 - Custom fields of your own on products and collections
+- Optional admin API for your own programs, with scoped, expiring tokens ([docs](docs/api.md))
 - Available and Committed stock, CSV import and export
 
 </td>
@@ -362,6 +363,7 @@ Prices always come from the products table, never from the browser. BTCPay only 
 | `/admin*` | Home, orders, products, collections, discounts, inventory, customers, analytics, content, Bitpify Email, redirects, settings (including email wording and webhooks) |
 | `/api/cms/*` | Checkout, order summary, discount and shipping preview, store search, analytics beacon, BTCPay and Resend webhooks, checkout prefill, newsletter |
 | `/email/*` | Bitpify Email click counter: counts the click on a link, then redirects |
+| `/api/admin/v1/*` | Admin API for your own programs, when turned on: bearer token only ([docs/api.md](docs/api.md)) |
 | `/.well-known/ucp`, `/ucp/catalog/*` | UCP profile and read-only catalog search for AI shopping agents, when turned on (Online store → Preferences → AI shopping agents) |
 | `/product-feed.xml` | Product feed for shopping comparison services, when turned on (Online store → Preferences → Product feed). Some services require a conventional payment method and may reject a Bitcoin-only shop, so acceptance is not guaranteed ([docs](docs/product-feed.md)) |
 
@@ -415,6 +417,10 @@ Both are off by default. Each is a balance that pays part or all of an order; th
 ### Custom fields
 
 The owner adds fields under *Settings → Custom fields*: text, long text, number, yes/no, date or web address, for products or for collections (up to 30 of each). Staff fill them in on the product or collection page. A filled field marked *Show on the page* is listed on its storefront page; the theme editor's *Custom field* section places one field wherever you want it in the product or collection template. Product fields are also columns `field:<key>` in the product CSV export and import. A web address must be `https://`, `http://` or a path of your shop. Names and values are not translated, and everything in them is public once shown.
+
+### Admin API
+
+Off until the owner turns it on under *Settings → API access*. A token can read or write products and inventory and read orders (without any buyer data), expires after at most a year, is shown once and can be revoked. It cannot reach settings, staff, secrets, customers, refunds, store credit or gift cards. See [docs/api.md](docs/api.md).
 
 ### Exchanges
 

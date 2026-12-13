@@ -4818,6 +4818,85 @@ console.log('Custom fields');
   await admin.post('/admin/collections/fielded/delete', {});
 }
 
+console.log('Admin API');
+{
+  const PW = 'correct horse battery';
+  const api = async (method, path, token, body, headers = {}) => {
+    const res = await fetch(`${W}/api/admin/v1${path}`, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
+    return { status: res.status, headers: res.headers, text: await res.clone().text(), json: await res.json().catch(() => null) };
+  };
+  sql('DELETE FROM cms_login_attempts');
+  const create = { name: 'e2e sync', scope_products: 'write', scope_inventory: 'write', scope_orders: 'read', days: '30' };
+  const tokenIn = (html) => html.match(/bp_api_[A-Za-z0-9_-]{43}/)?.[0] ?? null;
+
+  ok((await api('GET', '/products')).status === 404 && (await api('GET', '/products', `bp_api_${'a'.repeat(43)}`)).status === 404, 'the API is off on a shop that never turned it on');
+  r = await admin.post('/admin/settings/api', { ...create, current: PW });
+  ok(!tokenIn(r.text) && one('SELECT COUNT(*) n FROM api_tokens').n === 0, 'no token is made while it is off');
+  await admin.post('/admin/settings/api/on', { current: 'wrong password here' });
+  await admin.post('/admin/settings/api/on', {});
+  ok(!one("SELECT 1 x FROM cms_settings WHERE key = 'api_enabled' AND value = '1'"), 'turning it on needs the password, even just after signing in');
+  ok((await staff.get('/admin/settings/api')).status === 403 && (await staff.post('/admin/settings/api/on', { current: PW })).status === 403 && (await staff.post('/admin/settings/api', { ...create, current: PW })).status === 403, 'staff have no part in it');
+  ok((await admin.post('/admin/settings/api/on', { current: PW }, { origin: 'https://evil.example' })).status === 403, 'and another site cannot post it');
+  await admin.post('/admin/settings/api/on', { current: PW });
+  r = await admin.post('/admin/settings/api', create);
+  ok(!tokenIn(r.text) && one('SELECT COUNT(*) n FROM api_tokens').n === 0, 'creating a token needs the password');
+  r = await admin.post('/admin/settings/api', { ...create, current: PW });
+  const token = tokenIn(r.text);
+  ok(r.status === 200 && !!token && r.headers.get('cache-control') === 'no-store', 'the owner gets the token once', r.text.slice(0, 200));
+  strictCsp(r, '/admin/settings/api');
+  cspCheck('API access page');
+  r = await admin.get('/admin/settings/api');
+  ok(!tokenIn(r.text) && r.text.includes('e2e sync') && !sql('SELECT * FROM api_tokens').some((row) => JSON.stringify(row).includes(token)), 'it is not shown again and only its hash is stored');
+  r = await admin.post('/admin/settings/api', { ...create, current: PW });
+  ok(!tokenIn(r.text) && one('SELECT COUNT(*) n FROM api_tokens').n === 1, 'sending the form again does not make a second one');
+
+  r = await api('GET', '/products');
+  ok(r.status === 401 && r.json.error === 'missing_token' && r.headers.get('www-authenticate') === 'Bearer', 'no token: 401');
+  ok((await api('GET', '/products', `bp_api_${'a'.repeat(43)}`)).json.error === 'invalid_token', 'a wrong token: 401');
+  const cookie = [...admin.jar].map(([k, v]) => `${k}=${v}`).join('; ');
+  ok((await api('GET', '/products', null, null, { cookie })).status === 401, 'the owner’s admin session is no token');
+  ok((await new Browser().get('/admin/settings/api', { headers: { authorization: `Bearer ${token}` } })).status !== 200, 'and a token is no admin session');
+  r = await api('GET', '', token);
+  ok(r.status === 200 && r.json.token.name === 'e2e sync' && r.headers.get('cache-control') === 'no-store' && !r.headers.get('set-cookie') && !r.headers.get('access-control-allow-origin'), 'a live token answers, with no cookie and no CORS');
+  for (const path of ['/settings', '/staff', '/customers', '/gift-cards', '/store-credit']) ok((await api('GET', path, token)).status === 404, `there is no ${path}`);
+  ok((await api('POST', '/orders/x/refund', token, {})).status === 404 && (await api('OPTIONS', '/products')).status !== 204, 'nor refunds, nor a preflight answer');
+
+  const price = one(`SELECT price_cents p FROM products WHERE slug = '${WHITE}'`).p;
+  await visitor.get(`/shop/${WHITE}`);
+  r = await api('PATCH', `/products/${WHITE}`, token, { price_cents: price + 100 });
+  ok(r.status === 200 && r.json.product.price_cents === price + 100, 'a price change through the API', r.text);
+  r = await visitor.get(`/shop/${WHITE}`);
+  ok(r.text.includes(((price + 100) / 100).toFixed(2)), 'the shop shows the new price at once');
+  await api('PATCH', `/products/${WHITE}`, token, { price_cents: price });
+  const units = qty(WHITE);
+  r = await api('PATCH', `/inventory/${WHITE}`, token, { adjust: 3 });
+  ok(r.status === 200 && r.json.available === units + 3 && qty(WHITE) === units + 3, 'stock is adjusted');
+  r = await api('PATCH', `/inventory/${WHITE}`, token, { available: units, expected: units });
+  ok(r.status === 409 && qty(WHITE) === units + 3, 'a count set from a stale reading is refused');
+  await api('PATCH', `/inventory/${WHITE}`, token, { available: units, expected: units + 3 });
+  ok(qty(WHITE) === units && !!one(`SELECT 1 x FROM cms_activity WHERE what = 'stock ${WHITE}: ${units + 3} → ${units}'`), 'and every change is in the activity log');
+
+  r = await api('GET', '/orders?limit=100', token);
+  ok(r.status === 200 && r.json.orders.length > 0 && !/@|buyer|address|phone|Market Street|Adler/i.test(r.text), 'orders come without any buyer data', r.text.match(/.{40}(@|buyer|address|phone|Market Street|Adler).{40}/i)?.[0]);
+  r = await admin.get('/admin/settings/api');
+  ok(r.text.includes(`price_cents ${price} → ${price + 100}`) && r.text.includes('GET /orders'), 'the owner sees what the token did');
+
+  await admin.post('/admin/settings/api/off', {});
+  ok((await api('GET', '/products', token)).status === 404, 'turned off, the token does nothing');
+  await admin.post('/admin/settings/api/on', { current: PW });
+  sql('UPDATE api_tokens SET expires_at = 1');
+  ok((await api('GET', '/products', token)).json.error === 'token_expired', 'an expired token is refused');
+  sql(`UPDATE api_tokens SET expires_at = ${Date.now() + 86_400_000}`);
+  await admin.post(`/admin/settings/api/${one('SELECT id FROM api_tokens').id}/revoke`, {});
+  r = await api('PATCH', `/products/${WHITE}`, token, { price_cents: 1 });
+  ok(r.status === 401 && r.json.error === 'token_revoked' && one(`SELECT price_cents p FROM products WHERE slug = '${WHITE}'`).p === price, 'a revoked token is refused at once');
+  const reader = tokenIn((await admin.post('/admin/settings/api', { name: 'e2e reader', scope_orders: 'read', days: '7', current: PW })).text);
+  r = await api('PATCH', `/inventory/${WHITE}`, reader, { adjust: 1 });
+  ok(r.status === 403 && r.json.error === 'insufficient_scope' && (await api('GET', '/products', reader)).status === 403 && qty(WHITE) === units, 'a token stays inside its scopes');
+  await admin.post('/admin/settings/api/off', {});
+  sql('DELETE FROM cms_login_attempts');
+}
+
 // Exit only once stdout has drained: in CI stdout is a pipe, and process.exit() right after a large
 // console.log cut the report at the pipe buffer (64 KiB), hiding the summary and every later ✘ line.
 process.stdout.write(`${out.join('\n')}\n\n${pass} passed, ${fail} failed\n`, () => process.exit(fail ? 1 : 0));

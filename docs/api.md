@@ -1,0 +1,122 @@
+# Admin API
+
+An API for your own programs: a stock sync, a bookkeeping import, a script that reprices products. It covers **products**, **inventory** and **orders** (read only). It is **off** until you turn it on.
+
+It is not the storefront: AI shopping agents use the read-only [UCP catalog](ucp.md), and your systems can be told about new and changed orders with webhooks (*Settings → Webhooks*).
+
+## Turning it on and making a token
+
+Only the owner can do both, under **Settings → API access**, and each asks for your password (and a code from your authenticator app, if you use one).
+
+1. Turn the API on.
+2. **New token**: give it a name, choose *No access*, *Read* or *Read and write* for each area (orders can only be read), and how long it lives: 7, 30, 90, 180 or 365 days. There are no tokens without an end.
+3. Copy the token. It is shown **once**. Bitpify keeps only a hash of it.
+
+Keep the token in your program's secret store, never in code, a URL or an email. To replace one, make the new token, switch your program over, then **Revoke** the old one. Revoking works at once. Turning the API off stops every token until you turn it on again.
+
+Every owner is emailed (and alerted, if you set up notifications) when a token is made.
+
+## Calling it
+
+The base address is `https://your-shop.example.com/api/admin/v1`. Send the token in the `Authorization` header; a token anywhere else (address, cookie, body) is ignored.
+
+```bash
+curl -H "Authorization: Bearer $BITPIFY_TOKEN" https://your-shop.example.com/api/admin/v1/products
+```
+
+Answers are JSON. Amounts are whole numbers of the minor unit (`5900` is 59.00); times are ISO 8601 in UTC. It is made for servers: no CORS headers are sent, so a web page on another site cannot call it.
+
+`GET /api/admin/v1` (no trailing slash) says which token you are using, its scopes and when it expires.
+
+### Errors
+
+`{"error": "code", "message": "what happened"}`
+
+| Status | `error` | Meaning |
+|---|---|---|
+| 400 | `invalid_request`, `request_too_large` | The request is wrong; the message says how. Nothing was changed. |
+| 401 | `missing_token`, `invalid_token`, `token_expired`, `token_revoked` | Sign-in refused. |
+| 403 | `insufficient_scope` | The token may not do this. |
+| 403 | `not_allowed` | This can only be done in the admin (see below). |
+| 404 | `not_found` | No such thing, or the API is off. |
+| 409 | `conflict` | It changed meanwhile, or the stock change does not fit. Read again, then decide. |
+| 415 | `unsupported_media_type` | Send `Content-Type: application/json`. |
+| 429 | `rate_limited` | Wait for `Retry-After` seconds. |
+| 500 | `unavailable` | Try again. A change that could not be logged is not made. |
+
+### Limits
+
+120 requests a minute per token, of which 60 may be changes. After 30 refused sign-ins in 15 minutes an address gets 429 instead of 401. Bodies are at most 64 KB. You can add a Cloudflare rate-limit rule for `/api/admin/*` in front of this.
+
+### Paging
+
+Lists take `limit` (1 to 100, default 50). Products and inventory return `next_after`: pass it as `after`. Orders are newest first and return `next_before`: pass it as `before`. `null` means there is nothing more.
+
+## Products
+
+| Request | Scope |
+|---|---|
+| `GET /products?status=active\|draft\|archived&after=&limit=` | `products:read` |
+| `GET /products/{slug}` | `products:read` |
+| `PATCH /products/{slug}` | `products:write` |
+
+A product has `slug`, `name`, `status`, `kind` (`physical`, `digital`, `gift_card`), `description` (Markdown), `price_unit`, `currency`, `price_cents`, `compare_at_price_cents`, `pay_what_you_want`, `barcode`, `vendor`, `product_type`, `tags`, `options`, `variants` (`id`, `key`, `title`, `sku`, `barcode`, prices), `custom_fields` and `updated_at`. A product priced in BTC has `price_sats` and `compare_at_price_sats` instead. Cost per item is never included.
+
+`PATCH` takes any of these and leaves the rest:
+
+```json
+{
+  "name": "Silver bar 1 oz",
+  "description": "…",
+  "status": "active",
+  "price_cents": 6100,
+  "compare_at_price_cents": 6900,
+  "custom_fields": { "purity": "0.999", "boxed": true, "care": null },
+  "variants": [{ "id": "1a2b3c4d", "price_cents": 1200, "sku": "TEE-S" }],
+  "if_updated_at": "2027-03-31T12:00:00.000Z"
+}
+```
+
+- Prices are from 1 to 100000000; `compare_at_price_cents` is higher than the price, or `null`. A product with variants is priced under `variants`.
+- A [custom field](../README.md#custom-fields) is checked as in the admin; `null` or `""` clears it.
+- With `if_updated_at`, the change is made only if the product has not changed since you read it (else 409).
+- An unknown field is refused, so a typing mistake does not pass silently. One wrong value refuses the whole request.
+- The answer is the product and `changed`, the list of what moved.
+
+Only in the admin: creating and deleting products, options, photos, files, tags, shipping and digital settings; prices of products priced in BTC or pay what you want; anything about gift card products.
+
+## Inventory
+
+| Request | Scope |
+|---|---|
+| `GET /inventory?after=&limit=` | `inventory:read` |
+| `GET /inventory/{key}` | `inventory:read` |
+| `PATCH /inventory/{key}` | `inventory:write` |
+
+The `key` is the product slug, or `slug:variantid` for a variant. `available` is what buyers can order now: units held by unpaid orders are already taken off.
+
+Change it in one of two ways:
+
+- `{"adjust": 5}` or `{"adjust": -2}` adds or removes units. It is applied each time it arrives, so after a lost answer read the count before you send it again.
+- `{"available": 40, "expected": 37}` sets the count only while it is still 37. Safe to send again; if an order came in meanwhile you get 409 with the current `available`.
+
+A count stays from 0 to 100000. Gift card products are changed in the admin.
+
+## Orders (read only)
+
+| Request | Scope |
+|---|---|
+| `GET /orders?status=&before=&limit=` | `orders:read` |
+| `GET /orders/{id}` | `orders:read` |
+
+`status` is `reserved`, `awaiting_payment`, `paid`, `shipped`, `cancelled` or `expired`. An order has `id`, `status`, `currency`, `subtotal_cents`, `discount_cents`, `tip_cents`, `total_cents` (goods after discounts, plus tip), `shipping_cents`, `shipping_kind`, `vat_cents`, `vat_rate_bps`, `vat_mode`, `amount_total_cents` (what the buyer pays in all), `tender_cents` (the part paid from a balance), `country`, `created_at`, `updated_at` and `items` (`key`, `sku`, `title`, `quantity`, `unit_price_cents`, `line_cents`). Refunds are not included.
+
+**No buyer data.** Names, email addresses, street addresses, phone numbers, notes, tracking numbers and receipt links are not in the API. They stay sealed; use the admin, where each view is logged.
+
+## The log
+
+Settings → API access shows the last 100 requests: which token, what it asked, what was answered and, for a change, what moved from what to what. Changes are also in the activity log (*Settings → Activity log*). A change and its log line are written together. Requests that only read are kept for 30 days, changes for a year.
+
+## With Cloudflare Access
+
+Access protects `/admin`, not `/api/admin/`: a program signs in with its token. If only known machines call the API, you can also limit `/api/admin/*` to their addresses with a Cloudflare WAF rule.

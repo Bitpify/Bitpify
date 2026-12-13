@@ -1,0 +1,479 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
+/**
+ * The admin API (docs/api.md): products, inventory and orders for the owner's own systems. Off by default.
+ *
+ * Signed in with a bearer token only (lib/apiTokens.ts). Mounted before the same-origin check and never reads a
+ * cookie, so an admin session means nothing here and a token means nothing in the admin. No CORS headers are sent,
+ * so a web page on another site cannot call it. There are no routes for settings, staff, secrets, customers, refunds,
+ * store credit or gift cards, and order answers select no column that holds buyer data.
+ */
+import { Hono, type Context } from 'hono';
+import type { AppEnv } from '../types';
+import { CURRENCY, getProduct, loadProducts, purchaseKeys, SLUG_RE, splitKey, STOCK_KEY_RE, PRODUCT_STATUSES, type Product, type ProductStatus } from '../core/catalog';
+import { fieldStatements, fieldValuesOf, allFieldValues, loadFieldDefs, parseFieldValue, type FieldDef } from '../core/customFields';
+import { htmlCacheBump } from '../core/htmlCacheVersion';
+import { readCapped } from '../core/http';
+import { claimIpSlot } from '../core/placeOrder';
+import { cleanBarcode } from '../core/pricing';
+import { ensureStockRows, isOrderId, readAllStock } from '../core/stock';
+import { API_BASE, findToken, hasScope, logPath, logStatement, TOKEN_RE, type ApiScope, type ApiToken } from '../lib/apiTokens';
+import { ipKey } from '../lib/auth';
+
+/** Requests a minute per token, and of those, changes. */
+export const API_PER_MIN = 120;
+export const API_WRITES_PER_MIN = 60;
+/** Refused sign-ins per address in 15 minutes before it gets 429 instead of 401. */
+export const API_FAILS = 30;
+const FAIL_WINDOW = 15 * 60_000;
+const MAX_BODY = 64 * 1024;
+const MAX_PRICE_CENTS = 100_000_000;
+const MAX_STOCK = 100_000;
+const MAX_PAGE = 100;
+
+type ApiEnv = { Bindings: AppEnv['Bindings']; Variables: AppEnv['Variables'] & { apiToken: ApiToken; apiLogged: boolean } };
+type Ctx = Context<ApiEnv>;
+type Status = 200 | 400 | 401 | 403 | 404 | 405 | 409 | 415 | 429 | 500;
+
+const fail = (c: Ctx, status: Status, error: string, message: string, headers: Record<string, string> = {}) => c.json({ error, message }, status, headers);
+/** The same context as the shared helpers type it. */
+const app = (c: Ctx) => c as unknown as Context<AppEnv>;
+
+const api = new Hono<ApiEnv>();
+
+api.use('*', async (c, next) => {
+  await next();
+  c.header('cache-control', 'no-store');
+  c.header('x-content-type-options', 'nosniff');
+  c.header('x-robots-tag', 'noindex, nofollow');
+  c.header('referrer-policy', 'no-referrer');
+  c.header('content-security-policy', "default-src 'none'; frame-ancestors 'none'");
+  c.header('strict-transport-security', 'max-age=31536000');
+});
+
+/** A refused sign-in: counted per address, so guessing turns into 429. */
+async function refuse(c: Ctx, error: string, message: string, known?: ApiToken): Promise<Response> {
+  const slot = await claimIpSlot(c.env.DB, await ipKey(app(c), 'api'), API_FAILS, Date.now(), FAIL_WINDOW);
+  if (slot === null) return fail(c, 429, 'rate_limited', 'Too many refused requests. Try again in 15 minutes.', { 'retry-after': '900' });
+  // A dead token still in use is worth showing the owner; the per-address budget bounds how much of this is written.
+  if (known) await logStatement(c.env.DB, { tokenId: known.id, tokenName: known.name, method: c.req.method, path: c.req.path, status: 401 }).run();
+  return fail(c, 401, error, message, { 'www-authenticate': 'Bearer error="invalid_token"' });
+}
+
+api.use('*', async (c, next) => {
+  // Off: say nothing, not even that there is an API.
+  if (!c.var.settings.api_enabled) return fail(c, 404, 'not_found', 'Not found.');
+  const header = c.req.header('authorization') ?? '';
+  if (!header) return fail(c, 401, 'missing_token', 'Send the token as "Authorization: Bearer <token>".', { 'www-authenticate': 'Bearer' });
+  const sent = /^Bearer[ ]+(\S+)$/i.exec(header)?.[1] ?? '';
+  const token = TOKEN_RE.test(sent) ? await findToken(c.env.DB, sent) : null;
+  if (!token || !token.ownerStillThere) return refuse(c, 'invalid_token', 'This token is not valid.');
+  if (token.revokedAt !== null) return refuse(c, 'token_revoked', 'This token was revoked.', token);
+  if (token.expiresAt <= Date.now()) return refuse(c, 'token_expired', 'This token has expired.', token);
+  const now = Date.now();
+  if ((await claimIpSlot(c.env.DB, `api:tok:${token.id}`, API_PER_MIN, now, 60_000)) === null) {
+    // One log line a minute, not one for every refused request.
+    if ((await claimIpSlot(c.env.DB, `api:lim:${token.id}`, 1, now, 60_000)) !== null) {
+      await logStatement(c.env.DB, { tokenId: token.id, tokenName: token.name, method: c.req.method, path: c.req.path, status: 429 }).run();
+    }
+    return fail(c, 429, 'rate_limited', `At most ${API_PER_MIN} requests a minute per token.`, { 'retry-after': '60' });
+  }
+  c.set('apiToken', token);
+  await next();
+  // Every use is logged. A change already wrote its line inside its own batch.
+  if (!c.var.apiLogged) {
+    try {
+      await c.env.DB.batch([
+        logStatement(c.env.DB, { tokenId: token.id, tokenName: token.name, method: c.req.method, path: c.req.path, status: c.res.status }),
+        touched(c.env.DB, token.id),
+      ]);
+    } catch {
+      // No log, no answer: what was read must not leave without a trace.
+      console.error('api log not written');
+      c.res = undefined;
+      c.res = new Response(JSON.stringify({ error: 'unavailable', message: 'Try again.' }), { status: 500, headers: { 'content-type': 'application/json' } });
+    }
+  }
+});
+
+const touched = (db: D1Database, id: string) =>
+  db.prepare('UPDATE api_tokens SET last_used_at = ?1 WHERE id = ?2 AND (last_used_at IS NULL OR last_used_at < ?1 - 60000)').bind(Date.now(), id);
+
+api.onError((err, c) => {
+  console.error('api', err instanceof Error ? err.name : 'Error');
+  return c.json({ error: 'unavailable', message: 'Something went wrong. Try again.' }, 500);
+});
+
+/** The scope of a route; writes have their own, smaller budget. */
+const need = (scope: ApiScope) => async (c: Ctx, next: () => Promise<void>) => {
+  if (!hasScope(c.var.apiToken.scopes, scope)) return fail(c, 403, 'insufficient_scope', `This token does not have the ${scope} scope.`);
+  if (scope.endsWith(':write') && (await claimIpSlot(c.env.DB, `api:w:${c.var.apiToken.id}`, API_WRITES_PER_MIN, Date.now(), 60_000)) === null) {
+    return fail(c, 429, 'rate_limited', `At most ${API_WRITES_PER_MIN} changes a minute per token.`, { 'retry-after': '60' });
+  }
+  await next();
+};
+
+async function jsonBody(c: Ctx): Promise<Record<string, unknown> | Response> {
+  if (!/^application\/json\s*(;|$)/i.test(c.req.header('content-type') ?? '')) return fail(c, 415, 'unsupported_media_type', 'Send the body as application/json.');
+  const text = await readCapped(c.req.raw, MAX_BODY);
+  if (text === null) return fail(c, 400, 'request_too_large', 'The request body is too large.');
+  try {
+    const v = JSON.parse(text);
+    if (v && typeof v === 'object' && !Array.isArray(v)) return v as Record<string, unknown>;
+  } catch { /* below */ }
+  return fail(c, 400, 'invalid_request', 'The body must be a JSON object.');
+}
+
+const limitOf = (c: Ctx) => {
+  const n = Number(c.req.query('limit') || 50);
+  return Number.isInteger(n) && n >= 1 ? Math.min(n, MAX_PAGE) : 50;
+};
+
+/** Statements that record a change, to run inside the change's own batch: the API log and the admin's activity log. */
+function record(c: Ctx, change: string): D1PreparedStatement[] {
+  const t = c.var.apiToken;
+  return [
+    logStatement(c.env.DB, { tokenId: t.id, tokenName: t.name, method: c.req.method, path: c.req.path, status: 200, change }),
+    c.env.DB.prepare('INSERT INTO cms_activity (at, admin_id, admin, what) VALUES (?1, ?2, ?3, ?4)').bind(Date.now(), t.id, `API token “${t.name}”`, change.slice(0, 300)),
+    touched(c.env.DB, t.id),
+  ];
+}
+/** Aborts the batch unless the statement before changed one row. */
+const oneRow = (db: D1Database) => db.prepare('INSERT INTO api_write_guard (sentinel) SELECT 1 WHERE changes() <> 1');
+const conflict = (e: unknown) => String(e instanceof Error ? e.message : e).includes('sentinel = 0');
+
+api.get('/', (c) => {
+  const t = c.var.apiToken;
+  return c.json({ token: { name: t.name, scopes: t.scopes, expires_at: new Date(t.expiresAt).toISOString() }, currency: CURRENCY });
+});
+
+// ── Products ─────────────────────────────────────────────────────────────
+/** Prices are minor units of the store currency, or satoshis for a product priced in BTC. Cost per item is left out. */
+function productJson(p: Product, custom: Record<string, string>, defs: readonly FieldDef[]) {
+  const btc = p.priceUnit === 'btc';
+  const prices = (cents: number | null, sats: number | null, compareCents: number | null, compareSats: number | null) => (btc
+    ? { price_sats: sats, compare_at_price_sats: compareSats }
+    : { price_cents: cents, compare_at_price_cents: compareCents });
+  return {
+    slug: p.slug, name: p.name, status: p.status, kind: p.giftCard ? 'gift_card' : p.kind, description: p.description,
+    price_unit: btc ? 'btc' : 'currency', currency: CURRENCY,
+    ...prices(p.priceCents, p.priceSats, p.compareAtCents, p.compareAtSats),
+    pay_what_you_want: !!p.pwyw, barcode: p.barcode, vendor: p.vendor, product_type: p.productType, tags: p.tags,
+    options: p.options.map((o) => o.name),
+    variants: p.variants.map((v) => ({ id: v.id, key: v.key, title: v.title, sku: v.sku, barcode: v.barcode, ...prices(v.priceCents, v.priceSats, v.compareAtCents, v.compareAtSats) })),
+    custom_fields: Object.fromEntries(defs.filter((d) => custom[d.key] !== undefined).map((d) => [d.key, d.type === 'yes_no' ? custom[d.key] === '1' : custom[d.key]])),
+    updated_at: new Date(p.updatedAt).toISOString(),
+  };
+}
+
+api.get('/products', need('products:read'), async (c) => {
+  const status = c.req.query('status');
+  if (status && !(PRODUCT_STATUSES as readonly string[]).includes(status)) return fail(c, 400, 'invalid_request', `status is one of ${PRODUCT_STATUSES.join(', ')}.`);
+  const after = c.req.query('after') ?? '';
+  const limit = limitOf(c);
+  const all = (await loadProducts(c.env.DB, status ? { status: status as ProductStatus } : {}))
+    .sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0)).filter((p) => !after || p.slug > after);
+  const page = all.slice(0, limit);
+  const [defs, values] = await Promise.all([loadFieldDefs(c.env.DB, 'product'), allFieldValues(c.env.DB, 'product')]);
+  return c.json({ products: page.map((p) => productJson(p, values.get(p.slug) ?? {}, defs)), next_after: all.length > page.length ? page[page.length - 1].slug : null });
+});
+
+const oneProduct = async (c: Ctx, slug: string) => (SLUG_RE.test(slug) ? getProduct(c.env.DB, slug) : null);
+
+api.get('/products/:slug', need('products:read'), async (c) => {
+  const p = await oneProduct(c, c.req.param('slug') ?? '');
+  if (!p) return fail(c, 404, 'not_found', 'No such product.');
+  return c.json({ product: productJson(p, await fieldValuesOf(c.env.DB, 'product', p.slug), await loadFieldDefs(c.env.DB, 'product')) });
+});
+
+const PRODUCT_KEYS = ['name', 'description', 'status', 'price_cents', 'compare_at_price_cents', 'custom_fields', 'variants', 'if_updated_at'];
+const VARIANT_KEYS = ['id', 'price_cents', 'compare_at_price_cents', 'sku', 'barcode'];
+const isPrice = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= MAX_PRICE_CENTS;
+const oneLine = (v: string) => v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+
+type Sets = [column: string, value: string | number | null][];
+type Planned = { ok: true; sets: Sets; variants: { id: string; sets: Sets }[]; custom: Record<string, string | null>; changes: string[] } | { ok: false; status: 400 | 403; error: string; message: string };
+
+/** What a PATCH would change, or why it is refused. Nothing is written here. */
+function planProduct(p: Product, body: Record<string, unknown>, defs: readonly FieldDef[], stored: Record<string, string>): Planned {
+  const bad = (message: string): Planned => ({ ok: false, status: 400, error: 'invalid_request', message });
+  const locked = (message: string): Planned => ({ ok: false, status: 403, error: 'not_allowed', message });
+  if (p.giftCard) return locked('Gift card products can only be changed in the admin.');
+  const unknown = Object.keys(body).filter((k) => !PRODUCT_KEYS.includes(k));
+  if (unknown.length) return bad(`Unknown field: ${unknown.slice(0, 5).join(', ').slice(0, 100)}.`);
+  const sets: Sets = [];
+  const changes: string[] = [];
+  const has = (o: Record<string, unknown>, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+
+  if (has(body, 'name')) {
+    const name = typeof body.name === 'string' ? oneLine(body.name) : '';
+    if (!name || name.length > 120) return bad('name is required, up to 120 characters.');
+    if (name !== p.name) { sets.push(['name', name]); changes.push('name'); }
+  }
+  if (has(body, 'description')) {
+    if (typeof body.description !== 'string') return bad('description is text.');
+    const d = body.description.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim();
+    if (d.length > 5000) return bad('description is limited to 5,000 characters.');
+    if (d !== p.description) { sets.push(['description', d]); changes.push('description'); }
+  }
+  if (has(body, 'status')) {
+    if (!(PRODUCT_STATUSES as readonly unknown[]).includes(body.status)) return bad(`status is one of ${PRODUCT_STATUSES.join(', ')}.`);
+    if (body.status !== p.status) { sets.push(['status', body.status as string]); changes.push(`status ${p.status} → ${body.status}`); }
+  }
+
+  const btc = p.priceUnit === 'btc';
+  /** The two price columns of the product or of one variant: the new pair must still make sense together. */
+  const prices = (input: Record<string, unknown>, now: { price: number; compare: number | null }, label: string): Planned | Sets => {
+    if (!has(input, 'price_cents') && !has(input, 'compare_at_price_cents')) return [];
+    if (btc) return locked('This product is priced in BTC: change its prices in the admin.');
+    if (p.pwyw) return locked('This product is pay what you want: change its prices in the admin.');
+    let price = now.price, compare = now.compare;
+    if (has(input, 'price_cents')) {
+      if (!isPrice(input.price_cents)) return bad(`${label}price_cents is a whole number of minor units from 1 to ${MAX_PRICE_CENTS}.`);
+      price = input.price_cents;
+    }
+    if (has(input, 'compare_at_price_cents')) {
+      if (input.compare_at_price_cents !== null && !isPrice(input.compare_at_price_cents)) return bad(`${label}compare_at_price_cents is a whole number of minor units, or null.`);
+      compare = input.compare_at_price_cents as number | null;
+    }
+    if (compare !== null && compare <= price) return bad(`${label}compare_at_price_cents must be higher than price_cents, or null.`);
+    const out: Sets = [];
+    if (price !== now.price) { out.push(['price_cents', price]); changes.push(`${label}price_cents ${now.price} → ${price}`); }
+    if (compare !== now.compare) { out.push(['compare_at_cents', compare]); changes.push(`${label}compare_at_price_cents ${now.compare} → ${compare}`); }
+    return out;
+  };
+
+  if (p.options.length && (has(body, 'price_cents') || has(body, 'compare_at_price_cents'))) return bad('This product has variants: set prices under "variants".');
+  const own = prices(body, { price: p.priceCents, compare: p.compareAtCents }, '');
+  if (!Array.isArray(own)) return own;
+  sets.push(...own);
+
+  const variants: { id: string; sets: Sets }[] = [];
+  if (has(body, 'variants')) {
+    if (!Array.isArray(body.variants) || body.variants.length > 100) return bad('variants is a list of up to 100.');
+    const seen = new Set<string>();
+    for (const raw of body.variants as unknown[]) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad('Each variant is an object with an id.');
+      const input = raw as Record<string, unknown>;
+      const odd = Object.keys(input).filter((k) => !VARIANT_KEYS.includes(k));
+      if (odd.length) return bad(`Unknown variant field: ${odd.slice(0, 5).join(', ').slice(0, 100)}.`);
+      const v = p.variants.find((x) => x.id === input.id);
+      if (!v || seen.has(v.id)) return bad('Each variant needs the id of one of this product’s variants, once.');
+      seen.add(v.id);
+      const label = `variant ${v.id} `;
+      const own = prices(input, { price: v.priceCents, compare: v.compareAtCents }, label);
+      if (!Array.isArray(own)) return own;
+      for (const [key, clean] of [['sku', (x: string) => oneLine(x)], ['barcode', cleanBarcode]] as const) {
+        if (!has(input, key)) continue;
+        const x = input[key];
+        if (typeof x !== 'string' || x.length > 60) return bad(`${label}${key} is text, up to 60 characters.`);
+        const value = clean(x);
+        if (value !== v[key]) { own.push([key, value]); changes.push(`${label}${key}`); }
+      }
+      if (own.length) variants.push({ id: v.id, sets: own });
+    }
+  }
+
+  const custom: Record<string, string | null> = {};
+  if (has(body, 'custom_fields')) {
+    const input = body.custom_fields;
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return bad('custom_fields is an object of key and value.');
+    for (const [key, raw] of Object.entries(input as Record<string, unknown>)) {
+      const d = defs.find((x) => x.key === key);
+      if (!d) return bad(`No custom field with the key “${key.slice(0, 40)}”.`);
+      if (raw !== null && !['string', 'number', 'boolean'].includes(typeof raw)) return bad(`custom_fields.${key} is text, a number, true, false or null.`);
+      const r = parseFieldValue(d.type, raw === null ? '' : String(raw));
+      if (!r.ok) return bad(`custom_fields.${key} ${r.error}.`);
+      if (r.value !== (stored[key] ?? null)) { custom[key] = r.value; changes.push(`custom field ${key}`); }
+    }
+  }
+  return { ok: true, sets, variants, custom, changes };
+}
+
+const setSql = (sets: Sets, from: number) => sets.map(([col], i) => `${col} = ?${from + i}`);
+
+api.patch('/products/:slug', need('products:write'), async (c) => {
+  const p = await oneProduct(c, c.req.param('slug') ?? '');
+  if (!p) return fail(c, 404, 'not_found', 'No such product.');
+  const body = await jsonBody(c);
+  if (body instanceof Response) return body;
+  const db = c.env.DB;
+  const [defs, stored] = await Promise.all([loadFieldDefs(db, 'product'), fieldValuesOf(db, 'product', p.slug)]);
+  const plan = planProduct(p, body, defs, stored);
+  if (!plan.ok) return fail(c, plan.status, plan.error, plan.message);
+  const changedMeanwhile = () => fail(c, 409, 'conflict', 'The product changed since it was read. Read it again.');
+  if (body.if_updated_at !== undefined && body.if_updated_at !== new Date(p.updatedAt).toISOString()) return changedMeanwhile();
+
+  if (plan.changes.length) {
+    const now = Math.max(Date.now(), p.updatedAt + 1);
+    // Columns come from planProduct, never from the request.
+    const stmts: D1PreparedStatement[] = [
+      db.prepare(`UPDATE products SET ${[...setSql(plan.sets, 4), 'updated_at = ?1'].join(', ')} WHERE slug = ?2 AND updated_at = ?3`)
+        .bind(now, p.slug, p.updatedAt, ...plan.sets.map(([, v]) => v)),
+      oneRow(db),
+      ...plan.variants.flatMap((v) => [
+        db.prepare(`UPDATE product_variants SET ${setSql(v.sets, 3).join(', ')} WHERE product_slug = ?1 AND id = ?2`).bind(p.slug, v.id, ...v.sets.map(([, x]) => x)),
+        oneRow(db),
+      ]),
+      ...fieldStatements(db, 'product', p.slug, plan.custom, now),
+      htmlCacheBump(db),
+      ...record(c, `product ${p.slug}: ${plan.changes.join(', ')}`),
+    ];
+    try {
+      await db.batch(stmts);
+    } catch (e) {
+      if (conflict(e)) return changedMeanwhile();
+      throw e;
+    }
+    c.set('apiLogged', true);
+  }
+  const after = (await getProduct(db, p.slug))!;
+  return c.json({ product: productJson(after, await fieldValuesOf(db, 'product', p.slug), defs), changed: plan.changes });
+});
+
+// ── Inventory ────────────────────────────────────────────────────────────
+type StockRow = { key: string; product: string; variant_id: string | null; sku: string | null; title: string | null; available: number | null };
+const stockRows = (products: Product[], stock: Record<string, number>): StockRow[] => products.flatMap((p): StockRow[] => (p.variants.length
+  ? p.variants.map((v) => ({ key: v.key, product: p.slug, variant_id: v.id, sku: v.sku, title: v.title, available: stock[v.key] ?? null }))
+  : [{ key: p.slug, product: p.slug, variant_id: null, sku: null, title: null, available: stock[p.slug] ?? null }]));
+
+api.get('/inventory', need('inventory:read'), async (c) => {
+  const after = c.req.query('after') ?? '';
+  const limit = limitOf(c);
+  const all = stockRows(await loadProducts(c.env.DB), await readAllStock(c.env.DB))
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).filter((r) => !after || r.key > after);
+  const page = all.slice(0, limit);
+  return c.json({ inventory: page, next_after: all.length > page.length ? page[page.length - 1].key : null });
+});
+
+/** The product a stock key belongs to, when the key is one that is sold. */
+async function stockKey(c: Ctx, key: string): Promise<Product | null> {
+  if (!STOCK_KEY_RE.test(key)) return null;
+  const p = await getProduct(c.env.DB, splitKey(key).slug);
+  return p && purchaseKeys(p).includes(key) ? p : null;
+}
+
+api.get('/inventory/:key', need('inventory:read'), async (c) => {
+  const key = c.req.param('key') ?? '';
+  const p = await stockKey(c, key);
+  if (!p) return fail(c, 404, 'not_found', 'No such stock key.');
+  return c.json(stockRows([p], await readAllStock(c.env.DB)).find((r) => r.key === key)!);
+});
+
+const whole = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+
+api.patch('/inventory/:key', need('inventory:write'), async (c) => {
+  const key = c.req.param('key') ?? '';
+  const p = await stockKey(c, key);
+  if (!p) return fail(c, 404, 'not_found', 'No such stock key.');
+  if (p.giftCard) return fail(c, 403, 'not_allowed', 'Gift card products can only be changed in the admin.');
+  const body = await jsonBody(c);
+  if (body instanceof Response) return body;
+  const keys = Object.keys(body).sort().join(',');
+  const adjust = keys === 'adjust' && whole(body.adjust, -MAX_STOCK, MAX_STOCK) && body.adjust !== 0 ? body.adjust as number : null;
+  const set = keys === 'available,expected' && whole(body.available, 0, MAX_STOCK) && whole(body.expected, 0, Number.MAX_SAFE_INTEGER) ? { to: body.available as number, from: body.expected as number } : null;
+  if (adjust === null && !set) return fail(c, 400, 'invalid_request', `Send {"adjust": n} to add or remove units, or {"available": n, "expected": m} to set a count from 0 to ${MAX_STOCK} that is applied only while it is still m.`);
+
+  const db = c.env.DB;
+  await ensureStockRows(db);
+  const iso = new Date().toISOString();
+  const t = c.var.apiToken;
+  // The log line is built from the row inside the batch, so it says what really happened.
+  const before = set ? 'CAST(?5 AS INTEGER)' : 'CAST(qty - ?5 AS INTEGER)';
+  const change = `'stock ' || slug || ': ' || ${before} || ' → ' || qty`;
+  const delta = set ? set.from : adjust!;
+  const stmts: D1PreparedStatement[] = [
+    set
+      ? db.prepare('UPDATE stock SET qty = ?1, updated_at = ?2 WHERE slug = ?3 AND qty = ?4 RETURNING qty').bind(set.to, iso, key, set.from)
+      : db.prepare('UPDATE stock SET qty = qty + ?1, updated_at = ?2 WHERE slug = ?3 AND qty + ?1 BETWEEN 0 AND ?4 RETURNING qty').bind(adjust, iso, key, MAX_STOCK),
+    oneRow(db),
+    db.prepare(`INSERT INTO api_token_log (at, token_id, token_name, method, path, status, change)
+      SELECT ?1, ?2, ?3, 'PATCH', ?4, 200, ${change} FROM stock WHERE slug = ?6`).bind(Date.now(), t.id, t.name, logPath(c.req.path), delta, key),
+    db.prepare(`INSERT INTO cms_activity (at, admin_id, admin, what) SELECT ?1, ?2, ?3, ${change} FROM stock WHERE slug = ?4 AND ?5 IS NOT NULL`)
+      .bind(Date.now(), t.id, `API token “${t.name}”`, key, delta),
+    touched(db, t.id),
+    htmlCacheBump(db),
+  ];
+  let available: number;
+  try {
+    const res = await db.batch<{ qty: number }>(stmts);
+    available = res[0].results[0].qty;
+  } catch (e) {
+    if (!conflict(e)) throw e;
+    const now = (await readAllStock(db))[key] ?? 0;
+    return c.json({ error: 'conflict', message: set ? 'The count is no longer the expected one (an order may have taken units).' : `The count would go below 0 or above ${MAX_STOCK}.`, available: now }, 409);
+  }
+  c.set('apiLogged', true);
+  return c.json({ key, available });
+});
+
+// ── Orders (read only) ───────────────────────────────────────────────────
+// Named columns only. Buyer name, email, address, phone, note, tracking and receipt data are never selected.
+const ORDER_SQL = `SELECT o.id, o.status, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, COALESCE(o.tip_cents, 0) AS tip_cents, o.tender_cents,
+    o.vat_cents, o.vat_rate_bps, o.vat_mode, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.buyer_country, o.created_at, o.updated_at,
+    m.shipping_cents, m.invoice_total_cents
+  FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id`;
+const ORDER_STATUSES = ['reserved', 'awaiting_payment', 'paid', 'shipped', 'cancelled', 'expired'];
+
+type OrderRow = {
+  id: string; status: string; currency: string; total_cents: number; subtotal_cents: number | null; discount_cents: number | null; tip_cents: number; tender_cents: number | null;
+  vat_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; shipping_kind: string; buyer_country: string | null; created_at: string; updated_at: string;
+  shipping_cents: number | null; invoice_total_cents: number | null;
+};
+type LineRow = { order_id: string; slug: string; quantity: number; unit_price_cents: number; line_cents: number; variant_title: string | null; sku: string | null };
+
+async function orderJson(db: D1Database, rows: OrderRow[]) {
+  if (!rows.length) return [];
+  const { results } = await db.prepare(
+    `SELECT l.order_id, l.slug, l.quantity, l.unit_price_cents, l.line_cents, l.variant_title, v.sku
+       FROM order_lines l
+       LEFT JOIN product_variants v ON instr(l.slug, ':') > 0 AND v.product_slug = substr(l.slug, 1, instr(l.slug, ':') - 1) AND v.id = substr(l.slug, instr(l.slug, ':') + 1)
+      WHERE l.order_id IN (SELECT value FROM json_each(?1)) ORDER BY l.order_id, l.slug`,
+  ).bind(JSON.stringify(rows.map((r) => r.id))).all<LineRow>();
+  return rows.map((o) => ({
+    id: o.id, status: o.status, currency: o.currency,
+    subtotal_cents: o.subtotal_cents ?? o.total_cents, discount_cents: o.discount_cents ?? 0, tip_cents: o.tip_cents,
+    // The goods after discounts, plus the tip.
+    total_cents: o.total_cents,
+    shipping_cents: o.shipping_cents, shipping_kind: o.shipping_kind,
+    vat_cents: o.vat_cents, vat_rate_bps: o.vat_rate_bps, vat_mode: o.vat_mode,
+    // What the buyer pays in all (as lib/orders.ts invoiceTotal), and the part of it paid from a balance.
+    amount_total_cents: o.invoice_total_cents != null ? o.invoice_total_cents + (o.tender_cents ?? 0) : o.total_cents + (o.shipping_cents ?? 0),
+    tender_cents: o.tender_cents ?? 0,
+    country: o.buyer_country, created_at: o.created_at, updated_at: o.updated_at,
+    items: results.filter((l) => l.order_id === o.id).map((l) => ({
+      key: l.slug, sku: l.sku, title: l.variant_title, quantity: l.quantity, unit_price_cents: l.unit_price_cents, line_cents: l.line_cents,
+    })),
+  }));
+}
+
+api.get('/orders', need('orders:read'), async (c) => {
+  const status = c.req.query('status') ?? '';
+  if (status && !ORDER_STATUSES.includes(status)) return fail(c, 400, 'invalid_request', `status is one of ${ORDER_STATUSES.join(', ')}.`);
+  const before = c.req.query('before') ?? '';
+  let mark: { created_at: string } | null = null;
+  if (before) {
+    mark = isOrderId(before) ? await c.env.DB.prepare('SELECT created_at FROM orders WHERE id = ?1').bind(before).first<{ created_at: string }>() : null;
+    if (!mark) return fail(c, 400, 'invalid_request', 'before is the id of an order.');
+  }
+  const limit = limitOf(c);
+  const { results } = await c.env.DB.prepare(
+    `${ORDER_SQL} WHERE (?1 = '' OR o.status = ?1) AND (?2 = '' OR o.created_at < ?3 OR (o.created_at = ?3 AND o.id < ?2))
+     ORDER BY o.created_at DESC, o.id DESC LIMIT ?4`,
+  ).bind(status, before, mark?.created_at ?? '', limit + 1).all<OrderRow>();
+  const page = results.slice(0, limit);
+  return c.json({ orders: await orderJson(c.env.DB, page), next_before: results.length > page.length ? page[page.length - 1].id : null });
+});
+
+api.get('/orders/:id', need('orders:read'), async (c) => {
+  const id = c.req.param('id') ?? '';
+  const row = isOrderId(id) ? await c.env.DB.prepare(`${ORDER_SQL} WHERE o.id = ?1`).bind(id).first<OrderRow>() : null;
+  if (!row) return fail(c, 404, 'not_found', 'No such order.');
+  return c.json({ order: (await orderJson(c.env.DB, [row]))[0] });
+});
+
+// Everything else under the API is nothing: after the sign-in, so an unknown address tells a stranger no more than a known one.
+api.all('*', (c) => fail(c, 404, 'not_found', `No such endpoint. See docs/api.md; the API starts at ${API_BASE}.`));
+
+export default api;

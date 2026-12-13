@@ -53,7 +53,7 @@ When a subscription lapses the host sets `STORE_SUSPENDED=1` and redeploys. Noth
 
 While suspended:
 - The shop, cart, checkout, customer accounts and the public API answer `503` with a short "closed for now" page (the shop's name, no links), `Retry-After: 3600` and `noindex`. `robots.txt` disallows everything.
-- **Still open:** `/admin` (so the owner can export their data and settle up), `/health`, the BTCPay and Resend webhooks (an order that was already paid is still recorded), product images (`/media/`) and paid downloads (`/download/`).
+- **Still open:** `/admin` (so the owner can export their data and settle up), `/health`, the [admin API](api.md) if the owner turned it on (it is the owner's tool, like the admin), the BTCPay and Resend webhooks (an order that was already paid is still recorded), product images (`/media/`) and paid downloads (`/download/`).
 - Background work: payments, webhooks and mail for orders already placed continue. Marketing campaigns, email automations, review requests and new subscription orders stop.
 
 Only the value `1` suspends. Anything else, including `true`, does not.

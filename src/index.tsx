@@ -44,6 +44,8 @@ import { storefrontLock } from './lib/storefrontLock';
 import { storeSuspended, suspendedStore } from './lib/managed';
 import ucp, { isUcpCall } from './routes/ucp';
 import productFeed, { isFeedCall } from './routes/productFeed';
+import adminApi from './routes/adminApi';
+import { API_BASE } from './lib/apiTokens';
 import { htmlCache } from './lib/htmlCache';
 import { shopLanguages, t, withLang, type Lang } from './i18n/index.ts';
 import { alternates, listedInLanguages, localizable, localizeAbsolute, localizeHref, prefixFor, splitLangPath, switcherHtml } from './i18n/routing.ts';
@@ -213,6 +215,10 @@ app.get('/email/:kind{[ca]}/:owner/:id', async (c) => {
 app.route('/', ucp);
 // The product feed for shopping services (routes/productFeed.ts): public and read-only, closed the same way.
 app.route('/', productFeed);
+
+// The admin API (routes/adminApi.ts, docs/api.md): bearer tokens only, no cookies, so no origin check either. It
+// answers 404 while off, and every request under it ends there.
+app.route(API_BASE, adminApi);
 
 app.use('*', sameOrigin);
 // Online store password (Online store → Preferences). After the webhooks and email links above, which stay open.
