@@ -664,6 +664,14 @@
             h('option', { value: '', text: 'All products', selected: !v }),
             (DATA.collections || []).map(function (c) { return h('option', { value: c.handle, selected: c.handle === v, text: c.title + (c.status !== 'active' ? ' (draft)' : '') }); })),
           (DATA.collections || []).length ? info : h('span', { class: 'info', text: 'Create collections in Admin → Collections.' }));
+      case 'custom_field': {
+        var defs = DATA.customFields || [];
+        return h('div', { class: 'f' }, h('label', { for: id, text: def.label }),
+          h('select', { id: id, onchange: function (e) { set(e.target.value, { key: '', panel: true }); } },
+            h('option', { value: '', text: 'Pick a field', selected: !v }),
+            defs.map(function (d) { return h('option', { value: d.value, selected: d.value === v, text: d.label }); })),
+          defs.length ? info : h('span', { class: 'info', text: 'No custom fields yet. The store owner adds them in Settings → Custom fields.' }));
+      }
       case 'blog':
         return h('div', { class: 'f' }, h('label', { for: id, text: def.label }),
           h('select', { id: id, onchange: function (e) { set(e.target.value, { key: '', panel: true }); } },

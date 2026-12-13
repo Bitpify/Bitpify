@@ -31,11 +31,14 @@
  *   the file are removed (a variant that orders refer to keeps a stock row at 0).
  * - `images` takes site paths (/images/x.png) and uploaded photos (media:…)
  *   that exist, separated by `|`. Nothing is ever downloaded from a URL.
+ * - The shop's custom fields for products are columns named `field:<key>` (core/customFields.ts), read from the
+ *   product's first row and checked like the product form; an empty cell clears the field.
  * - Nothing is written unless the whole file is valid: the plan lists every
  *   problem by line first.
  */
 import { IMAGE_REF_RE, isValidSlug, MAX_OPTIONS, MAX_VARIANTS, PRODUCT_STATUSES, type Product, type ProductOption, type ProductStatus } from './catalog.ts';
 import { newVariantId, parseSpecs, parseTags } from './productFields.ts';
+import { fieldInputValue, fieldStatements, parseFieldValue, type FieldDef } from './customFields.ts';
 import { cleanBarcode } from './pricing.ts';
 import type { ProductKind } from './digital.ts';
 
@@ -93,17 +96,23 @@ const unguard = (s: string) => s.replace(/^'(?=[=+\-@\t\r])/, '');
 
 const money = (cents: number) => (cents / 100).toFixed(2);
 
+export const fieldColumn = (f: Pick<FieldDef, 'key'>) => `field:${f.key}`;
+
 // ── Export ──────────────────────────────────────────────────────────────
 /** `cost: false` leaves the cost column empty, for staff who may not see what products cost. */
-export function exportCsv(products: readonly Product[], stock: Record<string, number>, opts: { cost?: boolean } = {}): string {
+export function exportCsv(products: readonly Product[], stock: Record<string, number>, opts: { cost?: boolean; fields?: readonly FieldDef[]; values?: ReadonlyMap<string, Record<string, string>> } = {}): string {
   const withCost = opts.cost !== false;
-  const lines = [csvLine(CSV_COLUMNS)];
+  const fields = opts.fields ?? [];
+  const columns: string[] = [...CSV_COLUMNS, ...fields.map(fieldColumn)];
+  const lines = [csvLine(columns)];
   for (const p of products) {
     const head = (extra: Record<string, string | number>): (string | number)[] => {
       const row: Record<string, string | number> = { handle: p.slug, ...extra };
-      return CSV_COLUMNS.map((c) => row[c] ?? '');
+      return columns.map((c) => row[c] ?? '');
     };
+    const values = opts.values?.get(p.slug) ?? {};
     const product = {
+      ...Object.fromEntries(fields.map((f) => [fieldColumn(f), fieldInputValue(f.type, values[f.key])])),
       title: p.name, status: p.status, description: p.description, type: p.productType, tags: p.tags.join(', '),
       specs: p.specs.map((s) => `${s.label}: ${s.value}`).join('\n'), weight_g: p.weightG ?? '', edition_size: p.mintage ?? '',
       position: p.sortKey, images: p.images.join('|'), seo_title: p.seoTitle, seo_description: p.seoDescription, preorder_note: p.preorderNote, vendor: p.vendor, kind: p.kind,
@@ -147,6 +156,8 @@ export interface PlannedProduct {
   compareAtCents?: number | null;
   costCents?: number | null;
   barcode?: string;
+  /** Custom fields to save (null clears); only the field columns present in the file. */
+  fields?: Record<string, string | null>;
   /** Pieces available, for a product without variants; null = leave. */
   qty: number | null;
   /** null = leave options and variants alone. */
@@ -163,7 +174,7 @@ export interface Plan {
   removedVariants: number;
 }
 
-export function planImport(text: string, existing: ReadonlyMap<string, Product>, mediaExists: (ref: string) => boolean): Plan {
+export function planImport(text: string, existing: ReadonlyMap<string, Product>, mediaExists: (ref: string) => boolean, fieldDefs: readonly FieldDef[] = []): Plan {
   const plan: Plan = { products: [], errors: [], warnings: [], created: 0, updated: 0, removedVariants: 0 };
   const err = (line: number, message: string) => { plan.errors.push({ line, message }); };
   if (new TextEncoder().encode(text).length > MAX_CSV_BYTES) { err(1, `The file is larger than ${MAX_CSV_BYTES / 1000} KB. Split it.`); return plan; }
@@ -175,7 +186,7 @@ export function planImport(text: string, existing: ReadonlyMap<string, Product>,
   const col = new Map<string, number>();
   header.forEach((h, i) => { if (h && !col.has(h)) col.set(h, i); });
   if (!col.has('handle')) { err(1, 'The first row must be the column names, including "handle".'); return plan; }
-  const unknown = header.filter((h) => h && ![...CSV_COLUMNS, 'mintage'].includes(h));
+  const unknown = header.filter((h) => h && ![...CSV_COLUMNS, 'mintage', ...fieldDefs.map(fieldColumn)].includes(h));
   if (unknown.length) plan.warnings.push(`Ignored columns: ${[...new Set(unknown)].join(', ')}.`);
   const data = rows.slice(1).map((cells, i) => ({ cells, line: i + 2 })).filter((r) => r.cells.some((c) => c.trim() !== ''));
   if (!data.length) { err(1, 'There are no product rows.'); return plan; }
@@ -277,6 +288,14 @@ export function planImport(text: string, existing: ReadonlyMap<string, Product>,
         if (bad) err(first.line, `Image “${bad.slice(0, 60)}” is not a site path like /images/bar.png or an uploaded photo that exists. Photos are not downloaded from links; upload them on the product page.`);
         else p.images = [...new Set(refs)];
       }
+    }
+
+    // ── Custom fields ──
+    for (const f of fieldDefs) {
+      if (!has(fieldColumn(f))) continue;
+      const r = parseFieldValue(f.type, raw(first, fieldColumn(f)) ?? '');
+      if (!r.ok) err(first.line, `${fieldColumn(f)} ${r.error}.`);
+      else (p.fields ??= {})[f.key] = r.value;
     }
 
     // ── Variants ──
@@ -443,6 +462,8 @@ export async function applyPlan(db: D1Database, plan: Plan, existing: ReadonlyMa
     } else {
       setStock(p.slug, p.qty, !!old && stockBefore[p.slug] !== undefined);
     }
+
+    if (p.fields) stmts.push(...fieldStatements(db, 'product', p.slug, p.fields, now));
 
     try {
       const res = await db.batch(stmts);

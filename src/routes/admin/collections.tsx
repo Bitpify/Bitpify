@@ -14,6 +14,8 @@ import {
 } from '../../core/collections';
 import { mediaConfigured, storeImage, MAX_UPLOAD_BYTES } from '../../lib/media';
 import { money, slugify, str } from '../../lib/util';
+import { fieldStatements, fieldValuesOf, loadFieldDefs, parseFieldForm, type FieldDef } from '../../core/customFields';
+import { CustomFieldsCard } from './customFields';
 import { Icon, PageHeader, ProductBadge } from '../../views/ui';
 import { TranslateButton } from './translations';
 import { render, who, logActivity } from './common';
@@ -27,6 +29,7 @@ const r = new Hono<AppEnv>();
 type Form = {
   title: string; handle: string; description: string; kind: string; match: string; sort: string; status: string; sortKey: string;
   seoTitle: string; seoDescription: string; image: string; rules: { field: string; op: string; value: string }[];
+  custom?: Record<string, unknown>;
 };
 
 const EMPTY: Form = { title: '', handle: '', description: '', kind: 'manual', match: 'all', sort: 'manual', status: 'active', sortKey: '0', seoTitle: '', seoDescription: '', image: '', rules: [] };
@@ -45,6 +48,7 @@ async function readForm(c: Context<AppEnv>): Promise<{ f: Form; file: File | nul
       title: str(b.title, 200), handle: str(b.handle, 100), description: String(b.description ?? '').slice(0, 6000), kind: str(b.kind, 20),
       match: str(b.match, 10), sort: str(b.sort, 20), status: str(b.status, 10), sortKey: str(b.sort_key, 10),
       seoTitle: str(b.seo_title, 120), seoDescription: str(b.seo_description, 400), image: str(b.image, 300), rules,
+      custom: Object.fromEntries(Object.entries(b).filter(([k]) => k.startsWith('cf_')).map(([k, v]) => [k, String(v).slice(0, 6000)])),
     },
     file: b.image_file instanceof File && b.image_file.size ? b.image_file : null,
   };
@@ -76,7 +80,7 @@ function validate(f: Form, isNew: boolean): { ok: true; v: Valid } | { ok: false
   };
 }
 
-const Fields = ({ f, isNew, uploads }: { f: Form; isNew: boolean; uploads: boolean }) => {
+const Fields = ({ f, isNew, uploads, fieldDefs, stored }: { f: Form; isNew: boolean; uploads: boolean; fieldDefs: FieldDef[]; stored?: Record<string, string> }) => {
   const rules = [...f.rules, ...Array.from({ length: Math.max(1, Math.min(3, MAX_RULES - f.rules.length)) }, () => ({ field: 'tag', op: 'equals', value: '' }))].slice(0, MAX_RULES);
   return (
     <>
@@ -107,6 +111,7 @@ const Fields = ({ f, isNew, uploads }: { f: Form; isNew: boolean; uploads: boole
         ))}
         <p class="hint mt-8">Conditions apply to automated collections. Prices are in the shop currency (e.g. 50 or 49.99); stock counts every variant. Leave a value empty to drop that condition; save to get more rows.</p>
       </div>
+      <CustomFieldsCard defs={fieldDefs} stored={stored} values={f.custom} />
       <div class="card">
         <h2 class="mb-12">Search engine listing</h2>
         <div class="field"><label for="c-seo-t">Page title</label><input id="c-seo-t" type="text" name="seo_title" value={f.seoTitle} maxlength={70} placeholder="Defaults to the collection title" /></div>
@@ -164,11 +169,11 @@ r.get('/', async (c) => {
 });
 
 // ── Create ──────────────────────────────────────────────────────────────
-const NewPage = (c: Context<AppEnv>, f: Form, error?: string) => render(c, 'Create collection', 'collections', (
+const NewPage = async (c: Context<AppEnv>, f: Form, error?: string) => render(c, 'Create collection', 'collections', (
   <form class="page" method="post" action="/admin/collections/new" enctype="multipart/form-data">
     <PageHeader title="Create collection" back="/admin/collections" />
     {error ? <div class="flash flash-err" role="alert">{error}</div> : null}
-    <Fields f={f} isNew uploads={mediaConfigured(c.env)} />
+    <Fields f={f} isNew uploads={mediaConfigured(c.env)} fieldDefs={await loadFieldDefs(c.env.DB, 'collection')} />
     <div class="save-bar"><button class="btn btn-primary" type="submit">Save collection</button></div>
   </form>
 ));
@@ -187,6 +192,8 @@ r.post('/new', async (c) => {
   const { f, file } = await readForm(c);
   const res = validate(f, true);
   if (!res.ok) return NewPage(c, f, res.error);
+  const custom = parseFieldForm(await loadFieldDefs(c.env.DB, 'collection'), f.custom ?? {});
+  if (!custom.ok) return NewPage(c, f, custom.error);
   const img = await imageFrom(c, file);
   if (img.error) return NewPage(c, f, img.error);
   const v = res.v;
@@ -199,6 +206,8 @@ r.post('/new', async (c) => {
   } catch {
     return NewPage(c, f, `A collection at /collections/${v.handle} already exists.`);
   }
+  const customStmts = fieldStatements(c.env.DB, 'collection', v.handle, custom.values);
+  if (customStmts.length) await c.env.DB.batch(customStmts);
   await logActivity(c, `collection created: ${v.handle}`);
   flash(c, 'ok', v.kind === 'manual' ? 'Collection saved. Add products below.' : 'Collection saved.');
   return c.redirect(`/admin/collections/${v.handle}`, 303);
@@ -213,6 +222,7 @@ r.get('/:handle', async (c) => {
   const stock = (await readShopStock(c.env.DB, all)).bySlug;
   const shown = collectionProducts(col, active, stock, await unitsSold(c.env.DB));
   const bySlug = new Map(all.map((p) => [p.slug, p]));
+  const [fieldDefs, stored] = await Promise.all([loadFieldDefs(c.env.DB, 'collection'), fieldValuesOf(c.env.DB, 'collection', col.handle)]);
   return render(c, col.title, 'collections', (
     <div class="page">
       <PageHeader title={col.title} back="/admin/collections" sub={`/collections/${col.handle}`}>
@@ -221,7 +231,7 @@ r.get('/:handle', async (c) => {
       </PageHeader>
       <div class="cols">
         <form method="post" action={`/admin/collections/${col.handle}`} enctype="multipart/form-data">
-          <Fields f={toForm(col)} isNew={false} uploads={mediaConfigured(c.env)} />
+          <Fields f={toForm(col)} isNew={false} uploads={mediaConfigured(c.env)} fieldDefs={fieldDefs} stored={stored} />
           <div class="save-bar"><button class="btn btn-primary" type="submit">Save</button></div>
         </form>
         <div>
@@ -279,6 +289,8 @@ r.post('/:handle', async (c) => {
   f.handle = col.handle;
   const res = validate(f, false);
   if (!res.ok) { flash(c, 'err', res.error); return c.redirect(`/admin/collections/${col.handle}`, 303); }
+  const custom = parseFieldForm(await loadFieldDefs(c.env.DB, 'collection'), f.custom ?? {});
+  if (!custom.ok) { flash(c, 'err', custom.error); return c.redirect(`/admin/collections/${col.handle}`, 303); }
   const img = await imageFrom(c, file);
   if (img.error) { flash(c, 'err', img.error); return c.redirect(`/admin/collections/${col.handle}`, 303); }
   const body = await c.req.parseBody();
@@ -288,6 +300,8 @@ r.post('/:handle', async (c) => {
     `UPDATE collections SET title = ?1, description = ?2, image = ?3, kind = ?4, rules = ?5, match = ?6, sort = ?7, status = ?8, sort_key = ?9,
        seo_title = ?10, seo_description = ?11, updated_at = ?12 WHERE handle = ?13`,
   ).bind(v.title, v.description, image, v.kind, JSON.stringify(v.rules), v.match, v.sort, v.status, v.sortKey, v.seoTitle, v.seoDescription, Date.now(), col.handle).run();
+  const customStmts = fieldStatements(c.env.DB, 'collection', col.handle, custom.values);
+  if (customStmts.length) await c.env.DB.batch(customStmts);
   await logActivity(c, `collection edited: ${col.handle}`);
   flash(c, 'ok', 'Saved.');
   return c.redirect(`/admin/collections/${col.handle}`, 303);

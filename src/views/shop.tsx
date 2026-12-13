@@ -2,6 +2,8 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { FieldList } from './customFields';
+import type { FieldValue } from '../core/customFields';
 import { EAGER_CARDS, imageSrcSet, SIZES } from '../core/images';
 import type { PublicPlan } from '../core/subscriptions';
 import type { FC } from 'hono/jsx';
@@ -133,8 +135,8 @@ export const SORT_OPTIONS: { value: CollectionSort; label: string }[] = [
 ];
 
 /** All products, or one collection: heading, sort and an in-stock filter, product grid. */
-export type GridLayout = { columns: string; showDescription: boolean; showImage: boolean; showFilters: boolean };
-export type ProductLayout = { gallery: 'left' | 'right'; breadcrumb: boolean; description: boolean; specs: boolean };
+export type GridLayout = { columns: string; showDescription: boolean; showImage: boolean; showFilters: boolean; showFields?: boolean };
+export type ProductLayout = { gallery: 'left' | 'right'; breadcrumb: boolean; description: boolean; specs: boolean; fields?: boolean };
 export type PageLayout = { width: 'narrow' | 'wide'; alignment: 'left' | 'center'; showTitle: boolean };
 const GRID_DEFAULT: GridLayout = { columns: 'auto', showDescription: true, showImage: true, showFilters: true };
 const PRODUCT_DEFAULT: ProductLayout = { gallery: 'left', breadcrumb: true, description: true, specs: true };
@@ -197,7 +199,9 @@ export const ShopIndexPage: FC<{
   title?: string; description?: string; image?: string | null; sort?: CollectionSort; facets?: Facets; filters?: Filters; total?: number; layout?: GridLayout;
   /** Which page of `count` products this is, and the URL (with sort and filter) the page links build on. */
   paging?: { page: number; pages: number; count: number; base: string };
-}> = ({ products, stock, rate, title = 'Shop', description, image: image0, sort = 'manual', facets = NO_FACETS, filters = NO_FILTERS, total, layout = GRID_DEFAULT, paging }) => {
+  /** The collection's custom fields (core/customFields.ts). */
+  fields?: FieldValue[];
+}> = ({ products, stock, rate, title = 'Shop', description, image: image0, sort = 'manual', facets = NO_FACETS, filters = NO_FILTERS, total, layout = GRID_DEFAULT, paging, fields = [] }) => {
   const count = paging?.count ?? products.length;
   const image = layout.showImage ? image0 : null;
   const { available } = filters;
@@ -215,6 +219,7 @@ export const ShopIndexPage: FC<{
       </div>
     </div>
     ) : <h1 class="sr-only">{title}</h1>}
+    {layout.showFields !== false && fields.some((f) => f.show) ? <div class="collection-fields"><FieldList fields={fields.filter((f) => f.show)} /></div> : null}
     {layout.showFilters ? (
     <form class="facets" method="get" data-autosubmit>
       <label class="check"><input type="checkbox" name="available" value="1" checked={available} /> {t('In stock only')}</label>
@@ -281,7 +286,7 @@ export function initialVariant(p: Product, stock: Record<string, number | null>,
   return p.variants.find((v) => v.id === wanted) ?? p.variants.find((v) => (stock[v.key] ?? 1) > 0) ?? p.variants[0];
 }
 
-export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>; rate: BtcRate | null; variant?: string | null; layout?: ProductLayout; plans?: PublicPlan[]; signedIn?: boolean }> = ({ p, stock: stockBy, rate, variant: wanted, layout = PRODUCT_DEFAULT, plans = [], signedIn = false }) => {
+export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>; rate: BtcRate | null; variant?: string | null; layout?: ProductLayout; plans?: PublicPlan[]; signedIn?: boolean; fields?: FieldValue[] }> = ({ p, stock: stockBy, rate, variant: wanted, layout = PRODUCT_DEFAULT, plans = [], signedIn = false, fields = [] }) => {
   const v = initialVariant(p, stockBy, wanted);
   const key = v ? v.key : p.slug;
   const stock = stockBy[key] ?? null;
@@ -366,6 +371,7 @@ export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>;
               {p.specs.map((s) => <div><dt>{s.label}</dt><dd>{s.value}</dd></div>)}
             </dl>
           ) : null}
+          {layout.fields !== false ? <FieldList fields={fields.filter((f) => f.show)} /> : null}
         </div>
       </div>
     </section>

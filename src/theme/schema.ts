@@ -36,6 +36,7 @@ export type Setting =
   | { id: string; type: 'collection'; label: string; info?: string }
   | { id: string; type: 'collections'; label: string; max: number; info?: string }
   | { id: string; type: 'blog'; label: string; info?: string }
+  | { id: string; type: 'custom_field'; label: string; info?: string }
   | { id: string; type: 'links'; label: string; max: number; info?: string; /** How many sub-links each link may have (one level only). */ sub?: number }
   | { id: string; type: 'css'; label: string; info?: string }
   | { id: string; type: 'header'; label: string };
@@ -626,6 +627,15 @@ export const SECTIONS: Record<string, SectionSchema> = {
       scheme('scheme-1'),
     ],
   },
+  'custom-field': {
+    type: 'custom-field', name: 'Custom field', groups: ['product', 'collection'],
+    settings: [
+      { id: 'field', type: 'custom_field', label: 'Field', info: 'Shows this field of the product or collection being viewed. Draws nothing where it is empty. Define fields in Settings → Custom fields.' },
+      { id: 'heading', type: 'text', label: 'Heading', default: '', max: 120, info: 'Empty shows the field’s name.' },
+      { id: 'alignment', type: 'select', label: 'Content alignment', options: ALIGN, default: 'left' },
+      scheme('scheme-1'),
+    ],
+  },
   'product-main': {
     type: 'product-main', name: 'Product', groups: ['product'], fixed: true, movable: true,
     settings: [
@@ -633,6 +643,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
       { id: 'show_breadcrumb', type: 'checkbox', label: 'Show breadcrumb', default: true },
       { id: 'show_description', type: 'checkbox', label: 'Show description', default: true },
       { id: 'show_specs', type: 'checkbox', label: 'Show specifications', default: true },
+      { id: 'show_custom_fields', type: 'checkbox', label: 'Show custom fields', default: true, info: 'The fields marked “Show on the page” in Settings → Custom fields.' },
     ],
   },
   'collection-main': {
@@ -642,6 +653,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
       { id: 'show_description', type: 'checkbox', label: 'Show title and description', default: true },
       { id: 'show_image', type: 'checkbox', label: 'Show the collection image', default: true },
       { id: 'show_filters', type: 'checkbox', label: 'Show stock filter and sorting', default: true },
+      { id: 'show_custom_fields', type: 'checkbox', label: 'Show custom fields', default: true, info: 'The fields marked “Show on the page” in Settings → Custom fields.' },
     ],
   },
   'page-content': {
@@ -689,7 +701,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
 };
 
 // "Panel" is a shared setting: added just before the colour scheme of the content sections that sit on the page width.
-for (const type of ['rich-text', 'featured-products', 'collection-list', 'image-with-text', 'blog-posts', 'multicolumn', 'collapsible-content', 'newsletter', 'contact-form', 'feature-grid', 'logo-list', 'stats', 'pricing', 'comparison', 'code']) {
+for (const type of ['rich-text', 'featured-products', 'collection-list', 'image-with-text', 'blog-posts', 'multicolumn', 'collapsible-content', 'newsletter', 'contact-form', 'feature-grid', 'logo-list', 'stats', 'pricing', 'comparison', 'code', 'custom-field']) {
   const list = SECTIONS[type].settings;
   list.splice(list.findIndex((x) => x.type === 'color_scheme'), 0, PANEL);
 }
@@ -733,6 +745,7 @@ function coerce(s: Setting, v: unknown, ctx: Ctx): unknown {
     case 'products': return Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && SLUG_RE.test(x)))].slice(0, s.max) : [];
     case 'collection': return typeof v === 'string' && SLUG_RE.test(v) ? v : '';
     case 'blog': return typeof v === 'string' && SLUG_RE.test(v) ? v : '';
+    case 'custom_field': return typeof v === 'string' && /^(product|collection):[a-z][a-z0-9_]{0,39}$/.test(v) ? v : '';
     case 'collections': return Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && SLUG_RE.test(x)))].slice(0, s.max) : [];
     case 'links': return links(v, s.max, s.sub ?? 0);
     case 'css': return sanitizeCss(v);
