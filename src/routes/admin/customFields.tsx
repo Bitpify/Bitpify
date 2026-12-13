@@ -18,6 +18,12 @@ import { logActivity, render } from './common';
  * the product and collection pages by whoever may edit those.
  */
 const r = new Hono<AppEnv>();
+
+// lib/permissions.ts keeps this path for the owner; checked here again because deleting a field deletes its values.
+r.use('*', async (c, next) => {
+  if (c.var.admin?.role !== 'owner') return c.text('Forbidden', 403);
+  await next();
+});
 const BACK = '/admin/settings/custom-fields';
 const PLURAL: Record<FieldResource, string> = { product: 'products', collection: 'collections' };
 
