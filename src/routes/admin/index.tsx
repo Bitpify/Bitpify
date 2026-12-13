@@ -58,6 +58,7 @@ import redirects from './redirects';
 import webhooks from './webhooks';
 import newsletter from './newsletter';
 import settings from './settings';
+import customFields from './customFields';
 
 const admin = new Hono<AppEnv>();
 
@@ -721,6 +722,7 @@ admin.route('/collections', translateRoutes('collection'));
 admin.route('/pages', translateRoutes('page'));
 admin.route('/blog/posts', translateRoutes('article'));
 admin.route('/blog/blogs', translateRoutes('blog'));
+admin.route('/settings/custom-fields', customFields);
 admin.route('/settings/policies', translateRoutes('policy'));
 admin.route('/products/reviews', reviewsAdmin);
 admin.route('/products', products);

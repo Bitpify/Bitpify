@@ -260,6 +260,9 @@ html:not(.js) .t-announce-items > :first-child{display:block}
 
 /* Rich text */
 .t-rich .t-wrap.narrow{max-width:min(var(--page-width),820px)}
+.t-field .t-wrap.narrow{max-width:min(var(--page-width),820px)}
+.t-field.al-center{text-align:center}.t-field.al-right{text-align:right}
+.t-field .custom-long{margin-top:0}
 
 /* Featured products */
 .t-products .t-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:20px}

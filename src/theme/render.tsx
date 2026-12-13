@@ -24,6 +24,8 @@ import { ProductCard } from '../views/shop';
 import { ReviewForm, ReviewItem, Stars, type ReviewsCtx } from '../views/reviews';
 import { roundRating } from '../core/reviews';
 import { ContactForm } from '../views/contact';
+import { FieldText } from '../views/customFields';
+import type { FieldResource, FieldValue } from '../core/customFields';
 import { imageSrcSet, SIZES } from '../core/images';
 import { countParts } from './figures';
 import { SOCIAL, videoSource, type Group, type Link, type Node, type Theme } from './schema';
@@ -62,6 +64,8 @@ export type RenderCtx = {
   related?: Product[];
   /** The product's reviews, while Settings → Product reviews is on (views/reviews.tsx). */
   reviews?: ReviewsCtx | null;
+  /** The custom fields of the product or collection being shown, for the custom field section. */
+  fields?: { resource: FieldResource; values: FieldValue[] };
   /** The page itself (product, product grid or page text), drawn by a template's main section. */
   main?: Child;
   /** The Turnstile site key for the contact form; empty in local development. */
@@ -965,6 +969,20 @@ const Footer: SectionFC = ({ n, ctx }) => {
   );
 };
 
+/** One custom field of the product or collection being viewed; nothing when it is empty or the page is something else. */
+const CustomField: SectionFC = ({ n, ctx }) => {
+  const s = n.settings;
+  const [resource, key] = String(s.field).split(':');
+  const f = ctx.fields && ctx.fields.resource === resource ? ctx.fields.values.find((x) => x.key === key) : undefined;
+  if (!f) return ctx.editor ? wrap(n, ctx, 't-field', <div class="t-wrap"><div class="card empty"><b>{t('Custom field')}</b>{t('Pick a field that this product or collection has filled in.')}</div></div>) : null;
+  return wrap(n, ctx, `t-field al-${s.alignment}`, (
+    <div class="t-wrap narrow" data-field={f.key}>
+      <h2 class="t-heading">{s.heading || f.label}</h2>
+      <div class="custom-long"><FieldText field={f} /></div>
+    </div>
+  ));
+};
+
 /** A template's main section: the product, the product grid or the page text, drawn by the route. */
 const MainSection: SectionFC = ({ n, ctx }) => (
   <div id={`s-${n.id}`} class="t-mainsec" {...ed(ctx, 'section', n)}>
@@ -1004,6 +1022,7 @@ const PasswordMain: SectionFC = ({ n, ctx }) => {
 const RENDERERS: Record<string, SectionFC> = {
   'password-main': PasswordMain,
   'product-main': MainSection, 'collection-main': MainSection, 'page-content': MainSection,
+  'custom-field': CustomField,
   'product-recommendations': ProductRecommendations,
   'product-reviews': ProductReviews,
   'announcement-bar': AnnouncementBar, header: Header, footer: Footer,

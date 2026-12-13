@@ -201,7 +201,7 @@ test("main section settings are coerced to their choices", () => {
   t.groups.collection[0].settings = { columns: "99" };
   t.groups.page[0].settings = { width: "wide", alignment: "justify" };
   const n = normalizeTheme(t, base);
-  assert.deepEqual(n.groups.product[0].settings, { gallery_position: "left", show_breadcrumb: false, show_description: true, show_specs: true });
+  assert.deepEqual(n.groups.product[0].settings, { gallery_position: "left", show_breadcrumb: false, show_description: true, show_specs: true, show_custom_fields: true });
   assert.equal(n.groups.collection[0].settings.columns, "auto");
   assert.deepEqual(n.groups.page[0].settings, { width: "wide", alignment: "left", show_title: true });
 });

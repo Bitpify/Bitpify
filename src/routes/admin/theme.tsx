@@ -19,6 +19,7 @@ import { listThemeImages, mediaConfigured, storeFont, storeImage, MAX_UPLOAD_BYT
 import { fmtDate, relTime } from '../../lib/util';
 import { Icon, PageHeader } from '../../views/ui';
 import { editorSchema, LIMITS, normalizeTheme, type Theme } from '../../theme/schema';
+import { loadFieldDefs } from '../../core/customFields';
 import { baseTheme, discardDraft, listHistory, loadDraft, loadLiveTheme, publishDraft, restoreToDraft, saveDraft } from '../../theme/store';
 import { PREVIEW_PAGES, renderPreview } from '../../theme/preview';
 import { themeLibrary } from '../../theme/library';
@@ -433,7 +434,7 @@ r.post('/assets', async (c) => {
 
 // ── Editor ──────────────────────────────────────────────────────────────
 r.get('/editor', async (c) => {
-  const [draft, products, images, collections, blogs, pages, policies] = await Promise.all([
+  const [draft, products, images, collections, blogs, pages, policies, fieldDefs] = await Promise.all([
     loadDraft(c.env.DB, c.var.settings),
     loadProducts(c.env.DB),
     listThemeImages(c.env),
@@ -441,6 +442,7 @@ r.get('/editor', async (c) => {
     loadBlogs(c.env.DB),
     loadPages(c.env.DB, { published: true }),
     publishedPolicies(c.env.DB),
+    loadFieldDefs(c.env.DB),
   ]);
   const data = {
     theme: draft.theme,
@@ -450,6 +452,7 @@ r.get('/editor', async (c) => {
     images,
     collections: collections.map((x) => ({ handle: x.handle, title: x.title, status: x.status })),
     blogs: blogs.map((b) => ({ handle: b.handle, title: b.title })),
+    customFields: fieldDefs.map((d) => ({ value: `${d.resource}:${d.key}`, label: `${d.resource === 'product' ? 'Product' : 'Collection'}: ${d.label}` })),
     /** Suggestions for link fields. */
     links: [
       { label: 'Home', url: '/' }, { label: 'All products', url: '/shop' }, { label: 'Collections', url: '/collections' },

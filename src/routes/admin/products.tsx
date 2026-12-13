@@ -15,7 +15,9 @@ import { getBtcRate, isRateExpired, parseBtc, satsToInput } from '../../lib/btcR
 import { readAllStock } from '../../core/stock';
 import { newVariantId, parseSpecs, parseTags } from '../../core/productFields';
 import { can } from '../../lib/permissions';
-import { applyPlan, CSV_COLUMNS, exportCsv, MAX_CSV_BYTES, planImport, type Plan } from '../../core/productCsv';
+import { allFieldValues, fieldStatements, fieldValuesOf, loadFieldDefs, parseFieldForm, type FieldDef } from '../../core/customFields';
+import { CustomFieldsCard } from './customFields';
+import { applyPlan, CSV_COLUMNS, fieldColumn, exportCsv, MAX_CSV_BYTES, planImport, type Plan } from '../../core/productCsv';
 import { MEDIA_KEY_RE } from '../../lib/media';
 import { formatBytes, MAX_DOWNLOAD_DAYS, MAX_DOWNLOAD_LIMIT, MAX_FILE_BYTES, MAX_FILES_PER_PRODUCT, MAX_KEYS_PER_ADD, parseKeys, type ProductKind } from '../../core/digital';
 import { addKeys, deleteFile, deleteProductDigital, fillPendingKeys, listFiles, poolCounts, removeUnassignedKeys, storeFile, unassignedKeys, type PoolCounts, type ProductFile } from '../../lib/digital';
@@ -54,7 +56,7 @@ const BtcPriceRange = ({ p }: { p: Product }) => {
 
 const specsToText = (p: Pick<Product, 'specs'>) => p.specs.map((s) => `${s.label}: ${s.value}`).join('\n');
 
-type Form = { pwyw?: boolean; pwywSuggested?: string; pwywMax?: string; kind?: string; downloadDays?: string; downloadLimit?: string; licenseKeys?: boolean; termsSent?: boolean; name: string; slug: string; price: string; unit?: string; status: string; sort: string; mintage: string; weight: string; description: string; specs: string; tags: string; ptype: string; seoTitle?: string; seoDescription?: string; preorder?: string; vendor?: string; compareAt?: string; cost?: string; barcode?: string; collections?: string[]; collectionsSent?: boolean };
+type Form = { pwyw?: boolean; pwywSuggested?: string; pwywMax?: string; kind?: string; downloadDays?: string; downloadLimit?: string; licenseKeys?: boolean; termsSent?: boolean; name: string; slug: string; price: string; unit?: string; status: string; sort: string; mintage: string; weight: string; description: string; specs: string; tags: string; ptype: string; seoTitle?: string; seoDescription?: string; preorder?: string; vendor?: string; compareAt?: string; cost?: string; barcode?: string; collections?: string[]; collectionsSent?: boolean; custom?: Record<string, unknown> };
 
 export { parseTags };
 
@@ -117,7 +119,7 @@ function validate(f: Form, isNew: boolean): { ok: true; v: { pwyw: PwywTerms | n
   return { ok: true, v: { pwyw, kind, giftCard, downloadDays, downloadLimit, licenseKeys: kind === 'digital' && !giftCard && !!f.licenseKeys, preorderNote, seoTitle, seoDescription, name, slug, priceCents, status: f.status as ProductStatus, sortKey, mintage, weightG, description, specs, tags: parseTags(f.tags), productType, vendor, compareAtCents, costCents, barcode: cleanBarcode(f.barcode ?? ''), priceUnit } };
 }
 
-const readForm = async (c: Context<AppEnv>): Promise<Form & { photos: File[] }> => {
+const readForm = async (c: Context<AppEnv>): Promise<Form & { photos: File[]; custom: Record<string, string> }> => {
   const f = await c.req.parseBody({ all: true });
   const one = (v: unknown) => (Array.isArray(v) ? v[v.length - 1] : v);
   return {
@@ -129,6 +131,7 @@ const readForm = async (c: Context<AppEnv>): Promise<Form & { photos: File[] }> 
     kind: str(one(f.kind), 20), downloadDays: str(one(f.download_days), 10), downloadLimit: str(one(f.download_limit), 10), licenseKeys: one(f.license_keys) === '1', termsSent: one(f.terms_sent) === '1',
     collections: ([] as unknown[]).concat(f.collections ?? []).filter((x): x is string => typeof x === 'string').slice(0, 200),
     collectionsSent: one(f.collections_sent) === '1',
+    custom: Object.fromEntries(Object.entries(f).filter(([k]) => k.startsWith('cf_')).map(([k, v]) => [k, String(one(v) ?? '').slice(0, 6000)])),
     photos: ([] as unknown[]).concat(f.photos ?? []).filter((x): x is File => x instanceof File && x.size > 0),
   };
 };
@@ -391,17 +394,23 @@ r.get('/', async (c) => {
 // ── CSV export and import ───────────────────────────────────────────────
 r.get('/export.csv', async (c) => {
   await seedCatalog(c.env.DB);
-  const [products, stock] = await Promise.all([loadProducts(c.env.DB), readAllStock(c.env.DB)]);
+  const [products, stock, fields, values] = await Promise.all([loadProducts(c.env.DB), readAllStock(c.env.DB), loadFieldDefs(c.env.DB, 'product'), allFieldValues(c.env.DB, 'product')]);
   await logActivity(c, `products exported: ${products.length}`);
-  return c.body(exportCsv(products, stock, { cost: can(c.var.admin!, 'cost') }), 200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="products.csv"' });
+  return c.body(exportCsv(products, stock, { cost: can(c.var.admin!, 'cost'), fields, values }), 200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="products.csv"' });
 });
 
-r.get('/import-template.csv', (c) => c.body(
-  [CSV_COLUMNS.join(','),
+r.get('/import-template.csv', async (c) => {
+  // The shop's custom fields are extra, empty columns at the end of each row.
+  const fields = await loadFieldDefs(c.env.DB, 'product');
+  const rows = [
     'example-bar,Example bar,draft,"A short description.",Bar,"silver, bar","Metal: Silver .999",59.00,,10,31,,0,,,,,,,,,,',
     'example-chip,Example chip,draft,"Sold in two finishes.",Chip,chip,,25.00,CHIP-PROOF,5,,,1,,Finish,Proof,,,,,,,',
     'example-chip,,,,,,,28.00,CHIP-MATTE,8,,,,,Finish,Matte,,,,,,,',
-  ].join('\r\n') + '\r\n', 200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="products-template.csv"' }));
+  ];
+  const head = [...CSV_COLUMNS, ...fields.map(fieldColumn)].join(',');
+  // The rows above stop before the last columns, as a CSV reader allows.
+  return c.body([head, ...rows].join('\r\n') + '\r\n', 200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="products-template.csv"' });
+});
 
 /** The uploaded photos a file refers to that really exist in R2. */
 async function mediaIn(c: Context<AppEnv>, text: string): Promise<Set<string>> {
@@ -430,6 +439,7 @@ const ImportForm = ({ error }: { error?: string }) => (
           <li><code>quantity</code> is the items available now. Without the <code>option1_name</code> column, variants are left alone; with it, the file defines them and any variant missing from it is removed.</li>
           <li><code>images</code> takes <code>/images/…</code> paths or already-uploaded photos, separated by <code>|</code>. Photos are never downloaded from links: upload them on the product page.</li>
           <li><code>kind</code> is <code>physical</code> or <code>digital</code> (empty = physical). Files and license keys of digital products are added on the product page.</li>
+          <li>Your <a href="/admin/settings/custom-fields">custom fields</a> for products are columns named <code>field:key</code>. Yes/no fields take <code>yes</code> or <code>no</code>, dates <code>2027-03-31</code>, numbers a dot for decimals.</li>
           <li>Columns: <span class="mono">{CSV_COLUMNS.join(', ')}</span></li>
         </ul>
       </details>
@@ -482,7 +492,7 @@ const Preview = ({ plan, csv, existing }: { plan: Plan; csv: string; existing: R
 async function planFrom(c: Context<AppEnv>, csv: string) {
   const existing = new Map((await loadProducts(c.env.DB)).map((p) => [p.slug, p]));
   const media = await mediaIn(c, csv);
-  const plan = planImport(csv, existing, (ref) => media.has(ref));
+  const plan = planImport(csv, existing, (ref) => media.has(ref), await loadFieldDefs(c.env.DB, 'product'));
   // Cost per item is for those with the Cost permission: for everyone else the column is ignored, never applied.
   if (!can(c.var.admin!, 'cost')) {
     if (plan.products.some((p) => p.costCents !== undefined)) plan.warnings.push('The cost_per_item column was ignored: you do not have the Cost per item permission.');
@@ -519,7 +529,7 @@ r.post('/import/apply', async (c) => {
 });
 
 // ── Create ──────────────────────────────────────────────────────────────
-const NewPage = ({ p, collections, selected, media, error, showCost, gift }: { gift?: boolean; showCost?: boolean; p: Partial<Form>; collections: { handle: string; title: string }[]; selected: string[]; media: boolean; error?: string }) => (
+const NewPage = ({ p, collections, selected, media, error, showCost, gift, fieldDefs }: { fieldDefs: FieldDef[]; gift?: boolean; showCost?: boolean; p: Partial<Form>; collections: { handle: string; title: string }[]; selected: string[]; media: boolean; error?: string }) => (
   <div class="page">
     <PageHeader title="Add product" back="/admin/products" sub="Saved as a draft unless you make it active." />
     {error ? <div class="flash flash-err" role="alert">{error}</div> : null}
@@ -529,6 +539,7 @@ const NewPage = ({ p, collections, selected, media, error, showCost, gift }: { g
         <MediaCard name={p.name || 'Product'} images={[]} media={media} />
         <PricingCard p={p} showCost={showCost} />
         <InventoryCard p={p} gift={gift} />
+        <CustomFieldsCard defs={fieldDefs} values={p.custom} formId={FORM} />
         <SearchCard p={p} slug={p.slug ?? ''} />
       </div>
       <div>
@@ -543,7 +554,7 @@ const NewPage = ({ p, collections, selected, media, error, showCost, gift }: { g
 const collectionChoices = async (c: Context<AppEnv>) => (await loadCollections(c.env.DB)).filter((x) => x.kind === 'manual').map((x) => ({ handle: x.handle, title: x.title }));
 
 r.get('/new', async (c) => render(c, 'Add product', 'products', (
-  <NewPage gift={giftCardsOn(c.var.settings)} showCost={can(c.var.admin!, 'cost')} p={{ status: 'draft', sort: '0' }} collections={await collectionChoices(c)} selected={[]} media={mediaConfigured(c.env)} />
+  <NewPage fieldDefs={await loadFieldDefs(c.env.DB, 'product')} gift={giftCardsOn(c.var.settings)} showCost={can(c.var.admin!, 'cost')} p={{ status: 'draft', sort: '0' }} collections={await collectionChoices(c)} selected={[]} media={mediaConfigured(c.env)} />
 )));
 
 r.post('/new', async (c) => {
@@ -551,9 +562,12 @@ r.post('/new', async (c) => {
   const f = await readForm(c);
   if (!f.slug) f.slug = slugify(f.name);
   const res = validate(f, true);
-  if (!res.ok) {
+  const fieldDefs = await loadFieldDefs(c.env.DB, 'product');
+  const custom = parseFieldForm(fieldDefs, f.custom);
+  if (!res.ok || !custom.ok) {
+    const error = !res.ok ? res.error : !custom.ok ? custom.error : '';
     return render(c, 'Add product', 'products', (
-      <NewPage gift={giftCardsOn(c.var.settings)} showCost={can(c.var.admin!, 'cost')} p={f} collections={await collectionChoices(c)} selected={f.collections ?? []} media={mediaConfigured(c.env)} error={`${res.error}${f.photos.length ? ' Choose the photos again.' : ''}`} />
+      <NewPage fieldDefs={fieldDefs} gift={giftCardsOn(c.var.settings)} showCost={can(c.var.admin!, 'cost')} p={f} collections={await collectionChoices(c)} selected={f.collections ?? []} media={mediaConfigured(c.env)} error={`${error}${f.photos.length ? ' Choose the photos again.' : ''}`} />
     ));
   }
   // Without the Cost permission a new product starts with no cost.
@@ -567,6 +581,7 @@ r.post('/new', async (c) => {
       ).bind(v.slug, v.name, v.priceCents, v.description, v.status, v.sortKey, v.mintage, JSON.stringify(v.specs), t, JSON.stringify(v.tags), v.productType, v.weightG, v.seoTitle, v.seoDescription, v.preorderNote, v.vendor, v.compareAtCents, v.costCents, v.barcode, v.priceUnit, v.kind, v.downloadDays, v.downloadLimit, v.licenseKeys ? 1 : 0,
         v.pwyw ? 1 : 0, v.pwyw?.suggested ?? null, pwywMaxColumn(v.pwyw), v.giftCard ? 1 : 0),
       c.env.DB.prepare('INSERT OR IGNORE INTO stock (slug, qty) VALUES (?1, 0)').bind(v.slug),
+      ...fieldStatements(c.env.DB, 'product', v.slug, custom.values),
     ]);
   } catch {
     flash(c, 'err', `A product at /shop/${v.slug} already exists.`);
@@ -585,7 +600,7 @@ r.post('/new', async (c) => {
 r.get('/:slug', async (c) => {
   const slug = c.req.param('slug');
   // The four reads do not depend on each other: one round trip's time instead of four.
-  const [p, allStock, collections, selectedRows, planRows, files, pool, freeKeys] = await Promise.all([
+  const [p, allStock, collections, selectedRows, planRows, files, pool, freeKeys, fieldDefs, fieldValues] = await Promise.all([
     getProduct(c.env.DB, slug),
     readAllStock(c.env.DB),
     collectionChoices(c),
@@ -597,6 +612,8 @@ r.get('/:slug', async (c) => {
     listFiles(c.env.DB, slug),
     poolCounts(c.env.DB, slug),
     unassignedKeys(c.env.DB, slug, 20),
+    loadFieldDefs(c.env.DB, 'product'),
+    fieldValuesOf(c.env.DB, 'product', slug),
   ]);
   if (!p) return c.notFound();
   const stock = p.variants.length ? p.variants.reduce((n, v) => n + (allStock[v.key] ?? 0), 0) : allStock[p.slug];
@@ -627,6 +644,7 @@ r.get('/:slug', async (c) => {
           <OptionsCard p={p} />
           {p.variants.length ? <VariantsCard p={p} stock={allStock} /> : null}
           <PurchaseOptionsCard p={p} plans={planRows.results} />
+          <CustomFieldsCard defs={fieldDefs} stored={fieldValues} formId={FORM} />
           <SearchCard p={form} slug={p.slug} />
         </div>
         <div>
@@ -677,6 +695,8 @@ r.post('/:slug', async (c) => {
   }
   const res = validate(f, false);
   if (!res.ok) { flash(c, 'err', res.error); return c.redirect(`/admin/products/${p.slug}`, 303); }
+  const custom = parseFieldForm(await loadFieldDefs(c.env.DB, 'product'), f.custom);
+  if (!custom.ok) { flash(c, 'err', custom.error); return c.redirect(`/admin/products/${p.slug}`, 303); }
   if (res.v.pwyw) {
     // Pay what you want and fixed prices per variant, or a subscription, can't go together (core/pwyw.ts).
     if (p.options.length) { flash(c, 'err', 'Pay what you want is for products without options. Remove the options first.'); return c.redirect(`/admin/products/${p.slug}`, 303); }
@@ -705,6 +725,8 @@ r.post('/:slug', async (c) => {
   await c.env.DB.prepare(
     `UPDATE products SET price_unit = ?20, vendor = ?16, compare_at_cents = ?17, cost_cents = ?18, barcode = ?19, name = ?1, price_cents = ?2, description = ?3, status = ?4, sort_key = ?5, mintage = ?6, weight_g = ?12, specs = ?7, updated_at = ?8, tags = ?10, product_type = ?11, seo_title = ?13, seo_description = ?14, preorder_note = ?15 WHERE slug = ?9`,
   ).bind(v.name, v.priceCents, v.description, v.status, v.sortKey, v.mintage, JSON.stringify(v.specs), Date.now(), p.slug, JSON.stringify(v.tags), v.productType, v.weightG, v.seoTitle, v.seoDescription, v.preorderNote, v.vendor, v.compareAtCents, v.costCents, v.barcode, v.priceUnit).run();
+  const customStmts = fieldStatements(c.env.DB, 'product', p.slug, custom.values);
+  if (customStmts.length) await c.env.DB.batch(customStmts);
   if (f.collectionsSent) await syncCollections(c.env.DB, p.slug, f.collections ?? []);
   const up = await addPhotos(c, p.slug, p.images, f.photos);
   if (up.refs.length) await saveImages(c, p.slug, [...p.images, ...up.refs]);

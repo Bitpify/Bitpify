@@ -633,6 +633,8 @@ export const de: Record<string, string> = {
   "Write to {email} and we’ll tell you where to collect it.": "Schreiben Sie an {email}, dann teilen wir Ihnen mit, wo Sie es abholen können.",
   "Write to {email} if you need the files again.": "Schreiben Sie an {email}, falls Sie die Dateien erneut benötigen.",
   "Wrong email or password.": "E-Mail oder Passwort falsch.",
+  "Custom field": "Eigenes Feld",
+  "Pick a field that this product or collection has filled in.": "Wählen Sie ein Feld, das bei diesem Produkt oder dieser Kollektion ausgefüllt ist.",
   "Yes": "Ja",
   "You already have orders waiting for an invoice or payment. Pay or cancel one first, or email us.": "Sie haben bereits Bestellungen, die auf eine Rechnung oder Zahlung warten. Bezahlen oder stornieren Sie zuerst eine davon, oder schreiben Sie uns.",
   "You asked on {date}. The shop will reply by email.": "Sie haben am {date} angefragt. Der Shop antwortet per E-Mail.",

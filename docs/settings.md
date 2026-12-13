@@ -17,6 +17,7 @@ The rule: the owner edits business settings in the admin; platform and security 
 | Product feed for shopping services (off by default, see [product-feed.md](product-feed.md)) | Online store → Preferences | In the admin |
 | Languages: default language, other languages, language switcher (one language by default, see [i18n.md](i18n.md)) | Online store → Preferences | In the admin |
 | Machine translation monthly limit (characters a month, default 500,000; 0 = no limit; see [i18n.md](i18n.md)) | Online store → Preferences → Languages → Translate missing text (owner only) | In the admin |
+| Custom fields for products and collections (which exist; their values are on each product and collection) | Settings → Custom fields (owner) | In the admin |
 | Abandoned checkouts (save carts that get an email but no order) | Settings → Checkout text | In the admin |
 | Shipping zones, rates, carriers | Settings → Shipping | In the admin |
 | A rate's delivery: to an address, pickup (area shown before payment; address and instructions shown once paid) or locker / parcel shop | Settings → Shipping → a zone's rates | In the admin |

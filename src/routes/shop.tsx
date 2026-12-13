@@ -47,6 +47,7 @@ import { GroupSections, type RenderCtx } from '../theme/render';
 import { collectionProducts, getCollection, loadCollections, sortProducts, unitsSold, type CollectionSort } from '../core/collections';
 import { getArticle, getBlog, getPage, isLive, loadArticles, loadBlogs, loadPages, loadPolicies, policyByPath, publishedPolicies } from '../core/content';
 import { plainText } from '../core/markdown';
+import { entityFields } from '../core/customFields';
 import { MAX_QUERY, searchStore, type SearchResult } from '../core/search';
 import { shippableCountries } from '../core/shipping';
 import { shippingZones } from '../lib/shipping';
@@ -106,7 +107,7 @@ async function templateCtx(c: Context<AppEnv>, d: Loaded, group: string): Promis
 
 const gridLayout = (theme: Theme): GridLayout => {
   const m = mainOf(theme, 'collection', 'collection-main');
-  return { columns: String(m.columns ?? 'auto'), showDescription: m.show_description !== false, showImage: m.show_image !== false, showFilters: m.show_filters !== false };
+  return { columns: String(m.columns ?? 'auto'), showDescription: m.show_description !== false, showImage: m.show_image !== false, showFilters: m.show_filters !== false, showFields: m.show_custom_fields !== false };
 };
 
 shop.get('/media/*', serveMedia);
@@ -203,9 +204,10 @@ shop.get('/collections/:handle', async (c) => {
   const list = applyFilters(all, d.stock, filters);
   const ctx = await templateCtx(c, d, 'collection');
   const pg = paginate(list, c.req.query('page'));
-  const main = <ShopIndexPage products={pg.items} stock={d.stock} rate={d.rate} title={col.title} description={col.description} image={col.image} sort={sort} facets={facets} filters={filters} total={all.length} layout={gridLayout(c.var.theme)} paging={{ page: pg.page, pages: pg.pages, count: pg.total, base: listBase(c, sort, col.sort, filters) }} />;
+  const fields = await entityFields(c.env.DB, 'collection', col.handle);
+  const main = <ShopIndexPage fields={fields} products={pg.items} stock={d.stock} rate={d.rate} title={col.title} description={col.description} image={col.image} sort={sort} facets={facets} filters={filters} total={all.length} layout={gridLayout(c.var.theme)} paging={{ page: pg.page, pages: pg.pages, count: pg.total, base: listBase(c, sort, col.sort, filters) }} />;
   return page(c, `${col.seoTitle || col.title}${pg.page > 1 ? ` · ${t('Page {n}', { n: pg.page })}` : ''}`, <>
-    <GroupSections group="collection" ctx={{ ...ctx, main }} />
+    <GroupSections group="collection" ctx={{ ...ctx, main, fields: { resource: 'collection', values: fields } }} />
     <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
   </>, {
     sections: true,
@@ -316,11 +318,12 @@ async function productPage(c: Context<AppEnv>, attempt?: ReviewAttempt, status =
     getBtcRate((x) => { try { c.executionCtx.waitUntil(x); } catch { /* no ctx */ } }),
   ]);
   const m = mainOf(c.var.theme, 'product', 'product-main');
-  const layout: ProductLayout = { gallery: m.gallery_position === 'right' ? 'right' : 'left', breadcrumb: m.show_breadcrumb !== false, description: m.show_description !== false, specs: m.show_specs !== false };
+  const layout: ProductLayout = { gallery: m.gallery_position === 'right' ? 'right' : 'left', breadcrumb: m.show_breadcrumb !== false, description: m.show_description !== false, specs: m.show_specs !== false, fields: m.show_custom_fields !== false };
   const ctx: RenderCtx = d ? await templateCtx(c, d, 'product') : { theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor, turnstileKey: turnstileKey(c) };
   const { results: planRows } = await db.prepare('SELECT * FROM subscription_plans WHERE product_slug = ?1 AND active = 1 ORDER BY interval DESC, interval_count, id').bind(p.slug).all<Plan>();
   const plans = planRows.map((x) => ({ id: x.id, label: planLabel(x), discountPct: x.discount_pct }));
-  const main = <ProductPage p={p} stock={stock.bySlug} rate={rate} variant={c.req.query('variant')} layout={layout} plans={p.pwyw ? [] : plans} signedIn={!!c.var.customer?.email_verified_at} />;
+  const fields = await entityFields(db, 'product', p.slug);
+  const main = <ProductPage fields={fields} p={p} stock={stock.bySlug} rate={rate} variant={c.req.query('variant')} layout={layout} plans={p.pwyw ? [] : plans} signedIn={!!c.var.customer?.email_verified_at} />;
   // Automatic related products (core/related.ts): from the full catalog, with their own stock.
   const catalog = d ? d.products : await loadProducts(db, { status: 'active' });
   const relStock = d ? stock.bySlug : (await readShopStock(db, catalog)).bySlug;
@@ -330,7 +333,7 @@ async function productPage(c: Context<AppEnv>, attempt?: ReviewAttempt, status =
   const image = p.image ? `${SHOP_URL}${productImageUrl(p.image)}` : undefined;
   const inStock = (p.variants.length ? p.variants.map((v) => v.key) : [p.slug]).some((k) => (stock.bySlug[k] ?? 1) > 0);
   return page(c, seo.title, <>
-    <GroupSections group="product" ctx={{ ...ctx, main, related, reviews, stock: { ...ctx.stock, ...relStock } }} />
+    <GroupSections group="product" ctx={{ ...ctx, main, related, reviews, fields: { resource: 'product', values: fields }, stock: { ...ctx.stock, ...relStock } }} />
     <ShopDataScript data={shopData(d ? d.products : [p, ...related], { ...stock.bySlug, ...relStock }, rate)} />
   </>, {
     description: seo.description, image, ogType: 'product',

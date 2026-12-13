@@ -633,6 +633,8 @@ export const uk: Record<string, string> = {
   "Write to {email} and we’ll tell you where to collect it.": "Напишіть на {email}, і ми скажемо, де його забрати.",
   "Write to {email} if you need the files again.": "Напишіть на {email}, якщо знову потрібні файли.",
   "Wrong email or password.": "Невірна е-пошта або пароль.",
+  "Custom field": "Власне поле",
+  "Pick a field that this product or collection has filled in.": "Виберіть поле, заповнене для цього товару або колекції.",
   "Yes": "Так",
   "You already have orders waiting for an invoice or payment. Pay or cancel one first, or email us.": "У вас уже є замовлення, які очікують на рахунок або оплату. Спершу сплатіть або скасуйте одне з них чи напишіть нам на е-пошту.",
   "You asked on {date}. The shop will reply by email.": "Ви звернулися {date}. Магазин відповість на е-пошту.",

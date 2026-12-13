@@ -58,6 +58,7 @@ const SECTIONS = [
   ['notifications', 'Notifications', 'Email, Telegram, live tracking'],
   ['emails', 'Email templates', 'Reword the order emails buyers receive'],
   ['webhooks', 'Webhooks', 'Send order events to your own systems'],
+  ['custom-fields', 'Custom fields', 'Extra fields of your own on products and collections'],
   ['policies', 'Policies', 'Refund, privacy, terms, shipping and contact pages'],
   ['privacy', 'Privacy & data', 'What is deleted when, order-request expiry, data access log'],
   ['activity', 'Activity log', 'Who changed products, discounts, shipping and the theme'],

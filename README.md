@@ -155,6 +155,7 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 - Digital products: download limits and licence keys
 - Pre-orders, pay what you want, compare-at price and cost per item
 - Collections by hand or by rule (tag, type, price, stock)
+- Custom fields of your own on products and collections
 - Available and Committed stock, CSV import and export
 
 </td>
@@ -411,6 +412,9 @@ Both are off by default. Each is a balance that pays part or all of an order; th
 - **Codes can't be read back.** Only a keyed hash of each code is stored, so a lost code is replaced from the buyer's order. Keep `PII_INDEX_KEY`: changing it voids every code.
 - **Refunds stay where they came from.** What a gift card paid goes back to that card, and what store credit paid goes back to store credit, never to bitcoin. The part paid in bitcoin is refunded in bitcoin, or to store credit if the owner chooses. Void a card before refunding its purchase.
 - **Before you turn them on:** outstanding balances are money you owe your customers. Check how to book them, and the rules on expiry and cash refunds where you sell. Neither feature has had an independent security audit.
+### Custom fields
+
+The owner adds fields under *Settings → Custom fields*: text, long text, number, yes/no, date or web address, for products or for collections (up to 30 of each). Staff fill them in on the product or collection page. A filled field marked *Show on the page* is listed on its storefront page; the theme editor's *Custom field* section places one field wherever you want it in the product or collection template. Product fields are also columns `field:<key>` in the product CSV export and import. A web address must be `https://`, `http://` or a path of your shop. Names and values are not translated, and everything in them is public once shown.
 
 ### Exchanges
 

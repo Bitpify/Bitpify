@@ -572,7 +572,10 @@ body.shop{background:radial-gradient(1200px 500px at 50% -200px,color-mix(in srg
 .specs{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));margin:0;border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--surface)}
 .specs div{padding:12px 14px;box-shadow:1px 0 0 var(--border),0 1px 0 var(--border)}
 .specs dt{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--text-3);margin-bottom:4px}
-.specs dd{margin:0;font-weight:650}
+.specs dd{margin:0;font-weight:650;overflow-wrap:anywhere}
+.collection-fields{margin:0 0 18px}
+.custom-long{margin-top:18px;white-space:pre-line;overflow-wrap:anywhere}
+.custom-long h2{font-size:17px;margin:0 0 6px}
 .sf-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 .sf-step{border:1px solid var(--border);border-radius:16px;padding:20px;background:var(--surface)}
 .sf-step h3{margin:10px 0 6px;font-size:16px}.sf-step p{margin:0;color:var(--text-2);font-size:14px;line-height:1.55}

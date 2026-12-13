@@ -4754,6 +4754,70 @@ console.log('Changing a paid order');
   ok(one(`SELECT status v FROM order_edits WHERE order_id = '${id2}'`).v === 'cancelled' && qty(other) === held + 1 && (await invoice(e2.invoice_id)).status === 'Invalid', 'cancelled: invoice voided, stock back');
 }
 
+console.log('Custom fields');
+{
+  const slug = WHITE;
+  ok(!(await admin.get(`/admin/products/${slug}`)).text.includes('name="cf_') && !(await visitor.get(`/shop/${slug}`)).text.includes('custom-fields'), 'without definitions nothing changes');
+  const add = (resource, type, label, key) => admin.post('/admin/settings/custom-fields', { resource, type, label, key, show: '1' });
+  await add('product', 'text', 'Alloy <b>', 'alloy');
+  await add('product', 'url', 'Data sheet', 'sheet');
+  await add('product', 'date', 'Minted on', 'minted');
+  await add('product', 'yes_no', 'Boxed', 'boxed');
+  await add('collection', 'long_text', 'Collector notes', 'notes');
+  ok(one('SELECT COUNT(*) n FROM custom_field_defs').n === 5 && !!one("SELECT 1 x FROM cms_activity WHERE what = 'custom field added: product alloy (text)'"), 'the owner defines fields (logged)');
+  await add('product', 'text', 'Again', 'alloy');
+  await add('product', 'script', 'Bad type', 'bad');
+  ok(one('SELECT COUNT(*) n FROM custom_field_defs').n === 5, 'a taken key or an unknown type adds nothing');
+  ok((await staff.get('/admin/settings/custom-fields')).status === 403 && (await staff.post('/admin/settings/custom-fields', { resource: 'product', type: 'text', label: 'Staff' })).status === 403, 'staff cannot define fields');
+
+  // The product form posts every field it shows; these are the ones this check needs.
+  const current = one(`SELECT name, price_cents, status, description FROM products WHERE slug = '${slug}'`);
+  const form = { name: current.name, price: (current.price_cents / 100).toFixed(2), status: current.status, description: current.description, sort: '1', mintage: '', weight: '', specs: '', tags: '', ptype: '' };
+  await admin.post(`/admin/products/${slug}`, { ...form, cf_alloy: '<script>alert(1)</script>', cf_sheet: 'javascript:alert(1)' });
+  ok(one('SELECT COUNT(*) n FROM custom_field_values').n === 0, 'a javascript: address is refused and nothing is saved');
+  await admin.post(`/admin/products/${slug}`, { ...form, cf_alloy: '<script>alert(1)</script>', cf_sheet: 'https://example.com/sheet.pdf', cf_minted: '2026-03-31', cf_boxed: 'no' });
+  r = await visitor.get(`/shop/${slug}`);
+  ok(r.text.includes('Alloy &lt;b&gt;') && r.text.includes('&lt;script&gt;alert(1)&lt;/script&gt;') && !r.text.includes('<script>alert(1)') && r.text.includes('<a href="https://example.com/sheet.pdf" rel="noopener noreferrer">example.com/sheet.pdf</a>') && r.text.includes('31 March 2026'), 'the product page shows them, escaped', r.text.slice(r.text.indexOf('custom-fields') - 100, r.text.indexOf('custom-fields') + 500));
+  strictCsp(r, `/shop/${slug}`);
+  cspCheck('custom fields');
+  // Whatever is in the database, an unsafe address never becomes a link.
+  sql("UPDATE custom_field_values SET value = 'javascript:alert(2)' WHERE key = 'sheet'");
+  ok(!(await visitor.get(`/shop/${slug}`)).text.includes('href="javascript'), 'a stored unsafe address is shown as text, not linked');
+  sql("UPDATE custom_field_values SET value = 'https://example.com/sheet.pdf' WHERE key = 'sheet'");
+
+  await admin.post('/admin/collections/new', { title: 'Fielded', handle: 'fielded', kind: 'manual', status: 'active', sort: 'manual', cf_notes: 'First line.\r\n\r\nSecond <i>.' });
+  r = await visitor.get('/collections/fielded');
+  ok(r.text.includes('Collector notes') && r.text.includes('<p>First line.</p><p>Second &lt;i&gt;.</p>'), 'a collection page shows its fields');
+
+  // A theme section places one field wherever the owner wants it, listed on the page or not.
+  await admin.post('/admin/settings/custom-fields/product/alloy', { label: 'Alloy', position: '0' });
+  const tf = JSON.parse(JSON.stringify(t4));
+  tf.groups.product.push({ id: 'cfx', type: 'custom-field', settings: { field: 'product:alloy', heading: 'Made of' } });
+  await admin.req('POST', '/admin/theme/draft', { json: tf });
+  await admin.post('/admin/theme/publish', {});
+  r = await visitor.get(`/shop/${slug}`);
+  ok(r.text.includes('Made of') && r.text.includes('data-field="alloy"') && !r.text.includes('<dt>Alloy</dt>'), 'the custom field section shows a field kept off the list');
+  await admin.req('POST', '/admin/theme/draft', { json: t4 });
+  await admin.post('/admin/theme/publish', {});
+  ok((await admin.get('/admin/theme/editor')).text.includes('"value":"product:alloy"'), 'the editor offers the fields');
+
+  // CSV.
+  r = await admin.get('/admin/products/export.csv');
+  ok(r.text.split('\r\n')[0].endsWith('field:alloy,field:sheet,field:minted,field:boxed') && r.text.includes(',https://example.com/sheet.pdf,2026-03-31,no'), 'the export has a column per field');
+  const upload = async (text) => { const fd = new FormData(); fd.append('file', new Blob([text], { type: 'text/csv' }), 'f.csv'); return admin.multipart('/admin/products/import', fd); };
+  r = await upload(`handle,field:sheet\n${slug},data:text/html;x\n`);
+  ok(r.text.includes('Nothing was imported') && r.text.includes('field:sheet must be a web address'), 'an unsafe address in a file stops the import', r.text.slice(r.text.indexOf('flash-err'), r.text.indexOf('flash-err') + 400));
+  await admin.post('/admin/products/import/apply', { csv: `handle,field:boxed\n${slug},yes\n` });
+  ok(one(`SELECT value v FROM custom_field_values WHERE entity_id = '${slug}' AND key = 'boxed'`).v === '1', 'and a good file sets the values');
+
+  // Deleting a field takes its values; a language page shows yes/no in that language.
+  await admin.post('/admin/settings/custom-fields/product/alloy/delete', {});
+  ok(!one("SELECT 1 x FROM custom_field_values WHERE key = 'alloy'"), 'deleting a field deletes its values');
+  for (const k of ['sheet', 'minted', 'boxed']) await admin.post(`/admin/settings/custom-fields/product/${k}/delete`, {});
+  await admin.post('/admin/settings/custom-fields/collection/notes/delete', {});
+  await admin.post('/admin/collections/fielded/delete', {});
+}
+
 // Exit only once stdout has drained: in CI stdout is a pipe, and process.exit() right after a large
 // console.log cut the report at the pipe buffer (64 KiB), hiding the summary and every later ✘ line.
 process.stdout.write(`${out.join('\n')}\n\n${pass} passed, ${fail} failed\n`, () => process.exit(fail ? 1 : 0));
