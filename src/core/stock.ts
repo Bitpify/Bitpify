@@ -293,14 +293,11 @@ export async function readShopStock(db: D1Database | null, products: readonly (P
   const unknown = (): ShopStock => ({ known: false, bySlug: Object.fromEntries(products.flatMap(keys).map((k) => [k, null])), backorder: {} });
   if (!db) return unknown();
   try {
-    const { results } = await db.prepare(`SELECT slug, qty, backorder_date FROM stock`).all<{ slug: string; qty: number; backorder_date: string | null }>();
-    const rows: Record<string, number> = {};
+    const rows = await readAllStock(db);
+    const { results } = await db.prepare(`SELECT slug, backorder_date FROM stock WHERE backorder_date IS NOT NULL`).all<{ slug: string; backorder_date: string }>();
     const dates: Record<string, string> = {};
     const day = today();
-    for (const r of results ?? []) {
-      rows[r.slug] = r.qty;
-      if (r.backorder_date && r.backorder_date >= day) dates[r.slug] = r.backorder_date;
-    }
+    for (const r of results ?? []) if (r.backorder_date >= day) dates[r.slug] = r.backorder_date;
     const backorder: Record<string, string> = {};
     for (const p of products) {
       if (p.kind === "digital" || p.bundle) continue;

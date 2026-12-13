@@ -181,6 +181,9 @@ test("a bundle never backorders: it sells only what its items have, whatever the
   await assert.rejects(order([{ slug: "kit", quantity: 1 }]), StockError);
   assert.equal((await readShopStock(db, await loadProducts(db))).backorder.kit, undefined);
   assert.equal((await readBackorderDates(db)).kit, undefined);
+  // Shop pages still read a bundle's stock from its items.
+  await set(WHITE, 4, SOON);
+  assert.equal((await readShopStock(db, await loadProducts(db))).bySlug.kit, 4);
 
   // One in stock, wanted both on its own and inside the bundle: the line of its own takes it, the bundle gets nothing.
   await set(WHITE, 1, SOON);

@@ -3641,7 +3641,7 @@ for (const p of ['/account', '/account/subscriptions', '/account/addresses', '/a
   sql("UPDATE products SET status = 'draft' WHERE slug = 'back-kit'");
   await admin.post('/admin/stock', { 'bo_back-coin': '', 'was_bo_back-coin': soon });
   sql('DELETE FROM cms_login_attempts');
-  r = await order3(1, soon);
+  r = await checkout(shopOrder({ lines: [{ slug: 'back-coin', qty: 1, backorder: soon }], buyer: { ...shopOrder().buyer, email: 'third@example.com' } }));
   const after_ = (await visitor.get('/shop/back-coin')).text;
   ok(r.status === 409 && after_.includes('Sold out') && !after_.includes('id="backorder-note"'), 'backorder: without the date it is sold out again', `${r.status} ${r.text}`);
   await admin.post(`/admin/orders/${late}/close`, { to: 'cancelled' });
