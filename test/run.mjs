@@ -4499,6 +4499,8 @@ console.log('Store credit');
   ok(inv.amount === (o.invoice_total_cents / 100).toFixed(2) && o.invoice_total_cents === o.total_cents + o.shipping_cents + (o.vat_mode === 'exclusive' ? o.vat_cents : 0) - 1000, 'the invoice is for the remainder', JSON.stringify(o));
   x = await admin.get(`/admin/orders/${part}`);
   ok(x.text.includes('Paid from a balance') && x.text.includes('Order total'), 'the order page shows both parts');
+  x = await admin.get(`/admin/orders/print?doc=invoice&ids=${part}`);
+  ok(x.text.includes('<td>Store credit</td>') && x.text.includes('<td>To pay in bitcoin</td>') && x.text.includes('Not paid yet'), 'an unpaid invoice shows the credit and what is left to pay in bitcoin');
   await admin.post(`/admin/orders/${part}/close`, { to: 'cancelled' });
   ok(order(part).status === 'cancelled' && balance() === 1000, 'cancelling returns the credit');
 
@@ -4595,7 +4597,7 @@ console.log('Gift cards');
   await admin.post(`/admin/orders/${full}/refund`, { amount: (spent / 100).toFixed(2), method: 'bitcoin' });
   ok(!one(`SELECT 1 x FROM order_refunds WHERE order_id = '${full}'`), 'never refunded in bitcoin');
   x = await admin.get(`/admin/orders/print?doc=invoice&ids=${full}`);
-  ok(x.status === 200 && x.text.includes('<td>Gift card</td>') && x.text.includes('gift card'), 'the printed invoice shows what the gift card paid');
+  ok(x.status === 200 && x.text.includes('<td>Gift card</td>') && x.text.includes('Paid in full by gift card'), 'the printed invoice shows what the gift card paid');
   await admin.post(`/admin/orders/${full}/refund`, { amount: (spent / 100).toFixed(2), method: 'gift' });
   ok(balance() === 10000, 'refunded back onto the card');
 

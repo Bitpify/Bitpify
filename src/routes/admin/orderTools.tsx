@@ -20,7 +20,7 @@ import type { PaymentApp } from '../../core/paymentApps';
 import { canRefund, canRefundToBalance, exchangedCents, giftContext, isInterruptedRefund, issueCardRefund, issueCreditRefund, issueRefund, listRefunds, refundLeft, releaseInterruptedRefund, type GiftContext, type RefundRow } from '../../lib/refunds';
 import { listReturnRows, returnedPieces } from '../../lib/exchanges';
 import { tenderOfOrder } from '../../core/ledger';
-import { addEvent, bitcoinDue, closeOrder, getLines, getOrder, invoiceTotal, ORDER_SELECT } from '../../lib/orders';
+import { addEvent, closeOrder, getLines, getOrder, invoiceTotal, ORDER_SELECT } from '../../lib/orders';
 import { openOrders } from '../../lib/pii';
 import { chosenAmountText, fmtDate, money, parseMoney, str } from '../../lib/util';
 import { AddressBlock, Banner, Icon, PageHeader, orderAddress } from '../../views/ui';
@@ -393,7 +393,7 @@ const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller }: { o: O
   const a = orderAddress(o);
   const pieces = lines.reduce((n, l) => n + l.quantity, 0);
   const used = [tender.giftCents ? 'gift card' : '', tender.creditCents ? 'store credit' : ''].filter(Boolean).join(' and ');
-  const inBitcoin = bitcoinDue(o);
+  const inBitcoin = Math.max(0, invoiceTotal(o) - tender.giftCents - tender.creditCents);
   const paid = o.status === 'paid' || o.status === 'shipped';
   return (
     <section class="doc">
