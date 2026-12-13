@@ -173,7 +173,7 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 - Badges, tabs, tags, saved views and bulk actions
 - Draft orders, and edit a request before you invoice it
 - Partial shipments, tracking per parcel, packing slips and invoices
-- Returns with restock and refund
+- Returns with restock and refund, and [exchanges](#exchanges)
 - Order emails at every step, with wording you can change
 
 </td>
@@ -389,6 +389,17 @@ Replacing an invoice marks the previous one Invalid in BTCPay first, so the buye
 **Processing** means BTCPay has seen the transaction and is waiting for `confirmationsBeforeShipment`. The order becomes paid when BTCPay reports **Settled**.
 
 </details>
+
+### Exchanges
+
+On a shipped order (a pickup order once collected), *Returns → Exchange* swaps returned items for other variants or products. Check the price, then confirm. The replacement becomes its own order: stock is held at once, it ships and tracks like any order, and shipping on it is free.
+
+- **The value of a returned item is what the buyer paid for it**: after the order's discount, VAT included, without shipping or tip. Replacements are priced at today's prices. The owner can tick *Waive any price difference*, for example for a size swap of an item bought with a discount.
+- **Equal or cheaper:** the replacement is ready to ship and the buyer is emailed. A difference stays refundable on the original order; send it with *Refunds* (OpenTill: from your own wallet).
+- **Dearer:** the buyer gets a Bitcoin invoice for the difference. The replacement cannot ship until it is paid. If it expires unpaid, the order closes, its stock goes back and the exchange counts as never made.
+- **Returned items:** mark them *Items received* and choose whether they go back in stock. To undo an exchange, cancel the replacement order before it ships.
+
+Not covered: digital items, an order that is itself a replacement, orders not fully shipped, and orders whose buyer details were already erased (30 days after delivery).
 
 ## Security and privacy
 

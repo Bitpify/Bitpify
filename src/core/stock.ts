@@ -27,6 +27,7 @@ import { chosenPrice, CURRENCY, getProducts, purchaseKeys, resolveKey, splitKey,
 import { PWYW_HARD_MAX, tipCap, TIP_PERCENT_RANGE } from "./pwyw.ts";
 import { ORDER_PREFIX } from "./store.ts";
 import { htmlCacheBump } from "./htmlCacheVersion.ts";
+import { countedReturnSql, overReturnedSql } from "./exchange.ts";
 
 /** `<prefix>-` + UTC `YYYYMMDD` + `-` + 8 lowercase hex chars. */
 export const ORDER_ID_PATTERN = new RegExp(`^${ORDER_PREFIX}-\\d{8}-[a-f0-9]{8}$`);
@@ -130,6 +131,11 @@ export type ReserveOrderInput = {
    * the email's blind index into buyer_email_idx.
    */
   seal?: { sealer: Sealer; indexer: Indexer };
+  /**
+   * Statements that belong to this reservation (lib/exchanges.ts), run in the same batch after the stock is taken:
+   * all of it happens or none. A guard that trips exchange_guard aborts with code "exchange".
+   */
+  also?: D1PreparedStatement[];
 };
 
 export type ReservedOrder = {
@@ -158,7 +164,7 @@ export type ShopStock = {
 };
 
 /** `amount`: a chosen amount was refused; `price_changed`: a product's pay-what-you-want terms moved under the order. */
-export type StockErrorCode = "invalid" | "unavailable" | "discount" | "email_limit" | "amount" | "price_changed" | "pickup_code";
+export type StockErrorCode = "invalid" | "unavailable" | "discount" | "email_limit" | "amount" | "price_changed" | "pickup_code" | "exchange";
 
 export class StockError extends Error {
   readonly code: StockErrorCode;
@@ -282,7 +288,7 @@ function optionalField(value: string | null | undefined, label: string, max: num
   return cleaned;
 }
 
-async function pricedLines(db: D1Database, lines: readonly ReserveLineInput[]): Promise<ReservedOrder["lines"]> {
+export async function pricedLines(db: D1Database, lines: readonly ReserveLineInput[]): Promise<ReservedOrder["lines"]> {
   if (lines.length === 0) throw new StockError("invalid", "An order needs at least one line.");
   const products = await getProducts(db, lines.map((l) => l.slug));
   const seen = new Set<string>();
@@ -496,6 +502,7 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
     statements.push(db.prepare(DECREMENT_SQL).bind(line.quantity, now, line.slug));
     statements.push(db.prepare(GUARD_SQL).bind(line.slug));
   }
+  statements.push(...(input.also ?? []));
   // Last, after the guards that read changes(): cached storefront pages show the new stock at once.
   statements.push(htmlCacheBump(db));
 
@@ -511,6 +518,9 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
     }
     if (message.includes("too_many_open_orders")) {
       throw new StockError("email_limit", "This email already holds the maximum number of unpaid orders.");
+    }
+    if (message.includes("exchange_conflict")) {
+      throw new StockError("exchange", "The order changed meanwhile.");
     }
     if (message.includes("pwyw_changed")) {
       throw new StockError("price_changed", "The price terms of an item changed while the order was sent.");
@@ -605,6 +615,10 @@ export async function editReservedOrder(
     .bind(orderId)
     .first<{ status: string; discount_cents: number | null; discount_lines: string | null; shipping_quote_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; tip_cents: number | null; tip_max_pct: number | null }>();
   if (!current || current.status !== "reserved") throw new StockError("invalid", "Only order requests that haven't been invoiced can be edited.");
+  // A replacement's discount is money the buyer paid on another order: it is priced once (lib/exchanges.ts).
+  if (await db.prepare("SELECT 1 FROM order_returns WHERE exchange_order_id = ?1").bind(orderId).first()) {
+    throw new StockError("invalid", "This order replaces returned items. To change it, cancel it and set up the exchange again.");
+  }
   type OldLine = { slug: string; unit_price_cents: number; chosen_amount: number | null; chosen_unit: string | null; chosen_min: number | null; chosen_max: number | null };
   const { results: old } = await db.prepare("SELECT slug, unit_price_cents, chosen_amount, chosen_unit, chosen_min, chosen_max FROM order_lines WHERE order_id = ?1").bind(orderId).all<OldLine>();
   const oldLine = new Map((old ?? []).map((l) => [l.slug, l]));
@@ -699,7 +713,7 @@ export async function recordReturn(
   if (!(input.reason in RETURN_REASONS)) throw new StockError("invalid", "Pick a reason.");
   const [{ results: bought }, { results: earlier }] = await Promise.all([
     db.prepare("SELECT slug, quantity FROM order_lines WHERE order_id = ?1").bind(orderId).all<{ slug: string; quantity: number }>(),
-    db.prepare("SELECT lines FROM order_returns WHERE order_id = ?1").bind(orderId).all<{ lines: string }>(),
+    db.prepare(`SELECT lines FROM order_returns r WHERE order_id = ?1 AND ${countedReturnSql("r")}`).bind(orderId).all<{ lines: string }>(),
   ]);
   const left = new Map((bought ?? []).map((l) => [l.slug, l.quantity]));
   for (const r of earlier ?? []) {
@@ -718,11 +732,19 @@ export async function recordReturn(
     db.prepare(
       `INSERT INTO order_returns (order_id, lines, reason, note, restocked, refund_cents, author, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) RETURNING id`,
     ).bind(orderId, JSON.stringify(lines), input.reason, input.note.slice(0, 1000), input.restock ? 1 : 0, input.refundCents, input.author, now),
+    // Two returns (or a return and an exchange) sent at once can't take the same piece twice.
+    db.prepare(`INSERT INTO exchange_guard (sentinel) SELECT 1 WHERE ${overReturnedSql}`).bind(orderId),
   ];
   if (input.restock) {
     for (const l of lines) stmts.push(db.prepare("UPDATE stock SET qty = qty + ?1, updated_at = ?2 WHERE slug = ?3").bind(l.quantity, new Date(now).toISOString(), l.slug));
   }
   stmts.push(htmlCacheBump(db));
-  const [ins] = await db.batch<{ id: number }>(stmts);
+  let ins: { results: { id: number }[] };
+  try {
+    [ins] = await db.batch<{ id: number }>(stmts);
+  } catch (e) {
+    if (String(e instanceof Error ? e.message : e).includes("exchange_conflict")) throw new StockError("invalid", "These items were just returned. Reload the order.");
+    throw e;
+  }
   return { id: ins.results[0].id, pieces: lines.reduce((n, l) => n + l.quantity, 0) };
 }

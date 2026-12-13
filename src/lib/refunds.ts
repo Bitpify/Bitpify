@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 import { checkRefund, refundable, refundAmountString } from '../core/refunds';
+import { exchangedSql } from '../core/exchange';
 import { CURRENCY } from '../core/catalog';
 import type { Env, OrderView, Settings } from '../types';
 import { createRefund, RefundRefused } from './btcpay';
@@ -38,6 +39,11 @@ export async function releaseInterruptedRefund(db: D1Database, orderId: string, 
 
 export const refundedCents = (rows: Pick<RefundRow, 'amount_cents'>[]) => rows.reduce((a, r) => a + r.amount_cents, 0);
 
+/** What exchanges have used of this order's payment (core/exchange.ts): it can't be refunded as well. */
+export async function exchangedCents(db: D1Database, orderId: string): Promise<number> {
+  return (await db.prepare(`SELECT ${exchangedSql} AS n`).bind(orderId).first<{ n: number }>())?.n ?? 0;
+}
+
 /** An order that was paid through a BTCPay invoice this shop knows can be refunded from here. */
 export const canRefund = (o: Pick<OrderView, 'status' | 'btcpay_invoice_id'>) => !!o.btcpay_invoice_id && (o.status === 'paid' || o.status === 'shipped');
 
@@ -54,14 +60,15 @@ export async function issueRefund(
   if (!canRefund(o)) return { ok: false, error: 'Only a paid order with a BTCPay invoice can be refunded here.' };
   const total = invoiceTotal(o);
   const prior = refundedCents(await listRefunds(env.DB, o.id));
-  const check = checkRefund(opts.cents, total, prior);
+  const exchanged = await exchangedCents(env.DB, o.id);
+  const check = checkRefund(opts.cents, total, prior + exchanged);
   if (!check.ok) return check;
   // Claim the amount before asking BTCPay, in one statement that re-adds every refund already recorded: two refunds
-  // sent at once can never together exceed what the order was invoiced (and paid). The claim is dropped if BTCPay refuses.
+  // sent at once can never together exceed what the order was invoiced (and paid), less what exchanges used. The claim is dropped if BTCPay refuses.
   const claim = await env.DB.prepare(
     `INSERT INTO order_refunds (order_id, amount_cents, currency, pull_payment_id, view_link, note, created_by, created_at)
      SELECT ?1, ?2, ?3, '', '', ?4, ?5, ?6
-     WHERE (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1) + ?2 <= ?7
+     WHERE (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1) + ${exchangedSql} + ?2 <= ?7
      RETURNING id`,
   ).bind(o.id, check.cents, CURRENCY, opts.note.slice(0, 300), opts.by, Date.now(), total).first<{ id: number }>();
   if (!claim) return { ok: false, error: 'That is more than is left to refund: another refund was recorded meanwhile. Reload the order and check what is left.' };
@@ -84,7 +91,7 @@ export async function issueRefund(
   }
   await env.DB.prepare('UPDATE order_refunds SET pull_payment_id = ?2, view_link = ?3 WHERE id = ?1').bind(claim.id, pp.id, pp.viewLink).run();
   const after = refundedCents(await listRefunds(env.DB, o.id));
-  await addEvent(env.DB, o.id, 'refund', `Refund of ${money(check.cents)} created in BTCPay (${money(refundable(total, after))} left to refund)${opts.note ? ` · ${opts.note}` : ''}`, opts.by);
+  await addEvent(env.DB, o.id, 'refund', `Refund of ${money(check.cents)} created in BTCPay (${money(refundable(total, after + exchanged))} left to refund)${opts.note ? ` · ${opts.note}` : ''}`, opts.by);
   await emitWebhook(env, 'order.refunded', o.id, { extra: { refund: { amount_cents: check.cents, currency: CURRENCY } } });
   // A refund closes the order's downloads (staff can reset access on the order page). Keys stay assigned.
   if (await revokeAccess(env.DB, o.id)) await addEvent(env.DB, o.id, 'digital', 'Downloads closed by the refund', opts.by);

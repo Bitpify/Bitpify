@@ -2933,6 +2933,50 @@ console.log('Shopper: sign in with an emailed code, return requests');
   const rid = one(`SELECT id FROM return_requests WHERE order_id = '${oid}'`).id;
   await admin.post(`/admin/orders/${oid}/return-requests/${rid}/close`, {});
   ok(one(`SELECT status s FROM return_requests WHERE id = ${rid}`).s === 'closed', 'staff mark it as handled');
+
+  // Exchanges: the buyer asks, staff preview and confirm; equal value ships free, a dearer item is paid for first.
+  const redQty = () => one(`SELECT qty FROM stock WHERE slug = '${RED}'`).qty;
+  await k.post(`/account/orders/${oid}/return`, { reason: 'other', want: 'exchange', note: 'Another one please' });
+  ok(one(`SELECT want FROM return_requests WHERE order_id = '${oid}' AND status = 'open'`)?.want === 'exchange' && (await k.get(`/account/orders/${oid}`)).text.includes('Exchange requested'), 'exchange: the buyer can ask for one');
+  let xp = await admin.get(`/admin/orders/${oid}/exchange`);
+  ok(xp.status === 200 && xp.text.includes('The buyer asked for an exchange') && xp.text.includes(`name="ret_${RED}"`), 'exchange: the form shows the request and the items');
+  ok(/<form[^>]*\/exchange"[^>]*data-nosavebar/.test(xp.text), 'exchange: the form keeps its own two buttons (the contextual save bar would hide Confirm)');
+  const want = { [`ret_${RED}`]: '1', key_0: RED, qty_0: '1', reason: 'other' };
+  const redBefore = redQty();
+  xp = await admin.post(`/admin/orders/${oid}/exchange`, { ...want, step: 'preview' });
+  const hidden = (page) => Object.fromEntries(['expect_due', 'expect_credit', 'seen'].map((n) => [n, (page.match(new RegExp(`name="${n}" value="(\\d+)"`)) || [])[1]]));
+  let h = hidden(xp.text);
+  ok(h.expect_due === '0' && redQty() === redBefore, 'exchange: the preview changes nothing', JSON.stringify(h));
+  for (const bad of [{ qty_0: '-1' }, { qty_0: '2', key_1: RED, qty_1: '-2' }]) {
+    const xb = await admin.post(`/admin/orders/${oid}/exchange`, { ...want, ...bad, ...h, step: 'confirm' });
+    ok(xb.status === 200 && redQty() === redBefore && one(`SELECT COUNT(*) n FROM order_returns WHERE order_id = '${oid}'`).n === 0, 'exchange: a negative or net-zero replacement quantity is refused', JSON.stringify(bad));
+  }
+  let res = await admin.post(`/admin/orders/${oid}/exchange`, { ...want, ...h, step: 'confirm' });
+  const nid = res.loc?.split('/').pop();
+  ok(nid && nid !== oid && order(nid).status === 'paid' && order(nid).total_cents === 0 && order(nid).shipping_cents === 0 && redQty() === redBefore - 1, 'exchange: an equal swap makes a paid, free replacement and holds its stock', res.loc);
+  ok(one(`SELECT status s FROM return_requests WHERE order_id = '${oid}' ORDER BY id DESC LIMIT 1`).s === 'closed', 'exchange: the request is closed');
+  ok((await k.get(`/account/orders/${nid}`)).text.includes('This order replaces items you returned') && (await k.get(`/account/orders/${oid}`)).text.includes('being exchanged'), 'exchange: the buyer sees both orders linked');
+  const xrow = one(`SELECT id FROM order_returns WHERE order_id = '${oid}'`).id;
+  await admin.post(`/admin/orders/${oid}/exchange/${xrow}/receive`, { restock: '1' });
+  await admin.post(`/admin/orders/${oid}/exchange/${xrow}/receive`, { restock: '1' });
+  ok(redQty() === redBefore, 'exchange: returned items are restocked once, on receipt');
+  await admin.post(`/admin/orders/${nid}/ship`, { carrier: 'usps', tracking: 'EXCH1' });
+  ok(order(nid).status === 'shipped' && order(nid).tracking_number === 'EXCH1', 'exchange: the replacement ships with tracking');
+  res = await admin.post(`/admin/orders/${oid}/exchange`, { ...want, ...h, step: 'confirm' });
+  ok(res.status === 200 && one(`SELECT COUNT(*) n FROM order_returns WHERE order_id = '${oid}'`).n === 1, 'exchange: the same piece cannot be exchanged again');
+  // Dearer: one item for two, invoiced for the difference.
+  await admin.post('/admin/orders/new', { [`qty_${RED}`]: '1', name: 'Co Der', email: 'coder@example.com', country: 'Poland', next: 'paid' });
+  const o2 = one(`SELECT id FROM orders WHERE buyer_email_idx = '${idx('coder@example.com')}' AND id NOT IN ('${oid}', '${nid}') ORDER BY created_at DESC LIMIT 1`).id;
+  await admin.post(`/admin/orders/${o2}/ship`, { carrier: 'usps', tracking: 'RET2' });
+  const two = { ...want, qty_0: '2' };
+  h = hidden((await admin.post(`/admin/orders/${o2}/exchange`, { ...two, step: 'preview' })).text);
+  res = await admin.post(`/admin/orders/${o2}/exchange`, { ...two, ...h, step: 'confirm' });
+  const did = res.loc?.split('/').pop();
+  const d = order(did);
+  ok(Number(h.expect_due) > 0 && d.status === 'awaiting_payment' && d.total_cents === Number(h.expect_due) && d.invoice_total_cents === d.total_cents && !!d.btcpay_invoice_id, 'exchange: a dearer replacement is invoiced for the difference only', JSON.stringify(d));
+  await admin.post(`/admin/orders/${did}/ship`, { carrier: 'usps', tracking: 'NOPE' });
+  ok(order(did).status === 'awaiting_payment', 'exchange: it cannot ship before the difference is paid');
+  ok((await admin.get(`/admin/orders/${did}/edit`)).status === 303, 'exchange: a replacement order is not editable');
 }
 
 console.log('Admin feedback: toasts, banner tones, field errors, layout');

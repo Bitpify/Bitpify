@@ -17,8 +17,9 @@ import { addOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags'
 import { MAX_TAGS_PER_ORDER, parseOrderTags } from '../../core/orderTags';
 import { appOfShop, noRefundMessage } from '../../lib/paymentApp';
 import type { PaymentApp } from '../../core/paymentApps';
-import { canRefund, isInterruptedRefund, issueRefund, listRefunds, refundedCents, releaseInterruptedRefund, type RefundRow } from '../../lib/refunds';
+import { canRefund, exchangedCents, isInterruptedRefund, issueRefund, listRefunds, refundedCents, releaseInterruptedRefund, type RefundRow } from '../../lib/refunds';
 import { refundable } from '../../core/refunds';
+import { listReturnRows, returnedPieces } from '../../lib/exchanges';
 import { addEvent, closeOrder, getLines, getOrder, invoiceTotal, ORDER_SELECT } from '../../lib/orders';
 import { openOrders } from '../../lib/pii';
 import { chosenAmountText, fmtDate, money, parseMoney, str } from '../../lib/util';
@@ -157,13 +158,16 @@ r.post('/:id/tags/remove', async (c) => {
 // ── Refunds (BTCPay pull payment) ───────────────────────────────────────
 export const loadRefunds = (c: Context<AppEnv>, id: string) => listRefunds(c.env.DB, id);
 
+export const loadExchanged = (c: Context<AppEnv>, id: string) => exchangedCents(c.env.DB, id);
 /** Refunds card: what was refunded, what is left, and (owner only) a form to refund through BTCPay. */
-export const RefundsCard = ({ o, rows, owner, app }: { o: OrderView; rows: RefundRow[]; owner: boolean; app?: PaymentApp }) => {
+
+export const RefundsCard = ({ o, rows, owner, app, exchanged = 0 }: { o: OrderView; rows: RefundRow[]; owner: boolean; app?: PaymentApp; exchanged?: number }) => {
   if (!rows.length && !canRefund(o)) return null;
-  const left = refundable(invoiceTotal(o), refundedCents(rows));
+  const left = refundable(invoiceTotal(o), refundedCents(rows) + exchanged);
   return (
     <div class="card">
-      <div class="card-h"><h2>Refunds</h2>{left > 0 ? <span class="muted">{money(left)} left to refund</span> : <span class="badge b-ok">Refunded in full</span>}</div>
+      <div class="card-h"><h2>Refunds</h2>{left > 0 ? <span class="muted">{money(left)} left to refund</span> : <span class="badge b-ok">{exchanged ? 'Nothing left to refund' : 'Refunded in full'}</span>}</div>
+      {exchanged ? <p class="muted m-0">{money(exchanged)} of this payment went into an exchange and can’t be refunded here.</p> : null}
       {rows.map((x) => (
         <div class="card-section mt-0">
           <div class="spread"><b>{money(x.amount_cents)}</b><span class="muted">{fmtDate(x.created_at)}</span></div>
@@ -223,15 +227,13 @@ r.post('/:id/refunds/:rid/release', async (c) => {
 });
 
 // ── Returns ─────────────────────────────────────────────────────────────
-type ReturnRow = { id: number; lines: string; reason: ReturnReason; note: string; restocked: number; refund_cents: number; author: string; created_at: number };
-export async function loadReturns(c: Context<AppEnv>, id: string): Promise<ReturnRow[]> {
-  return (await c.env.DB.prepare('SELECT * FROM order_returns WHERE order_id = ?1 ORDER BY created_at').bind(id).all<ReturnRow>()).results ?? [];
-}
+type ReturnRow = Awaited<ReturnType<typeof listReturnRows>>[number] & { reason: ReturnReason; note: string; refund_cents: number; author: string; created_at: number };
+export const loadReturns = async (c: Context<AppEnv>, id: string) => (await listReturnRows(c.env.DB, id)) as ReturnRow[];
 
 /** Returns card on the order page. */
-export type ReturnRequestRow = { id: number; reason: string; note: string; status: string; created_at: number };
+export type ReturnRequestRow = { id: number; reason: string; note: string; status: string; want: string; created_at: number };
 export const loadReturnRequests = async (c: Context<AppEnv>, id: string) =>
-  (await c.env.DB.prepare('SELECT id, reason, note, status, created_at FROM return_requests WHERE order_id = ?1 ORDER BY created_at').bind(id).all<ReturnRequestRow>()).results ?? [];
+  (await c.env.DB.prepare('SELECT id, reason, note, status, want, created_at FROM return_requests WHERE order_id = ?1 ORDER BY created_at').bind(id).all<ReturnRequestRow>()).results ?? [];
 
 export const ReturnsCard = ({ o, rows, lines, requests = [] }: { o: OrderView; rows: ReturnRow[]; lines: OrderLine[]; requests?: ReturnRequestRow[] }) => {
   if (!rows.length && !requests.length && o.status !== 'paid' && o.status !== 'shipped') return null;
@@ -239,23 +241,38 @@ export const ReturnsCard = ({ o, rows, lines, requests = [] }: { o: OrderView; r
   const name = new Map(lines.map((l) => [l.slug, l.name]));
   return (
     <div class="card">
-      <div class="card-h"><h2>Returns</h2>{o.status === 'paid' || o.status === 'shipped' ? <a class="btn" href={`/admin/orders/${o.id}/return`}>Record a return</a> : null}</div>
+      <div class="card-h"><h2>Returns</h2><div class="hstack">
+        {o.status === 'shipped' ? <a class="btn" href={`/admin/orders/${o.id}/exchange`}>Exchange</a> : null}
+        {o.status === 'paid' || o.status === 'shipped' ? <a class="btn" href={`/admin/orders/${o.id}/return`}>Record a return</a> : null}
+      </div></div>
       {open.map((x) => (
-        <Banner tone="info" title="Return requested by the buyer.">
+        <Banner tone="info" title={x.want === 'exchange' ? 'Exchange requested by the buyer.' : 'Return requested by the buyer.'}>
           {fmtDate(x.created_at)} · 
           {RETURN_REASONS[x.reason as ReturnReason] ?? x.reason}{x.note ? <> · <q>{x.note}</q></> : null}
-          <form method="post" action={`/admin/orders/${o.id}/return-requests/${x.id}/close`} class="mt-8"><button class="btn" type="submit">Mark as handled</button></form>
+          <div class="hstack mt-8">
+            {o.status === 'shipped' ? <a class="btn" href={`/admin/orders/${o.id}/exchange`}>Set up an exchange</a> : null}
+            <form class="inline" method="post" action={`/admin/orders/${o.id}/return-requests/${x.id}/close`}><button class="btn" type="submit">Mark as handled</button></form>
+          </div>
         </Banner>
       ))}
       {rows.length ? rows.map((x) => (
         <div class="card-section mt-0">
           <div class="spread"><b>{(JSON.parse(x.lines) as { slug: string; quantity: number }[]).map((l) => `${l.quantity}× ${name.get(l.slug) ?? l.slug}`).join(', ')}</b><span class="muted">{fmtDate(x.created_at)}</span></div>
           <div class="muted">{RETURN_REASONS[x.reason]}{x.note ? ` · ${x.note}` : ''}</div>
+          {x.exchange_order_id ? <div>Exchange · replacement order <a class="mono" href={`/admin/orders/${x.exchange_order_id}`}>{x.exchange_order_id}</a></div> : null}
           <div class="hstack" style="margin-top:4px">
-            <span class={`badge ${x.restocked ? 'b-ok' : ''}`}>{x.restocked ? 'Restocked' : 'Not restocked'}</span>
-            <span class="badge">{x.refund_cents ? `Refund ${money(x.refund_cents)}` : 'No refund'}</span>
+            {x.exchange_order_id && x.void ? <span class="badge b-bad">Exchange cancelled</span> : null}
+            {x.exchange_order_id && x.replacement_status === 'awaiting_payment' ? <span class="badge b-warn">Waiting for payment of the difference</span> : null}
+            <span class={`badge ${x.restocked ? 'b-ok' : ''}`}>{x.restocked ? 'Restocked' : x.exchange_order_id && x.received_at == null ? 'Items not received' : 'Not restocked'}</span>
+            <span class="badge">{x.refund_cents ? `${x.exchange_order_id ? 'Difference to refund' : 'Refund'} ${money(x.refund_cents)}` : 'No refund'}</span>
             {x.author ? <span class="subtle">by {x.author}</span> : null}
           </div>
+          {x.exchange_order_id && x.received_at == null && !x.void ? (
+            <form method="post" action={`/admin/orders/${o.id}/exchange/${x.id}/receive`} class="hstack mt-8">
+              <label class="check"><input type="checkbox" name="restock" value="1" checked /> Put them back in stock</label>
+              <button class="btn" type="submit">Items received</button>
+            </form>
+          ) : null}
         </div>
       )) : <p class="muted m-0">No returns.</p>}
     </div>
@@ -267,8 +284,7 @@ r.get('/:id/return', async (c) => {
   if (!o) return c.notFound();
   if (o.status !== 'paid' && o.status !== 'shipped') { flash(c, 'err', 'Returns are recorded on paid or shipped orders.'); return back(c, o.id); }
   const [lines, rows] = await Promise.all([getLines(c.env.DB, o.id), loadReturns(c, o.id)]);
-  const returned = new Map<string, number>();
-  for (const x of rows) for (const l of JSON.parse(x.lines) as { slug: string; quantity: number }[]) returned.set(l.slug, (returned.get(l.slug) ?? 0) + l.quantity);
+  const returned = returnedPieces(rows);
   return render(c, `Return ${o.id}`, 'orders', (
     <form class="page-narrow" method="post" action={`/admin/orders/${o.id}/return`}>
       <PageHeader title="Record a return" back={`/admin/orders/${o.id}`} sub={o.id} />
