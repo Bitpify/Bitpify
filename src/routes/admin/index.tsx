@@ -574,7 +574,8 @@ admin.get('/', async (c) => {
   const k = counts.results[0] ?? {};
   await seedCatalog(db);
   const stockRows = seeStock ? await readAllStock(db).catch(() => ({} as Record<string, number>)) : {};
-  const low = seeStock ? (await loadProducts(db, { status: 'active' })).flatMap((p) => (p.variants.length
+  // A bundle runs low because an item does: the item is listed, not both.
+  const low = seeStock ? (await loadProducts(db, { status: 'active' })).filter((p) => !p.bundle).flatMap((p) => (p.variants.length
     ? p.variants.map((v) => ({ slug: v.key, name: `${p.name} — ${v.title}` }))
     : [{ slug: p.slug, name: p.name }])).filter((x) => (stockRows[x.slug] ?? 0) <= s.low_stock_threshold) : [];
   const out = low.filter((x) => (stockRows[x.slug] ?? 0) <= 0).length;

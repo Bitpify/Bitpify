@@ -358,7 +358,7 @@ r.get('/:id', async (c) => {
               {lines.map((l) => (
                 <div class="line">
                   {l.image ? <img class="thumb" src={productImageUrl(l.image)} alt="" /> : <div class="thumb"><Icon name="tag" /></div>}
-                  <div class="flex-1"><div class="fw-6">{l.name}{l.digital ? <> <span class="badge b-info plain">Digital</span></> : null}</div><div class="muted mono">{l.slug}</div>{chosenAmountText(l) ? <div class="subtle">Pay what you want: the buyer chose {chosenAmountText(l)} each</div> : null}</div>
+                  <div class="flex-1"><div class="fw-6">{l.name}{l.digital ? <> <span class="badge b-info plain">Digital</span></> : null}</div><div class="muted mono">{l.slug}</div>{chosenAmountText(l) ? <div class="subtle">Pay what you want: the buyer chose {chosenAmountText(l)} each</div> : null}{l.components ? <div class="subtle">Each contains {l.components.map((x) => `${x.quantity} × ${x.name}`).join(', ')}</div> : null}</div>
                   <div class="muted"><Amount cents={l.unit_price_cents} /> × {l.quantity}</div>
                   <div style="min-width:80px;text-align:right"><Amount cents={l.line_cents} /></div>
                 </div>

@@ -279,9 +279,11 @@ export async function receiveExchange(db: D1Database, orderId: string, returnId:
     ).bind(Date.now(), restock ? 1 : 0, returnId, orderId),
     ...(restock ? [
       db.prepare(
-        `UPDATE stock SET qty = qty + (SELECT SUM(json_extract(j.value, '$.quantity')) FROM order_returns r, json_each(r.lines) j
-              WHERE r.id = ?1 AND json_extract(j.value, '$.slug') = stock.slug), updated_at = ?2
-          WHERE changes() = 1 AND slug IN (SELECT json_extract(j.value, '$.slug') FROM order_returns r, json_each(r.lines) j WHERE r.id = ?1)`,
+        // A returned bundle goes back as the items its order recorded.
+        `UPDATE stock SET qty = qty + (SELECT SUM(json_extract(j.value, '$.quantity') * v.per_unit) FROM order_returns r, json_each(r.lines) j, order_line_stock v
+              WHERE r.id = ?1 AND v.order_id = r.order_id AND v.line_slug = json_extract(j.value, '$.slug') AND v.slug = stock.slug), updated_at = ?2
+          WHERE changes() = 1 AND slug IN (SELECT v.slug FROM order_returns r, json_each(r.lines) j, order_line_stock v
+              WHERE r.id = ?1 AND v.order_id = r.order_id AND v.line_slug = json_extract(j.value, '$.slug'))`,
       ).bind(returnId, iso),
       htmlCacheBump(db),
     ] : []),

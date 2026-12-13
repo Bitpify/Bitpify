@@ -287,7 +287,10 @@ export function initialVariant(p: Product, stock: Record<string, number | null>,
   return p.variants.find((v) => v.id === wanted) ?? p.variants.find((v) => (stock[v.key] ?? 1) > 0) ?? p.variants[0];
 }
 
-export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>; rate: BtcRate | null; variant?: string | null; layout?: ProductLayout; plans?: PublicPlan[]; signedIn?: boolean; fields?: FieldValue[]; offers?: Offer[] }> = ({ p, stock: stockBy, rate, variant: wanted, layout = PRODUCT_DEFAULT, plans = [], signedIn = false, fields = [], offers = [] }) => {
+/** What a bundle contains, for its product page: names in the page's language, linked where the item is on sale. */
+export type BundleContent = { name: string; quantity: number; href: string | null };
+
+export const ProductPage: FC<{ contents?: BundleContent[]; p: Product; stock: Record<string, number | null>; rate: BtcRate | null; variant?: string | null; layout?: ProductLayout; plans?: PublicPlan[]; signedIn?: boolean; fields?: FieldValue[]; offers?: Offer[] }> = ({ contents = [], p, stock: stockBy, rate, variant: wanted, layout = PRODUCT_DEFAULT, plans = [], signedIn = false, fields = [], offers = [] }) => {
   const v = initialVariant(p, stockBy, wanted);
   const key = v ? v.key : p.slug;
   const stock = stockBy[key] ?? null;
@@ -329,6 +332,12 @@ export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>;
             </div>
           ))}
           <StockBadge qty={stock} />
+          {contents.length ? (
+            <div class="bundle-contents">
+              <p><b>{t('This bundle contains')}</b></p>
+              <ul>{contents.map((x) => <li>{x.quantity} × {x.href ? <a href={x.href}>{x.name}</a> : x.name}</li>)}</ul>
+            </div>
+          ) : null}
           {allSoldOut ? (
             <p class="muted">{t('Sold out. Join the newsletter at the bottom of the page to hear about restocks.')}</p>
           ) : (
