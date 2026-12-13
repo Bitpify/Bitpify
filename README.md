@@ -409,7 +409,7 @@ Each discount says which others it may combine with: product discounts (amount o
 
 Both are off by default. Each is a balance that pays part or all of an order; the Bitcoin invoice is for the rest, and an order covered in full is paid with no invoice.
 
-- **Store credit** (Settings → Store credit) is held by a customer account with a verified email. Staff with the *Store credit and gift cards* permission add or remove it with a reason, and the owner can refund an order to it.
+- **Store credit** (Settings → Store credit) is held by a customer account with a verified email. Only the owner adds it, up to 500.00 at a time; staff with the *Store credit and gift cards* permission can remove it. Both need a reason, and the owner can refund an order to it.
 - **Gift cards** (Settings → Gift cards): set a product's Delivery to *Gift card*. Once an order for it is fully paid, a code is emailed to the buyer, and whoever has it can pay with it at checkout, in one go or bit by bit. A card can't buy a gift card.
 - **Codes can't be read back.** Only a keyed hash of each code is stored, so a lost code is replaced from the buyer's order. Keep `PII_INDEX_KEY`: changing it voids every code.
 - **Refunds stay where they came from.** What a gift card paid goes back to that card, and what store credit paid goes back to store credit, never to bitcoin. The part paid in bitcoin is refunded in bitcoin, or to store credit if the owner chooses. Void a card before refunding its purchase.

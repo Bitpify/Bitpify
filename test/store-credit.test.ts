@@ -56,7 +56,8 @@ const env = () => ({
 async function customer(cents = 0): Promise<string> {
   const id = `cu${++customers}`;
   await db.prepare("INSERT INTO cms_customers(id, email, password_hash, email_verified_at, created_at, updated_at) VALUES (?1, ?2, 'x', 1, 0, 0)").bind(id, `${id}-idx`).run();
-  if (cents) assert.equal(await adjustBalance(db as never, { account: creditAccount(id), currency: "EUR", cents, note: "test", by: "owner" }), "ok");
+  // One manual entry adds at most 500.00, so a larger balance takes several.
+  for (let left = cents; left > 0; left -= 50_000) assert.equal(await adjustBalance(db as never, { account: creditAccount(id), currency: "EUR", cents: Math.min(left, 50_000), note: "test", by: "owner" }), "ok");
   return id;
 }
 const balance = (id: string) => balanceOf(db as never, creditAccount(id), "EUR");
@@ -95,6 +96,15 @@ beforeEach(async () => {
   invoices = new Map();
   refunds = [];
   await db.batch([db.prepare("DELETE FROM cms_order_events"), db.prepare("DELETE FROM order_invoices"), db.prepare("DELETE FROM order_refunds"), db.prepare("DELETE FROM order_lines"), db.prepare("DELETE FROM cms_order_meta"), db.prepare("DELETE FROM orders"), db.prepare("DELETE FROM cms_login_attempts"), db.prepare("UPDATE stock SET qty = 100 WHERE slug = ?1").bind(WHITE)]);
+});
+
+test("one manual entry adds at most 500.00; removing can take more", async () => {
+  const account = creditAccount("cap");
+  const entry = (cents: number) => adjustBalance(db as never, { account, currency: "EUR", cents, note: "n", by: "owner" });
+  assert.equal(await entry(50_001), "invalid");
+  assert.equal(await entry(50_000), "ok");
+  assert.equal(await entry(50_000), "ok");
+  assert.equal(await entry(-100_000), "ok");
 });
 
 test("planTender takes everything that is due, or leaves a remainder that can be paid on chain", () => {

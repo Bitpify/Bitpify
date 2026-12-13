@@ -10,8 +10,10 @@
 
 /** A Bitcoin invoice next to a balance is at least this much (minor units): a few cents cannot be sent on chain. */
 export const MIN_BITCOIN_REMAINDER_CENTS = 100;
-/** The most one staff entry can add or remove (minor units). */
+/** The most one manual entry can remove (minor units). */
 export const MAX_ADJUST_CENTS = 10_000_000;
+/** The most one manual entry can add (minor units): added credit is spendable money, so this is kept small. */
+export const MAX_ADD_CENTS = 50_000;
 
 export const creditAccount = (customerId: string) => `credit:${customerId}`;
 export const giftAccount = (cardId: string) => `gift:${cardId}`;
@@ -86,7 +88,7 @@ export function releaseStatement(db: D1Database, orderId: string, at: number): D
  * already recorded.
  */
 export async function adjustBalance(db: D1Database, input: { account: string; currency: string; cents: number; note: string; by: string; onceKey?: string | null; at?: number }): Promise<'ok' | 'invalid' | 'insufficient' | 'repeat'> {
-  if (!Number.isSafeInteger(input.cents) || input.cents === 0 || Math.abs(input.cents) > MAX_ADJUST_CENTS) return 'invalid';
+  if (!Number.isSafeInteger(input.cents) || input.cents === 0 || input.cents > MAX_ADD_CENTS || -input.cents > MAX_ADJUST_CENTS) return 'invalid';
   try {
     await db.prepare(
       `INSERT INTO ledger_entries (account, currency, amount_cents, kind, note, created_by, created_at, once_key) VALUES (?1, ?2, ?3, 'adjust', ?4, ?5, ?6, ?7)`,

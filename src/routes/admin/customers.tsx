@@ -16,7 +16,7 @@ import { fmtDate, isEmail, money, now, parseMoney, publicUrl, str } from '../../
 import { AddressBlock, EmptyState, Icon, PageHeader, Pager, Amount } from '../../views/ui';
 import { like, logAccess, logActivity, OrderTable, PAGE_SIZE, pageNum, render, who } from './common';
 import { can, canOpen } from '../../lib/permissions';
-import { adjustBalance, closeStatements, creditAccount, entriesOf, MAX_ADJUST_CENTS } from '../../core/ledger';
+import { adjustBalance, closeStatements, creditAccount, entriesOf, MAX_ADD_CENTS, MAX_ADJUST_CENTS } from '../../core/ledger';
 import { creditBalance, creditOn } from '../../lib/credit';
 import { giftCardsOn } from '../../lib/giftcards';
 import { CURRENCY } from '../../core/catalog';
@@ -425,10 +425,10 @@ r.get('/view', async (c) => {
                 <form method="post" action={`/admin/customers/credit?k=${enc}`} class="card-section" data-confirm="Change this customer’s store credit?">
                   <input type="hidden" name="once" value={randomToken(16)} />
                   <div class="row">
-                    <div class="field"><label for="sc-action">Change</label><select id="sc-action" name="action"><option value="add">Add</option><option value="remove">Remove</option></select></div>
+                    <div class="field"><label for="sc-action">Change</label><select id="sc-action" name="action">{c.var.admin!.role === 'owner' ? <option value="add">Add</option> : null}<option value="remove">Remove</option></select></div>
                     <div class="field"><label for="sc-amount">Amount</label><input id="sc-amount" type="text" name="amount" inputmode="decimal" placeholder="10.00" required /></div>
                   </div>
-                  <div class="field"><label for="sc-reason">Reason</label><input id="sc-reason" type="text" name="reason" maxlength={300} required /><span class="hint">Kept in the history. The customer sees the amounts, not the reason.</span></div>
+                  <div class="field"><label for="sc-reason">Reason</label><input id="sc-reason" type="text" name="reason" maxlength={300} required /><span class="hint">Kept in the history. The customer sees the amounts, not the reason.{c.var.admin!.role === 'owner' ? ` You can add up to ${money(MAX_ADD_CENTS)} at a time.` : ' Only the owner can add credit.'}</span></div>
                   <button class="btn" type="submit">Save store credit</button>
                 </form>
               ) : null}
@@ -513,12 +513,16 @@ r.post('/credit', async (c) => {
   const cu = await account(c); if (!cu) return c.notFound();
   if (!creditOn(c.var.settings)) return c.notFound();
   const f = await c.req.parseBody();
+  const removing = f.action === 'remove';
+  // Adding creates spendable money, so it is the owner's, whatever the staff permission says.
+  if (!removing && c.var.admin?.role !== 'owner') return c.text('Forbidden', 403);
   if (!cu.email_verified_at) { flash(c, 'err', 'Store credit needs a verified email.'); return backTo(c); }
   const amount = parseMoney(f.amount);
   const reason = str(f.reason, 300);
-  if (amount === null || amount <= 0 || amount > MAX_ADJUST_CENTS) { flash(c, 'err', `Enter an amount above 0 and at most ${money(MAX_ADJUST_CENTS)}.`); return backTo(c); }
+  const max = removing ? MAX_ADJUST_CENTS : MAX_ADD_CENTS;
+  if (amount === null || amount <= 0 || amount > max) { flash(c, 'err', `Enter an amount above 0 and at most ${money(max)}.`); return backTo(c); }
   if (!reason) { flash(c, 'err', 'Say why, so the next person knows.'); return backTo(c); }
-  const cents = f.action === 'remove' ? -amount : amount;
+  const cents = removing ? -amount : amount;
   const res = await adjustBalance(c.env.DB, { account: creditAccount(cu.id), currency: CURRENCY, cents, note: reason, by: who(c), onceKey: str(f.once, 64) });
   if (res === 'insufficient') flash(c, 'err', 'That is more than this customer has.');
   else if (res === 'repeat') flash(c, 'ok', 'Already saved.');
