@@ -56,7 +56,7 @@ function parseTiers(text: string, kind: 'percent' | 'fixed'): Tier[] | string {
   return out.sort((a, b) => a.qty - b.qty);
 }
 
-type Options = { products: { slug: string; name: string }[]; collections: { handle: string; title: string }[]; segments: { id: string; name: string }[] };
+type Options = { btcPriced: Set<string>; products: { slug: string; name: string }[]; collections: { handle: string; title: string }[]; segments: { id: string; name: string }[] };
 
 async function options(c: Context<AppEnv>): Promise<Options> {
   const [products, cols, segments] = await Promise.all([
@@ -64,6 +64,7 @@ async function options(c: Context<AppEnv>): Promise<Options> {
     c.env.DB.prepare('SELECT id, name FROM customer_segments ORDER BY name').all<{ id: string; name: string }>(),
   ]);
   return {
+    btcPriced: new Set(products.filter((p) => p.priceUnit === 'btc').map((p) => p.slug)),
     products: products.filter((p) => p.status !== 'archived' && !p.giftCard && !p.pwyw).map((p) => ({ slug: p.slug, name: p.name })),
     collections: cols.map((col) => ({ handle: col.handle, title: col.title })),
     segments: segments.results ?? [],
@@ -95,6 +96,7 @@ function validate(f: Form, opts: Options): (string | number | null)[] | string {
   if (kind !== 'all' && !ids.length) return kind === 'collections' ? 'Pick at least one collection.' : 'Pick at least one product.';
   const valueKind = f.valueKind === 'fixed' ? 'fixed' : 'percent';
   if (valueKind === 'fixed' && !(kind === 'products' && ids.length === 1)) return 'A set price each needs exactly one product. Use a percentage for several products.';
+  if (valueKind === 'fixed' && opts.btcPriced.has(ids[0])) return 'This product is priced in bitcoin, so a set price would go stale. Use a percentage.';
   const tiers = parseTiers(f.tiers, valueKind);
   if (typeof tiers === 'string') return tiers;
   const minOrder = f.minOrder.trim() ? parseMoney(f.minOrder) : 0;

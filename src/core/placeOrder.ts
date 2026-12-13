@@ -252,7 +252,7 @@ export async function pickDiscounts(
   emailIdx: string | null,
   shippingCentsFor: (goodsCents: number) => number | null = () => null,
   customerId: string | null = null,
-): Promise<{ applied: Applied[]; waiting: string[]; codeErrors: CodeError[]; subtotalCents: number; discountCents: number; breaks: Break[]; breakCents: number; freeShipping: boolean; lineCents: number[] }> {
+): Promise<{ applied: Applied[]; waiting: string[]; codeErrors: CodeError[]; subtotalCents: number; discountCents: number; breaks: Break[]; breakCents: number; lineBreaks: Record<string, number>; freeShipping: boolean; lineCents: number[] }> {
   const bySlug = new Map(products.map((p) => [p.slug, p]));
   const priced = lines.flatMap((l) => {
     const price = unitPriceOf(bySlug.get(splitKey(l.slug).slug), l);
@@ -265,7 +265,7 @@ export async function pickDiscounts(
   const [live, rules] = await Promise.all([loadLiveDiscounts(db), loadPriceRules(db)]);
   if (!live.length && !rules.length) {
     const codeErrors = codes.map((code) => ({ code, message: "This code isn’t valid." }));
-    return { applied: [], waiting: [], codeErrors, subtotalCents, discountCents: 0, breaks: [], breakCents: 0, freeShipping: false, lineCents };
+    return { applied: [], waiting: [], codeErrors, subtotalCents, discountCents: 0, breaks: [], breakCents: 0, lineBreaks: {}, freeShipping: false, lineCents };
   }
   // A price the buyer named is not lowered again: those lines neither count towards a discount nor receive one.
   // Free shipping still applies to the order.
@@ -282,7 +282,7 @@ export async function pickDiscounts(
   const forDiscounts = cart.map((l) => soldAt.get(l.key) ?? l).filter((l) => !breaks.noDiscount.has(l.key));
   const r = chooseDiscounts(live, codes, forDiscounts, Date.now(), usage, shippingCentsFor(subtotalCents - breaks.breakCents));
   const discountCents = Math.min(subtotalCents - breaks.breakCents, r.applied.reduce((n, a) => n + a.amountCents, 0));
-  return { applied: r.applied, waiting: r.waiting, codeErrors: r.errors, subtotalCents, discountCents, breaks: breaks.breaks, breakCents: breaks.breakCents, freeShipping: r.applied.some((a) => a.freeShipping), lineCents };
+  return { applied: r.applied, waiting: r.waiting, codeErrors: r.errors, subtotalCents, discountCents, breaks: breaks.breaks, breakCents: breaks.breakCents, lineBreaks: breaks.lineBreaks, freeShipping: r.applied.some((a) => a.freeShipping), lineCents };
 }
 
 /**
@@ -568,6 +568,7 @@ export async function placeOrder(input: {
       id: a.discount.id, amountCents: a.amountCents, freeShipping: a.freeShipping, title: a.discount.title, code: a.discount.code,
       usageLimit: a.discount.usageLimit, oncePerCustomer: a.discount.oncePerCustomer,
     })),
+    lineBreaks: picked.lineBreaks,
     extraDiscounts: [...picked.breaks, ...(planCents > 0 ? [{ title: "Subscribe and save", amountCents: planCents }] : [])],
     emailIdx,
     shipping: rate ? { name: rate.name, quoteCents: rate.priceCents, kind: rate.kind, rateId: rate.id } : null,

@@ -267,3 +267,20 @@ test("returned items are restocked once, on receipt", async () => {
   assert.equal(got.filter(Boolean).length, 1);
   assert.equal(await qty(A), before + 1);
 });
+
+test("a price rule's saving stays on its own line when an item comes back", async () => {
+  const id = createOrderId();
+  await reserveOrder(db, {
+    id, lines: [{ slug: A, quantity: 2 }, { slug: B, quantity: 1 }], buyerName: "Ada Lovelace", buyerEmail: "ada@example.com", buyerCountry: "Portugal",
+    buyerAddress: "1 Rua Augusta", buyerCity: "Lisbon", buyerPostalCode: "1100", seal: orderSealKeys(),
+    extraDiscounts: [{ title: "Bulk", amountCents: 400 }], lineBreaks: { [A]: 400 },
+  });
+  await db.batch([
+    db.prepare("UPDATE orders SET status = 'shipped' WHERE id = ?1").bind(id),
+    db.prepare("INSERT INTO cms_order_meta (order_id, source, shipping_cents, invoice_total_cents, btcpay_invoice_id, updated_at) VALUES (?1, 'web', 0, 2000, 'ORIG-' || ?1, 0)").bind(id),
+  ]);
+  const q = await quoteExchange(db, s, (await getOrder(db, id))!, oneFor(B));
+  assert.ok(q.ok, q.ok ? "" : q.error);
+  // Each A was paid 800 (1000 less 200); shared over all lines it would read 833.
+  assert.equal(q.quote.returnedCents, 800);
+});

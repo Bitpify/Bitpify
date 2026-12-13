@@ -92,6 +92,8 @@ export type ReserveOrderInput = {
    * towards discount_cents and the order's discount title, with no redemption row.
    */
   extraDiscounts?: { title: string; amountCents: number }[];
+  /** What a price rule took off each line, by stock key (core/priceRules.ts). Already part of extraDiscounts. */
+  lineBreaks?: Record<string, number>;
   /** Blind index of the buyer email, for once-per-customer discounts. */
   emailIdx?: string | null;
   /**
@@ -511,7 +513,7 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
   }
 
   for (const line of lines) {
-    statements.push(insertLine(db, input.id, line));
+    statements.push(insertLine(db, input.id, line, input.lineBreaks?.[line.slug] ?? 0));
     // The product's terms are read before this batch. If staff changed them meanwhile (turned pay what you want
     // off, raised the minimum, lowered the maximum, switched the price unit), the whole order rolls back.
     if (line.chosen) statements.push(pwywGuard(db, line.slug, line.chosen));
@@ -559,14 +561,14 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
   return { id: input.id, status, totalCents, tipCents, subtotalCents, discountCents, freeShipping, lines, tenderCents: parts.reduce((n, x) => n + x.cents, 0) };
 }
 
-function insertLine(db: D1Database, orderId: string, line: ReservedOrder["lines"][number]): D1PreparedStatement {
+function insertLine(db: D1Database, orderId: string, line: ReservedOrder["lines"][number], breakCents = 0): D1PreparedStatement {
   return db
     .prepare(
-      `INSERT INTO order_lines (order_id, slug, quantity, unit_price_cents, line_cents, variant_title, chosen_amount, chosen_unit, chosen_min, chosen_max, gift_card)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`,
+      `INSERT INTO order_lines (order_id, slug, quantity, unit_price_cents, line_cents, variant_title, chosen_amount, chosen_unit, chosen_min, chosen_max, gift_card, break_cents)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
     )
     .bind(orderId, line.slug, line.quantity, line.unitPriceCents, line.lineCents, line.variantTitle,
-      line.chosen?.amount ?? null, line.chosen?.unit ?? null, line.chosen?.min ?? null, line.chosen?.max ?? null, line.giftCard ? 1 : 0);
+      line.chosen?.amount ?? null, line.chosen?.unit ?? null, line.chosen?.min ?? null, line.chosen?.max ?? null, line.giftCard ? 1 : 0, breakCents);
 }
 
 /** Aborts the batch (pwyw_guard, migrations/0055) unless the product still takes this amount on these terms. */
@@ -646,8 +648,8 @@ export async function editReservedOrder(
     throw new StockError("invalid", "This order replaces returned items. To change it, cancel it and set up the exchange again.");
   }
   if (current.tender_cents > 0) throw new StockError("invalid", "Part of this order is already paid from a balance, so it can't be edited. Cancel it (the balance goes back) and make a new order.");
-  type OldLine = { slug: string; unit_price_cents: number; chosen_amount: number | null; chosen_unit: string | null; chosen_min: number | null; chosen_max: number | null };
-  const { results: old } = await db.prepare("SELECT slug, unit_price_cents, chosen_amount, chosen_unit, chosen_min, chosen_max FROM order_lines WHERE order_id = ?1").bind(orderId).all<OldLine>();
+  type OldLine = { slug: string; quantity: number; break_cents: number; unit_price_cents: number; chosen_amount: number | null; chosen_unit: string | null; chosen_min: number | null; chosen_max: number | null };
+  const { results: old } = await db.prepare("SELECT slug, quantity, break_cents, unit_price_cents, chosen_amount, chosen_unit, chosen_min, chosen_max FROM order_lines WHERE order_id = ?1").bind(orderId).all<OldLine>();
   const oldLine = new Map((old ?? []).map((l) => [l.slug, l]));
   // Staff never send a chosen amount: a kept line keeps the buyer's price (and its record), a new one is priced as today.
   const lines = (await pricedLines(db, next.map((l) => ({ slug: l.slug, quantity: l.quantity })))).map((l) => {
@@ -685,7 +687,8 @@ export async function editReservedOrder(
   ];
   for (const line of lines) {
     statements.push(
-      insertLine(db, orderId, line),
+      // A kept line keeps its price-rule saving, in proportion when fewer are left.
+      insertLine(db, orderId, line, Math.floor(((oldLine.get(line.slug)?.break_cents ?? 0) * Math.min(line.quantity, oldLine.get(line.slug)?.quantity ?? 0)) / Math.max(1, oldLine.get(line.slug)?.quantity ?? 0))),
       db.prepare(DECREMENT_SQL).bind(line.quantity, now, line.slug),
       db.prepare(GUARD_SQL).bind(line.slug),
     );

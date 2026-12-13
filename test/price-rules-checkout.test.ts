@@ -41,7 +41,8 @@ async function place(qty: number, customer: { id: string; verified: boolean } | 
   const order = await db.prepare("SELECT subtotal_cents, discount_cents, total_cents, vat_cents, shipping_quote_cents, discount_lines FROM orders WHERE id = ?1").bind(orderId)
     .first<{ subtotal_cents: number; discount_cents: number; total_cents: number; vat_cents: number | null; shipping_quote_cents: number | null; discount_lines: string | null }>();
   const rows = (JSON.parse(order!.discount_lines ?? "[]") as Array<{ title: string; amountCents: number }>).map((r) => [r.title, r.amountCents]);
-  return { ...order!, rows };
+  const line = await db.prepare("SELECT break_cents FROM order_lines WHERE order_id = ?1").bind(orderId).first<{ break_cents: number }>();
+  return { ...order!, rows, breakCents: line!.break_cents };
 }
 
 const addRule = (title: string, tiers: Array<{ qty: number; value: number }>, extra: { segment?: string; allowDiscounts?: number } = {}) =>
@@ -73,6 +74,7 @@ test("a quantity break is recorded on the order as its own saving", async () => 
   const o = await place(5);
   assert.deepEqual([o.subtotal_cents, o.discount_cents, o.total_cents], [29_500, 2950, 26_550]);
   assert.deepEqual(o.rows, [["Bulk", 2950]]);
+  assert.equal(o.breakCents, 2950);
 });
 
 test("a segment price is only for a signed-in, verified member", async () => {

@@ -17,3 +17,6 @@ CREATE TABLE price_rules (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+-- What a price rule took off each order line, so an exchange credits a returned item with what was paid for it.
+ALTER TABLE order_lines ADD COLUMN break_cents INTEGER NOT NULL DEFAULT 0 CHECK (break_cents >= 0);

@@ -10,7 +10,7 @@
  * `applyPriceRules` is pure. Cart, checkout and the product page all use it, so
  * the buyer sees what the order gets.
  */
-import { PEOPLE } from "../lib/people.ts";
+import { PERSON } from "../lib/people.ts";
 import { parseStored, segmentWhere } from "./segments.ts";
 import type { CartLine, Target } from "./discounts.ts";
 
@@ -84,6 +84,8 @@ export type Priced = {
   /** One entry per rule that saved something. */
   breaks: Break[];
   breakCents: number;
+  /** What came off each line, by stock key. */
+  lineBreaks: Record<string, number>;
   /** Keys of lines priced by a rule that discounts may not be used on. */
   noDiscount: Set<string>;
 };
@@ -100,6 +102,7 @@ export function applyPriceRules(lines: CartLine[], rules: PriceRule[], segments:
   const usable = rules.filter((r) => r.active && (r.segmentId === null || segments.has(r.segmentId)) && goods >= r.minOrderCents);
   const saved = new Map<number, Break>();
   const noDiscount = new Set<string>();
+  const lineBreaks: Record<string, number> = {};
   const out = lines.map((line) => {
     let best: { rule: PriceRule; unit: number } | null = null;
     for (const rule of usable) {
@@ -113,11 +116,12 @@ export function applyPriceRules(lines: CartLine[], rules: PriceRule[], segments:
     const entry = saved.get(best.rule.id) ?? { id: best.rule.id, title: best.rule.title, amountCents: 0 };
     entry.amountCents += (line.unitCents - best.unit) * line.quantity;
     saved.set(best.rule.id, entry);
+    lineBreaks[line.key] = (line.unitCents - best.unit) * line.quantity;
     if (!best.rule.allowDiscounts) noDiscount.add(line.key);
     return { ...line, unitCents: best.unit };
   });
   const breaks = [...saved.values()];
-  return { lines: out, breaks, breakCents: breaks.reduce((n, b) => n + b.amountCents, 0), noDiscount };
+  return { lines: out, breaks, breakCents: breaks.reduce((n, b) => n + b.amountCents, 0), lineBreaks, noDiscount };
 }
 
 export type Offer = { title: string; minOrderCents: number; tiers: Array<{ qty: number; percent: number } | { qty: number; cents: number }> };
@@ -146,13 +150,16 @@ export async function customerSegments(db: D1Database, customerId: string | null
   const wanted = [...new Set(rules.flatMap((r) => (r.segmentId ? [r.segmentId] : [])))];
   const out = new Set<string>();
   if (!customerId || !wanted.length) return out;
+  // cms_customers.email is the blind index orders are filed under.
+  const me = await db.prepare("SELECT email FROM cms_customers WHERE id = ?1 AND email_verified_at IS NOT NULL").bind(customerId).first<{ email: string }>();
+  if (!me) return out;
   for (const id of wanted) {
     const segment = await db.prepare("SELECT filters FROM customer_segments WHERE id = ?1").bind(id).first<{ filters: string }>();
     if (!segment) continue;
     const where = segmentWhere(parseStored(segment.filters));
     const hit = await db
-      .prepare(`SELECT 1 AS n FROM (${PEOPLE}) WHERE account_id = ? AND email_verified_at IS NOT NULL AND ${where.sql} LIMIT 1`)
-      .bind(customerId, ...where.binds)
+      .prepare(`SELECT 1 AS n FROM (${PERSON}) WHERE ${where.sql} LIMIT 1`)
+      .bind(me.email, ...where.binds)
       .first();
     if (hit) out.add(id);
   }
