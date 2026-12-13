@@ -14,7 +14,7 @@ import type { Admin } from '../types';
 export const PERMISSIONS = [
   ['orders', 'Orders', "View, invoice, ship, edit and print orders. Shows buyers' names and addresses."],
   ['customers', 'Customers', 'Customer accounts, staff notes, password resets and sign-outs.'],
-  ['credit', 'Store credit and gift cards', "Add or remove a customer's store credit (needs Customers too), and disable, void or re-send gift cards."],
+  ['credit', 'Store credit and gift cards', "Remove a customer's store credit (needs Customers too; only the owner adds it), and disable, void or re-send gift cards."],
   ['export', 'Export customer data', 'Download orders, customers or subscribers as CSV, for the areas above they can open.'],
   ['products', 'Products and stock', 'Products, variants, photos, stock and collections.'],
   ['cost', 'Cost per item', 'See and edit what products cost you, and the margin. Also controls that column in CSV export and import.'],
