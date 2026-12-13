@@ -81,7 +81,7 @@ async function formPage(c: Context<AppEnv>, o: OrderView, values: Body, preview?
           <p class="hint">
             {preview.dueCents
               ? 'Stock is held and the buyer gets a Bitcoin invoice for the difference. The replacement can ship only once it is paid; if the invoice runs out, the stock goes back and the exchange is cancelled.'
-              : 'Stock is held and the replacement order is ready to ship right away. The buyer is emailed.'}
+              : isOwner(c.var.admin) ? 'Stock is held and the replacement order is ready to ship right away. The buyer is emailed.' : ''}
             {preview.refundCents ? ' Send the difference with Refunds on this order.' : ''}
           </p>
           <input type="hidden" name="expect_due" value={String(preview.dueCents)} />
