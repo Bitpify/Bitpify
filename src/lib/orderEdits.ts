@@ -478,7 +478,10 @@ export async function cancelChange(env: Env, s: Settings, orderId: string, autho
     }
     if (inv && (inv.status === 'Settled' || inv.status === 'Processing')) {
       await applyChangeInvoice(env, s, edit, inv);
-      return { ok: false, error: 'The buyer’s payment is already there, so the change can’t be cancelled.' };
+      // A payment for another amount never applies the change, so the owner may still drop it: the money stays in Payment issues.
+      if (invoiceAmountMatches({ amount_cents: edit.due_cents, currency: CURRENCY }, inv)) {
+        return { ok: false, error: 'The buyer’s payment is already there, so the change can’t be cancelled.' };
+      }
     }
     if (inv?.status === 'New') return { ok: false, error: 'The payment app did not void the invoice. Try again.' };
     partly = inv?.additionalStatus === 'PaidPartial';

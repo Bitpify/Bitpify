@@ -384,3 +384,25 @@ test("a change made on another payment connection is still stamped, so it can't 
   const row = await db.prepare("SELECT invoice_checked_at FROM order_edits WHERE order_id = ?1").bind(o.id).first<{ invoice_checked_at: number | null }>();
   assert.ok(row?.invoice_checked_at);
 });
+
+test("a settled payment for another amount never applies, and the owner can still drop the change", async () => {
+  const o = await paid();
+  assert.ok((await change(o.id, { quantities: [{ slug: WHITE, quantity: 3 }] })).ok);
+  await settle(o.id, { amount: "0.01" });
+  assert.ok(await pendingChange(db as never, o.id));
+  const r = await cancelChange(env(), S, o.id, "owner", btc);
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(await pendingChange(db as never, o.id), null);
+  assert.equal(await stockOf(WHITE), 8);
+  assert.equal((await order(o.id)).issue, "late");
+});
+
+test("the first invoice, delivered again after a dearer change applied, raises nothing", async () => {
+  const o = await paid();
+  const first = invoices.get(o.btcpay_invoice_id!)!;
+  assert.ok((await change(o.id, { quantities: [{ slug: WHITE, quantity: 3 }] })).ok);
+  await settle(o.id);
+  for (const additionalStatus of ["None", "PaidOver"] as const) await applyInvoice(env(), S, await order(o.id), { ...first, status: "Settled", additionalStatus });
+  const n = await order(o.id);
+  assert.deepEqual([n.status, n.issue ?? "", n.flag], ["paid", "", ""]);
+});
