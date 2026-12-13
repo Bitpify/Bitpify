@@ -336,7 +336,7 @@ r.get('/:id', async (c) => {
         <a class="btn" href={await orderLink(c.env, o.id)} target="_blank" rel="noopener">Customer view ↗</a>
       </PageHeader>
 
-      {links.replaces ? <div class="notice"><b>Exchange:</b> this order replaces items returned from <a class="mono" href={`/admin/orders/${links.replaces}`}>{links.replaces}</a>. It ships free of charge{o.status === 'awaiting_payment' || o.status === 'reserved' ? ', once the difference is paid' : ''}.</div> : null}
+      {links.replaces ? <div class="notice"><b>Exchange:</b><span> this order replaces items returned from <a class="mono" href={`/admin/orders/${links.replaces}`}>{links.replaces}</a>. It ships free of charge{o.status === 'awaiting_payment' || o.status === 'reserved' ? ', once the difference is paid' : ''}.</span></div> : null}
       {o.preorder_note ? <div class="notice"><b>Pre-order:</b> {o.preorder_note}. Ship when ready; a part shipment keeps the order open.</div> : null}
       {o.flag === 'needs_attention' ? <Banner tone="err" title="Needs attention.">{o.flag_note || 'Check this order in BTCPay.'}</Banner> : null}
 

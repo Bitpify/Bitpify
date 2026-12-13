@@ -2940,6 +2940,7 @@ console.log('Shopper: sign in with an emailed code, return requests');
   ok(one(`SELECT want FROM return_requests WHERE order_id = '${oid}' AND status = 'open'`)?.want === 'exchange' && (await k.get(`/account/orders/${oid}`)).text.includes('Exchange requested'), 'exchange: the buyer can ask for one');
   let xp = await admin.get(`/admin/orders/${oid}/exchange`);
   ok(xp.status === 200 && xp.text.includes('The buyer asked for an exchange') && xp.text.includes(`name="ret_${RED}"`), 'exchange: the form shows the request and the items');
+  ok(/<form[^>]*\/exchange"[^>]*data-nosavebar/.test(xp.text), 'exchange: the form keeps its own two buttons (the contextual save bar would hide Confirm)');
   const want = { [`ret_${RED}`]: '1', key_0: RED, qty_0: '1', reason: 'other' };
   const redBefore = redQty();
   xp = await admin.post(`/admin/orders/${oid}/exchange`, { ...want, step: 'preview' });

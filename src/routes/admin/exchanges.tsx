@@ -36,7 +36,7 @@ async function formPage(c: Context<AppEnv>, o: OrderView, values: Body, preview?
   }));
   const v = (k: string) => String(values[k] ?? '');
   return render(c, `Exchange ${o.id}`, 'orders', (
-    <form class="page-narrow" method="post" action={`/admin/orders/${o.id}/exchange`}>
+    <form class="page-narrow" method="post" action={`/admin/orders/${o.id}/exchange`} data-nosavebar>
       <PageHeader title="Exchange items" back={`/admin/orders/${o.id}`} sub={o.id} />
       {request?.want === 'exchange' ? <Banner tone="info" title="The buyer asked for an exchange.">{request.note ? <q>{request.note}</q> : 'They did not say which item they want instead.'}</Banner> : null}
       <div class="card">
