@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
 -- Store credit (roadmap P1.6): an append-only ledger of balances that can pay part or all of an order.
 -- An account's balance is the sum of its entries. Entries are never changed or removed: a correction is a new entry.
 -- account: 'credit:<customer id>'. Amounts are signed integer minor units of the currency.
@@ -7,9 +10,10 @@ CREATE TABLE ledger_entries (
   currency TEXT NOT NULL,
   amount_cents INTEGER NOT NULL CHECK (typeof(amount_cents) = 'integer' AND amount_cents <> 0),
   -- adjust: added or removed by staff. hold: taken by an order when it is placed. release: given back because
-  -- that order was cancelled or expired. refund: given back by a refund. issue: the opening value of a gift card.
+  -- that order was cancelled or expired. excess: the part given back early because the order came to less.
+  -- refund: given back by a refund. issue: the opening value of a gift card.
   -- close: zeroed because the account was deleted.
-  kind TEXT NOT NULL CHECK (kind IN ('adjust', 'hold', 'release', 'refund', 'issue', 'close')),
+  kind TEXT NOT NULL CHECK (kind IN ('adjust', 'hold', 'excess', 'release', 'refund', 'issue', 'close')),
   order_id TEXT,
   -- A staff form's one-time value, so sending it twice records one entry.
   once_key TEXT UNIQUE,
@@ -19,8 +23,8 @@ CREATE TABLE ledger_entries (
 );
 CREATE INDEX ledger_entries_account ON ledger_entries (account, currency);
 CREATE INDEX ledger_entries_order ON ledger_entries (order_id) WHERE order_id IS NOT NULL;
--- An order holds from an account once, gets it back once, and a gift card is opened once.
-CREATE UNIQUE INDEX ledger_entries_once ON ledger_entries (order_id, account, kind) WHERE kind IN ('hold', 'release');
+-- An order holds from an account once, gets an excess back once and the rest back once, and a gift card is opened once.
+CREATE UNIQUE INDEX ledger_entries_once ON ledger_entries (order_id, account, kind) WHERE kind IN ('hold', 'excess', 'release');
 CREATE UNIQUE INDEX ledger_entries_issue_once ON ledger_entries (account) WHERE kind = 'issue';
 
 -- No balance ever goes below zero, whoever writes and however many write at once.

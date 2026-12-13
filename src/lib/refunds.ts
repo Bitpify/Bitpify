@@ -59,7 +59,8 @@ export const canRefundToBalance = (o: Pick<OrderView, 'status' | 'paid_at'>) => 
 export function refundLeft(o: OrderView, rows: Pick<RefundRow, 'amount_cents' | 'method'>[], exchanged = 0): { total: number; bitcoin: number } {
   const total = refundable(invoiceTotal(o), refundedCents(rows) + exchanged);
   const sent = refundedCents(rows.filter((r) => r.method !== 'credit'));
-  return { total, bitcoin: Math.min(total, refundable(bitcoinDue(o), sent)) };
+  // An exchange counts against the bitcoin part first, so it can never free up balance money to go out as bitcoin.
+  return { total, bitcoin: Math.min(total, refundable(bitcoinDue(o), sent + exchanged)) };
 }
 
 /**
@@ -134,7 +135,7 @@ export async function issueRefund(
     `INSERT INTO order_refunds (order_id, amount_cents, currency, pull_payment_id, view_link, note, created_by, created_at)
      SELECT ?1, ?2, ?3, '', '', ?4, ?5, ?6
      WHERE (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1) + ${exchangedSql} + ?2 <= ?7
-       AND (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1 AND method = 'bitcoin') + ?2 <= ?8
+       AND (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1 AND method = 'bitcoin') + ${exchangedSql} + ?2 <= ?8
      RETURNING id`,
   ).bind(o.id, check.cents, CURRENCY, opts.note.slice(0, 300), opts.by, Date.now(), total, paidInBitcoin).first<{ id: number }>();
   if (!claim) return { ok: false, error: 'That is more than is left to refund: another refund was recorded meanwhile. Reload the order and check what is left.' };

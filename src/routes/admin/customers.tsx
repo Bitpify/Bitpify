@@ -33,7 +33,7 @@ import { conflicts, describe, normalizeFilters, parseCountries, parseStored, seg
  */
 const r = new Hono<AppEnv>();
 
-const LEDGER_LABELS: Record<string, string> = { adjust: 'Changed by staff', hold: 'Used on an order', release: 'Returned (order not paid)', refund: 'Refund', close: 'Account deleted' };
+const LEDGER_LABELS: Record<string, string> = { adjust: 'Changed by staff', hold: 'Used on an order', release: 'Returned (order not paid)', excess: 'Returned (order came to less)', refund: 'Refund', close: 'Account deleted' };
 
 type Row = {
   k: string; n_orders: number; n_paid: number; spent: number; last_order: string | null; account_id: string | null; c_pii: string | null;

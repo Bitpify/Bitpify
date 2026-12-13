@@ -7,7 +7,7 @@ import { webcrypto } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 import { Miniflare } from "miniflare";
 import { seedCatalog } from "../src/core/catalog.ts";
-import { adjustBalance, balanceOf, closeStatements, creditAccount, MIN_BITCOIN_REMAINDER_CENTS, planTender } from "../src/core/ledger.ts";
+import { adjustBalance, balanceOf, closeStatements, creditAccount, MIN_BITCOIN_REMAINDER_CENTS, planTender, releaseExcessStatements } from "../src/core/ledger.ts";
 import { placeOrder } from "../src/core/placeOrder.ts";
 import { b64url } from "../src/core/seal.ts";
 import { createOrderId, editReservedOrder, ensureStockRows, reserveOrder, restoreOrder } from "../src/core/stock.ts";
@@ -239,4 +239,28 @@ test("a whole bitcoin order can be refunded to store credit, and then not in bit
   assert.equal(await balance(cu), total);
   assert.equal((await issueRefund(env(), ON, o, { cents: 1, note: "", by: "owner", emailBuyer: false, fetchImpl: btc })).ok, false);
   assert.equal(refunds.length, 0);
+});
+
+test("credit released in part and then the order cancelled: the rest comes back too, once", async () => {
+  const cu = await customer(4000);
+  const o = await reserve(cu);
+  assert.equal(await balance(cu), 0);
+  await db.batch(await releaseExcessStatements(db as never, o.id, 3000, Date.now()) as never);
+  assert.equal(await balance(cu), 1000);
+  await restoreOrder(db as never, o.id, "cancelled");
+  await restoreOrder(db as never, o.id, "cancelled");
+  assert.equal(await balance(cu), 4000);
+});
+
+test("after an exchange, the bitcoin refund limit shrinks by what the exchange used", async () => {
+  const cu = await customer(2000);
+  const o = await reserve(cu);
+  assert.equal((await ensureInvoice(env(), ON, o, { fetchImpl: btc })).ok, true);
+  const paid = await markPaid(env(), ON, (await getOrder(db as never, o.id))!);
+  // 59.00: 20.00 from credit, 39.00 in bitcoin. An exchange used 30.00 of it.
+  await db.prepare("INSERT INTO order_returns (order_id, lines, reason, note, restocked, refund_cents, author, created_at, exchange_order_id, credit_cents) VALUES (?1, '[]', 'other', '', 0, 0, 'owner', 0, 'gone', 3000)").bind(o.id).run();
+  assert.deepEqual(refundLeft(paid, [], 3000), { total: 2900, bitcoin: 900 });
+  assert.equal((await issueRefund(env(), ON, paid, { cents: 901, note: "", by: "owner", emailBuyer: false, fetchImpl: btc })).ok, false);
+  assert.equal((await issueRefund(env(), ON, paid, { cents: 900, note: "", by: "owner", emailBuyer: false, fetchImpl: btc })).ok, true);
+  assert.equal((await issueRefund(env(), ON, paid, { cents: 1, note: "", by: "owner", emailBuyer: false, fetchImpl: btc })).ok, false);
 });

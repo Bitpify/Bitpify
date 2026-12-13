@@ -62,8 +62,10 @@ export function holdStatements(db: D1Database, orderId: string, currency: string
 export function releaseStatement(db: D1Database, orderId: string, at: number): D1PreparedStatement {
   return db.prepare(
     `INSERT OR IGNORE INTO ledger_entries (account, currency, amount_cents, kind, order_id, created_at)
-     SELECT h.account, h.currency, -h.amount_cents, 'release', h.order_id, ?2 FROM ledger_entries h
-     WHERE h.order_id = ?1 AND h.kind = 'hold'
+     SELECT h.account, h.currency, -h.amount_cents - COALESCE(x.amount_cents, 0), 'release', h.order_id, ?2 FROM ledger_entries h
+     -- Less what already went back because the order came to less (releaseExcessStatements).
+     LEFT JOIN ledger_entries x ON x.order_id = h.order_id AND x.account = h.account AND x.kind = 'excess'
+     WHERE h.order_id = ?1 AND h.kind = 'hold' AND -h.amount_cents - COALESCE(x.amount_cents, 0) > 0
        AND EXISTS (SELECT 1 FROM orders o WHERE o.id = ?1 AND o.status IN ('reserved', 'awaiting_payment'))`,
   ).bind(orderId, at);
 }
@@ -109,7 +111,7 @@ export async function releaseExcessStatements(db: D1Database, orderId: string, k
   for (const h of holds) {
     const cents = Math.min(h.cents, excess);
     if (cents <= 0) break;
-    out.push(db.prepare(`INSERT OR IGNORE INTO ledger_entries (account, currency, amount_cents, kind, order_id, created_at) SELECT ?1, ?2, ?3, 'release', ?4, ?5 WHERE ${open}`)
+    out.push(db.prepare(`INSERT OR IGNORE INTO ledger_entries (account, currency, amount_cents, kind, order_id, created_at) SELECT ?1, ?2, ?3, 'excess', ?4, ?5 WHERE ${open}`)
       .bind(h.account, h.currency, cents, orderId, at));
     excess -= cents;
   }

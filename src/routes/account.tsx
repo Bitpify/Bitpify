@@ -1240,7 +1240,7 @@ acc.post('/account/subscriptions/:id/:action', requireCustomer, async (c) => {
 });
 
 // ── Store credit (lib/credit.ts) ─────────────────────────────────────────
-const CREDIT_LABELS: Record<string, string> = { adjust: 'Changed by the shop', hold: 'Used on an order', release: 'Returned from a cancelled order', refund: 'Refund' };
+const CREDIT_LABELS: Record<string, string> = { adjust: 'Changed by the shop', hold: 'Used on an order', release: 'Returned from a cancelled order', excess: 'Refund', refund: 'Refund' };
 
 acc.get('/account/credit', requireCustomer, async (c) => {
   const cu = c.var.customer!;
