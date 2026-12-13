@@ -134,7 +134,7 @@ async function shipped(): Promise<OrderView> {
 async function exchange(o: OrderView, req: ExchangeRequest) {
   const q = await quoteExchange(db, s, o, req);
   assert.ok(q.ok, q.ok ? "" : q.error);
-  return createExchange(env(), s, o, { ...req, reason: "other", note: "", author: "Staff", expect: q.quote, fetchImpl: appFetch });
+  return createExchange(env(), s, o, { ...req, reason: "other", note: "", author: "Staff", owner: true, expect: q.quote, fetchImpl: appFetch });
 }
 const oneFor = (slug: string, quantity = 1): ExchangeRequest => ({ returned: [{ slug: A, quantity: 1 }], replacement: [{ slug, quantity }] });
 const refund = (o: OrderView, cents: number) => issueRefund(env(), s, o, { cents, note: "", by: "Staff", emailBuyer: false, fetchImpl: appFetch });
@@ -205,7 +205,7 @@ test("no piece is used twice, stock never oversells, and a changed preview creat
   const o = await shipped();
   const q = await quoteExchange(db, s, o, oneFor(A));
   assert.ok(q.ok);
-  const input = { ...oneFor(A), reason: "other" as const, note: "", author: "Staff", expect: q.quote };
+  const input = { ...oneFor(A), reason: "other" as const, note: "", author: "Staff", owner: true, expect: q.quote };
   // A double submit: one exchange.
   const both = await Promise.all([createExchange(env(), s, o, input), createExchange(env(), s, o, input)]);
   assert.equal(both.filter((r) => r.ok).length, 1);
@@ -237,6 +237,24 @@ test("no piece is used twice, stock never oversells, and a changed preview creat
   assert.equal((await refund(o2, 1500)).ok, true);
   const stale = await createExchange(env(), s, o2, { ...input, expect: q3.quote });
   assert.equal(stale.ok, false);
+});
+
+test("staff can't confirm an exchange with nothing to pay; a dearer one they can", async () => {
+  for (const slug of [A, B]) {
+    const o = await shipped();
+    const before = await qty(slug);
+    const q = await quoteExchange(db, s, o, oneFor(slug));
+    assert.ok(q.ok);
+    const r = await createExchange(env(), s, o, { ...oneFor(slug), reason: "other", note: "", author: "Staff", expect: q.quote });
+    assert.equal(r.ok, false);
+    assert.match(!r.ok ? r.error : "", /Only the owner/);
+    assert.equal(await qty(slug), before);
+    assert.equal(await count("SELECT COUNT(*) AS n FROM order_returns WHERE order_id = ?1", o.id), 0);
+  }
+  const o = await shipped();
+  const q = await quoteExchange(db, s, o, oneFor(C));
+  assert.ok(q.ok);
+  assert.ok((await createExchange(env(), s, o, { ...oneFor(C), reason: "other", note: "", author: "Staff", expect: q.quote, fetchImpl: appFetch })).ok);
 });
 
 test("returned items are restocked once, on receipt", async () => {

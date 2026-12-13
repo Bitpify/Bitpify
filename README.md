@@ -399,7 +399,7 @@ Replacing an invoice marks the previous one Invalid in BTCPay first, so the buye
 On a shipped order (a pickup order once collected), *Returns → Exchange* swaps returned items for other variants or products. Check the price, then confirm. The replacement becomes its own order: stock is held at once, it ships and tracks like any order, and shipping on it is free.
 
 - **The value of a returned item is what the buyer paid for it**: after the order's discount, VAT included, without shipping or tip. Replacements are priced at today's prices. The owner can tick *Waive any price difference*, for example for a size swap of an item bought with a discount.
-- **Equal or cheaper:** the replacement is ready to ship and the buyer is emailed. A difference stays refundable on the original order; send it with *Refunds* (OpenTill: from your own wallet).
+- **Equal or cheaper:** only the owner can confirm it, because there is nothing to pay and the replacement can ship before the returned items are back. It is then ready to ship and the buyer is emailed. A difference stays refundable on the original order; send it with *Refunds* (OpenTill: from your own wallet).
 - **Dearer:** the buyer gets a Bitcoin invoice for the difference. The replacement cannot ship until it is paid. If it expires unpaid, the order closes, its stock goes back and the exchange counts as never made.
 - **Returned items:** mark them *Items received* and choose whether they go back in stock. To undo an exchange, cancel the replacement order before it ships.
 

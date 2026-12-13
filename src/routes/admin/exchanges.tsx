@@ -8,7 +8,7 @@ import type { AppEnv, OrderView } from '../../types';
 import { loadProducts, purchaseKeys, resolveKey } from '../../core/catalog';
 import { readAllStock, RETURN_REASONS, type ReturnReason } from '../../core/stock';
 import { flash } from '../../lib/auth';
-import { createExchange, exchangeBlocked, listReturnRows, quoteExchange, receiveExchange, returnedPieces, type ExchangeRequest, type Quote } from '../../lib/exchanges';
+import { createExchange, OWNER_ONLY, exchangeBlocked, listReturnRows, quoteExchange, receiveExchange, returnedPieces, type ExchangeRequest, type Quote } from '../../lib/exchanges';
 import { addEvent, getLines, getOrder } from '../../lib/orders';
 import { isOwner } from '../../lib/permissions';
 import { money, str } from '../../lib/util';
@@ -87,12 +87,13 @@ async function formPage(c: Context<AppEnv>, o: OrderView, values: Body, preview?
           <input type="hidden" name="expect_due" value={String(preview.dueCents)} />
           <input type="hidden" name="expect_credit" value={String(preview.creditCents)} />
           <input type="hidden" name="seen" value={String(preview.seen)} />
+          {!preview.dueCents && !isOwner(c.var.admin) ? <Banner tone="warn" title="The owner has to confirm this one.">{OWNER_ONLY}</Banner> : null}
         </div>
       ) : null}
       <div class="save-bar">
         <a class="btn" href={`/admin/orders/${o.id}`}>Cancel</a>
         <button class={`btn ${preview ? '' : 'btn-primary'}`} type="submit" name="step" value="preview">Check the price</button>
-        {preview ? <button class="btn btn-primary" type="submit" name="step" value="confirm">Confirm exchange</button> : null}
+        {preview && (preview.dueCents || isOwner(c.var.admin)) ? <button class="btn btn-primary" type="submit" name="step" value="confirm">Confirm exchange</button> : null}
       </div>
     </form>
   ));
@@ -121,7 +122,7 @@ r.post('/:id/exchange', async (c) => {
   if (!q.ok) { c.set('flash', { kind: 'err', msg: q.error }); return formPage(c, o, values); }
   if (b.step !== 'confirm') return formPage(c, o, values, q.quote);
   const res = await createExchange(c.env, c.var.settings, o, {
-    ...input, reason: str(b.reason, 30) as ReturnReason, note: str(b.note, 1000), author: who(c),
+    ...input, reason: str(b.reason, 30) as ReturnReason, note: str(b.note, 1000), author: who(c), owner: isOwner(c.var.admin),
     expect: { dueCents: Number(b.expect_due), creditCents: Number(b.expect_credit), seen: Number(b.seen) },
   }, c.executionCtx);
   if (!res.ok) { c.set('flash', { kind: 'err', msg: res.error }); return formPage(c, o, values, q.quote); }
