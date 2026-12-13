@@ -213,7 +213,7 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
   };
 }
 
-/** Makes a pending change the order. The statements abort the batch unless the change is still pending and the order still paid. */
+/** Makes a pending change the order. The statements abort the batch unless the change is still pending and the order still paid as much as before. */
 function applyStatements(db: D1Database, e: EditRow, at: number): D1PreparedStatement[] {
   const slugOf = "json_extract(j.value, '$.slug')";
   const field = (k: string) => `json_extract(j.value, '$.${k}')`;
@@ -222,7 +222,8 @@ function applyStatements(db: D1Database, e: EditRow, at: number): D1PreparedStat
   return [
     db.prepare(
       `UPDATE order_edits SET status = 'applied', closed_at = ?2 WHERE id = ?1 AND status = 'pending'
-         AND EXISTS (SELECT 1 FROM orders WHERE id = order_edits.order_id AND status = 'paid')`,
+         AND EXISTS (SELECT 1 FROM orders r JOIN cms_order_meta m ON m.order_id = r.id
+                      WHERE r.id = order_edits.order_id AND r.status = 'paid' AND m.invoice_total_cents + r.tender_cents = order_edits.paid_before_cents)`,
     ).bind(e.id, at),
     db.prepare('INSERT INTO order_change_guard (sentinel) SELECT 1 WHERE changes() <> 1'),
     // What the change takes off goes back on sale (read before the old lines are removed).
@@ -350,14 +351,20 @@ export async function createChange(env: Env, s: Settings, o: OrderView, input: C
     await dropChange(db, row.id, 'cancelled');
     return { ok: false, error: 'Your payment app holds invoices for your approval. Changes that cost more don’t support that yet. Nothing was changed.' };
   }
-  const link = isBtcpayCheckoutUrl(env.BTCPAY_URL, inv.checkoutLink) ? inv.checkoutLink : null;
+  // The buyer can only pay the difference through this link, so without it the change would just hold stock.
+  if (!isBtcpayCheckoutUrl(env.BTCPAY_URL, inv.checkoutLink)) {
+    await voidIt();
+    await dropChange(db, row.id, 'cancelled');
+    return { ok: false, error: 'The payment app gave no payment page on its own address for the difference. Nothing was changed.' };
+  }
+  const link = inv.checkoutLink;
   const saved = await db.prepare("UPDATE order_edits SET invoice_id = ?2, checkout_link = ?3, connection = ?4, invoice_status = ?5 WHERE id = ?1 AND status = 'pending'")
     .bind(row.id, inv.id, link, connectionOf(env), inv.status).run();
   if (!saved.meta.changes) { await voidIt(); return { ok: false, error: 'The change was cancelled while its invoice was made. Nothing was changed.' }; }
   await addEvent(db, o.id, 'payment', `Change by ${input.author}, waiting for payment of the difference: ${summary}. Invoice ${inv.id} for ${money(quote.dueCents)}.`, input.author);
   let emailed = false;
   const fresh = (await getOrder(db, o.id))!;
-  if (link && fresh.buyer_email !== ERASED) {
+  if (fresh.buyer_email !== ERASED) {
     const r = await sendMail(env, { to: fresh.buyer_email, ...orderChangeInvoiceEmail(s, fresh, quote.lines, money(quote.dueCents), money(quote.valueCents), link, await orderLink(env, o.id)) });
     await addEvent(db, o.id, 'email', r.ok ? 'Invoice for the difference emailed to the buyer' : `Email about the change failed: ${r.error}`);
     emailed = r.ok;
@@ -397,7 +404,9 @@ export async function applyChangeInvoice(env: Env, s: Settings, edit: EditRow, i
   const paying = inv.status === 'Settled' || inv.status === 'Processing';
   // Only the connection that created the invoice can report on it.
   if (edit.connection && edit.connection !== connectionOf(env)) return;
-  if (!invoiceAmountMatches({ amount_cents: edit.due_cents, currency: CURRENCY }, inv)) {
+  // An invoice that ended unpaid drops its change whatever amount it reports.
+  const ended = inv.status === 'Expired' || inv.status === 'Invalid';
+  if (!ended && !invoiceAmountMatches({ amount_cents: edit.due_cents, currency: CURRENCY }, inv)) {
     if (paying) await strayMoney(env, o, inv.id, 'asked for another amount');
     return;
   }
@@ -405,6 +414,7 @@ export async function applyChangeInvoice(env: Env, s: Settings, edit: EditRow, i
   await db.prepare('UPDATE order_edits SET invoice_status = ?2, invoice_checked_at = ?3 WHERE id = ?1').bind(edit.id, inv.status, Date.now()).run();
 
   if (edit.status === 'applied') {
+    if (inv.status === 'Settled' && inv.additionalStatus === 'PaidOver') await raiseIssue(env, o, 'overpaid', inv.id);
     if (inv.status === 'Invalid' && before !== 'Invalid') {
       await updateMeta(db, o.id, { flag: 'needs_attention', flag_note: `The invoice for the change (${inv.id}) became Invalid after it was paid.` });
       await raiseIssue(env, o, 'invalid', inv.id);
@@ -422,7 +432,11 @@ export async function applyChangeInvoice(env: Env, s: Settings, edit: EditRow, i
       } catch (e) {
         if (!String((e as Error)?.message ?? e).includes('order_change_conflict')) throw e;
         // Another delivery applied it, or it was cancelled meanwhile.
-        if ((await changeById(db, edit.id))?.status !== 'applied') await strayMoney(env, o, inv.id, 'was cancelled');
+        // Or the order is no longer what the change was made for: drop it, and a person decides about the money.
+        if ((await changeById(db, edit.id))?.status !== 'applied') {
+          await dropChange(db, edit.id, 'cancelled');
+          await strayMoney(env, o, inv.id, 'could not be applied');
+        }
         return;
       }
       await addEvent(db, o.id, 'payment', `Difference of ${money(edit.due_cents)} paid (invoice ${inv.id}). The items are changed: ${edit.summary}.`);

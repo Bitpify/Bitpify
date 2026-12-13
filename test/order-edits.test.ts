@@ -330,3 +330,48 @@ test("changing a paid order is the owner's, whatever areas staff have", () => {
   assert.equal(allowed(staff, "/orders/BP-1/change/cancel", "POST"), false);
   assert.equal(allowed({ role: "owner", permissions: "" } as never, "/orders/BP-1/change", "POST"), true);
 });
+
+test("a dearer change whose invoice has no usable payment page is dropped, not left waiting", async () => {
+  const o = await paid();
+  const away: typeof fetch = async (input, init) => {
+    const res = await btc(input, init);
+    if (init?.method !== "POST" || !String(input).endsWith("/invoices")) return res;
+    return Response.json({ ...((await res.json()) as Invoice), checkoutLink: "https://elsewhere.example.com/i/1" });
+  };
+  const input: ChangeInput = { quantities: [{ slug: WHITE, quantity: 3 }], add: [] };
+  const q = await quoteChange(db as never, o, input);
+  assert.ok(q.ok);
+  const r = await createChange(env(), S, o, { ...input, author: "owner", notify: true, fetchImpl: away, expect: { dueCents: q.quote.dueCents, owedCents: q.quote.owedCents, valueCents: q.quote.valueCents, seen: q.quote.seen } });
+  assert.equal(r.ok, false);
+  assert.match(!r.ok ? r.error : "", /payment page/);
+  assert.equal(await pendingChange(db as never, o.id), null);
+  assert.equal(await stockOf(WHITE), 8);
+});
+
+test("an expired invoice drops the change even when its amount no longer matches", async () => {
+  const o = await paid();
+  assert.ok((await change(o.id, { quantities: [{ slug: WHITE, quantity: 3 }] })).ok);
+  await settle(o.id, { status: "Expired", amount: "0.01" });
+  assert.equal(await pendingChange(db as never, o.id), null);
+  assert.equal(await stockOf(WHITE), 8);
+});
+
+test("a payment arriving when the paid total moved since the change was made is flagged, not applied", async () => {
+  const o = await paid();
+  assert.ok((await change(o.id, { quantities: [{ slug: WHITE, quantity: 3 }] })).ok);
+  await db.prepare("UPDATE cms_order_meta SET invoice_total_cents = invoice_total_cents - 100 WHERE order_id = ?1").bind(o.id).run();
+  await settle(o.id);
+  assert.deepEqual(await linesOf(o.id), { [WHITE]: 2 });
+  assert.equal(await pendingChange(db as never, o.id), null);
+  assert.equal(await stockOf(WHITE), 8);
+  assert.equal((await order(o.id)).issue, "late");
+});
+
+test("an overpayment reported after the change applied is raised", async () => {
+  const o = await paid();
+  assert.ok((await change(o.id, { quantities: [{ slug: WHITE, quantity: 3 }] })).ok);
+  await settle(o.id);
+  assert.equal((await order(o.id)).issue ?? "", "");
+  await settle(o.id, { additionalStatus: "PaidOver" });
+  assert.equal((await order(o.id)).issue, "overpaid");
+});
