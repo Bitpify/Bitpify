@@ -15,6 +15,7 @@ The rule: the owner edits business settings in the admin; platform and security 
 | Page caching (on/off, how long a copy is kept; off by default, see [html-caching.md](html-caching.md)) | Online store → Preferences | In the admin |
 | AI shopping agents (UCP read-only catalog; off by default, see [ucp.md](ucp.md)) | Online store → Preferences | In the admin |
 | Product feed for shopping services (off by default, see [product-feed.md](product-feed.md)) | Online store → Preferences | In the admin |
+| Admin API: on/off and tokens (owner only; off by default, see [api.md](api.md)) | Settings → API access | In the admin |
 | Languages: default language, other languages, language switcher (one language by default, see [i18n.md](i18n.md)) | Online store → Preferences | In the admin |
 | Machine translation monthly limit (characters a month, default 500,000; 0 = no limit; see [i18n.md](i18n.md)) | Online store → Preferences → Languages → Translate missing text (owner only) | In the admin |
 | Custom fields for products and collections (which exist; their values are on each product and collection) | Settings → Custom fields (owner) | In the admin |

@@ -355,6 +355,8 @@ export interface Settings {
   store_credit: number;
   /** 1: gift card products can be sold (lib/giftcards.ts). Cards already sold can be spent either way. */
   gift_cards: number;
+  /** 1: the admin API answers (routes/adminApi.ts). Off by default. */
+  api_enabled: number;
   /** Up to three suggested tip percentages, "5,10,15". */
   tip_percents: string;
   /** 1 = the buyer may also type their own tip amount. */

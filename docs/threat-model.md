@@ -44,6 +44,7 @@ Trust boundaries, numbered for the table below:
 | # | Boundary | Who is on the far side |
 |---|---|---|
 | TB1 | Browser → Worker (shop, account, API) | anyone on the internet, including bots |
+| TB1a | The owner's programs → Worker (`/api/admin/v1`, off by default) | whoever holds an API token |
 | TB2 | Staff browser → Access → Worker (`/admin`) | staff, or whoever holds a staff device or session |
 | TB3 | Worker → BTCPay (Greenfield API) | the merchant's BTCPay instance |
 | TB4 | BTCPay → Worker (webhook) | anything that can reach the webhook URL |
@@ -76,6 +77,7 @@ In order of how bad a loss is:
 | Owner (role `owner`) | everything | trusted |
 | Third party on the same BTCPay store | create invoices there (pay button, another plugin, BTCPay UI) | to mark a shop order paid cheaply |
 | Network attacker | observe or tamper with traffic | defeated by HTTPS + HSTS; not modelled further |
+| Holder of an API token (stolen from a script, a log or a computer) | what its scopes allow, at TB1a, until it expires or is revoked | change prices or stock, read sales figures |
 | Holder of a database copy | read D1 rows (backup, export, Time Travel) | buyer data |
 | Compromised Cloudflare account or Worker code | read secrets and memory | everything: out of scope (below) |
 
@@ -117,6 +119,19 @@ In order of how bad a loss is:
 | Forge or replay Resend bounce events to unsubscribe people | Svix signature with the saved secret, 5-minute timestamp window, constant-time compare; no secret = endpoint off (404). | `src/core/svix.ts`, `src/lib/email.ts` (`resendWebhook`) | `test/email.test.ts` signatures, `test/run.mjs` "a forged event is refused" |
 | Read or take over another shopper's saved checkout, or fill the table | The browser holds a random 32-byte token and only its SHA-256 is stored. Email and name are sealed like order data, with a blind index. Prices come from the catalog. Saving needs a same-origin JSON request, is capped at 120 per hour per IP, and always answers 204. A recovery link is a separate random token, stored hashed and replaced on every send, that stops working once the order is sent. The browser that opens it gets a new checkout token. Sending the order erases the email and name. Open checkouts are deleted 30 days after their last change, and erasing a customer account deletes theirs. The automatic reminder goes once per checkout, claimed in `cms_automation_sends` before sending, never to suppressed or unsubscribed addresses or to someone who ordered since. | `src/lib/checkouts.ts`, `src/routes/api.ts` (`/checkouts`), `src/routes/admin/checkouts.tsx`, `src/routes/shop.tsx` (`/shop/recover`), `src/lib/email.ts` (`runAbandoned`) | `test/run.mjs` "Orders menu, drafts and abandoned checkouts", `test/checkouts.test.ts` |
 | Subscribe at a price or plan the shop doesn't offer, or to another shopper's subscription | Plan ids are checked server-side: the plan must be live and belong to that line's product, and the saving is computed from the products table. Subscribing needs a verified account. Every account action looks the subscription up by id *and* the signed-in account; staff actions need the Orders permission. The cron claims each due renewal with a compare-and-set on its date, and `subscription_orders` has one row per cycle, so overlapping runs can't make two orders. *Pay renewal* reuses a live invoice and only opens a new one when it has expired. | `src/core/placeOrder.ts` (`subscriptionSavings`), `src/lib/subscriptions.ts`, `src/routes/account.tsx` (`mySub`) | `test/run.mjs` "Subscriptions", `test/subscriptions.test.ts` |
+
+### TB1a: Your programs → admin API (tokens)
+
+Off by default ([api.md](api.md)). The API is a second way in that does not go through Cloudflare Access or the admin sign-in: the token is the whole credential. It is machine to machine, so it sits before the same-origin check, reads no cookie and sends no CORS headers.
+
+| Threat | Mitigation | Code | Test |
+|---|---|---|---|
+| Guess or forge a token | 256 random bits; only the SHA-256 is stored and looked up, so a database copy holds nothing usable. Refused sign-ins are limited per address (30 in 15 minutes, then 429). | `src/lib/apiTokens.ts`, `src/routes/adminApi.ts` | `test/api-tokens.test.ts` |
+| A leaked token is used | Every token expires (365 days at most), can be revoked at once, and reaches only the areas picked for it. Turning the API off stops all of them. Requests (120 a minute) and changes (60) are limited. Every request is logged, a dead token that is still tried included, and changes are in the activity log with old and new values. **Residual:** until revoked, a `products:write` token can set prices as low as 0.01 and change names, descriptions and status, and an `inventory:write` token can change stock; a rate limit slows this but does not stop it. Grant write access only where needed. | same | `test/api-tokens.test.ts` "missing, wrong, expired, revoked" |
+| A stolen admin session makes a token that outlives it | Owner only, and the password is asked every time (no 10-minute grace), plus an authenticator code when the owner has the app; every owner is emailed and alerted. The token is rendered once in the answer, never put in a cookie, address or log. A token works only while the account that made it is an owner. **Residual:** resetting a password does not revoke tokens: check *Settings → API access* after any suspected break-in. | `src/routes/admin/apiTokens.tsx` | `test/run.mjs` "Admin API" |
+| A token reaches more than its areas: settings, staff, secrets, refunds, store credit, gift cards | Those have no route under the API, and an admin cookie means nothing there, as a token means nothing in the admin. Each route names its scope; a test fails if a route is added without one. Gift card products cannot be changed, and prices of BTC-priced and pay-what-you-want products stay in the admin. | `src/routes/adminApi.ts` | `test/api-tokens.test.ts` "every endpoint asks for its own scope", "nothing else is there" |
+| Buyer data leaves through the API | Order answers come from a query that names its columns; buyer name, email, address, phone, note, tracking and receipt data are not selected, so nothing sealed is opened. Only the country (plain already, and in webhooks) is given. | `src/routes/adminApi.ts` (`ORDER_SQL`) | `test/api-tokens.test.ts` "never who bought it" |
+| A change overwrites a sale, or leaves no trace | Stock is changed relative to the row or only from the expected count, and products only from the version that was read, in one batch with the guard and the log line: a clash or a failed log rolls all of it back. A new cache version goes in the same batch. | `src/routes/adminApi.ts`, `migrations/0066_api_tokens.sql` | `test/api-tokens.test.ts` "a change is logged with it or not made" |
 
 ### TB2: Staff → Access → admin
 

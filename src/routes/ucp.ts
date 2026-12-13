@@ -12,6 +12,7 @@ import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../types';
 import { CURRENCY, loadProducts } from '../core/catalog';
 import { readShopStock } from '../core/stock';
+import { readCapped } from '../core/http';
 import { claimIpSlot } from '../core/placeOrder';
 import { SHOP_URL } from '../core/store';
 import { CAP_LOOKUP, CAP_SEARCH, getProduct, lookup, MAX_LOOKUP_IDS, profile, search, UCP_PATH, UCP_VERSION, type Catalog } from '../core/ucp';
@@ -34,26 +35,6 @@ function closed(c: Context<AppEnv>): Response | null {
 /** True for the requests this router answers, so index.tsx skips loading the theme for them (and only them). */
 export const isUcpCall = (method: string, path: string) =>
   ((method === 'GET' || method === 'HEAD') && path === '/.well-known/ucp') || (method === 'POST' && /^\/ucp\/catalog\/(search|lookup|product)$/.test(path));
-
-/** The body as text, or null when it is over `max` bytes. Stops reading at the limit, so a huge body is never buffered. */
-async function readCapped(req: Request, max: number): Promise<string | null> {
-  if (Number(req.headers.get('content-length') ?? 0) > max) return null;
-  if (!req.body) return '';
-  const reader = req.body.getReader();
-  const parts: Uint8Array[] = [];
-  let n = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    n += value.byteLength;
-    if (n > max) { await reader.cancel().catch(() => {}); return null; }
-    parts.push(value);
-  }
-  const all = new Uint8Array(n);
-  let at = 0;
-  for (const p of parts) { all.set(p, at); at += p.byteLength; }
-  return new TextDecoder().decode(all);
-}
 
 ucp.get('/.well-known/ucp', (c) => closed(c) ?? c.json(profile(SHOP_URL), 200, { ...HEADERS, 'cache-control': 'public, max-age=60', 'access-control-allow-origin': '*' }));
 

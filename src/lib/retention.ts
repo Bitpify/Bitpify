@@ -7,6 +7,7 @@ import { mailConfigured } from './mail';
 import { closeOrder, erasePii, ERASED, ORDER_SELECT } from './orders';
 import { now } from './util';
 import { pruneCheckouts } from './checkouts';
+import { LOG_READ_DAYS } from './apiTokens';
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -119,6 +120,9 @@ export async function runRetention(env: Env, s: Settings, t = now()): Promise<Re
   done.accessLog = log.meta.changes ?? 0;
   const act = await db.prepare('DELETE FROM cms_activity WHERE at < ?').bind(t - RETENTION.accessLogDays * DAY).run();
   done.activityLog = act.meta.changes ?? 0;
+  // Admin API log (lib/apiTokens.ts): requests that only read go sooner than changes.
+  const api = await db.prepare('DELETE FROM api_token_log WHERE at < ?1 OR (change IS NULL AND at < ?2)').bind(t - RETENTION.accessLogDays * DAY, t - LOG_READ_DAYS * DAY).run();
+  done.apiLog = api.meta.changes ?? 0;
 
   // Analytics: yesterday's salt is the last one kept; hits age out.
   const a = await pruneAnalytics(db, t).catch(() => ({ salts: 0, hits: 0 }));
