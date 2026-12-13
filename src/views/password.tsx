@@ -25,7 +25,7 @@ export const PasswordPage: FC<{
   editor?: boolean;
   flash?: { kind: string; msg: string } | null;
 }> = ({ settings, theme, next, error, editor, flash }) => {
-  const ctx: RenderCtx = { theme, settings, customer: null, editor, password: { next, error } };
+  const ctx: RenderCtx = { theme, settings, customer: null, editor, turnstileKey: '', password: { next, error } };
   return (
     <html lang={currentLang()} class={editor ? 't-editor' : undefined}>
       <StoreHead title={`Opening soon · ${settings.store_name}`} theme={theme} noindex editor={editor} />

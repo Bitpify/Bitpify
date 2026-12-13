@@ -400,7 +400,7 @@ export const StoreLayout: FC<{
   policies?: { path: string; title: string }[];
   children?: Child;
 }> = ({ title, settings, customer, theme, editor, flash, turnstile, description, image, noindex = true, canonical, ogType, jsonLd, active, sections, policies, children }) => {
-  const ctx = { theme, settings, customer, active, editor, policies };
+  const ctx = { theme, settings, customer, active, editor, policies, turnstileKey: '' }; // header and footer have no forms that need it
   const lang = currentLang();
   return (
     <html lang={lang} class={editor ? 't-editor' : undefined} data-number-locale={lang === 'en' ? undefined : numberLocale(lang)}>

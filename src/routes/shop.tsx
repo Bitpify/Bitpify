@@ -115,7 +115,7 @@ shop.get('/', async (c) => {
   const [blogs, posts] = wantsPosts ? await Promise.all([loadBlogs(c.env.DB), loadArticles(c.env.DB, { live: true, limit: 50 })]) : [[], { articles: [] }];
   const ctx = {
     theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor, products: d.products, stock: d.stock, rate: d.rate, collections,
-    blogs, articles: posts.articles,
+    blogs, articles: posts.articles, turnstileKey: turnstileKey(c),
   };
   return page(c, c.var.settings.store_name, <>
     <GroupSections group="home" ctx={ctx} />
@@ -406,22 +406,27 @@ shop.post('/contact', async (c) => {
     email: one(f.email).trim().slice(0, 254),
     message: one(f.message).replace(/\r\n?/g, '\n').trim().slice(0, MAX_CONTACT_MESSAGE),
   };
+  // Where to go afterwards. A form shown again after an error posts from /contact itself, so it carries the first page along.
+  const returnTo = (() => {
+    let path = one(f.back);
+    if (!path) {
+      try {
+        const u = new URL(c.req.header('referer') ?? '');
+        if (u.origin === new URL(c.req.url).origin) path = u.pathname + u.search;
+      } catch { /* no referrer */ }
+    }
+    path = safeNext(path);
+    // Only the form's own address (also under a language prefix): a page called /pages/contact is a fine place to return to.
+    return /^(\/[a-z]{2})?\/contact\/?(\?|$)/.test(path) ? '/' : path;
+  })();
   const fail = (field: 'email' | 'message' | 'form', text: string, status = 400) =>
     page(c, t('Contact us'), (
       <section class="section t-contact">
         <div class="page-title"><h1>{t('Contact us')}</h1></div>
-        <ContactForm siteKey={turnstileKey(c)} attempt={{ values, error: { field, text } }} />
+        <ContactForm siteKey={turnstileKey(c)} attempt={{ values, back: returnTo, error: { field, text } }} />
       </section>
     ), { noindex: true, status, sections: true });
-  const back = () => {
-    const from = c.req.header('referer');
-    try {
-      const u = new URL(from ?? '');
-      if (u.origin === new URL(c.req.url).origin) return c.redirect(u.pathname + u.search, 303);
-    } catch { /* no referrer */ }
-    return c.redirect('/', 303);
-  };
-  const sent = () => { flash(c, 'ok', t('Thanks, your message has been sent.')); return back(); };
+  const sent = () => { flash(c, 'ok', t('Thanks, your message has been sent.')); return c.redirect(returnTo, 303); };
   if (one(f.website)) return sent(); // bots: say thanks, send nothing
   if (!isEmail(values.email)) return fail('email', t('Enter the email address we can answer you at.'));
   if (!values.message) return fail('message', t('Write a message first.'));
