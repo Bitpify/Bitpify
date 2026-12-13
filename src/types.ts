@@ -333,6 +333,8 @@ export interface Settings {
   html_cache_version: string;
   /** 1 = answer AI shopping agents' UCP catalog requests (routes/ucp.ts, docs/ucp.md). Off by default. */
   ucp_catalog: number;
+  /** 1 = publish the product feed for shopping services (routes/productFeed.ts, docs/product-feed.md). Off by default. */
+  product_feed: number;
   /** Storefront language without a URL prefix (i18n/languages.ts code). */
   default_language: string;
   /** Other storefront languages that are on, comma-separated codes, each under /<code>/. Empty = one language. */

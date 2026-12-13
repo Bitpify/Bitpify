@@ -43,6 +43,7 @@ import { findRedirect } from './core/redirects';
 import { storefrontLock } from './lib/storefrontLock';
 import { storeSuspended, suspendedStore } from './lib/managed';
 import ucp, { isUcpCall } from './routes/ucp';
+import productFeed, { isFeedCall } from './routes/productFeed';
 import { htmlCache } from './lib/htmlCache';
 import { shopLanguages, t, withLang, type Lang } from './i18n/index.ts';
 import { alternates, listedInLanguages, localizable, localizeAbsolute, localizeHref, prefixFor, splitLangPath, switcherHtml } from './i18n/routing.ts';
@@ -106,8 +107,8 @@ app.use('*', async (c, next) => {
 // Storefront language (i18n/, docs/i18n.md). The fetch handler below took any /<code>/ prefix off the URL before
 // routing, so every route keeps its plain path; here the prefix is checked against the shop's languages, t() and the
 // formatters get the page language for the rest of the request, and a page in another language than the default is
-// rewritten (links, canonical, hreflang, switcher). The admin, API, webhooks, media and the agent catalog stay out of it.
-const BACK_OFFICE = /^\/(?:admin|api|health|ucp|\.well-known|email|media|download|css|speculationrules\.json)(?:\/|$)/;
+// rewritten (links, canonical, hreflang, switcher). The admin, API, webhooks, media, the agent catalog and the product feed stay out of it.
+const BACK_OFFICE = /^\/(?:admin|api|health|ucp|\.well-known|email|media|download|css|speculationrules\.json|product-feed\.xml)(?:\/|$)/;
 app.use('*', async (c, next) => {
   const asked = prefixedLang.get(c.req.raw) ?? null;
   const path = c.req.path;
@@ -179,8 +180,8 @@ app.use('*', async (c, next) => {
   const preview = previewOf(c.req.raw);
   c.set('themeEditor', !!preview);
   if (preview) c.set('theme', preview.theme);
-  else if (!(/^\/(admin|api|health)(\/|$)/.test(c.req.path) || isUcpCall(c.req.method, c.req.path))) c.set('theme', await loadLiveTheme(c.env.DB, c.var.settings));
-  c.set('policies', preview || !(/^\/(admin|api|health)(\/|$)/.test(c.req.path) || isUcpCall(c.req.method, c.req.path)) ? await policyLinks(c.env.DB) : []);
+  else if (!(/^\/(admin|api|health)(\/|$)/.test(c.req.path) || isUcpCall(c.req.method, c.req.path) || isFeedCall(c.req.method, c.req.path))) c.set('theme', await loadLiveTheme(c.env.DB, c.var.settings));
+  c.set('policies', preview || !(/^\/(admin|api|health)(\/|$)/.test(c.req.path) || isUcpCall(c.req.method, c.req.path) || isFeedCall(c.req.method, c.req.path)) ? await policyLinks(c.env.DB) : []);
   await next();
 });
 
@@ -210,6 +211,8 @@ app.get('/email/:kind{[ca]}/:owner/:id', async (c) => {
 // UCP catalog for AI shopping agents (routes/ucp.ts): server-to-server, read-only, no cookies, so no origin check.
 // It answers 404 while off or password protected and 503 while suspended, itself.
 app.route('/', ucp);
+// The product feed for shopping services (routes/productFeed.ts): public and read-only, closed the same way.
+app.route('/', productFeed);
 
 app.use('*', sameOrigin);
 // Online store password (Online store → Preferences). After the webhooks and email links above, which stay open.

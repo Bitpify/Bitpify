@@ -4316,6 +4316,45 @@ console.log('UCP catalog for AI agents (routes/ucp.ts)');
   ok((await call('search', { query: 'silver' })).status === 404, 'turned off, it stops at once');
 }
 
+console.log('Product feed (routes/productFeed.ts)');
+{
+  const F = `${W}/product-feed.xml`;
+  let r = await fetch(F);
+  ok(r.status === 404 && r.headers.get('cache-control') === 'no-store', 'the product feed is off by default');
+  let x = await admin.follow(await admin.post('/admin/theme/preferences/feed', { product_feed: '1' }));
+  ok(x.text.includes('The product feed is published') && !!one("SELECT 1 x FROM cms_activity WHERE what = 'Online store: product feed turned on'"), 'the owner turns it on; logged');
+  const get = async () => { const r = await fetch(F); return { status: r.status, headers: r.headers, text: await r.text() }; };
+  r = await get();
+  ok(r.status === 200 && r.headers.get('content-type').startsWith('application/xml') && r.headers.get('cache-control') === 'public, max-age=60' && !r.headers.get('set-cookie'), 'served as XML, cached briefly, no cookie');
+  const item = (xml, id) => xml.split('<item>').find((i) => i.includes(`<g:id>${id}</g:id>`)) ?? '';
+  const bar = item(r.text, 'silver-bar-1oz');
+  ok(/<link>https?:\/\/[^<]+\/shop\/silver-bar-1oz<\/link>/.test(bar) && /<g:image_link>https?:\/\/[^<]+<\/g:image_link>/.test(bar) && /<g:price>\d+\.\d\d EUR<\/g:price>/.test(bar), 'absolute links and a price in the store currency', bar.slice(0, 300));
+  const state = () => item(feedText, 'silver-bar-1oz').match(/<g:availability>(\w+)</)?.[1];
+  let feedText = r.text;
+  const had = one("SELECT qty v FROM stock WHERE slug = 'silver-bar-1oz'").v;
+  sql("UPDATE stock SET qty = 0 WHERE slug = 'silver-bar-1oz'");
+  sql("UPDATE cms_settings SET value = 'feed-probe-1' WHERE key = 'html_cache_version'");
+  feedText = (await get()).text;
+  ok(state() === 'out_of_stock', 'sold out is said as sold out', String(state()));
+  sql(`UPDATE stock SET qty = ${had} WHERE slug = 'silver-bar-1oz'`);
+  sql("UPDATE products SET status = 'draft' WHERE slug = 'silver-bar-1oz'");
+  sql("UPDATE cms_settings SET value = 'feed-probe-2' WHERE key = 'html_cache_version'");
+  ok(!(await get()).text.includes('silver-bar-1oz'), 'a draft product is not in it');
+  sql("UPDATE products SET status = 'active' WHERE slug = 'silver-bar-1oz'");
+  sql("UPDATE cms_settings SET value = 'feed-probe-3' WHERE key = 'html_cache_version'");
+  sql("INSERT INTO cms_settings(key, value) VALUES ('storefront_lock', '1') ON CONFLICT(key) DO UPDATE SET value = '1'");
+  r = await get();
+  ok(r.status === 404 && !r.text.includes('<item>'), 'a password-protected store publishes no feed');
+  sql("UPDATE cms_settings SET value = '0' WHERE key = 'storefront_lock'");
+  ok((await fetch(`${W}/fr/product-feed.xml`)).status === 404, 'there is one feed, without a language prefix');
+  const codes = [];
+  for (let i = 0; i < 31; i++) codes.push((await fetch(F)).status);
+  ok(codes.includes(429) && codes.slice(codes.indexOf(429)).every((c) => c === 429), 'past 30 requests a minute from one IP: 429', codes.join(','));
+  sql(`DELETE FROM cms_login_attempts WHERE key LIKE 'feed%'`);
+  await admin.post('/admin/theme/preferences/feed', {});
+  ok((await get()).status === 404, 'turned off, it stops at once');
+}
+
 console.log('Languages (src/i18n)');
 {
   const P = '/shop/silver-bar-1oz';
