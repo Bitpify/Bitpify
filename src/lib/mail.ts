@@ -13,6 +13,7 @@ import { explorerUrl, txidList } from './txid';
 import type { PickupView } from './pickup';
 import { shopLanguages, t, withLang } from '../i18n/index.ts';
 import { isLang, type Lang } from '../i18n/languages.ts';
+import { orderDiscounts } from '../core/discounts';
 
 /*
  * Languages (docs/i18n.md):
@@ -135,7 +136,7 @@ function itemsTable(o: OrderView, lines: OrderLine[]) {
   const rows = lines
     .map((l) => `<tr><td style="padding:6px 0">${esc(l.name)} × ${l.quantity}${l.chosen_amount != null ? `<br><span style="color:#71717a">${th('Your price: {price} each', { price: esc(chosenAmountText(l) ?? '') })}</span>` : ''}</td><td align="right">${money(l.line_cents)}</td></tr>`)
     .join('');
-  const disc = o.discount_cents ? row(`${esc(t('Discount'))}${o.discount_title ? ` (${esc(o.discount_title)})` : ''}`, `−${money(o.discount_cents)}`) : '';
+  const disc = orderDiscounts(o).map((d) => row(`${esc(t('Discount'))}${d.title ? ` (${esc(d.title)})` : ''}`, d.freeShipping ? esc(t('Free shipping')) : `−${money(d.amountCents)}`)).join('');
   const tip = o.tip_cents ? row(esc(t('Tip')), money(o.tip_cents)) : '';
   const ship = o.shipping_cents != null ? row(esc(t('Shipping')), money(o.shipping_cents)) : '';
   const vat = o.vat_rate_bps

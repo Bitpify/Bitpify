@@ -348,7 +348,7 @@ export const CartDrawer: FC<{ scheme: string }> = ({ scheme }) => (
         <div class="cd-lines" data-drawer-lines></div>
       </div>
       <footer class="cd-foot" data-drawer-foot hidden>
-        <div class="cd-row" data-drawer-discount hidden><span data-drawer-discount-label>{t('Discount')}</span><span data-drawer-discount-fiat></span></div>
+        <div data-drawer-discount hidden></div>
         <div class="cd-row cd-total"><span>{t('Total')}</span><b data-drawer-total></b></div>
         <p class="hint">{t('Shipping is quoted with the invoice.')}</p>
         <a class="btn btn-primary sf-block" href="/shop/checkout">{t('Checkout')}</a>

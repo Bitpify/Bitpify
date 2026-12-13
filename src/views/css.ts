@@ -752,6 +752,7 @@ input[aria-invalid=true],textarea[aria-invalid=true]{border-color:var(--bad) !im
 .discount-entry input{flex:1;height:42px;text-transform:uppercase;background:var(--bg)}
 .discount-entry .btn{height:42px}
 .discount-tag{display:inline-flex;align-items:center;gap:10px;margin:10px 0 0;padding:4px 6px 4px 12px;border-radius:var(--badge-radius,999px);background:var(--accent-soft);color:var(--accent-2);font-weight:700;font-size:13px;letter-spacing:.04em}
+.discount-tags{display:flex;flex-wrap:wrap;gap:0 8px}
 .sub-lines{display:flex;flex-direction:column;gap:6px;margin-bottom:12px;font-size:15px}
 .discount-line span:last-child,.summary-discount span:last-child{color:var(--accent-2);font-weight:600}
 .free-ship{color:var(--accent-2) !important;font-weight:600}

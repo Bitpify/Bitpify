@@ -497,3 +497,33 @@ test("returns can't exceed what was bought, and restock in the same batch", asyn
   await assert.rejects(recordReturn(db, o.id, { lines: [{ slug: WHITE, quantity: 0 }], reason: "other", note: "", restock: false, refundCents: 0, author: "t" }), /at least one/);
   await assert.rejects(recordReturn(db, o.id, { lines: [{ slug: WHITE, quantity: 1 }], reason: "bogus" as any, note: "", restock: false, refundCents: 0, author: "t" }), /reason/);
 });
+
+test("several discounts are claimed together or not at all, recorded on the order, and re-capped when it is edited", async () => {
+  const now = Date.now();
+  const insert = async (title: string, limit: number | null) => (await db.prepare(
+    `INSERT INTO discounts (method, code, title, type, value_kind, value, usage_limit, starts_at, active, created_at, updated_at)
+     VALUES ('code', ?1, ?1, 'order', 'fixed', 500, ?2, 0, 1, ?3, ?3) RETURNING id`,
+  ).bind(title, limit, now).first<{ id: number }>())!.id;
+  const [a, b] = [await insert("STACK-A", null), await insert("STACK-B", 1)];
+  const use = (id: number, title: string, usageLimit: number | null, amountCents: number) => ({ id, title, code: title, amountCents, freeShipping: false, usageLimit, oncePerCustomer: false });
+  const discounts = [use(a, "STACK-A", null, 5000), use(b, "STACK-B", 1, 2000)];
+  try {
+    const first = await reserveOrder(db, { id: createOrderId(), ...buyer, lines: [{ slug: WHITE, quantity: 2 }], discounts });
+    assert.equal(first.discountCents, 7000);
+    await assert.rejects(reserveOrder(db, { id: createOrderId(), ...buyer, lines: [{ slug: WHITE, quantity: 1 }], discounts }), (e: unknown) => e instanceof StockError && e.code === "discount");
+    assert.equal(await orderCount(), 1);
+    const uses = async () => (await db.prepare(`SELECT discount_id, amount_cents FROM discount_redemptions ORDER BY discount_id`).all()).results;
+    assert.deepEqual(await uses(), [{ discount_id: a, amount_cents: 5000 }, { discount_id: b, amount_cents: 2000 }], "the refused order claimed nothing, not even the unlimited one");
+    const stored = async () => JSON.parse((await db.prepare(`SELECT discount_lines FROM orders WHERE id = ?1`).bind(first.id).first<{ discount_lines: string }>())!.discount_lines);
+    assert.deepEqual((await stored()).map((r: { title: string; amountCents: number }) => [r.title, r.amountCents]), [["STACK-A", 5000], ["STACK-B", 2000]]);
+    const edited = await editReservedOrder(db, first.id, [{ slug: WHITE, quantity: 1 }]); // 5900
+    assert.equal(edited.discountCents, 5900);
+    assert.deepEqual((await stored()).map((r: { amountCents: number }) => r.amountCents), [5000, 900]);
+    assert.deepEqual(await uses(), [{ discount_id: a, amount_cents: 5000 }, { discount_id: b, amount_cents: 900 }]);
+    await restoreOrder(db, first.id, "cancelled");
+    await reserveOrder(db, { id: createOrderId(), ...buyer, lines: [{ slug: WHITE, quantity: 2 }], discounts });
+  } finally {
+    await db.prepare(`DELETE FROM discount_redemptions`).run();
+    await db.prepare(`DELETE FROM discounts`).run();
+  }
+});

@@ -412,6 +412,7 @@ export const pt: Record<string, string> = {
   "Related products appear once your catalog has similar items.": "Os produtos relacionados aparecem quando o seu catálogo tiver artigos semelhantes.",
   "Remove": "Remover",
   "Remove the discount code": "Remover o código de desconto",
+  "You can use up to {n} discount codes on one order.": "Pode usar até {n} códigos de desconto por encomenda.",
   "Removes your login, saved addresses and newsletter subscription. Order records we must keep for accounting stay.": "Remove o seu início de sessão, as moradas guardadas e a subscrição da newsletter. Os registos de encomendas que devemos manter por motivos contabilísticos permanecem.",
   "Renewal {order} is waiting for payment.": "A renovação {order} aguarda pagamento.",
   "Reply from {store}": "Resposta de {store}",

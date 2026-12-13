@@ -3,11 +3,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chooseDiscounts, describe, discountStatus, evaluate, normalizeCode, CODE_RE, type CartLine, type Discount } from "../src/core/discounts.ts";
+import { canCombine, capDiscounts, chooseDiscounts, describe, discountStatus, evaluate, normalizeCode, orderDiscounts, CODE_RE, type CartLine, type Discount } from "../src/core/discounts.ts";
+import { parseCodes } from "../src/core/placeOrder.ts";
 import { fromTzInput, resolveShopTz, toTzInput } from "../src/core/time.ts";
 
 const NOW = Date.UTC(2026, 10, 22, 12);
+const NONE = { product: false, order: false, shipping: false };
+const ALL = { product: true, order: true, shipping: true };
+const SHIPS = { ...NONE, shipping: true };
 const disc = (over: Partial<Discount>): Discount => ({
+  // What the migration gives an existing discount.
+  combines: over.type === "shipping" ? { product: true, order: true, shipping: false } : SHIPS,
   id: 1, method: "code", code: "SAVE10", title: "SAVE10", type: "order", valueKind: "percent", value: 10,
   targets: { kind: "all", ids: [] }, buyTargets: { kind: "all", ids: [] }, buyQty: 1, getQty: 1, maxUsesPerOrder: null,
   minKind: "none", minValue: 0, usageLimit: null, oncePerCustomer: false, startsAt: NOW - 1000, endsAt: null, active: true, ...over,
@@ -69,23 +75,123 @@ test("minimums, dates and limits", () => {
   assert.equal(once.ok ? "" : once.reason, "You’ve already used this discount.");
 });
 
-test("one amount discount wins; free shipping stacks", () => {
-  const auto5 = disc({ id: 2, method: "automatic", code: null, title: "Auto 5", value: 5 });
+const pick = (all: Discount[], codes: string[], lines = cart, shipping: number | null = null) => {
+  const r = chooseDiscounts(all, codes, lines, NOW, {}, shipping);
+  return { ...r, got: Object.fromEntries(r.applied.map((a) => [a.discount.id, a.amountCents])), message: r.errors[0]?.message ?? null };
+};
+const auto = (id: number, over: Partial<Discount>) => disc({ id, method: "automatic", code: null, title: `Auto ${id}`, ...over });
+const coded = (id: number, code: string, over: Partial<Discount>) => disc({ id, code, title: code, ...over });
+
+test("without combining, one amount discount wins and free shipping stacks, as before", () => {
+  const auto5 = auto(2, { value: 5 });
   const code10 = disc({ id: 3 });
-  const ship = disc({ id: 4, method: "automatic", code: null, title: "Free ship", type: "shipping" });
+  const ship = auto(4, { type: "shipping" });
   const all = [auto5, code10, ship];
-  const none = chooseDiscounts(all, null, cart, NOW);
-  assert.equal(none.amount?.discount.id, 2);
-  assert.equal(none.shipping?.discount.id, 4);
-  const withCode = chooseDiscounts(all, "SAVE10", cart, NOW);
-  assert.equal(withCode.amount?.discount.id, 3, "the bigger one");
-  assert.equal(withCode.amount?.amountCents, 3670);
-  assert.equal(withCode.codeError, null);
-  const weak = chooseDiscounts([disc({ id: 5, method: "automatic", code: null, value: 20 }), code10], "SAVE10", cart, NOW);
-  assert.equal(weak.amount?.discount.id, 5, "the automatic discount saves more, so it stays");
-  assert.match(String(weak.codeError), /can’t be combined with SAVE10|which saves more/, "and the buyer is told the code wasn't used");
-  assert.equal(chooseDiscounts(all, "NOPE", cart, NOW).codeError, "This code isn’t valid.");
-  assert.match(String(chooseDiscounts([disc({ minKind: "amount", minValue: 99_999_00 })], "SAVE10", cart, NOW).codeError), /Spend/);
+  assert.deepEqual(pick(all, []).got, { 2: 1835, 4: 0 });
+  const withCode = pick(all, ["SAVE10"]);
+  assert.deepEqual(withCode.got, { 3: 3670, 4: 0 }, "the bigger one");
+  assert.equal(withCode.message, null);
+  const weak = pick([auto(5, { value: 20 }), code10], ["SAVE10"]);
+  assert.deepEqual(weak.got, { 5: 7340 }, "the automatic discount saves more, so it stays");
+  assert.match(String(weak.message), /can’t be combined with Auto 5, which saves more/, "and the buyer is told the code wasn't used");
+  assert.equal(pick(all, ["NOPE"]).message, "This code isn’t valid.");
+  assert.match(String(pick([disc({ minKind: "amount", minValue: 99_999_00 })], ["SAVE10"]).message), /Spend/);
+  assert.deepEqual(pick([auto(2, { value: 10 }), coded(3, "TIE", { value: 10 })], ["TIE"]).got, { 3: 3670 }, "a code wins a tie");
+  assert.deepEqual(pick([auto(2, { value: 10 }), auto(3, { value: 10 })], []).got, { 2: 3670 }, "else the oldest");
+});
+
+test("two discounts combine only when both allow it", () => {
+  const a = coded(1, "A", { combines: { ...NONE, order: true } });
+  const oneSided = coded(2, "B", { value: 5, combines: NONE });
+  assert.equal(canCombine(a, oneSided), false);
+  assert.deepEqual(pick([a, oneSided], ["A", "B"]).got, { 1: 3670 });
+  assert.match(String(pick([a, oneSided], ["A", "B"]).message), /can’t be combined with A/);
+  const both = coded(2, "B", { value: 5, combines: { ...NONE, order: true } });
+  assert.deepEqual(pick([a, both], ["A", "B"]).got, { 1: 3670, 2: 1835 }, "order discounts each on the same subtotal, not compounded");
+  assert.equal(canCombine(auto(1, { type: "shipping", combines: ALL }), auto(2, { type: "shipping", combines: ALL })), false, "never two free shippings");
+});
+
+test("product discounts come first; the order discount is on what is left", () => {
+  const product = auto(1, { type: "products", value: 50, targets: { kind: "products", ids: ["silver-bar"] }, combines: ALL }); // 5900 off
+  const order = auto(2, { value: 10, combines: ALL });
+  assert.deepEqual(pick([order, product], []).got, { 1: 5900, 2: 3080 }, "10% of 36700 - 5900");
+  const fixed = auto(2, { valueKind: "fixed", value: 35_000, combines: ALL });
+  const r = pick([fixed, product], []);
+  assert.deepEqual(r.got, { 1: 5900, 2: 30800 }, "never below zero");
+  assert.deepEqual(pick([auto(2, { valueKind: "fixed", value: 999_999, combines: ALL }), product], []).got, { 2: 36700 }, "a discount that adds nothing is not used up");
+});
+
+test("at most one product discount per line", () => {
+  const all10 = auto(1, { type: "products", value: 10, combines: ALL });
+  const gold40 = auto(2, { type: "products", value: 40, targets: { kind: "products", ids: ["gold-chip"] }, combines: ALL });
+  // The gold chip takes 40%, not 40% and 10%; the silver bars still get the 10%.
+  assert.deepEqual(pick([all10, gold40], []).got, { 1: 1180, 2: 9960 });
+  const also = auto(3, { type: "products", value: 30, targets: { kind: "products", ids: ["gold-chip"] }, combines: ALL });
+  assert.deepEqual(pick([gold40, also], []).got, { 2: 9960 }, "the same line: only the better one");
+  const fixed = auto(1, { type: "products", valueKind: "fixed", value: 1000, combines: ALL });
+  assert.deepEqual(pick([fixed, gold40], []).got, { 1: 1000, 2: 9960 }, "a fixed amount claims only the lines it needs");
+});
+
+test("buy X get Y does not discount a line another product discount took", () => {
+  const lines = [line("a", 3000, 1), line("b", 1000, 1)];
+  const free = auto(1, { type: "bxgy", value: 100, buyQty: 1, getQty: 1, combines: ALL });
+  const half = auto(2, { type: "products", value: 50, targets: { kind: "products", ids: ["b"] }, combines: ALL });
+  assert.deepEqual(pick([free, half], [], lines).got, { 1: 1000 }, "b free beats b half off, never both");
+  const halfA = auto(2, { type: "products", value: 50, targets: { kind: "products", ids: ["a"] }, combines: ALL });
+  assert.deepEqual(pick([free, halfA], [], lines).got, { 1: 1000, 2: 1500 }, "the bought item may carry its own");
+});
+
+test("several codes: the best allowed set, the same whatever the order", () => {
+  const all = [
+    coded(1, "P", { type: "products", value: 20, combines: ALL }),
+    coded(2, "O", { value: 10, combines: ALL }),
+    coded(3, "BIG", { value: 25, combines: NONE }),
+    auto(4, { type: "shipping", combines: ALL }),
+  ];
+  const r = pick(all, ["P", "O", "BIG"]);
+  // 20% + 10% of the rest = 28% beats 25% alone; BIG is reported.
+  assert.deepEqual(r.got, { 1: 7340, 2: 2936, 4: 0 });
+  assert.deepEqual(r.errors.map((e) => e.code), ["BIG"]);
+  assert.deepEqual(pick([...all].reverse(), ["BIG", "O", "P"]).got, r.got);
+});
+
+test("free shipping that doesn't combine is weighed against what it would save", () => {
+  const ship = coded(1, "SHIP", { type: "shipping", combines: NONE });
+  const ten = auto(2, { value: 10, combines: NONE });
+  const cheap = pick([ship, ten], ["SHIP"], cart, 500);
+  assert.deepEqual(cheap.got, { 2: 3670 });
+  assert.match(String(cheap.message), /can’t be combined with Auto 2/);
+  assert.deepEqual(pick([ship, ten], ["SHIP"], cart, 5000).got, { 1: 0 });
+  const unknown = pick([ship, ten], ["SHIP"], cart, null);
+  assert.deepEqual([unknown.got, unknown.waiting, unknown.errors], [{ 2: 3670 }, ["SHIP"], []], "before a country is picked the code waits");
+});
+
+test("very many automatic discounts that all combine still answer", () => {
+  const many = Array.from({ length: 200 }, (_, i) => auto(i + 1, { value: 1, combines: ALL }));
+  const r = pick(many, []);
+  assert.equal(r.applied.length, 10);
+  assert.equal(Object.values(r.got).reduce((n, v) => n + v, 0), 10 * 367);
+});
+
+test("an order's discount rows are capped to what was taken off", () => {
+  const rows = [
+    { id: null, title: "Subscribe and save", code: null, amountCents: 500, freeShipping: false },
+    { id: 1, title: "A", code: "A", amountCents: 800, freeShipping: false },
+    { id: 2, title: "B", code: "B", amountCents: 100, freeShipping: false },
+    { id: 3, title: "Ship", code: null, amountCents: 0, freeShipping: true },
+  ];
+  assert.deepEqual(capDiscounts(rows, 1000).map((r) => [r.title, r.amountCents]), [["Subscribe and save", 500], ["A", 500], ["Ship", 0]]);
+  assert.deepEqual(orderDiscounts({ discount_cents: 300, discount_title: "OLD" }), [{ title: "OLD", amountCents: 300, freeShipping: false }], "orders from before");
+  assert.deepEqual(orderDiscounts({ discount_cents: 0 }), []);
+});
+
+test("a checkout takes up to five codes", () => {
+  assert.deepEqual(parseCodes(["a-1", "A-1 ", "b-2"], "c-3"), ["A-1", "B-2", "C-3"]);
+  assert.deepEqual(parseCodes(undefined, ""), []);
+  assert.deepEqual(parseCodes(["AAA", "BBB", "CCC", "DDD", "EEE"], "AAA")?.length, 5);
+  assert.equal(parseCodes(["AAA", "BBB", "CCC", "DDD", "EEE", "FFF"], undefined), null);
+  assert.equal(parseCodes(["NO;DROP"], undefined), null);
+  assert.equal(parseCodes("AAA", undefined), null);
 });
 
 test("descriptions read like Shopify's", () => {

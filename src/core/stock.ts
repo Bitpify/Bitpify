@@ -21,6 +21,7 @@
 
 import { type Indexer, rowAad, type Sealer, seal } from "./seal.ts";
 import { orderVat, orderVatAdded } from "./vat.ts";
+import { capDiscounts, parseOrderDiscounts } from "./discounts.ts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { chosenPrice, CURRENCY, getProducts, purchaseKeys, resolveKey, splitKey, type PriceUnit, type Product } from "./catalog.ts";
 import { PWYW_HARD_MAX, tipCap, TIP_PERCENT_RANGE } from "./pwyw.ts";
@@ -82,7 +83,7 @@ export type ReserveOrderInput = {
    * recorded as a redemption in the same batch; a usage limit reached in the
    * meantime aborts the whole order with code "discount".
    */
-  discounts?: { id: number; amountCents: number; freeShipping: boolean; title: string; usageLimit: number | null; oncePerCustomer: boolean }[];
+  discounts?: { id: number; amountCents: number; freeShipping: boolean; title: string; code?: string | null; usageLimit: number | null; oncePerCustomer: boolean }[];
   /**
    * Price reductions that are not discount codes or automatic discounts, such
    * as a subscription's "subscribe and save" (lib/subscriptions.ts). They count
@@ -363,6 +364,11 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
   }
   const totalCents = subtotalCents - discountCents + tipCents;
   const freeShipping = discounts.some((d) => d.freeShipping);
+  // What the order got, one row per discount, adding up to discountCents.
+  const discountRows = capDiscounts([
+    ...extra.map((d) => ({ id: null, title: d.title, code: null, amountCents: d.amountCents, freeShipping: false })),
+    ...discounts.map((d) => ({ id: d.id, title: d.title, code: d.code ?? null, amountCents: d.amountCents, freeShipping: d.freeShipping })),
+  ], discountCents);
   const discountTitle = [...extra, ...discounts].filter((d) => d.amountCents > 0).map((d) => d.title).join(", ").slice(0, 200) || null;
   const now = new Date().toISOString();
 
@@ -401,8 +407,8 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
            ack_pay_invoiced, ack_read_pay_page, ack_optional,
            created_at, updated_at, receipt_sha256, receipt_expires_at,
            buyer_pii, buyer_email_idx, subtotal_cents, discount_cents, discount_title, free_shipping, shipping_rate, shipping_quote_cents,
-            vat_rate_bps, vat_cents, vat_mode, tip_cents, tip_max_pct, shipping_kind, shipping_rate_id, pickup_code_idx, lang
-         ) VALUES (?1, ?2, ?20, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16, ?17, ?18, ?19, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35)`,
+            vat_rate_bps, vat_cents, vat_mode, tip_cents, tip_max_pct, shipping_kind, shipping_rate_id, pickup_code_idx, lang, discount_lines
+         ) VALUES (?1, ?2, ?20, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16, ?17, ?18, ?19, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36)`,
       )
       .bind(
         input.id,
@@ -440,6 +446,7 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
         input.shipping?.rateId ?? null,
         pickupIdx,
         input.lang && /^[a-z]{2}$/.test(input.lang) ? input.lang : null,
+        discountRows.length ? JSON.stringify(discountRows) : null,
       ),
   ];
 
@@ -594,9 +601,9 @@ export async function editReservedOrder(
 ): Promise<{ subtotalCents: number; discountCents: number; totalCents: number; lines: ReservedOrder["lines"] }> {
   if (!isOrderId(orderId)) throw new StockError("invalid", "Unknown order.");
   const current = await db
-    .prepare("SELECT status, discount_cents, shipping_quote_cents, vat_rate_bps, vat_mode, tip_cents, tip_max_pct FROM orders WHERE id = ?1")
+    .prepare("SELECT status, discount_cents, discount_lines, shipping_quote_cents, vat_rate_bps, vat_mode, tip_cents, tip_max_pct FROM orders WHERE id = ?1")
     .bind(orderId)
-    .first<{ status: string; discount_cents: number | null; shipping_quote_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; tip_cents: number | null; tip_max_pct: number | null }>();
+    .first<{ status: string; discount_cents: number | null; discount_lines: string | null; shipping_quote_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; tip_cents: number | null; tip_max_pct: number | null }>();
   if (!current || current.status !== "reserved") throw new StockError("invalid", "Only order requests that haven't been invoiced can be edited.");
   type OldLine = { slug: string; unit_price_cents: number; chosen_amount: number | null; chosen_unit: string | null; chosen_min: number | null; chosen_max: number | null };
   const { results: old } = await db.prepare("SELECT slug, unit_price_cents, chosen_amount, chosen_unit, chosen_min, chosen_max FROM order_lines WHERE order_id = ?1").bind(orderId).all<OldLine>();
@@ -612,6 +619,8 @@ export async function editReservedOrder(
   });
   const subtotalCents = lines.reduce((n, l) => n + l.lineCents, 0);
   const discountCents = Math.min(current.discount_cents ?? 0, subtotalCents);
+  const kept = parseOrderDiscounts(current.discount_lines);
+  const discountRows = kept && capDiscounts(kept, discountCents);
   // The buyer's tip stays, but never above its cap on the edited goods.
   const tipCents = current.tip_max_pct ? Math.min(current.tip_cents ?? 0, tipCap(subtotalCents - discountCents, current.tip_max_pct)) : 0;
   const totalCents = subtotalCents - discountCents + tipCents;
@@ -644,6 +653,15 @@ export async function editReservedOrder(
     db.prepare("UPDATE discount_redemptions SET amount_cents = MIN(amount_cents, ?2) WHERE order_id = ?1").bind(orderId, subtotalCents),
     htmlCacheBump(db),
   );
+  // The order's discount rows and each redemption's amount follow the new cap. A discount cut to nothing keeps its use.
+  if (discountRows) {
+    statements.push(db.prepare("UPDATE orders SET discount_lines = ?2 WHERE id = ?1").bind(orderId, JSON.stringify(discountRows)));
+    for (const d of kept!) {
+      if (d.id === null) continue;
+      statements.push(db.prepare("UPDATE discount_redemptions SET amount_cents = ?3 WHERE order_id = ?1 AND discount_id = ?2")
+        .bind(orderId, d.id, discountRows.find((x) => x.id === d.id)?.amountCents ?? 0));
+    }
+  }
   try {
     await db.batch(statements);
   } catch (error) {

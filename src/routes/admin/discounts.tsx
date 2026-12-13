@@ -8,7 +8,7 @@ import type { AppEnv } from '../../types';
 import { flash } from '../../lib/auth';
 import { loadProducts } from '../../core/catalog';
 import { loadCollections } from '../../core/collections';
-import { CODE_RE, describe, discountStatus, normalizeCode, rowToDiscount, type Discount, type DiscountType, type Target } from '../../core/discounts';
+import { CODE_RE, describe, discountStatus, normalizeCode, rowToDiscount, type Combines, type Discount, type DiscountClass, type DiscountType, type Target } from '../../core/discounts';
 import { centsToInput, fmtDate, fromTzInput, money, parseMoney, SHOP_TZ, str, toTzInput } from '../../lib/util';
 import { Icon, PageHeader } from '../../views/ui';
 import { render, who, logActivity } from './common';
@@ -42,12 +42,25 @@ type Form = {
   type: DiscountType; method: string; code: string; title: string; valueKind: string; value: string;
   targetKind: string; targetIds: string[]; buyKind: string; buyIds: string[]; buyQty: string; getQty: string; getValue: string; maxUses: string;
   minKind: string; minValue: string; usageLimit: string; oncePerCustomer: boolean; startsAt: string; endsAt: string; active: boolean;
+  combines: Combines;
 };
+
+const CLASSES: { value: DiscountClass; label: string }[] = [
+  { value: 'product', label: 'Product discounts' },
+  { value: 'order', label: 'Order discounts' },
+  { value: 'shipping', label: 'Free shipping discounts' },
+];
+/** A free shipping discount can't combine with another one. */
+const combinable = (type: DiscountType) => CLASSES.filter((x) => !(type === 'shipping' && x.value === 'shipping'));
+const combinesText = (d: Pick<Discount, 'type' | 'combines'>) =>
+  combinable(d.type).filter((x) => d.combines[x.value]).map((x) => x.label.toLowerCase()).join(', ');
 
 const blank = (type: DiscountType): Form => ({
   type, method: 'code', code: '', title: '', valueKind: 'percent', value: '', targetKind: 'all', targetIds: [], buyKind: 'all', buyIds: [],
   buyQty: '1', getQty: '1', getValue: '100', maxUses: '1', minKind: 'none', minValue: '', usageLimit: '', oncePerCustomer: false,
   startsAt: toTzInput(Date.now()), endsAt: '', active: true,
+  // Ticked as discounts always behaved: one amount discount, plus free shipping.
+  combines: { product: type === 'shipping', order: type === 'shipping', shipping: type !== 'shipping' },
 });
 
 const toForm = (d: Discount): Form => ({
@@ -57,7 +70,7 @@ const toForm = (d: Discount): Form => ({
   buyQty: String(d.buyQty), getQty: String(d.getQty), getValue: d.type === 'bxgy' ? String(d.value) : '100', maxUses: d.maxUsesPerOrder === null ? '' : String(d.maxUsesPerOrder),
   minKind: d.minKind, minValue: d.minKind === 'amount' ? centsToInput(d.minValue) : d.minKind === 'quantity' ? String(d.minValue) : '',
   usageLimit: d.usageLimit === null ? '' : String(d.usageLimit), oncePerCustomer: d.oncePerCustomer,
-  startsAt: toTzInput(d.startsAt), endsAt: toTzInput(d.endsAt), active: d.active,
+  startsAt: toTzInput(d.startsAt), endsAt: toTzInput(d.endsAt), active: d.active, combines: d.combines,
 });
 
 const list = (v: unknown) => (Array.isArray(v) ? v : v === undefined ? [] : [v]).map((x) => String(x)).filter(Boolean).slice(0, 100);
@@ -72,6 +85,7 @@ async function readForm(c: Context<AppEnv>, type: DiscountType): Promise<Form> {
     buyQty: one('buy_qty', 6), getQty: one('get_qty', 6), getValue: one('get_value', 6), maxUses: one('max_uses', 6),
     minKind: one('min_kind', 10), minValue: one('min_value', 20), usageLimit: one('usage_limit', 10), oncePerCustomer: !!b.once_per_customer,
     startsAt: one('starts_at', 30), endsAt: one('ends_at', 30), active: one('active', 3) !== '0',
+    combines: { product: !!b.combines_product, order: !!b.combines_order, shipping: type !== 'shipping' && !!b.combines_shipping },
   };
 }
 
@@ -79,7 +93,7 @@ type Row = {
   method: 'code' | 'automatic'; code: string | null; title: string; type: DiscountType; value_kind: 'percent' | 'fixed'; value: number;
   targets: string; buy_targets: string; buy_qty: number; get_qty: number; max_uses_per_order: number | null;
   min_kind: 'none' | 'amount' | 'quantity'; min_value: number; usage_limit: number | null; once_per_customer: number;
-  starts_at: number; ends_at: number | null; active: number;
+  starts_at: number; ends_at: number | null; active: number; combines_product: number; combines_order: number; combines_shipping: number;
 };
 
 const int = (v: string, lo: number, hi: number) => (/^\d+$/.test(v.trim()) && +v >= lo && +v <= hi ? +v : null);
@@ -163,6 +177,7 @@ function validate(f: Form, known: { products: Set<string>; collections: Set<stri
       method, code, title, type: f.type, value_kind: valueKind, value, targets: JSON.stringify(targets), buy_targets: JSON.stringify(buyTargets),
       buy_qty: buyQty, get_qty: getQty, max_uses_per_order: maxUses, min_kind: minKind, min_value: minValue, usage_limit: usageLimit,
       once_per_customer: f.oncePerCustomer ? 1 : 0, starts_at: startsAt, ends_at: endsAt, active: f.active ? 1 : 0,
+      combines_product: f.combines.product ? 1 : 0, combines_order: f.combines.order ? 1 : 0, combines_shipping: f.combines.shipping ? 1 : 0,
     },
   };
 }
@@ -272,6 +287,13 @@ const Fields = ({ f, opts, isNew }: { f: Form; opts: Options; isNew: boolean }) 
     </div>
 
     <div class="card">
+      <h2 class="mb-12">Combinations</h2>
+      <p class="muted mt-0">This discount can apply together with:</p>
+      {combinable(f.type).map((x) => <label class="check"><input type="checkbox" name={`combines_${x.value}`} value="1" checked={f.combines[x.value]} /> {x.label}</label>)}
+      <p class="hint mt-8">Two discounts apply together only when each allows the other. Product discounts come off first, at most one per cart line, then order discounts on what is left. Where they don't combine, the buyer gets whatever saves the most.</p>
+    </div>
+
+    <div class="card">
       <h2 class="mb-12">Active dates</h2>
       <div class="row">
         <div class="field"><label for="d-start">Start</label><input id="d-start" type="datetime-local" name="starts_at" value={f.startsAt} /></div>
@@ -300,7 +322,7 @@ r.get('/', async (c) => {
   const now = Date.now();
   return render(c, 'Discounts', 'discounts', (
     <div class="page">
-      <PageHeader title="Discounts" sub="Codes buyers type at checkout, and discounts that apply on their own. One amount discount per order, plus free shipping.">
+      <PageHeader title="Discounts" sub="Codes buyers type at checkout, and discounts that apply on their own. Discounts apply together only when both allow it; otherwise the buyer gets whatever saves the most.">
         <a class="btn btn-primary" href="/admin/discounts/new"><Icon name="plus" />Create discount</a>
       </PageHeader>
       <div class="card card-flush">
@@ -361,10 +383,11 @@ const NewPage = (c: Context<AppEnv>, f: Form, opts: Options, error?: string) => 
 ));
 
 const INSERT = `INSERT INTO discounts (method, code, title, type, value_kind, value, targets, buy_targets, buy_qty, get_qty, max_uses_per_order,
-  min_kind, min_value, usage_limit, once_per_customer, starts_at, ends_at, active, created_at, updated_at)
-  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?19)`;
+  min_kind, min_value, usage_limit, once_per_customer, starts_at, ends_at, active, combines_product, combines_order, combines_shipping, created_at, updated_at)
+  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?22)`;
 const rowBinds = (x: Row) => [x.method, x.code, x.title, x.type, x.value_kind, x.value, x.targets, x.buy_targets, x.buy_qty, x.get_qty, x.max_uses_per_order,
-  x.min_kind, x.min_value, x.usage_limit, x.once_per_customer, x.starts_at, x.ends_at, x.active];
+  x.min_kind, x.min_value, x.usage_limit, x.once_per_customer, x.starts_at, x.ends_at, x.active,
+  x.combines_product, x.combines_order, x.combines_shipping];
 
 const codeTaken = (e: unknown) => /UNIQUE/i.test(String((e as Error)?.message ?? e));
 
@@ -423,6 +446,7 @@ const EditPage = async (c: Context<AppEnv>, d: Discount, f: Form, opts: Options,
               {d.minKind === 'amount' ? <li>Minimum purchase {money(d.minValue)}</li> : d.minKind === 'quantity' ? <li>Minimum {d.minValue} items</li> : null}
               {d.usageLimit !== null ? <li>Limit of {d.usageLimit} uses in total</li> : null}
               {d.oncePerCustomer ? <li>One use per customer</li> : null}
+              <li>{combinesText(d) ? `Combines with ${combinesText(d)}` : 'Doesn’t combine with other discounts'}</li>
               <li>From {fmtDate(d.startsAt)}{d.endsAt ? ` to ${fmtDate(d.endsAt)}` : ''}</li>
             </ul>
             <div class="spread" style="margin-top:14px"><span class="muted">Used</span><b>{u?.n ?? 0}{d.usageLimit !== null ? ` / ${d.usageLimit}` : ''}</b></div>
@@ -472,9 +496,10 @@ r.post('/:id', async (c) => {
     await c.env.DB.prepare(
       `UPDATE discounts SET method = ?1, code = ?2, title = ?3, value_kind = ?4, value = ?5, targets = ?6, buy_targets = ?7, buy_qty = ?8, get_qty = ?9,
          max_uses_per_order = ?10, min_kind = ?11, min_value = ?12, usage_limit = ?13, once_per_customer = ?14, starts_at = ?15, ends_at = ?16, active = ?17,
-         updated_at = ?18 WHERE id = ?19`,
+         updated_at = ?18, combines_product = ?20, combines_order = ?21, combines_shipping = ?22 WHERE id = ?19`,
     ).bind(x.method, x.code, x.title, x.value_kind, x.value, x.targets, x.buy_targets, x.buy_qty, x.get_qty, x.max_uses_per_order, x.min_kind, x.min_value,
-      x.usage_limit, x.once_per_customer, x.starts_at, x.ends_at, x.active, Date.now(), d.id).run();
+      x.usage_limit, x.once_per_customer, x.starts_at, x.ends_at, x.active, Date.now(), d.id,
+      x.combines_product, x.combines_order, x.combines_shipping).run();
   } catch (e) {
     if (codeTaken(e)) return EditPage(c, d, f, opts, `The code ${x.code} is already in use.`);
     throw e;

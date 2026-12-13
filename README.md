@@ -205,7 +205,7 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 
 **💌 Selling and marketing**
 
-- Discount codes and automatic discounts: amount off, buy X get Y, free shipping
+- Discount codes and automatic discounts: amount off, buy X get Y, free shipping, and combinations you allow (up to 5 codes on an order)
 - Subscribe and save: every renewal gets its own Bitcoin invoice
 - Bitpify Email: block-built campaigns, scheduling and automations
 - Click counts with no open pixel; bounces unsubscribe automatically
