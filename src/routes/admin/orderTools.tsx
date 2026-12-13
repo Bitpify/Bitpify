@@ -158,8 +158,8 @@ r.post('/:id/tags/remove', async (c) => {
 // ── Refunds (BTCPay pull payment) ───────────────────────────────────────
 export const loadRefunds = (c: Context<AppEnv>, id: string) => listRefunds(c.env.DB, id);
 
-/** Refunds card: what was refunded, what is left, and (owner only) a form to refund through BTCPay. */
 export const loadExchanged = (c: Context<AppEnv>, id: string) => exchangedCents(c.env.DB, id);
+/** Refunds card: what was refunded, what is left, and (owner only) a form to refund through BTCPay. */
 
 export const RefundsCard = ({ o, rows, owner, app, exchanged = 0 }: { o: OrderView; rows: RefundRow[]; owner: boolean; app?: PaymentApp; exchanged?: number }) => {
   if (!rows.length && !canRefund(o)) return null;

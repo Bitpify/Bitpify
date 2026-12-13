@@ -240,7 +240,6 @@ export const orderReceivedEmail = inOrderLang(function orderReceivedEmail(s: Set
   };
 });
 
-/** Sent when staff decline an order request. `reason` is the note typed at the time; it is escaped and shown under the template text. */
 /** A replacement that costs nothing more (lib/exchanges.ts). A dearer one gets the invoice email instead. */
 export const exchangeEmail = inOrderLang(function exchangeEmail(s: Settings, o: OrderView, lines: OrderLine[], original: string, refund: string, href: string): Omit<Mail, 'to'> {
   const intro = t('We’re sending you a replacement for items from order {order}. It is order {id} and there is nothing to pay.', { order: original, id: o.id });
@@ -253,6 +252,7 @@ export const exchangeEmail = inOrderLang(function exchangeEmail(s: Settings, o: 
   };
 });
 
+/** Sent when staff decline an order request. `reason` is the note typed at the time; it is escaped and shown under the template text. */
 export const orderDeclinedEmail = inOrderLang(function orderDeclinedEmail(s: Settings, o: OrderView, lines: OrderLine[], reason: string): Omit<Mail, 'to'> {
   const tp = tpl(s, 'declined', vOrder(s, o));
   const note = reason.trim();

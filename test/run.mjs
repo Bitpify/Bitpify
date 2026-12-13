@@ -2947,6 +2947,10 @@ console.log('Shopper: sign in with an emailed code, return requests');
   const hidden = (page) => Object.fromEntries(['expect_due', 'expect_credit', 'seen'].map((n) => [n, (page.match(new RegExp(`name="${n}" value="(\\d+)"`)) || [])[1]]));
   let h = hidden(xp.text);
   ok(h.expect_due === '0' && redQty() === redBefore, 'exchange: the preview changes nothing', JSON.stringify(h));
+  for (const bad of [{ qty_0: '-1' }, { qty_0: '2', key_1: RED, qty_1: '-2' }]) {
+    const xb = await admin.post(`/admin/orders/${oid}/exchange`, { ...want, ...bad, ...h, step: 'confirm' });
+    ok(xb.status === 200 && redQty() === redBefore && one(`SELECT COUNT(*) n FROM order_returns WHERE order_id = '${oid}'`).n === 0, 'exchange: a negative or net-zero replacement quantity is refused', JSON.stringify(bad));
+  }
   let res = await admin.post(`/admin/orders/${oid}/exchange`, { ...want, ...h, step: 'confirm' });
   const nid = res.loc?.split('/').pop();
   ok(nid && nid !== oid && order(nid).status === 'paid' && order(nid).total_cents === 0 && order(nid).shipping_cents === 0 && redQty() === redBefore - 1, 'exchange: an equal swap makes a paid, free replacement and holds its stock', res.loc);
