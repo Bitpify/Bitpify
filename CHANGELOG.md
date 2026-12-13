@@ -2,7 +2,16 @@
 
 All notable changes to Bitpify. Versions follow [Semantic Versioning](https://semver.org/): from 1.0, a database migration that needs anything beyond `wrangler d1 migrations apply` only comes with a new major version.
 
-## Unreleased
+## 1.5.0 — 2026-12-14
+
+A bigger shop: product bundles, price breaks and wholesale prices, discounts that combine, store credit and gift cards, exchanges, changes to a paid order, collection filters, custom fields, an admin API, a product feed, a contact form and header sub-links. Anything that handles money or opens access is off until you turn it on or set it up. The money features have not had an independent security audit.
+
+### Upgrading from 1.4.1
+1. `git pull && npm ci`, then `npm run upgrade:check`.
+2. **Migrations `0058` to `0061`, `0065` to `0068` and `0070`** (all additive): run `wrangler d1 migrations apply` **before** `deploy`. The numbers 0062 to 0064 are unused.
+3. **Cloudflare rate limit:** if you added the WAF rule from README step 6 (*After the first deploy*) and will use the contact form, add `/contact` to it.
+4. **If your own tools read the data:** the orders CSV has new columns `discounts` and `tender_cents`; `order.*` webhooks can carry `tender_cents` and, on bundle lines, `components`.
+5. **Discounts** you already have keep behaving as before until you let them combine.
 
 ### Added
 - **Product bundles.** A product can be a fixed set: set quantities of other products or variants, sold at its own price (*Bundle* on the product page). It has no stock of its own; what is available is what its items allow, a sale reserves the items, and cancelling, expiry, returns, exchanges and restocking give them back. The product page lists the contents, and packing slips list what to pick. Each order records the items as they were, so editing a bundle later never moves the wrong stock. A bundle weighs its items together unless you give it a weight. Not supported: choosing your own items, a bundle inside a bundle, digital products, gift cards, pay what you want, subscriptions, pre-order items, and returning a single item of a bundle. Making a product a bundle sets its own stock count to 0. The admin API shows `bundle_items` on a bundle and `components` on an order's bundle lines, `order.*` webhooks carry `components` too, and the product CSV leaves a bundle's quantity empty (bundles are set up in the admin, not in the file). Nothing changes until you make a bundle. **Migration `0070`** (`0070_bundles.sql`, additive): run `wrangler d1 migrations apply` before `deploy`.
@@ -26,7 +35,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ### Docs
 - README roadmap: a line on what shipped since 1.0, and the UCP and pre-order items now say exactly what exists (UCP is the read-only catalog only; pre-order notes exist, deposits do not).
-- README screenshots: the 26 that show Bitpify's own logo now carry the current Receipt Coin logo in the admin header and the "Powered by" badge, replacing the old mark. The shop pages and the admin pages that run on the demo data were taken again from the current code (`npm run demo`). - The demo seed (`scripts/demo.mjs`) now adds two collections with two products each, three open payment issues, a draft "New drop" campaign and a transaction explorer link. The collections, payment issues, campaign editor, collection page and Payments settings screenshots are taken from that data, not patched. The Checkout text screenshot is taken again from the current code; it needs no seed data.
+- README screenshots: the 26 that show Bitpify's own logo now carry the current Receipt Coin logo in the admin header and the "Powered by" badge, replacing the old mark. The shop pages and the admin pages that run on the demo data were taken again from the current code (`npm run demo`).
 - The demo seed (`scripts/demo.mjs`) now adds two collections with two products each, three open payment issues, a draft "New drop" campaign and a transaction explorer link. The collections, payment issues, campaign editor, collection page and Payments settings screenshots are taken from that data, not patched. The Checkout text screenshot is taken again from the current code; it needs no seed data.
 - The demo seed also adds three abandoned checkouts (sent through the checkout page's own request), an active subscription on Silver Bar 1 oz bought through the storefront order request with its first payment settled, and a digital product with a PDF, 30 days to download, 5 downloads and 50 fake license keys. The abandoned checkouts, subscription and digital product screenshots are taken from that data, so no README screenshot is logo-patched any more.
 - README: the feature overview is a balanced grid of twelve cards with five short bullets each. Languages and search engines have their own cards, details link to the docs, and a note box says what is new in 1.4. Pay what you want is listed with the catalog. Longer wording (the ntfy and Telegram details, "off by default" on the transaction explorer link) moves to the sections and docs the cards point to.
