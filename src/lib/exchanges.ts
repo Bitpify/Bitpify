@@ -74,8 +74,10 @@ export async function exchangeBlocked(db: D1Database, o: OrderView): Promise<str
 }
 
 /** What the buyer paid for the order, VAT included: the most that refunds and exchanges together can use. */
-export const paidCents = (o: OrderView) => o.invoice_total_cents
-  ?? o.total_cents + (o.shipping_cents ?? 0) + (o.vat_mode === 'exclusive' ? o.vat_cents ?? 0 : 0);
+export const paidCents = (o: OrderView) => o.invoice_total_cents != null
+  // The invoice is only for what a balance did not cover.
+  ? o.invoice_total_cents + (o.tender_cents ?? 0)
+  : o.total_cents + (o.shipping_cents ?? 0) + (o.vat_mode === 'exclusive' ? o.vat_cents ?? 0 : 0);
 
 export type Quote = ExchangeMoney & {
   returned: (ItemQty & { name: string })[];

@@ -12,10 +12,14 @@ import { ORDER_SELECT } from '../../lib/orders';
 import {
   eidx, openAddress, openCustomer, openNote, openOrders, openRow, sealCustomer, sealNote, subscriberEmail, type CustomerPii, type OrderPii,
 } from '../../lib/pii';
-import { fmtDate, isEmail, money, now, publicUrl, str } from '../../lib/util';
+import { fmtDate, isEmail, money, now, parseMoney, publicUrl, str } from '../../lib/util';
 import { AddressBlock, EmptyState, Icon, PageHeader, Pager, Amount } from '../../views/ui';
-import { like, logAccess, OrderTable, PAGE_SIZE, pageNum, render, who } from './common';
-import { canOpen } from '../../lib/permissions';
+import { like, logAccess, logActivity, OrderTable, PAGE_SIZE, pageNum, render, who } from './common';
+import { can, canOpen } from '../../lib/permissions';
+import { adjustBalance, closeStatements, creditAccount, entriesOf, MAX_ADJUST_CENTS } from '../../core/ledger';
+import { creditBalance, creditOn } from '../../lib/credit';
+import { CURRENCY } from '../../core/catalog';
+import { randomToken } from '../../lib/crypto';
 import { PEOPLE } from '../../lib/people';
 import { newId } from '../../lib/crypto';
 import { CUSTOMER_CSV_COLUMNS, MAX_CUSTOMER_CSV_BYTES, MAX_CUSTOMER_ROWS, planCustomerImport, type CustomerPlan } from '../../core/customerCsv';
@@ -28,6 +32,8 @@ import { conflicts, describe, normalizeFilters, parseCountries, parseStored, seg
  * and the admin's URLs carry the index (?k=), never the email.
  */
 const r = new Hono<AppEnv>();
+
+const LEDGER_LABELS: Record<string, string> = { adjust: 'Changed by staff', hold: 'Used on an order', release: 'Returned (order not paid)', refund: 'Refund', close: 'Account deleted' };
 
 type Row = {
   k: string; n_orders: number; n_paid: number; spent: number; last_order: string | null; account_id: string | null; c_pii: string | null;
@@ -355,6 +361,8 @@ r.get('/view', async (c) => {
   const email = cu?.email ?? os[0]?.buyer_email ?? (subRow ? await subscriberEmail(subRow) : '');
   const addrs = cu ? (await db.prepare('SELECT * FROM cms_addresses WHERE customer_id = ? ORDER BY is_default DESC').bind(cu.id).all<Address>()).results : [];
   for (const a of addrs) await openAddress(a);
+  const balance = cu ? await creditBalance(db, cu.id) : 0;
+  const history = cu ? await entriesOf(db, creditAccount(cu.id), 20) : [];
   const paid = os.filter((o) => o.status === 'paid' || o.status === 'shipped');
   const spent = paid.reduce((a, o) => a + o.total_cents + (o.shipping_cents ?? 0), 0);
   const name = (cu && `${cu.first_name} ${cu.last_name}`.trim()) || os[0]?.buyer_name || email;
@@ -402,6 +410,29 @@ r.get('/view', async (c) => {
               </div>
             </div>
           </div>
+          {cu && (creditOn(c.var.settings) || balance > 0 || history.length) ? (
+            <div class="card">
+              <div class="spread"><h2 class="mb-8">Store credit</h2><b><Amount cents={balance} /></b></div>
+              {history.map((x) => (
+                <div style="padding:6px 0;border-bottom:1px solid var(--border)">
+                  <div class="spread"><span>{LEDGER_LABELS[x.kind] ?? x.kind}{x.order_id ? <> · <a href={`/admin/orders/${x.order_id}`}>{x.order_id}</a></> : null}</span><b>{x.amount_cents < 0 ? '−' : '+'}{money(Math.abs(x.amount_cents))}</b></div>
+                  <div class="subtle">{fmtDate(x.created_at, false)}{x.created_by ? ` · by ${x.created_by}` : ''}{x.note ? ` · ${x.note}` : ''}</div>
+                </div>
+              ))}
+              {creditOn(c.var.settings) && can(c.var.admin!, 'credit') && can(c.var.admin!, 'customers') && cu.email_verified_at ? (
+                <form method="post" action={`/admin/customers/credit?k=${enc}`} class="card-section" data-confirm="Change this customer’s store credit?">
+                  <input type="hidden" name="once" value={randomToken(16)} />
+                  <div class="row">
+                    <div class="field"><label for="sc-action">Change</label><select id="sc-action" name="action"><option value="add">Add</option><option value="remove">Remove</option></select></div>
+                    <div class="field"><label for="sc-amount">Amount</label><input id="sc-amount" type="text" name="amount" inputmode="decimal" placeholder="10.00" required /></div>
+                  </div>
+                  <div class="field"><label for="sc-reason">Reason</label><input id="sc-reason" type="text" name="reason" maxlength={300} required /><span class="hint">Kept in the history. The customer sees the amounts, not the reason.</span></div>
+                  <button class="btn" type="submit">Save store credit</button>
+                </form>
+              ) : null}
+              {!cu.email_verified_at ? <p class="subtle m-0">Credit needs a verified email.</p> : null}
+            </div>
+          ) : null}
           {addrs.length ? (
             <div class="card">
               <h2 class="mb-8">Saved addresses</h2>
@@ -409,7 +440,7 @@ r.get('/view', async (c) => {
             </div>
           ) : null}
           {cu ? (
-            <form class="card" method="post" action={`/admin/customers/delete?k=${enc}`} data-confirm="Delete this login? Orders stay; saved addresses and sessions are removed.">
+            <form class="card" method="post" action={`/admin/customers/delete?k=${enc}`} data-confirm={`Delete this login? Orders stay; saved addresses and sessions are removed.${balance > 0 ? ` Their ${money(balance)} of store credit is lost.` : ''}`}>
               <button class="btn btn-critical" type="submit">Delete account</button>
             </form>
           ) : null}
@@ -476,9 +507,32 @@ r.post('/newsletter', async (c) => {
   return backTo(c);
 });
 
+r.post('/credit', async (c) => {
+  const cu = await account(c); if (!cu) return c.notFound();
+  if (!creditOn(c.var.settings)) return c.notFound();
+  const f = await c.req.parseBody();
+  if (!cu.email_verified_at) { flash(c, 'err', 'Store credit needs a verified email.'); return backTo(c); }
+  const amount = parseMoney(f.amount);
+  const reason = str(f.reason, 300);
+  if (amount === null || amount <= 0 || amount > MAX_ADJUST_CENTS) { flash(c, 'err', `Enter an amount above 0 and at most ${money(MAX_ADJUST_CENTS)}.`); return backTo(c); }
+  if (!reason) { flash(c, 'err', 'Say why, so the next person knows.'); return backTo(c); }
+  const cents = f.action === 'remove' ? -amount : amount;
+  const res = await adjustBalance(c.env.DB, { account: creditAccount(cu.id), currency: CURRENCY, cents, note: reason, by: who(c), onceKey: str(f.once, 64) });
+  if (res === 'insufficient') flash(c, 'err', 'That is more than this customer has.');
+  else if (res === 'repeat') flash(c, 'ok', 'Already saved.');
+  else if (res !== 'ok') flash(c, 'err', 'Nothing changed.');
+  else {
+    // The reason stays in the ledger (blanked if the account is deleted); the activity log has who, how much and which account.
+    await logActivity(c, `Store credit: ${cents < 0 ? 'removed' : 'added'} ${money(amount)}, account ${cu.id}`);
+    flash(c, 'ok', `${money(amount)} ${cents < 0 ? 'removed from' : 'added to'} store credit.`);
+  }
+  return backTo(c);
+});
+
 r.post('/delete', async (c) => {
   const cu = await account(c); if (!cu) return c.notFound();
   await c.env.DB.batch([
+    ...closeStatements(c.env.DB, creditAccount(cu.id), Date.now()),
     // First, while the account still exists: saved checkouts of this account or its email.
     c.env.DB.prepare('DELETE FROM checkouts WHERE customer_id = ?1 OR email_idx = (SELECT email FROM cms_customers WHERE id = ?1)').bind(cu.id),
     // Their product reviews (core/reviews.ts: erased with the account).

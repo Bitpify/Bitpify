@@ -26,6 +26,7 @@ import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { chosenPrice, CURRENCY, getProducts, purchaseKeys, resolveKey, splitKey, type PriceUnit, type Product } from "./catalog.ts";
 import { PWYW_HARD_MAX, tipCap, TIP_PERCENT_RANGE } from "./pwyw.ts";
 import { ORDER_PREFIX } from "./store.ts";
+import { balanceOf, holdStatements, planTender, releaseStatement, type TenderPart } from "./ledger.ts";
 import { htmlCacheBump } from "./htmlCacheVersion.ts";
 import { countedReturnSql, overReturnedSql } from "./exchange.ts";
 
@@ -102,6 +103,11 @@ export type ReserveOrderInput = {
    */
   maxOpenOrders?: number | null;
   /**
+   * Balances to pay from (core/ledger.ts accounts, in the order to use them), held in the same batch. `extraDueCents`
+   * is what the buyer owes on top of the order total (the picked shipping rate, VAT added on top).
+   */
+  tender?: { accounts: string[]; extraDueCents: number } | null;
+  /**
    * The shipping rate the buyer picked and its price (0 with free shipping). `kind` and `rateId` record how it
    * is delivered (migrations/0054); omitted, the order ships to an address as before.
    */
@@ -147,6 +153,8 @@ export type ReservedOrder = {
   subtotalCents: number;
   discountCents: number;
   freeShipping: boolean;
+  /** Taken from balances for this order. */
+  tenderCents: number;
   lines: Array<{
     slug: string;
     quantity: number;
@@ -164,7 +172,7 @@ export type ShopStock = {
 };
 
 /** `amount`: a chosen amount was refused; `price_changed`: a product's pay-what-you-want terms moved under the order. */
-export type StockErrorCode = "invalid" | "unavailable" | "discount" | "email_limit" | "amount" | "price_changed" | "pickup_code" | "exchange";
+export type StockErrorCode = "invalid" | "unavailable" | "discount" | "email_limit" | "amount" | "price_changed" | "pickup_code" | "exchange" | "balance";
 
 export class StockError extends Error {
   readonly code: StockErrorCode;
@@ -403,6 +411,14 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
     plain = { buyerName: SEALED, buyerEmail: SEALED, buyerAddress: null, buyerCity: null, buyerPostalCode: null, buyerPhone: null, buyerNote: null };
   }
 
+  // A balance pays part or all of it (core/ledger.ts). Read here; the database refuses the hold if it was spent meanwhile.
+  let parts: TenderPart[] = [];
+  if (input.tender) {
+    const balances: TenderPart[] = [];
+    for (const account of input.tender.accounts) balances.push({ account, cents: await balanceOf(db, account, CURRENCY) });
+    parts = planTender(balances, totalCents + Math.max(0, Math.round(input.tender.extraDueCents)));
+  }
+
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
@@ -502,6 +518,8 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
     statements.push(db.prepare(DECREMENT_SQL).bind(line.quantity, now, line.slug));
     statements.push(db.prepare(GUARD_SQL).bind(line.slug));
   }
+  // After the stock guards, which read changes().
+  statements.push(...holdStatements(db, input.id, CURRENCY, parts, Date.now()));
   statements.push(...(input.also ?? []));
   // Last, after the guards that read changes(): cached storefront pages show the new stock at once.
   statements.push(htmlCacheBump(db));
@@ -510,6 +528,9 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
     await db.batch(statements);
   } catch (error) {
     const message = String(error instanceof Error ? error.message : error);
+    if (message.includes("ledger_insufficient")) {
+      throw new StockError("balance", "The balance changed while the order was sent.");
+    }
     if (message.includes("discount_unavailable")) {
       throw new StockError("discount", "This discount is no longer available.");
     }
@@ -532,7 +553,7 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
     throw error;
   }
 
-  return { id: input.id, status, totalCents, tipCents, subtotalCents, discountCents, freeShipping, lines };
+  return { id: input.id, status, totalCents, tipCents, subtotalCents, discountCents, freeShipping, lines, tenderCents: parts.reduce((n, x) => n + x.cents, 0) };
 }
 
 function insertLine(db: D1Database, orderId: string, line: ReservedOrder["lines"][number]): D1PreparedStatement {
@@ -570,6 +591,8 @@ export async function restoreOrder(
   }
   const now = new Date().toISOString();
   const results = await db.batch([
+    // What a balance paid goes back, while the order is still unpaid (core/ledger.ts).
+    releaseStatement(db, orderId, Date.now()),
     db
       .prepare(
         `UPDATE orders
@@ -593,7 +616,7 @@ export async function restoreOrder(
     htmlCacheBump(db),
   ]);
 
-  const restored = (results[0]?.results?.length ?? 0) === 1;
+  const restored = (results[1]?.results?.length ?? 0) === 1;
   return { restored };
 }
 
@@ -611,14 +634,15 @@ export async function editReservedOrder(
 ): Promise<{ subtotalCents: number; discountCents: number; totalCents: number; lines: ReservedOrder["lines"] }> {
   if (!isOrderId(orderId)) throw new StockError("invalid", "Unknown order.");
   const current = await db
-    .prepare("SELECT status, discount_cents, discount_lines, shipping_quote_cents, vat_rate_bps, vat_mode, tip_cents, tip_max_pct FROM orders WHERE id = ?1")
+    .prepare("SELECT status, discount_cents, discount_lines, shipping_quote_cents, vat_rate_bps, vat_mode, tip_cents, tip_max_pct, tender_cents FROM orders WHERE id = ?1")
     .bind(orderId)
-    .first<{ status: string; discount_cents: number | null; discount_lines: string | null; shipping_quote_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; tip_cents: number | null; tip_max_pct: number | null }>();
+    .first<{ status: string; discount_cents: number | null; discount_lines: string | null; shipping_quote_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; tip_cents: number | null; tip_max_pct: number | null; tender_cents: number }>();
   if (!current || current.status !== "reserved") throw new StockError("invalid", "Only order requests that haven't been invoiced can be edited.");
   // A replacement's discount is money the buyer paid on another order: it is priced once (lib/exchanges.ts).
   if (await db.prepare("SELECT 1 FROM order_returns WHERE exchange_order_id = ?1").bind(orderId).first()) {
     throw new StockError("invalid", "This order replaces returned items. To change it, cancel it and set up the exchange again.");
   }
+  if (current.tender_cents > 0) throw new StockError("invalid", "Part of this order is already paid from a balance, so it can't be edited. Cancel it (the balance goes back) and make a new order.");
   type OldLine = { slug: string; unit_price_cents: number; chosen_amount: number | null; chosen_unit: string | null; chosen_min: number | null; chosen_max: number | null };
   const { results: old } = await db.prepare("SELECT slug, unit_price_cents, chosen_amount, chosen_unit, chosen_min, chosen_max FROM order_lines WHERE order_id = ?1").bind(orderId).all<OldLine>();
   const oldLine = new Map((old ?? []).map((l) => [l.slug, l]));

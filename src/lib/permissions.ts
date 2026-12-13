@@ -14,6 +14,7 @@ import type { Admin } from '../types';
 export const PERMISSIONS = [
   ['orders', 'Orders', "View, invoice, ship, edit and print orders. Shows buyers' names and addresses."],
   ['customers', 'Customers', 'Customer accounts, staff notes, password resets and sign-outs.'],
+  ['credit', 'Store credit', "Add or remove a customer's store credit (needs Customers too)."],
   ['export', 'Export customer data', 'Download orders, customers or subscribers as CSV, for the areas above they can open.'],
   ['products', 'Products and stock', 'Products, variants, photos, stock and collections.'],
   ['cost', 'Cost per item', 'See and edit what products cost you, and the margin. Also controls that column in CSV export and import.'],
@@ -95,6 +96,7 @@ export function required(path: string): null | Permission[] | 'owner' {
   if (p === '/customers/delete') return 'owner';
   if (under('/orders')) return ['orders'];
   if (under('/subscriptions')) return ['orders'];
+  if (p === '/customers/credit') return ['customers', 'credit'];
   if (under('/customers')) return ['customers'];
   if (under('/products') || under('/stock') || under('/collections')) return ['products'];
   if (under('/discounts')) return ['discounts'];

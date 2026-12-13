@@ -16,7 +16,7 @@ import { PAYMENT_RANGES } from '../../core/paymentPolicy';
 import { MAIL, validMailFrom } from '../../core/liveMail';
 import { FILE_OPTIONAL_ACK, parsePhonePolicy, PHONE_POLICIES, parseReassurance, REASSURANCE_MAX, type ReassuranceItem } from '../../core/store';
 import { isIanaTimeZone } from '../../core/time';
-import { centsToInput, fmtDate, int, isEmail, now, parseMoney, publicUrl, str } from '../../lib/util';
+import { centsToInput, fmtDate, int, isEmail, money, now, parseMoney, publicUrl, str } from '../../lib/util';
 import { parseExplorerTemplate } from '../../lib/txid';
 import { Banner, Icon, PageHeader, Pager, Annotated } from '../../views/ui';
 import { ConfirmPassword, like, logAccess, logActivity, PAGE_SIZE, pageNum, render } from './common';
@@ -38,6 +38,8 @@ import { verifyTotpLogin } from '../../lib/totp';
 import { REQUEST_DAYS_RANGE } from '../../core/reviews';
 import { BODY_MAX, fill, parseCustom, SUBJECT_MAX, TEMPLATE_KEYS, TEMPLATES, unknownPlaceholders, type Custom } from '../../core/emailTemplates';
 import { isOrderId } from '../../core/stock';
+import { outstandingCredit } from '../../lib/credit';
+import { MIN_BITCOIN_REMAINDER_CENTS } from '../../core/ledger';
 import { INDEX_CHECK, shopLink } from '../../core/store';
 
 const r = new Hono<AppEnv>();
@@ -50,6 +52,7 @@ const SECTIONS = [
   ['checkout', 'Payments', 'Payment terms: confirmations, invoice window, reminders; BTCPay connection'],
   ['checkout-text', 'Checkout', 'Optional checkbox and the "Why shop with us" points'],
   ['reviews', 'Product reviews', 'Reviews with verified buyers, and the review request email'],
+  ['store-credit', 'Store credit', 'Balances customers can pay with, and what is outstanding'],
   ['notifications', 'Notifications', 'Email, Telegram, live tracking'],
   ['emails', 'Email templates', 'Reword the order emails buyers receive'],
   ['webhooks', 'Webhooks', 'Send order events to your own systems'],
@@ -607,6 +610,29 @@ r.post('/reviews', async (c) => {
   if (before.reviews_enabled !== v.reviews_enabled || before.review_request_days !== v.review_request_days) await logActivity(c, `Product reviews: ${v.reviews_enabled ? 'on' : 'off'}, request after ${v.review_request_days} days`);
   flash(c, 'ok', 'Saved.');
   return c.redirect('/admin/settings/reviews', 303);
+});
+
+// Store credit (lib/credit.ts). Owner only: it is money the shop owes.
+r.get('/store-credit', async (c) => {
+  const owed = await outstandingCredit(c.env.DB);
+  return render(c, 'Store credit', 'settings', (
+    <Section title="Store credit" action="/admin/settings/store-credit" about="A balance per customer account that pays part or all of an order. Off until you turn it on.">
+      <label class="check mb-12"><input type="checkbox" name="store_credit" value="1" checked={!!c.var.settings.store_credit} /> Offer store credit</label>
+      <p class="hint mt-0">Customers with a verified email see their balance and can use it at checkout; the Bitcoin invoice is for the rest (at least {money(MIN_BITCOIN_REMAINDER_CENTS)}). Add or remove credit on a customer’s page; an order’s page can refund to credit. Off hides all of it from customers; balances are kept.</p>
+      <p>Outstanding now: <b>{money(owed)}</b></p>
+      <p class="hint">Outstanding credit is money you owe your customers. Ask your accountant how to book it, and check the rules on expiry and cash refunds where you sell: Bitpify sets no expiry.</p>
+    </Section>
+  ));
+});
+
+r.post('/store-credit', async (c) => {
+  const f = await c.req.parseBody();
+  const v = { store_credit: f.store_credit === '1' ? 1 : 0 };
+  const before = c.var.settings.store_credit;
+  await saveSettings(c.env.DB, v);
+  if (before !== v.store_credit) await logActivity(c, `Store credit: ${v.store_credit ? 'on' : 'off'}`);
+  flash(c, 'ok', 'Saved.');
+  return c.redirect('/admin/settings/store-credit', 303);
 });
 
 // Checkout text: the optional checkbox and the "Why shop with us" card beside the cart.

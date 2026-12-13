@@ -31,13 +31,14 @@
  */
 import { autoInvoiceEnabled, expiryReleasePolicy } from '../core/paymentPolicy.ts';
 import { CMS_URL } from '../core/store.ts';
-import { loadTaxRates, orderVatForCountry, stampOrderVat, taxMode } from '../core/vat.ts';
+import { loadTaxRates, orderVatForCountry, stampOrderVat, taxMode, type OrderVat, type TaxMode } from '../core/vat.ts';
+import { releaseExcessStatements } from '../core/ledger.ts';
 import type { Env, OrderView, Settings } from '../types';
 import { createInvoice, getInvoice, isBtcpayCheckoutUrl, listInvoices, markInvoiceInvalid, type Invoice } from './btcpay';
 import { hmacSha256Hex, randomToken } from './crypto';
 import { notifyOwner } from '../core/notify';
 import {
-  addEvent, applyInvoice, connectionOf, closeOrder, emailInvoice, getLines, getOrder, invoiceAmountMatches, itemDesc, ORDER_SELECT, orderLink, recordInvoice, updateMeta,
+  addEvent, applyInvoice, connectionOf, closeOrder, emailInvoice, getLines, getOrder, invoiceAmountMatches, itemDesc, markPaid, ORDER_SELECT, orderLink, recordInvoice, updateMeta,
 } from './orders';
 import { checkOrderAmounts, hasChosenAmounts } from '../core/pwyw';
 import { openOrders } from './pii';
@@ -283,6 +284,26 @@ async function attachInvoice(
 }
 
 /**
+ * A balance covers everything: no invoice, the order is paid. Anything held above what is due (the amount went down
+ * since) goes back to the balance in the same batch. markPaid is conditional, so two callers make it paid once.
+ */
+async function settleFromBalance(env: Env, s: Settings, o: OrderView, due: number, shippingCents: number, vat: OrderVat, mode: TaxMode): Promise<EnsureResult> {
+  const now = Date.now();
+  const open = "EXISTS (SELECT 1 FROM orders WHERE id = ?1 AND status IN ('reserved','awaiting_payment'))";
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO cms_order_meta(order_id, source, updated_at) VALUES (?1, 'web', ?2)").bind(o.id, now),
+    ...await releaseExcessStatements(env.DB, o.id, due, now),
+    env.DB.prepare(`UPDATE cms_order_meta SET shipping_cents = ?2, invoice_total_cents = 0, btcpay_invoice_id = NULL, checkout_link = NULL, invoice_status = NULL,
+      invoice_next_at = NULL, invoice_claim = NULL, invoice_claim_at = NULL, invoice_invalidate_id = NULL, stock_release_at = NULL, updated_at = ?3 WHERE order_id = ?1 AND ${open}`)
+      .bind(o.id, shippingCents, now),
+  ]);
+  await stampOrderVat(env.DB, o.id, vat, mode);
+  const paid = await markPaid(env, s, (await getOrder(env.DB, o.id))!);
+  if (paid.status !== 'paid' && paid.status !== 'shipped') return { ok: false, error: `Order is ${paid.status}; it can't be paid from the balance.` };
+  return { ok: true, created: false, order: paid, invoiceId: '' };
+}
+
+/**
  * Create the BTCPay invoice for this order, or return the one it already has.
  * `replace` creates a new invoice over an expired one (staff "send a new invoice").
  * Failures leave a reserved order reserved. Replacing an existing invoice does
@@ -330,7 +351,18 @@ export async function ensureInvoice(
   }
   const vat = await orderVatForCountry(await loadTaxRates(env.DB), mode, o.buyer_country,
     lines.map((l) => l.line_cents), o.discount_cents ?? 0, shippingCents);
-  const total = o.total_cents + shippingCents + (mode === 'exclusive' ? vat.vatCents : 0);
+  // What the buyer owes, and the part a balance does not cover: only that part is invoiced, and payments are matched
+  // against the invoice, so a smaller one is never taken for it.
+  const due = o.total_cents + shippingCents + (mode === 'exclusive' ? vat.vatCents : 0);
+  const tender = o.tender_cents ?? 0;
+  if (tender > 0 && due <= tender) {
+    if (replacingId) {
+      const retired = await retireReplacedInvoice(env, replacingId, opts.fetchImpl);
+      if (retired !== 'ready') return { ok: false, error: 'The balance covers the new amount, but the previous invoice could not be voided. Try again, or check it in the payment app.' };
+    }
+    return settleFromBalance(env, settings, o, due, shippingCents, vat, mode);
+  }
+  const total = due - tender;
   const token = randomToken(16);
   const claimed = await claimInvoice(env.DB, o.id, token, nowMs, replacingId);
   if (!claimed) {

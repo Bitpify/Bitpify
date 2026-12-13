@@ -113,6 +113,8 @@ export interface SiteOrder {
   status: SiteStatus;
   currency: string;
   total_cents: number; // items after discounts — shipping is quoted with the invoice
+  /** Paid from a balance (store credit, core/ledger.ts). The Bitcoin invoice is for the rest. 0 or absent on most orders. */
+  tender_cents?: number;
   /** Items before discounts (null on orders from before discounts existed). */
   subtotal_cents: number | null;
   discount_cents: number;
@@ -343,6 +345,8 @@ export interface Settings {
   phone_policy: string;
   /** Tips at checkout (core/pwyw.ts tipSettings), off by default: 1 = offer a tip. */
   tips_enabled: number;
+  /** 1: customers with an account can hold store credit and spend it at checkout (lib/credit.ts). */
+  store_credit: number;
   /** Up to three suggested tip percentages, "5,10,15". */
   tip_percents: string;
   /** 1 = the buyer may also type their own tip amount. */

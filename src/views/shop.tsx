@@ -17,6 +17,7 @@ import { isNarrowed, priceValue, type Facets, type Filters } from '../core/filte
 import { LIMITS } from '../core/orderLimits';
 import { overpaymentThresholdLabel, paymentPolicy } from '../core/paymentPolicy';
 import { stockLabel } from '../core/stock';
+import { money } from '../lib/util';
 import { OPTIONAL_ACK, PAY_INFO_PATH, PHONE_POLICY, REASSURANCE, STORE_NAME, TAGLINE } from '../core/store';
 import { RETENTION } from '../lib/retention';
 import { centsToSats, formatBtc, isRateExpired, satsToInput, type BtcRate } from '../lib/btcRate';
@@ -545,7 +546,7 @@ const TipBox: FC<{ t: TipSettings }> = ({ t: tips }) => (
   </fieldset>
 );
 
-export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paymentsReady?: boolean; saveCheckout?: boolean; reminder?: boolean; contact: string; policies?: { path: string; title: string }[]; countries?: { code: string; name: string }[] | null; tips?: TipSettings | null }> = ({ siteKey, turnstileSkipped, paymentsReady = true, saveCheckout = false, reminder = false, contact, policies = [], countries = null, tips = null }) => (
+export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paymentsReady?: boolean; saveCheckout?: boolean; reminder?: boolean; contact: string; policies?: { path: string; title: string }[]; countries?: { code: string; name: string }[] | null; tips?: TipSettings | null; credit?: number }> = ({ siteKey, turnstileSkipped, paymentsReady = true, saveCheckout = false, reminder = false, contact, policies = [], countries = null, tips = null, credit = 0 }) => (
   <section class="section" data-page="checkout" data-turnstile={siteKey ? 'on' : turnstileSkipped ? 'skip' : 'off'} data-payments={paymentsReady ? 'on' : 'off'} data-abandoned={saveCheckout ? 'on' : 'off'} data-phone={PHONE_POLICY}>
     <header class="sf-head">
       <p class="kicker">{STORE_NAME}</p>
@@ -573,12 +574,15 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
             <div class="discount-tags" id="discount-tag" hidden></div>
           </div>
           {tips?.enabled ? <TipBox t={tips} /> : null}
+          {credit > 0 ? <label class="check" id="credit-box"><input type="checkbox" id="use-credit" /> {t('Use my store credit ({amount})', { amount: money(credit) })}</label> : null}
           <div class="sub-lines" id="discount-lines" hidden>
             <div class="spread"><span class="muted">{t('Subtotal')}</span><span id="subtotal-fiat"></span></div>
             <div id="discount-row"></div>
             <div class="spread" id="tip-row" hidden><span class="muted">{t('Tip')}</span><span id="tip-fiat"></span></div>
             <div class="spread" id="shipping-row" hidden><span class="muted" id="shipping-label">{t('Shipping')}</span><span id="shipping-fiat"></span></div>
             <div class="spread" id="tax-row" hidden><span class="muted" id="tax-label">{t('Includes VAT')}</span><span id="tax-fiat"></span></div>
+            {credit > 0 ? <><div class="spread" id="credit-row" hidden><span class="muted">{t('Store credit')}</span><span id="credit-fiat"></span></div>
+            <div class="spread" id="due-row" hidden><span class="muted">{t('To pay in Bitcoin')}</span><span id="due-fiat"></span></div></> : null}
           </div>
           <p class="hint free-ship" id="free-shipping" hidden></p>
           <div class="total-line">

@@ -4,7 +4,7 @@
 /** @jsxImportSource hono/jsx */
 import type { FC } from 'hono/jsx';
 import type { OrderLine, OrderView, Settings } from '../types';
-import { awaitingApproval, invoiceTotal } from '../lib/orders';
+import { awaitingApproval, bitcoinDue, invoiceTotal } from '../lib/orders';
 import { formatRate } from '../core/vat';
 import { paymentPolicy, productImageUrl } from '../lib/site';
 import { CARRIERS, chosenAmountText, fmtDate, money, relTime, trackingUrl } from '../lib/util';
@@ -144,7 +144,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
       {o.status === 'awaiting_payment' && !awaitingApproval(o) && o.flag !== 'invoice_expired' && o.flag !== 'needs_attention' && o.flag !== 'processing' && o.checkout_link ? (
         <div class="card">
           <div class="spread">
-            <div><h2>{t('Waiting for your payment')}</h2><div class="muted">{t('Pay {amount} in on-chain Bitcoin. The BTC amount is fixed for {hours} hours after the invoice is sent.', { amount: money(invoiceTotal(o)), hours: policy.invoiceExpiryHours })}</div></div>
+            <div><h2>{t('Waiting for your payment')}</h2><div class="muted">{t('Pay {amount} in on-chain Bitcoin. The BTC amount is fixed for {hours} hours after the invoice is sent.', { amount: money(bitcoinDue(o)), hours: policy.invoiceExpiryHours })}</div></div>
             <a class="btn btn-primary btn-lg" href={o.checkout_link}>{t('Pay invoice')}</a>
           </div>
         </div>
@@ -240,6 +240,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
                  <span class="muted">{t('VAT included ({rate})', { rate: formatRate(o.vat_rate_bps) })}</span><span>{money(o.vat_cents ?? 0)}</span></>
             ) : null}
             <span class="grand">{t('Total')}</span><span class="grand">{money(invoiceTotal(o))}</span>
+            {o.tender_cents ? <><span class="muted">{t('Store credit')}</span><span>−{money(o.tender_cents)}</span><span class="muted">{t('To pay in Bitcoin')}</span><span>{money(bitcoinDue(o))}</span></> : null}
           </div>
         </div>
         <div class="card">

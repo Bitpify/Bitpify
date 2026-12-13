@@ -41,7 +41,7 @@ const META_COLS = `m.source, m.shipping_cents, m.invoice_total_cents, m.btcpay_i
   COALESCE(m.tracking_status, '') AS tracking_status, COALESCE(m.tracking_code, '') AS tracking_code, m.tracking_checked_at,
   m.shipped_at, m.delivered_at, m.pii_erased_at, m.customer_id, COALESCE(m.preorder_note, '') AS preorder_note, COALESCE(m.delivery, '') AS delivery, COALESCE(m.payment_txids, '') AS payment_txids`;
 
-export const ORDER_SELECT = `SELECT o.id, o.status, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, o.discount_title, o.discount_lines, o.free_shipping, o.shipping_rate, o.shipping_quote_cents, o.vat_rate_bps, o.vat_cents, o.vat_mode, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.shipping_rate_id, COALESCE(o.tip_cents, 0) AS tip_cents, o.tip_max_pct, o.buyer_name, o.buyer_email, o.buyer_country,
+export const ORDER_SELECT = `SELECT o.id, o.status, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, o.discount_title, o.discount_lines, o.free_shipping, o.shipping_rate, o.shipping_quote_cents, o.vat_rate_bps, o.vat_cents, o.vat_mode, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.shipping_rate_id, COALESCE(o.tip_cents, 0) AS tip_cents, o.tip_max_pct, o.tender_cents, o.buyer_name, o.buyer_email, o.buyer_country,
   o.buyer_address, o.buyer_city, o.buyer_postal_code, o.buyer_phone, o.buyer_note, o.buyer_pii, o.buyer_email_idx, o.ack_optional, o.invoice_sent_at, o.lang,
   o.created_at, o.updated_at, CAST(strftime('%s', o.created_at) AS INTEGER) * 1000 AS created_ms, (SELECT COUNT(*) FROM order_shipments sh WHERE sh.order_id = o.id) AS parcels, (SELECT group_concat(tag, ',') FROM (SELECT tag FROM order_tags WHERE order_id = o.id ORDER BY tag)) AS tag_list, ${META_COLS}
   FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id`;
@@ -69,8 +69,13 @@ export async function getLines(db: D1Database, id: string): Promise<OrderLine[]>
   });
 }
 
-/** What the buyer pays: items + quoted shipping (once quoted). */
-export const invoiceTotal = (o: OrderView) => o.invoice_total_cents ?? o.total_cents + (o.shipping_cents ?? 0);
+/**
+ * What the buyer pays: items + quoted shipping (once quoted), by Bitcoin and from a balance together.
+ * The invoice (cms_order_meta.invoice_total_cents) is only for what the balance does not cover.
+ */
+export const invoiceTotal = (o: OrderView) => (o.invoice_total_cents != null ? o.invoice_total_cents + (o.tender_cents ?? 0) : o.total_cents + (o.shipping_cents ?? 0));
+/** The part of it paid (or still to pay) in Bitcoin. */
+export const bitcoinDue = (o: OrderView) => Math.max(0, invoiceTotal(o) - (o.tender_cents ?? 0));
 
 export async function updateMeta(db: D1Database, id: string, patch: Record<string, unknown>, source: 'web' | 'admin' = 'web') {
   const keys = Object.keys(patch);
@@ -286,11 +291,12 @@ async function onInvoiceApproved(env: Env, s: Settings, o: OrderView, rec: Issue
   const name = appOfShop(s, env).short;
   if (!invoiceAmountMatches(rec, inv)) {
     const approved = wholeCents(inv.amount);
+    const tender = o.tender_cents ?? 0;
     const asked = inv.approval?.requestedAmount;
     const fine = approved !== null
       && String(inv.currency).toUpperCase() === rec.currency.toUpperCase()
       && typeof asked === 'string' && invoiceAmountMatches(rec, { amount: asked, currency: inv.currency })
-      && approved >= o.total_cents && approved <= rec.amount_cents * APPROVED_AMOUNT_MAX_FACTOR;
+      && approved >= o.total_cents - tender && approved <= rec.amount_cents * APPROVED_AMOUNT_MAX_FACTOR;
     if (!fine) {
       const what = `${String(inv.amount).slice(0, 24)} ${String(inv.currency).slice(0, 8)}`;
       await setFlag(env, o, 'needs_attention',
@@ -305,11 +311,11 @@ async function onInvoiceApproved(env: Env, s: Settings, o: OrderView, rec: Issue
     const lines = await getLines(env.DB, o.id);
     const rates = await loadTaxRates(env.DB);
     const vatFor = (ship: number) => orderVatForCountry(rates, mode, o.buyer_country, lines.map((l) => l.line_cents), o.discount_cents ?? 0, ship);
-    let shipping = Math.max(0, approved - o.total_cents);
+    let shipping = Math.max(0, approved + tender - o.total_cents);
     let vat = await vatFor(shipping);
     if (mode === 'exclusive') {
       for (let i = 0; i < 2; i++) {
-        shipping = Math.max(0, approved - o.total_cents - vat.vatCents);
+        shipping = Math.max(0, approved + tender - o.total_cents - vat.vatCents);
         vat = await vatFor(shipping);
       }
     }
@@ -454,7 +460,9 @@ export async function markPaid(env: Env, s: Settings, o: OrderView, note = '', a
   ).bind(iso, o.id).run();
   if (!res.meta.changes) return (await getOrder(env.DB, o.id))!;
   await updateMeta(env.DB, o.id, { paid_at: now(), flag: '', flag_note: '', stock_release_at: null });
-  await addEvent(env.DB, o.id, 'payment', `${author ? `Marked as paid by ${author}` : 'Payment confirmed by BTCPay'}${note ? ` (${note})` : ''}`, author);
+  // An order a balance covers in full has no invoice: nothing was confirmed by a payment app.
+  const covered = !author && !o.btcpay_invoice_id && (o.tender_cents ?? 0) > 0;
+  await addEvent(env.DB, o.id, 'payment', `${author ? `Marked as paid by ${author}` : covered ? 'Paid in full from the balance; no Bitcoin invoice' : 'Payment confirmed by BTCPay'}${note ? ` (${note})` : ''}`, author);
   // Best effort: the order is paid either way. Manual sales have no BTCPay invoice, so there is nothing to ask.
   if (!author && o.btcpay_invoice_id) {
     const txids = await getPaymentTxids(env, o.btcpay_invoice_id).catch((e) => { console.error('payment txids', o.id, e instanceof Error ? e.name : 'Error'); return [] as string[]; });
@@ -522,7 +530,7 @@ export async function closeOrder(env: Env, o: OrderView, to: 'cancelled' | 'expi
     }
     await env.DB.batch(stmts);
     const revoked = await revokeAccess(env.DB, o.id);
-    await addEvent(env.DB, o.id, 'system', `Paid order cancelled by ${author}${restockPaid ? ' — stock restored' : ''}${revoked ? ' — downloads closed' : ''}. Refund it in BTCPay.`, author);
+    await addEvent(env.DB, o.id, 'system', `Paid order cancelled by ${author}${restockPaid ? ' — stock restored' : ''}${revoked ? ' — downloads closed' : ''}. ${o.tender_cents ? 'Part of it was paid from a balance: refund it from the order page.' : 'Refund it in BTCPay.'}`, author);
     await emitWebhook(env, 'order.cancelled', o.id);
     return true;
   }
