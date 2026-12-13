@@ -732,7 +732,8 @@ function safeUrl(u) {
   function storedCodes() { try { return codeList(sessionStorage.getItem(CODE_KEY)); } catch (e) { return []; } }
   function storeCodes(codes) { try { if (codes.length) sessionStorage.setItem(CODE_KEY, codes.join(',')); else sessionStorage.removeItem(CODE_KEY); } catch (e) { /* private mode */ } }
   function codeMessages(r) {
-    var all = (r.codeErrors || []).map(function (e) { return e.message; }).filter(function (m, i, list) { return list.indexOf(m) === i; });
+    // Each message says which code it is about: it may not be the one just typed.
+    var all = (r.codeErrors || []).map(function (e) { return e.code + ': ' + e.message; });
     return all.length ? all.join(' ') : r.codeError || '';
   }
   /** The entered codes, each with its Remove button. */
