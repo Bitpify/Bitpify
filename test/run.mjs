@@ -2951,6 +2951,16 @@ console.log('Shopper: sign in with an emailed code, return requests');
     const xb = await admin.post(`/admin/orders/${oid}/exchange`, { ...want, ...bad, ...h, step: 'confirm' });
     ok(xb.status === 200 && redQty() === redBefore && one(`SELECT COUNT(*) n FROM order_returns WHERE order_id = '${oid}'`).n === 0, 'exchange: a negative or net-zero replacement quantity is refused', JSON.stringify(bad));
   }
+  // Nothing to pay: staff can price the swap, the owner confirms it.
+  await admin.post('/admin/settings/staff/add', { email: 'swaps@example.com', password: 'staff password 123', name: 'Noor', perm: ['orders'] });
+  const clerk = new Browser();
+  await clerk.post('/admin/login', { email: 'swaps@example.com', password: 'staff password 123' });
+  await clerk.post('/admin/settings/staff/password', { current: 'staff password 123', password: 'my own new password 9' });
+  let cx = await clerk.post(`/admin/orders/${oid}/exchange`, { ...want, step: 'preview' });
+  ok(cx.status === 200 && cx.text.includes('The owner has to confirm this one') && !cx.text.includes('value="confirm"'), 'exchange: staff see the price, and that the owner has to confirm');
+  cx = await clerk.post(`/admin/orders/${oid}/exchange`, { ...want, ...h, step: 'confirm' });
+  ok(cx.status === 200 && cx.text.includes('Only the owner can confirm') && redQty() === redBefore && one(`SELECT COUNT(*) n FROM order_returns WHERE order_id = '${oid}'`).n === 0, 'exchange: staff cannot confirm an exchange with nothing to pay');
+  sql("DELETE FROM cms_admins WHERE email = 'swaps@example.com'");
   let res = await admin.post(`/admin/orders/${oid}/exchange`, { ...want, ...h, step: 'confirm' });
   const nid = res.loc?.split('/').pop();
   ok(nid && nid !== oid && order(nid).status === 'paid' && order(nid).total_cents === 0 && order(nid).shipping_cents === 0 && redQty() === redBefore - 1, 'exchange: an equal swap makes a paid, free replacement and holds its stock', res.loc);

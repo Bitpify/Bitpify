@@ -155,6 +155,8 @@ export type CreateInput = ExchangeRequest & {
   reason: ReturnReason;
   note: string;
   author: string;
+  /** The person confirming is the owner. */
+  owner?: boolean;
   /** What the preview showed: nothing is created when prices, refunds or returns moved since. */
   expect: { dueCents: number; creditCents: number; seen: number };
   fetchImpl?: typeof fetch;
@@ -164,6 +166,7 @@ export type Created =
   | { ok: true; orderId: string; quote: Quote; invoiced: boolean; invoiceError: string | null; emailed: boolean }
   | { ok: false; error: string };
 
+export const OWNER_ONLY = 'Only the owner can confirm an exchange with nothing to pay, because the replacement can ship before the returned items arrive.';
 const CHANGED = 'Prices or the order changed since the preview. Check the new figures and confirm again.';
 
 export async function createExchange(env: Env, s: Settings, o: OrderView, input: CreateInput, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Created> {
@@ -173,6 +176,8 @@ export async function createExchange(env: Env, s: Settings, o: OrderView, input:
   if (!q.ok) return q;
   const quote = q.quote;
   if (quote.dueCents !== input.expect.dueCents || quote.creditCents !== input.expect.creditCents || quote.seen !== input.expect.seen) return { ok: false, error: CHANGED };
+  // Nothing to pay means the replacement can ship before the returned items are back: the owner decides that.
+  if (!quote.dueCents && !input.owner) return { ok: false, error: OWNER_ONLY };
 
   const id = createOrderId();
   const at = Date.now();
