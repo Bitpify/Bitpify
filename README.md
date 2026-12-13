@@ -90,7 +90,7 @@ Open <http://127.0.0.1:8787> for the shop. The admin is at <http://127.0.0.1:878
 Everything below ships in the box and is covered by the test suite. [CHANGELOG.md](CHANGELOG.md) has the detail behind each line.
 
 > [!NOTE]
-> **On `main`, not yet in a release:** collection filters, [discounts that combine](#combining-discounts), [exchanges](#exchanges), [store credit and gift cards](#store-credit-and-gift-cards) (both off until you turn them on), [changes to a paid order](#changing-a-paid-order), [custom fields](#custom-fields), an admin API (off until you turn it on), a product feed (off until you turn it on), header sub-links, a contact form and [price breaks and wholesale prices](#price-rules). Upgrading needs migrations 0058 to 0061 and 0065 to 0068; see [CHANGELOG.md](CHANGELOG.md).
+> **On `main`, not yet in a release:** collection filters, [discounts that combine](#combining-discounts), [exchanges](#exchanges), [store credit and gift cards](#store-credit-and-gift-cards) (both off until you turn them on), [changes to a paid order](#changing-a-paid-order), [custom fields](#custom-fields), an admin API (off until you turn it on), a product feed (off until you turn it on), header sub-links, a contact form, [price breaks and wholesale prices](#price-rules) and [product bundles](#bundles). Upgrading needs migrations 0058 to 0061, 0065 to 0068 and 0070; see [CHANGELOG.md](CHANGELOG.md).
 
 > [!NOTE]
 > **New in 1.4:** sell in up to seven languages (off until you turn one on), each at its own addresses, with your content translated by hand or drafted by Google Cloud Translation. 1.4.1 adds a monthly limit on those drafts. See [docs/i18n.md](docs/i18n.md) and the [CHANGELOG](CHANGELOG.md).
@@ -153,6 +153,7 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 
 - Up to 3 options per product; each variant has its own price, stock, SKU and photo
 - Digital products: download limits and licence keys
+- [Product bundles](#bundles): fixed sets at their own price, sharing their items' stock
 - Pre-orders, pay what you want, compare-at price and cost per item
 - Collections by hand or by rule (tag, type, price, stock)
 - Custom fields of your own on products and collections
@@ -410,6 +411,12 @@ Each discount says which others it may combine with: product discounts (amount o
 
 *Discounts → Price rules* lowers the price of products from a quantity up, for everyone or for the signed-in customers (verified email) in one saved segment, with an optional minimum order (gift card, subscription and pay-what-you-want lines don't count towards it). Variants of a product count together. Where several rules fit, the buyer gets the lowest price; rules don't add up, and each says whether discount codes can be used on top. Pay-what-you-want, gift card and subscription lines keep their normal price, and staff-created orders are not repriced.
 
+### Bundles
+
+A bundle is a product with its own price, made of set quantities of other products or variants: open a product and use *Make this product a bundle*. It has no stock of its own (saving it sets that count to 0): it is available as many times as its items allow, and selling one reserves them in the same transaction as the order, so a bundle and one of its items bought at the same moment cannot oversell. The product page lists the contents, order pages and packing slips show them, and each order keeps the items it was placed with, whatever the bundle holds later. Give the bundle a weight, or leave it empty to use its items' weights together.
+
+Not supported, and refused with the reason: choosing your own items, a bundle inside a bundle, a digital, gift card or pay-what-you-want bundle or item, a bundle sold as a subscription, and pre-order items (put the pre-order note on the bundle). Returns and exchanges take whole bundles. An archived item makes its bundles unavailable.
+
 ### Store credit and gift cards
 
 Both are off by default. Each is a balance that pays part or all of an order; the Bitcoin invoice is for the rest, and an order covered in full is paid with no invoice.
@@ -665,12 +672,12 @@ Bitpify **1.0** is feature-complete for a small shop, reviewed internally (inclu
 - [ ] Accessibility: a screen-reader pass (NVDA, VoiceOver) on the storefront, checkout and admin. Contrast, focus rings and keyboard paths are checked by tests since 1.3.0.
 - [ ] Human security audit of payments, the BTCPay webhook, admin sign-in and customer-data encryption, then fixes
 
-**On `main`, for the next release:** collection filters, combining discounts, exchanges, store credit, gift cards, changes to a paid order, custom fields, the admin API, the product feed, price breaks and wholesale prices, header sub-links and the contact form.
+**On `main`, for the next release:** collection filters, combining discounts, exchanges, store credit, gift cards, changes to a paid order, custom fields, the admin API, the product feed, price breaks and wholesale prices, product bundles, header sub-links and the contact form.
 
 **Planned**
 
 - [ ] More languages work (1.4.2): translated product options and variant names, and theme section text you wrote; then native-speaker reviews to take the six beta languages out of beta (the multi-language storefront itself shipped in 1.4.0)
-- [ ] Backorders and product bundles
+- [ ] Backorders
 - [ ] Product modifiers and pre-order deposits (pre-order notes, such as “Ships in March 2027”, already exist)
 - [ ] The rest of the Universal Commerce Protocol (UCP): cart, checkout and orders for AI shopping agents. Only the read-only catalog is built (1.3.0); agents send the buyer to the product page to pay.
 - [ ] **Bitpify.com managed hosting** for merchants who do not want to run their own Cloudflare account. Self-hosting stays free and AGPL.

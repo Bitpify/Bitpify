@@ -12,10 +12,8 @@ import { Miniflare } from "miniflare";
 import { getProduct, loadProducts, seedCatalog } from "../src/core/catalog.ts";
 import { bundleGuard, saveBundle } from "../src/core/bundles.ts";
 import { exportCsv, planImport } from "../src/core/productCsv.ts";
-import { adjustBalance, creditAccount } from "../src/core/ledger.ts";
 import { b64url } from "../src/core/seal.ts";
 import { createOrderId, editReservedOrder, ensureStockRows, readAllStock, recordReturn, reserveOrder, restoreOrder, StockError } from "../src/core/stock.ts";
-import { loadTaxRates, orderVatForCountry, taxMode } from "../src/core/vat.ts";
 import { ensureInvoice } from "../src/lib/autoInvoice.ts";
 import type { Invoice } from "../src/lib/btcpay.ts";
 import { createExchange, quoteExchange, receiveExchange } from "../src/lib/exchanges.ts";
@@ -38,7 +36,6 @@ let mf: Miniflare;
 let db: Awaited<ReturnType<Miniflare["getD1Database"]>>;
 let invoices: Map<string, Invoice>;
 let failInvoices = false;
-let chipPrice = 0;
 // Invoice ids stay unique across tests: the database does not reset between them.
 let made = 0;
 const lastInvoice = () => [...invoices.values()].at(-1)!;
@@ -71,54 +68,6 @@ const env = () => ({
 const S: Settings = { ...DEFAULT_SETTINGS };
 const stockOf = async (slug: string) => (await db.prepare("SELECT qty FROM stock WHERE slug = ?1").bind(slug).first<{ qty: number }>())!.qty;
 const order = async (id: string) => (await getOrder(db as never, id))!;
-const linesOf = async (id: string) => Object.fromEntries((await getLines(db as never, id)).map((l) => [l.slug, l.quantity]));
-
-/** A paid order: reserved, invoiced and settled the way checkout does it. */
-async function paid(opts: { qty?: number; settings?: Settings; discount?: number; credit?: number } = {}) {
-  const settings = opts.settings ?? S;
-  const id = createOrderId();
-  let account: string | null = null;
-  if (opts.credit) {
-    await db.prepare("INSERT OR IGNORE INTO cms_customers(id, email, password_hash, email_verified_at, created_at, updated_at) VALUES ('cu1', 'cu1-idx', 'x', 1, 0, 0)").run();
-    account = creditAccount("cu1");
-    assert.equal(await adjustBalance(db as never, { account, currency: "EUR", cents: opts.credit, note: "t", by: "owner" }), "ok");
-  }
-  const mode = taxMode(settings);
-  const qty = opts.qty ?? 2;
-  const vat = orderVatForCountry(await loadTaxRates(db as never), mode, "Portugal", [5900 * qty], opts.discount ?? 0, 500);
-  await reserveOrder(db as never, {
-    id, lines: [{ slug: BAR, quantity: qty }], buyerName: "Test Buyer", buyerEmail: "buyer@example.com", buyerCountry: "Portugal",
-    tender: account ? { accounts: [account], extraDueCents: 500 } : null,
-    shipping: { name: "Post", quoteCents: 500 },
-    extraDiscounts: opts.discount ? [{ title: "Ten off", amountCents: opts.discount }] : [],
-    vat, vatMode: mode === "off" ? null : mode,
-  });
-  const r = await ensureInvoice(env(), settings, await order(id), { shippingCents: 500, fetchImpl: btc });
-  assert.ok(r.ok, JSON.stringify(r));
-  const inv = invoices.get(r.invoiceId)!;
-  inv.status = "Settled";
-  await applyInvoice(env(), settings, await order(id), inv);
-  assert.equal((await order(id)).status, "paid");
-  return order(id);
-}
-
-/** Preview, then confirm with what the preview showed. */
-async function change(id: string, input: Partial<ChangeInput>) {
-  const full: ChangeInput = { quantities: [], add: [], ...input };
-  const q = await quoteChange(db as never, await order(id), full);
-  if (!q.ok) return q;
-  return createChange(env(), S, await order(id), {
-    ...full, author: "owner", notify: true, fetchImpl: btc,
-    expect: { dueCents: q.quote.dueCents, owedCents: q.quote.owedCents, valueCents: q.quote.valueCents, seen: q.quote.seen },
-  });
-}
-const settle = async (id: string, over: Partial<Invoice> = {}) => {
-  const edit = (await db.prepare("SELECT invoice_id FROM order_edits WHERE order_id = ?1 ORDER BY rowid DESC LIMIT 1").bind(id).first<{ invoice_id: string }>())!;
-  const inv = Object.assign(invoices.get(edit.invoice_id)!, { status: "Settled", ...over });
-  await applyInvoice(env(), S, await order(id), inv);
-  return inv;
-};
-
 
 const stocks = async () => [await stockOf(BAR), await stockOf(CHIP), await stockOf(SET)];
 const items = (bar: number, chip: number) => [{ key: BAR, quantity: bar }, { key: CHIP, quantity: chip }];
