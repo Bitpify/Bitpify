@@ -846,4 +846,12 @@ export const uk: Record<string, string> = {
   "until {date}": "до {date}",
   "{carrier} tracking number: {tracking}": "Номер відстеження {carrier}: {tracking}",
   "{n} license keys are on the way: we’ll email them shortly.": "Ліцензійних ключів у дорозі: {n}. Незабаром надішлемо їх на е-пошту.",
+  "Message": "Повідомлення",
+  "Send message": "Надіслати повідомлення",
+  "Contact us": "Зв’язатися з нами",
+  "Thanks, your message has been sent.": "Дякуємо, ваше повідомлення надіслано.",
+  "Enter the email address we can answer you at.": "Вкажіть електронну адресу, на яку ми зможемо відповісти.",
+  "Write a message first.": "Спершу напишіть повідомлення.",
+  "Too many messages from here just now. Try again in a while.": "Забагато повідомлень звідси. Спробуйте трохи пізніше.",
+  "Your message couldn’t be sent. Please write to {email} instead.": "Не вдалося надіслати повідомлення. Напишіть, будь ласка, на {email}.",
 };

@@ -23,6 +23,7 @@ import { Icon } from '../views/ui';
 import { ProductCard } from '../views/shop';
 import { ReviewForm, ReviewItem, Stars, type ReviewsCtx } from '../views/reviews';
 import { roundRating } from '../core/reviews';
+import { ContactForm } from '../views/contact';
 import { imageSrcSet, SIZES } from '../core/images';
 import { countParts } from './figures';
 import { SOCIAL, videoSource, type Group, type Node, type Theme } from './schema';
@@ -63,6 +64,8 @@ export type RenderCtx = {
   reviews?: ReviewsCtx | null;
   /** The page itself (product, product grid or page text), drawn by a template's main section. */
   main?: Child;
+  /** The Turnstile site key for the contact form; empty in local development. */
+  turnstileKey?: string;
   /** The password page: where to go after the password, and a wrong-password message. */
   password?: { next: string; error?: string };
 };
@@ -413,6 +416,15 @@ const Newsletter: SectionFC = ({ n, ctx }) =>
       {n.settings.heading ? <h2 class="t-heading">{n.settings.heading}</h2> : null}
       {paragraphs(n.settings.text).map((p) => <p>{p}</p>)}
       <SignupForm tag={n.settings.tag} button={n.settings.button_label} />
+    </div>
+  ));
+
+const Contact: SectionFC = ({ n, ctx }) =>
+  wrap(n, ctx, 't-contact', (
+    <div class="t-wrap">
+      {n.settings.heading ? <h2 class="t-heading">{n.settings.heading}</h2> : null}
+      {paragraphs(n.settings.text).map((p) => <p>{p}</p>)}
+      <ContactForm siteKey={ctx.editor ? '' : (ctx.turnstileKey ?? '')} button={n.settings.button_label} />
     </div>
   ));
 
@@ -981,7 +993,7 @@ const RENDERERS: Record<string, SectionFC> = {
   'product-reviews': ProductReviews,
   'announcement-bar': AnnouncementBar, header: Header, footer: Footer,
   'image-banner': ImageBanner, slideshow: Slideshow, video: Video, 'rich-text': RichText, 'featured-products': FeaturedProducts,
-  'image-with-text': ImageWithText, 'collection-list': CollectionList, 'blog-posts': BlogPosts, multicolumn: Multicolumn, 'collapsible-content': Collapsible, newsletter: Newsletter,
+  'image-with-text': ImageWithText, 'collection-list': CollectionList, 'blog-posts': BlogPosts, multicolumn: Multicolumn, 'collapsible-content': Collapsible, newsletter: Newsletter, 'contact-form': Contact,
   hero: Hero, gallery: Gallery, panels: Panels, slogans: Slogans, globe: Globe, showcase: Showcase, 'feature-grid': FeatureGrid, timeline: Timeline, 'logo-list': LogoList, stats: Stats, pricing: Pricing, comparison: Comparison, code: Code,
 };
 

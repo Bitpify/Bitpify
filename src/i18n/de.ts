@@ -846,4 +846,12 @@ export const de: Record<string, string> = {
   "until {date}": "bis {date}",
   "{carrier} tracking number: {tracking}": "Sendungsnummer {carrier}: {tracking}",
   "{n} license keys are on the way: we’ll email them shortly.": "{n} Lizenzschlüssel sind unterwegs: Wir senden sie Ihnen in Kürze per E-Mail.",
+  "Message": "Nachricht",
+  "Send message": "Nachricht senden",
+  "Contact us": "Kontakt",
+  "Thanks, your message has been sent.": "Danke, deine Nachricht wurde gesendet.",
+  "Enter the email address we can answer you at.": "Gib die E-Mail-Adresse ein, unter der wir dir antworten können.",
+  "Write a message first.": "Schreib zuerst eine Nachricht.",
+  "Too many messages from here just now. Try again in a while.": "Gerade zu viele Nachrichten von hier. Versuch es später noch einmal.",
+  "Your message couldn’t be sent. Please write to {email} instead.": "Deine Nachricht konnte nicht gesendet werden. Schreib bitte an {email}.",
 };

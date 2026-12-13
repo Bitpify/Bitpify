@@ -26,11 +26,13 @@ import { grantStorefrontPass, hasStorefrontPass, passwordMatches, safeNext, stor
 import { PasswordPage } from '../views/password';
 import { abandonedReminder } from '../lib/email';
 import { adoptCheckout, checkoutForRecovery, openCheckoutPii, priceLines, type CheckoutLine } from '../lib/checkouts';
-import { EMAIL_RE, now } from '../lib/util';
+import { EMAIL_RE, isEmail, now } from '../lib/util';
 import { announceReview, approvedReviews, deliveredOrderFor, ratingOf, reviewableOrder, reviewsOn, submitReview, withRatings } from '../lib/reviews';
 import { checkReviewToken, parseReview, reviewsLd } from '../core/reviews';
 import { ReviewForm, type ReviewFormProps, type ReviewsCtx } from '../views/reviews';
-import { recordFailure, tooManyAttempts, verifyTurnstile } from '../lib/auth';
+import { flash, recordFailure, tooManyAttempts, verifyTurnstile } from '../lib/auth';
+import { contactFormEmail, sendMail } from '../lib/mail';
+import { ContactForm, MAX_CONTACT_MESSAGE, MAX_CONTACT_NAME } from '../views/contact';
 import { eidx } from '../lib/pii';
 import {
   CartPage, CheckoutPage, CollectionsPage, PayInfoPage, SORT_OPTIONS, ProductPage, ReceivedPage, SearchPage, shopData, ShopDataScript, ShopIndexPage,
@@ -75,6 +77,12 @@ const page = (c: Context<AppEnv>, title: string, body: any, opts: { description?
     (opts.status ?? 200) as any,
   );
 
+/** The bot-check key for storefront forms; none where the check is skipped (local development). */
+const turnstileKey = (c: Context<AppEnv>) => (skipTurnstile(c.env, c.req.url, c.req.header('host')) ? '' : (c.env.PUBLIC_TURNSTILE_SITE_KEY ?? ''));
+
+/** The form's address answers only while the live theme shows a contact form somewhere. */
+const hasContactForm = (theme: Theme) => Object.values(theme.groups).some((nodes) => nodes?.some((n) => n.type === 'contact-form' && !n.hidden));
+
 /** The settings of a template's main section (product, product grid, page content). */
 const mainOf = (theme: Theme, group: string, type: string): Record<string, any> => theme.groups[group]?.find((n) => n.type === type)?.settings ?? {};
 
@@ -89,7 +97,7 @@ async function templateCtx(c: Context<AppEnv>, d: Loaded, group: string): Promis
   const [blogs, posts] = has('blog-posts') ? await Promise.all([loadBlogs(c.env.DB), loadArticles(c.env.DB, { live: true, limit: 50 })]) : [[], { articles: [] }];
   return {
     theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor, products: d.products, stock: d.stock, rate: d.rate, collections,
-    blogs, articles: posts.articles,
+    blogs, articles: posts.articles, turnstileKey: turnstileKey(c),
   };
 }
 
@@ -297,7 +305,7 @@ async function productPage(c: Context<AppEnv>, attempt?: ReviewAttempt, status =
   ]);
   const m = mainOf(c.var.theme, 'product', 'product-main');
   const layout: ProductLayout = { gallery: m.gallery_position === 'right' ? 'right' : 'left', breadcrumb: m.show_breadcrumb !== false, description: m.show_description !== false, specs: m.show_specs !== false };
-  const ctx: RenderCtx = d ? await templateCtx(c, d, 'product') : { theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor };
+  const ctx: RenderCtx = d ? await templateCtx(c, d, 'product') : { theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor, turnstileKey: turnstileKey(c) };
   const { results: planRows } = await db.prepare('SELECT * FROM subscription_plans WHERE product_slug = ?1 AND active = 1 ORDER BY interval DESC, interval_count, id').bind(p.slug).all<Plan>();
   const plans = planRows.map((x) => ({ id: x.id, label: planLabel(x), discountPct: x.discount_pct }));
   const main = <ProductPage p={p} stock={stock.bySlug} rate={rate} variant={c.req.query('variant')} layout={layout} plans={p.pwyw ? [] : plans} signedIn={!!c.var.customer?.email_verified_at} />;
@@ -383,6 +391,50 @@ shop.post('/reviews/write/:order/:slug', async (c) => {
 shop.get('/pay-with-bitcoin', (c) =>
   page(c, t('How paying with Bitcoin works'), <PayInfoPage contact={c.var.settings.contact_email} />, { description: t('On-chain Bitcoin payments: how ordering, invoices and shipping work.') }));
 
+// ── Contact form (theme section "Contact form"; views/contact.tsx) ──────
+/**
+ * Emails a shopper's message to the store's contact address. Nothing is stored. It passes the
+ * attempt limit and Turnstile, and can only ever reach the merchant, so it is no mail relay.
+ * A failed send shows the form again with what was typed.
+ */
+shop.post('/contact', async (c) => {
+  if (!hasContactForm(c.var.theme)) return c.notFound();
+  const f = await c.req.parseBody();
+  const one = (x: unknown) => String(Array.isArray(x) ? x[0] : x ?? '');
+  const values = {
+    name: one(f.name).replace(/[\u0000-\u001F\u007F]+/g, ' ').trim().slice(0, MAX_CONTACT_NAME),
+    email: one(f.email).trim().slice(0, 254),
+    message: one(f.message).replace(/\r\n?/g, '\n').trim().slice(0, MAX_CONTACT_MESSAGE),
+  };
+  const fail = (field: 'email' | 'message' | 'form', text: string, status = 400) =>
+    page(c, t('Contact us'), (
+      <section class="section t-contact">
+        <div class="page-title"><h1>{t('Contact us')}</h1></div>
+        <ContactForm siteKey={turnstileKey(c)} attempt={{ values, error: { field, text } }} />
+      </section>
+    ), { noindex: true, status, sections: true });
+  const back = () => {
+    const from = c.req.header('referer');
+    try {
+      const u = new URL(from ?? '');
+      if (u.origin === new URL(c.req.url).origin) return c.redirect(u.pathname + u.search, 303);
+    } catch { /* no referrer */ }
+    return c.redirect('/', 303);
+  };
+  const sent = () => { flash(c, 'ok', t('Thanks, your message has been sent.')); return back(); };
+  if (one(f.website)) return sent(); // bots: say thanks, send nothing
+  if (!isEmail(values.email)) return fail('email', t('Enter the email address we can answer you at.'));
+  if (!values.message) return fail('message', t('Write a message first.'));
+  const who = values.email.toLowerCase();
+  if (await tooManyAttempts(c, 'contact', who)) return fail('form', t('Too many messages from here just now. Try again in a while.'), 429);
+  if (!(await verifyTurnstile(c, one(f['cf-turnstile-response'])))) return fail('form', t('The bot check didn’t pass. Try again.'));
+  await recordFailure(c, 'contact', who); // counts every send toward the limit
+  const to = c.var.settings.contact_email;
+  const r = await sendMail(c.env, { to, ...contactFormEmail(c.var.settings, values) });
+  if (!r.ok) return fail('form', t('Your message couldn’t be sent. Please write to {email} instead.', { email: to }), 502);
+  return sent();
+});
+
 // ── Pages, blogs, policies (core/content.ts) ────────────────────────────
 shop.get('/pages/:handle', async (c) => {
   const p = await getPage(c.env.DB, c.req.param('handle'));
@@ -392,7 +444,7 @@ shop.get('/pages/:handle', async (c) => {
   const wanted = override !== undefined ? (override === 'default' ? '' : override) : p.template;
   const group = wanted && c.var.theme.groups[`page-${wanted}`] ? `page-${wanted}` : 'page';
   const d = (c.var.theme.groups[group]?.length ?? 0) > 1 ? await load(c) : null;
-  const ctx: RenderCtx = d ? await templateCtx(c, d, group) : { theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor };
+  const ctx: RenderCtx = d ? await templateCtx(c, d, group) : { theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor, turnstileKey: turnstileKey(c) };
   const m = mainOf(c.var.theme, group, 'page-content');
   const layout: PageLayout = { width: m.width === 'wide' ? 'wide' : 'narrow', alignment: m.alignment === 'center' ? 'center' : 'left', showTitle: m.show_title !== false };
   return page(c, p.seoTitle || p.title, <>

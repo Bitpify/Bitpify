@@ -9,7 +9,7 @@ import { isLang, LANGUAGES, type Lang } from './languages.ts';
  * `/<code>/`. Only the storefront and the customer account take a prefix; the admin, the API, media, assets,
  * webhooks and the agent catalog never do.
  */
-const LOCAL = /^\/(?:|shop|collections|search|pages|blogs|policies|pay-with-bitcoin|account|password|reviews)(?:[/?#]|$)/;
+const LOCAL = /^\/(?:|shop|collections|search|pages|blogs|policies|pay-with-bitcoin|account|password|reviews|contact)(?:[/?#]|$)/;
 /** A storefront path. Never `//host` or `/\host`: browsers read those as another site. */
 export const localizable = (href: string) => !/^\/[/\\]/.test(href) && LOCAL.test(href);
 
@@ -18,7 +18,7 @@ export const localizable = (href: string) => !/^\/[/\\]/.test(href) && LOCAL.tes
  * account, password and review pages. The shop's own pages, blog and policies are translated in the admin
  * (core/translations.ts); a field with no translation shows the default language's text.
  */
-export const listedInLanguages = (path: string) => localizable(path) && !/^\/(?:account|password|reviews)(?:[/?#]|$)/.test(path);
+export const listedInLanguages = (path: string) => localizable(path) && !/^\/(?:account|password|reviews|contact)(?:[/?#]|$)/.test(path);
 
 /** `/fr/shop` → `{ lang: 'fr', rest: '/shop' }`, `/fr` → rest `/`; null when the first segment is not a language code. */
 export function splitLangPath(path: string): { lang: Lang; rest: string } | null {

@@ -287,6 +287,8 @@ html:not(.js) .t-announce-items > :first-child{display:block}
 .t-news .t-wrap{max-width:min(var(--page-width),640px)}
 .t-news p{color:var(--text-2)}
 .t-signup{display:flex;gap:8px;max-width:440px;margin:16px auto 0}
+.t-contact .t-wrap{max-width:600px;margin-left:auto;margin-right:auto;text-align:center}
+.t-contact-form{margin:20px auto 0;text-align:left}
 .t-password{text-align:center;padding-top:clamp(48px,12vh,140px);padding-bottom:clamp(48px,12vh,140px)}
 .t-password .t-password-card{max-width:min(var(--page-width),480px);display:grid;gap:14px}
 .t-password-card h1,.t-password-card p{margin:0}

@@ -2098,6 +2098,38 @@ r = await visitor.get('/pages/about-us');
 ok(r.status === 200 && r.text.includes('Join the drop') && r.text.includes('al-center') && r.text.includes('We mint silver.') && !r.text.includes('content-page wide'), 'the page renders with its custom template');
 ok(/<h1 class="sr-only">About us<\/h1>/.test(r.text), 'a hidden page title stays in the page for screen readers');
 
+console.log('Contact form');
+{
+  const shopper = new Browser();
+  const hi = { name: 'Sam Shopper', email: 'sam@example.com', message: 'Do you ship to <Ireland>?\nThanks' };
+  ok((await shopper.post('/contact', hi)).status === 404, 'without a contact form section there is nothing to post to');
+  t4.groups['page-landing'].push({ id: 'cf', type: 'contact-form', settings: {} });
+  await admin.req('POST', '/admin/theme/draft', { json: t4 });
+  await admin.post('/admin/theme/publish', {});
+  r = await shopper.get('/pages/about-us');
+  ok(r.status === 200 && r.text.includes('action="/contact"') && r.text.includes('name="message"') && r.text.includes('Contact us'), 'a page template with the section shows the form');
+  const mails = () => [...fs.readFileSync(LOG, 'utf8').matchAll(/subject="[^"]*new message from the contact form"/g)].length;
+  r = await shopper.post('/contact', { ...hi, website: 'http://spam.example' });
+  ok(r.status === 303 && mails() === 0, 'a filled honeypot looks sent and sends nothing');
+  r = await shopper.post('/contact', { ...hi, email: 'not-an-address' });
+  ok(r.status === 400 && r.text.includes('Enter the email address') && r.text.includes('Do you ship to &lt;Ireland&gt;?') && r.text.includes('value="Sam Shopper"') && mails() === 0, 'a bad address keeps what was typed, escaped, and sends nothing');
+  r = await shopper.post('/contact', { ...hi, message: '   ' });
+  ok(r.status === 400 && r.text.includes('Write a message first') && mails() === 0, 'an empty message is refused');
+  r = await shopper.post('/contact', hi, { headers: { referer: `${W}/pages/about-us` } });
+  ok(r.status === 303 && r.loc === '/pages/about-us' && mails() === 1 && fs.readFileSync(LOG, 'utf8').includes('From: Sam Shopper <sam@example.com>'), 'a message is emailed to the store and the shopper returns to the page', `${r.status} ${r.loc}`);
+  ok((await shopper.follow(r)).text.includes('your message has been sent'), 'and is told it was sent');
+  r = await shopper.post('/contact', hi, { headers: { referer: 'https://evil.example/x' } });
+  ok(r.status === 303 && r.loc === '/', 'a foreign referrer is not followed');
+  ok((await shopper.req('POST', '/contact', { form: hi, origin: 'https://evil.example' })).status === 403, 'another site cannot post the form');
+  let last = 303;
+  for (let i = 0; i < 12 && last === 303; i++) last = (await shopper.post('/contact', hi)).status;
+  ok(last === 429, 'repeated messages are rate limited', String(last));
+  t4.groups['page-landing'].pop();
+  await admin.req('POST', '/admin/theme/draft', { json: t4 });
+  await admin.post('/admin/theme/publish', {});
+  sql('DELETE FROM cms_login_attempts');
+}
+
 // ── Cart drawer ──
 r = await visitor.get('/shop/silver-bar-1oz');
 ok(!r.text.includes('data-cart-drawer') && r.text.includes('data-cart-link'), 'by default the cart is a page: no drawer markup, and the header link is ready for one');
