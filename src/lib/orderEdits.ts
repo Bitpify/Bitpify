@@ -86,6 +86,7 @@ export async function changeBlocked(db: D1Database, o: OrderView): Promise<strin
   // Orders don't record which line a discount came off, so a share of it can't be given back or kept correctly.
   if ((o.discount_cents ?? 0) > 0) return 'This order has a discount, so its items can’t be changed here. Cancel it and make a new order, or exchange items after it ships.';
   if (o.preorder_note) return 'Pre-orders can’t be changed here. Cancel and make a new order.';
+  if (o.backorder_units) return 'Orders with backordered items can’t be changed here. Cancel and make a new order, or exchange items after it ships.';
   const n = await db.prepare(
     `SELECT (SELECT COUNT(*) FROM order_edits WHERE order_id = ?1 AND status = 'pending') AS pending,
        (SELECT COUNT(*) FROM order_shipments WHERE order_id = ?1) AS shipments,

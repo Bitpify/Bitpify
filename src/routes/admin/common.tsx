@@ -63,7 +63,7 @@ export const OrderTable = ({ orders, compact = false, select }: { orders: OrderV
         {orders.map((o) => (
           <tr class="click" data-href={`/admin/orders/${o.id}`}>
             {select ? <td><input type="checkbox" name="ids" value={o.id} form={select} aria-label={`Select ${o.id}`} /></td> : null}
-            <td class="nowrap"><a class="strong mono" href={`/admin/orders/${o.id}`}>{o.id}</a>{o.source === 'admin' ? <span class="subtle" style="font-size:11px;margin-left:6px">manual</span> : null}{o.preorder_note ? <div class="tag-row"><span class="chip" title={o.preorder_note}>Pre-order</span></div> : null}{o.tag_list ? <div class="tag-row">{splitTagList(o.tag_list).map((t) => <a class="chip" href={`/admin/orders?tag=${encodeURIComponent(t)}`}>{t}</a>)}</div> : null}</td>
+            <td class="nowrap"><a class="strong mono" href={`/admin/orders/${o.id}`}>{o.id}</a>{o.source === 'admin' ? <span class="subtle" style="font-size:11px;margin-left:6px">manual</span> : null}{o.preorder_note ? <div class="tag-row"><span class="chip" title={o.preorder_note}>Pre-order</span></div> : null}{o.backorder_units ? <div class="tag-row"><span class="chip">Backorder</span></div> : null}{o.tag_list ? <div class="tag-row">{splitTagList(o.tag_list).map((t) => <a class="chip" href={`/admin/orders?tag=${encodeURIComponent(t)}`}>{t}</a>)}</div> : null}</td>
             <td class="muted nowrap" title={fmtDate(o.created_ms)}>{relTime(o.created_ms)}</td>
             <td>{o.buyer_name}<div class="subtle fs-12">{o.buyer_country}</div></td>
             {compact

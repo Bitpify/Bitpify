@@ -62,7 +62,7 @@ export const retryDelay = (attempts: number): number | null => (attempts >= 1 &&
 
 export type OrderRow = { id: string; status: string; currency: string; total_cents: number; subtotal_cents: number | null; discount_cents: number | null; tip_cents?: number | null; tender_cents?: number | null; buyer_country: string | null; created_at: string };
 /** chosen_*: pay what you want (core/pwyw.ts), what the buyer chose for one item in chosen_unit's minor units. */
-export type LineRow = { slug: string; quantity: number; unit_price_cents: number; chosen_amount?: number | null; chosen_unit?: string | null };
+export type LineRow = { slug: string; quantity: number; unit_price_cents: number; chosen_amount?: number | null; chosen_unit?: string | null; backorder_qty?: number; backorder_date?: string | null };
 
 /** The stored body of an event that is not about one order (subscription, review): ids and counts only, never a name, email or text. */
 export function eventBody(id: string, event: string, tSeconds: number, data: Record<string, unknown>) {
@@ -85,6 +85,7 @@ export function webhookBody(id: string, event: string, tSeconds: number, order: 
         items: lines.map((l) => ({
           sku: l.slug, quantity: l.quantity, unit_price_cents: l.unit_price_cents,
           ...(l.chosen_amount != null ? { chosen_amount: l.chosen_amount, chosen_unit: l.chosen_unit === 'btc' ? 'sats' : 'minor' } : {}),
+          ...(l.backorder_qty ? { backorder_quantity: l.backorder_qty, backorder_date: l.backorder_date } : {}),
         })),
       },
       ...extra,

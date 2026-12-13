@@ -923,4 +923,12 @@ export const uk: Record<string, string> = {
   "On orders of {amount} or more": "Для замовлень від {amount}",
   "{qty} or more: {percent}% off each": "Від {qty} шт.: знижка {percent}% на кожен",
   "{qty} or more: {price} each": "Від {qty} шт.: {price} за штуку",
+  "Backorder": "Під замовлення",
+  "On backorder": "Очікується поставка",
+  "Backorder.": "Очікується поставка.",
+  "Orders beyond the stock shown ship by {date}.": "Замовлення понад указаний запас надсилаємо до {date}.",
+  "You pay now; we ship by {date}.": "Ви платите зараз; ми надішлемо до {date}.",
+  "On backorder: {n}, ships by {date}": "Очікується поставка: {n}, надішлемо до {date}",
+  "{n} on backorder, ships by {date}": "Очікують поставки: {n}, надішлемо до {date}",
+  "Some items are now on backorder. Check the ship date in your order, then send again.": "Деякі товари тепер лише під замовлення. Перевірте дату відправлення в замовленні й надішліть ще раз.",
 };

@@ -12,6 +12,7 @@ import { loadProducts, purchaseKeys, resolveKey } from '../../core/catalog';
 import { loadPolicies } from '../../core/content';
 import { renderMarkdown } from '../../core/markdown';
 import { formatRate } from '../../core/vat';
+import { formatShipDate, readBackorderDates, today } from '../../core/backorders';
 import { editReservedOrder, readAllStock, recordReturn, RETURN_REASONS, StockError, type ReturnReason } from '../../core/stock';
 import { addOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags';
 import { MAX_TAGS_PER_ORDER, parseOrderTags } from '../../core/orderTags';
@@ -44,13 +45,13 @@ r.get('/:id/edit', async (c) => {
   const o = await load(c);
   if (!o) return c.notFound();
   if (o.status !== 'reserved') { flash(c, 'err', 'Only order requests that haven’t been invoiced can be edited.'); return back(c, o.id); }
-  const [lines, products, stock] = await Promise.all([getLines(c.env.DB, o.id), loadProducts(c.env.DB), readAllStock(c.env.DB)]);
+  const [lines, products, stock, backorder] = await Promise.all([getLines(c.env.DB, o.id), loadProducts(c.env.DB), readAllStock(c.env.DB), readBackorderDates(c.env.DB)]);
   const inOrder = new Set(lines.map((l) => l.slug));
   const addable = products.filter((p) => p.status !== 'archived').flatMap((p) => purchaseKeys(p).flatMap((key) => {
     // A product priced in BTC can't be added while there is no BTC rate.
     const item = resolveKey(p, key);
     if (!item) return [];
-    return [{ key, label: `${p.name}${item.title ? ` — ${item.title}` : ''}`, price: item.priceCents, stock: stock[key] ?? 0, draft: p.status === 'draft' }];
+    return [{ key, label: `${p.name}${item.title ? ` — ${item.title}` : ''}`, price: item.priceCents, stock: stock[key] ?? 0, draft: p.status === 'draft', backorder: p.kind === 'physical' && backorder[key] >= today() ? backorder[key] : null }];
   })).filter((x) => !inOrder.has(x.key));
   return render(c, `Edit ${o.id}`, 'orders', (
     <form class="page-narrow" method="post" action={`/admin/orders/${o.id}/edit`}>
@@ -64,7 +65,7 @@ r.get('/:id/edit', async (c) => {
               <div class="flex-1"><div class="fw-6">{l.name}</div><div class="muted mono">{l.slug}</div></div>
               <div class="muted">{money(l.unit_price_cents)} ×</div>
               <input type="number" name={`qty_${l.slug}`} value={String(l.quantity)} min={0} max={100} style="width:80px" aria-label={`Quantity of ${l.name}`} />
-              <span class="subtle" style="min-width:110px;text-align:right">{stock[l.slug] ?? 0} more in stock</span>
+              <span class="subtle" style="min-width:110px;text-align:right">{stock[l.slug] ?? 0} more in stock{backorder[l.slug] >= today() ? ', then backorder' : ''}</span>
             </div>
           ))}
         </div>
@@ -73,7 +74,7 @@ r.get('/:id/edit', async (c) => {
             <h3 class="mb-8">Add a product</h3>
             <div class="row">
               <div class="field" style="flex:3"><label for="e-add">Product</label>
-                <select id="e-add" name="add_key"><option value="">—</option>{addable.map((x) => <option value={x.key} disabled={!x.stock}>{x.label} · {money(x.price)} · {x.stock ? `${x.stock} in stock` : 'sold out'}{x.draft ? ' · draft' : ''}</option>)}</select></div>
+                <select id="e-add" name="add_key"><option value="">—</option>{addable.map((x) => <option value={x.key} disabled={!x.stock && !x.backorder}>{x.label} · {money(x.price)} · {x.stock ? `${x.stock} in stock` : x.backorder ? `backorder, ships by ${formatShipDate(x.backorder, 'en-GB')}` : 'sold out'}{x.draft ? ' · draft' : ''}</option>)}</select></div>
               <div class="field flex-1"><label for="e-qty">Quantity</label><input id="e-qty" type="number" name="add_qty" value="1" min={1} max={100} /></div>
             </div>
           </div>
@@ -419,7 +420,7 @@ const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller }: { o: O
       <table>
         <thead><tr>{doc === 'slip' ? <th style="width:28px"></th> : null}<th>Item</th><th>SKU</th><th class="num">Qty</th>{doc === 'invoice' ? <><th class="num">Price</th><th class="num">Total</th></> : null}</tr></thead>
         <tbody>{lines.map((l) => (
-          <tr>{doc === 'slip' ? <td><span class="tick" /></td> : null}<td>{l.name}{doc === 'invoice' && chosenAmountText(l) ? <div class="muted">Buyer's price: {chosenAmountText(l)} each</div> : null}</td><td class="mono">{l.sku || '—'}</td><td class="num">{l.quantity}</td>
+          <tr>{doc === 'slip' ? <td><span class="tick" /></td> : null}<td>{l.name}{doc === 'invoice' && chosenAmountText(l) ? <div class="muted">Buyer's price: {chosenAmountText(l)} each</div> : null}{l.backorder_qty && l.backorder_date ? <div class="muted">Backorder: {l.backorder_qty}, ships by {formatShipDate(l.backorder_date, 'en-GB')}</div> : null}</td><td class="mono">{l.sku || '—'}</td><td class="num">{l.quantity}</td>
             {doc === 'invoice' ? <><td class="num">{money(l.unit_price_cents)}</td><td class="num">{money(l.line_cents)}</td></> : null}</tr>
         ))}</tbody>
       </table>

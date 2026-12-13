@@ -30,7 +30,8 @@ import { Icon } from './ui';
 import type { SearchResult } from '../core/search';
 import { MAX_QUERY } from '../core/search';
 import { plainText } from '../core/markdown';
-import { numberLocale, t, tj } from '../i18n/index.ts';
+import { dateLocale, numberLocale, t, tj } from '../i18n/index.ts';
+import { formatShipDate } from '../core/backorders';
 
 /**
  * Storefront pages, rendered by the Worker. Browser code lives in
@@ -44,10 +45,11 @@ export type ShopData = {
   rate: BtcRate | null;
   invoiceHours: number;
   /** By stock key: a slug, or `<slug>:<variant id>` for each variant. */
-  products: Record<string, { name: string; variant: string | null; options: string[] | null; product: string; priceCents: number; wasCents?: number; /** Exact price in sats when the product is priced in BTC. */ priceSats?: number; wasSats?: number; image: string; stock: number | null; preorder?: string; /** Pay what you want (core/pwyw.ts): the bounds and suggestion, in the product's price unit. The server checks them again. */ pwyw?: PwywTerms }>;
+  products: Record<string, { name: string; variant: string | null; options: string[] | null; product: string; priceCents: number; wasCents?: number; /** Exact price in sats when the product is priced in BTC. */ priceSats?: number; wasSats?: number; image: string; stock: number | null; /** Ship date when the item can be backordered (core/backorders.ts). */ backorder?: string; preorder?: string; /** Pay what you want (core/pwyw.ts): the bounds and suggestion, in the product's price unit. The server checks them again. */ pwyw?: PwywTerms }>;
 };
 
-export function shopData(products: readonly Product[], stock: Record<string, number | null>, rate: BtcRate | null): ShopData {
+export function shopData(products: readonly Product[], stock: Record<string, number | null>, rate: BtcRate | null, backorder: Record<string, string> = {}): ShopData {
+  const bo = (key: string) => (backorder[key] ? { backorder: backorder[key] } : {});
   return {
     currency: CURRENCY,
     maxPerPiece: LIMITS.maxPerPiece,
@@ -55,8 +57,8 @@ export function shopData(products: readonly Product[], stock: Record<string, num
     invoiceHours: paymentPolicy.invoiceExpiryHours,
     // A BTC-priced product without a rate can't be bought, so the browser doesn't get it.
     products: Object.fromEntries(products.filter((p) => !p.unpriced).flatMap((p): [string, ShopData['products'][string]][] => (p.variants.length
-      ? p.variants.map((v) => [v.key, { name: p.name, variant: v.title, options: v.options, product: p.slug, priceCents: v.priceCents, ...(v.priceSats !== null ? { priceSats: v.priceSats } : {}), ...(saleOf(v.priceCents, v.compareAtCents) ? { wasCents: v.compareAtCents!, ...(v.compareAtSats !== null ? { wasSats: v.compareAtSats } : {}) } : {}), image: productImageUrl(v.image ?? p.image), stock: stock[v.key] ?? null, ...(p.preorderNote ? { preorder: p.preorderNote } : {}) }])
-      : [[p.slug, { name: p.name, variant: null, options: null, product: p.slug, priceCents: p.priceCents, ...(p.priceSats !== null ? { priceSats: p.priceSats } : {}), ...(saleOf(p.priceCents, p.compareAtCents) ? { wasCents: p.compareAtCents!, ...(p.compareAtSats !== null ? { wasSats: p.compareAtSats } : {}) } : {}), image: productImageUrl(p.image), stock: stock[p.slug] ?? null, ...(p.preorderNote ? { preorder: p.preorderNote } : {}), ...(p.pwyw ? { pwyw: p.pwyw } : {}) }]]))),
+      ? p.variants.map((v) => [v.key, { name: p.name, variant: v.title, options: v.options, product: p.slug, priceCents: v.priceCents, ...(v.priceSats !== null ? { priceSats: v.priceSats } : {}), ...(saleOf(v.priceCents, v.compareAtCents) ? { wasCents: v.compareAtCents!, ...(v.compareAtSats !== null ? { wasSats: v.compareAtSats } : {}) } : {}), image: productImageUrl(v.image ?? p.image), stock: stock[v.key] ?? null, ...bo(v.key), ...(p.preorderNote ? { preorder: p.preorderNote } : {}) }])
+      : [[p.slug, { name: p.name, variant: null, options: null, product: p.slug, priceCents: p.priceCents, ...(p.priceSats !== null ? { priceSats: p.priceSats } : {}), ...(saleOf(p.priceCents, p.compareAtCents) ? { wasCents: p.compareAtCents!, ...(p.compareAtSats !== null ? { wasSats: p.compareAtSats } : {}) } : {}), image: productImageUrl(p.image), stock: stock[p.slug] ?? null, ...bo(p.slug), ...(p.preorderNote ? { preorder: p.preorderNote } : {}), ...(p.pwyw ? { pwyw: p.pwyw } : {}) }]]))),
   };
 }
 
@@ -107,16 +109,21 @@ export const minSats = (p: Product): number | null => {
   return Math.min(...list);
 };
 
-const StockBadge: FC<{ qty: number | null }> = ({ qty }) => (
-  <span id="stock-badge" class={`stock-badge ${qty === null ? 'unknown' : qty <= 0 ? 'out' : 'in'}`}>{stockLabel(qty, 'short')}</span>
-);
+const StockBadge: FC<{ qty: number | null; backorder?: string }> = ({ qty, backorder }) => {
+  const waiting = !!backorder && qty !== null && qty <= 0;
+  return <span id="stock-badge" class={`stock-badge ${qty === null ? 'unknown' : qty <= 0 && !waiting ? 'out' : 'in'}`}>{waiting ? t('On backorder') : stockLabel(qty, 'short')}</span>;
+};
 
-export const ProductCard: FC<{ p: Product; stock: number | null; rate: BtcRate | null; eager?: boolean }> = ({ p, stock, rate, eager }) => (
+/** What the product page says under an item that can be backordered; shop.js rewrites it for the picked variant. */
+const backorderText = (qty: number | null, date: string) =>
+  qty !== null && qty <= 0 ? t('You pay now; we ship by {date}.', { date: formatShipDate(date, dateLocale()) }) : t('Orders beyond the stock shown ship by {date}.', { date: formatShipDate(date, dateLocale()) });
+
+export const ProductCard: FC<{ p: Product; stock: number | null; backorder?: boolean; rate: BtcRate | null; eager?: boolean }> = ({ p, stock, backorder, rate, eager }) => (
   <a class="p-card" href={`/shop/${p.slug}`}>
     <div class="p-img">
       {p.image ? <img src={productImageUrl(p.image)} srcset={imageSrcSet(productImageUrl(p.image)) || undefined} sizes={SIZES.card} alt="" loading={eager ? 'eager' : 'lazy'} decoding={eager ? undefined : 'async'} /> : <Icon name="image" />}
       {p.images[1] ? <img class="p-img2" src={productImageUrl(p.images[1])} srcset={imageSrcSet(productImageUrl(p.images[1])) || undefined} sizes={SIZES.card} alt="" aria-hidden="true" loading="lazy" decoding="async" /> : null}
-      {stock !== null && stock <= 0 ? <span class="p-sold">{t('Sold out')}</span> : p.preorderNote ? <span class="p-pre">{t('Pre-order')}</span> : !p.variants.length && saleOf(p.priceCents, p.compareAtCents) ? <span class="p-pre p-sale">{t('Sale')}</span> : null}
+      {stock !== null && stock <= 0 ? backorder ? <span class="p-pre">{t('Backorder')}</span> : <span class="p-sold">{t('Sold out')}</span> : p.preorderNote ? <span class="p-pre">{t('Pre-order')}</span> : !p.variants.length && saleOf(p.priceCents, p.compareAtCents) ? <span class="p-pre p-sale">{t('Sale')}</span> : null}
     </div>
     <div class="p-body">
       <h3>{p.name}</h3>
@@ -196,13 +203,13 @@ const FilterMenus: FC<{ facets: Facets; filters: Filters }> = ({ facets, filters
 };
 
 export const ShopIndexPage: FC<{
-  products: Product[]; stock: Record<string, number | null>; rate: BtcRate | null;
+  products: Product[]; stock: Record<string, number | null>; backorder?: Record<string, string>; rate: BtcRate | null;
   title?: string; description?: string; image?: string | null; sort?: CollectionSort; facets?: Facets; filters?: Filters; total?: number; layout?: GridLayout;
   /** Which page of `count` products this is, and the URL (with sort and filter) the page links build on. */
   paging?: { page: number; pages: number; count: number; base: string };
   /** The collection's custom fields (core/customFields.ts). */
   fields?: FieldValue[];
-}> = ({ products, stock, rate, title = 'Shop', description, image: image0, sort = 'manual', facets = NO_FACETS, filters = NO_FILTERS, total, layout = GRID_DEFAULT, paging, fields = [] }) => {
+}> = ({ products, stock, backorder = {}, rate, title = 'Shop', description, image: image0, sort = 'manual', facets = NO_FACETS, filters = NO_FILTERS, total, layout = GRID_DEFAULT, paging, fields = [] }) => {
   const count = paging?.count ?? products.length;
   const image = layout.showImage ? image0 : null;
   const { available } = filters;
@@ -234,7 +241,7 @@ export const ShopIndexPage: FC<{
     </form>
     ) : null}
     {products.length
-      ? <div class={`p-grid${layout.columns !== 'auto' ? ` cols-${layout.columns}` : ''}`}>{products.map((x, i) => <ProductCard p={x} stock={stock[x.slug] ?? null} rate={rate} eager={i < EAGER_CARDS} />)}</div>
+      ? <div class={`p-grid${layout.columns !== 'auto' ? ` cols-${layout.columns}` : ''}`}>{products.map((x, i) => <ProductCard p={x} stock={stock[x.slug] ?? null} backorder={!!backorder[x.slug]} rate={rate} eager={i < EAGER_CARDS} />)}</div>
       : narrowed
         ? <div class="card empty"><b>{t('No products match these filters')}</b><a href={clear}>{t('Clear filters')}</a></div>
         : <div class="card empty"><b>{available ? t('Nothing in stock here right now') : t('Nothing for sale yet')}</b>{available ? <a href="?">{t('Show sold-out items too')}</a> : t('Check back soon.')}</div>}
@@ -282,18 +289,19 @@ const PwywField: FC<{ t: PwywTerms }> = ({ t: w }) => (
  * The variant a product page opens on: ?variant=<id> if it exists, else the
  * first one in stock, else the first.
  */
-export function initialVariant(p: Product, stock: Record<string, number | null>, wanted?: string | null): Variant | null {
+export function initialVariant(p: Product, stock: Record<string, number | null>, wanted?: string | null, backorder: Record<string, string> = {}): Variant | null {
   if (!p.variants.length) return null;
-  return p.variants.find((v) => v.id === wanted) ?? p.variants.find((v) => (stock[v.key] ?? 1) > 0) ?? p.variants[0];
+  return p.variants.find((v) => v.id === wanted) ?? p.variants.find((v) => (stock[v.key] ?? 1) > 0) ?? p.variants.find((v) => !!backorder[v.key]) ?? p.variants[0];
 }
 
-export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>; rate: BtcRate | null; variant?: string | null; layout?: ProductLayout; plans?: PublicPlan[]; signedIn?: boolean; fields?: FieldValue[]; offers?: Offer[] }> = ({ p, stock: stockBy, rate, variant: wanted, layout = PRODUCT_DEFAULT, plans = [], signedIn = false, fields = [], offers = [] }) => {
-  const v = initialVariant(p, stockBy, wanted);
+export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>; backorder?: Record<string, string>; rate: BtcRate | null; variant?: string | null; layout?: ProductLayout; plans?: PublicPlan[]; signedIn?: boolean; fields?: FieldValue[]; offers?: Offer[] }> = ({ p, stock: stockBy, backorder = {}, rate, variant: wanted, layout = PRODUCT_DEFAULT, plans = [], signedIn = false, fields = [], offers = [] }) => {
+  const v = initialVariant(p, stockBy, wanted, backorder);
   const key = v ? v.key : p.slug;
   const stock = stockBy[key] ?? null;
-  const allSoldOut = (stockBy[p.slug] ?? null) !== null && (stockBy[p.slug] ?? 0) <= 0;
-  const soldOut = stock !== null && stock <= 0;
-  const cap = Math.max(1, Math.min(LIMITS.maxPerPiece, stock ?? LIMITS.maxPerPiece));
+  const date = backorder[key];
+  const allSoldOut = (stockBy[p.slug] ?? null) !== null && (stockBy[p.slug] ?? 0) <= 0 && !backorder[p.slug];
+  const soldOut = stock !== null && stock <= 0 && !date;
+  const cap = date ? LIMITS.maxPerPiece : Math.max(1, Math.min(LIMITS.maxPerPiece, stock ?? LIMITS.maxPerPiece));
   const mainImage = v?.image ?? p.image;
   return (
     <section class="section product" data-slug={key} data-product={p.slug}>
@@ -328,7 +336,7 @@ export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>;
               </ul>
             </div>
           ))}
-          <StockBadge qty={stock} />
+          <StockBadge qty={stock} backorder={date} />
           {allSoldOut ? (
             <p class="muted">{t('Sold out. Join the newsletter at the bottom of the page to hear about restocks.')}</p>
           ) : (
@@ -369,6 +377,7 @@ export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>;
                 <button type="button" class="btn btn-primary sf-lg" data-buy-now={key} data-buy-label={p.preorderNote ? t('Pre-order') : t('Buy now')} disabled={soldOut}>{soldOut ? t('Sold out') : p.preorderNote ? t('Pre-order') : t('Buy now')}</button>
                 <button type="button" class="btn sf-lg" data-add-to-cart={key} disabled={soldOut}>{t('Add to cart')}</button>
               </div>
+              {backorder[p.slug] ? <p class="notice preorder-note backorder-note" id="backorder-note" hidden={!date}><b>{t('Backorder.')}</b> <span data-backorder-text>{date ? backorderText(stock, date) : ''}</span></p> : null}
               {p.preorderNote ? <p class="notice preorder-note"><b>{t('Pre-order.')}</b> {t('{date}. You pay now; we ship when it is ready.', { date: p.preorderNote })}</p> : null}
               {p.kind === 'digital' ? <p class="hint digital-note"><b>{t('Digital download.')}</b> {p.licenseKeys ? t('Nothing ships: your download link and license key arrive by email once the payment confirms.') : t('Nothing ships: your download link arrives by email once the payment confirms.')}</p> : null}
               <p class="hint" id="add-status" role="status" aria-live="polite"></p>
@@ -751,7 +760,7 @@ export const PayInfoPage: FC<{ contact: string }> = ({ contact }) => {
 };
 
 /** /search: one form, then products as cards and everything else as a list. */
-export const SearchPage: FC<{ q: string; r: SearchResult | null; stock: Record<string, number | null>; rate: BtcRate | null }> = ({ q, r, stock, rate }) => {
+export const SearchPage: FC<{ q: string; r: SearchResult | null; stock: Record<string, number | null>; backorder?: Record<string, string>; rate: BtcRate | null }> = ({ q, r, stock, backorder = {}, rate }) => {
   const others = r ? [
     ...r.collections.map((c) => ({ kind: t('Collection'), title: c.title, href: `/collections/${c.handle}`, text: plainText(c.description, 160) })),
     ...r.pages.map((p) => ({ kind: t('Page'), title: p.title, href: `/pages/${p.handle}`, text: p.seoDescription || plainText(p.body, 160) })),
@@ -773,7 +782,7 @@ export const SearchPage: FC<{ q: string; r: SearchResult | null; stock: Record<s
       ) : null}
       {r?.products.length ? <>
         <h2 class="search-h">{t('Products')}</h2>
-        <div class="p-grid">{r.products.map((x) => <ProductCard p={x} stock={stock[x.slug] ?? null} rate={rate} />)}</div>
+        <div class="p-grid">{r.products.map((x) => <ProductCard p={x} stock={stock[x.slug] ?? null} backorder={!!backorder[x.slug]} rate={rate} />)}</div>
       </> : null}
       {others.length ? <>
         <h2 class="search-h">{t('Pages and posts')}</h2>

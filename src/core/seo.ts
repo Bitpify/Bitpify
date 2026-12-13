@@ -28,8 +28,8 @@ const gtinOf = (p: Product) => {
   return isGtin(code) ? { gtin: code } : {};
 };
 
-export function productLd(p: Product, o: { url: string; image?: string; currency: string; inStock: boolean; description: string }) {
-  const availability = `https://schema.org/${!o.inStock ? 'OutOfStock' : p.preorderNote ? 'PreOrder' : 'InStock'}`;
+export function productLd(p: Product, o: { url: string; image?: string; currency: string; inStock: boolean; backorder?: boolean; description: string }) {
+  const availability = `https://schema.org/${!o.inStock ? (o.backorder ? 'BackOrder' : 'OutOfStock') : p.preorderNote ? 'PreOrder' : 'InStock'}`;
   const offers = p.minPriceCents === p.maxPriceCents
     ? { '@type': 'Offer', url: o.url, priceCurrency: o.currency, price: money(p.minPriceCents), availability }
     : { '@type': 'AggregateOffer', url: o.url, priceCurrency: o.currency, lowPrice: money(p.minPriceCents), highPrice: money(p.maxPriceCents), offerCount: Math.max(p.variants.length, 2), availability };

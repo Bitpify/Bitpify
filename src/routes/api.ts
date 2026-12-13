@@ -300,7 +300,7 @@ api.get('/cart-lines', async (c) => {
     readShopStock(c.env.DB, products),
     getBtcRate((p) => { try { c.executionCtx.waitUntil(p); } catch { /* no ctx in tests */ } }),
   ]);
-  return c.json(shopData(products, stock.bySlug, rate));
+  return c.json(shopData(products, stock.bySlug, rate, stock.backorder));
 });
 
 /**
@@ -318,7 +318,7 @@ api.get('/search', async (c) => {
     products: r.products.slice(0, limit).map((p) => ({
       slug: p.slug, name: p.name, url: `/shop/${p.slug}`, image: p.image ? productImageUrl(p.image) : null,
       minPriceCents: p.minPriceCents, maxPriceCents: p.maxPriceCents, currency: CURRENCY,
-      available: (d.stock[p.slug] ?? 1) > 0,
+      available: (d.stock[p.slug] ?? 1) > 0 || !!d.backorder[p.slug],
     })),
     collections: r.collections.slice(0, limit).map((x) => ({ handle: x.handle, title: x.title, url: `/collections/${x.handle}` })),
     pages: r.pages.slice(0, limit).map((x) => ({ handle: x.handle, title: x.title, url: `/pages/${x.handle}` })),

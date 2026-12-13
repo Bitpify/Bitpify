@@ -35,6 +35,15 @@ function safeUrl(u) {
   var langAttr = document.documentElement.getAttribute('data-lang-prefix');
   LANG_CODES.forEach(function (code) { if (langAttr === '/' + code) LANG_PREFIX = '/' + code; });
   var NUM_LOCALE = document.documentElement.getAttribute('data-number-locale') || 'en-US';
+  // Ship dates of backorders (YYYY-MM-DD), written out in the page language.
+  function shipDate(iso) {
+    var lang = document.documentElement.lang || 'en';
+    try { return new Date(iso + 'T00:00:00Z').toLocaleDateString(lang === 'en' ? 'en-GB' : lang, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }); } catch (e) { return iso; }
+  }
+  /** Sold out and not on backorder. */
+  function gone(p) { return p.stock === 0 && !p.backorder; }
+  /** "2 on backorder, ships by …" for the units of a cart line that stock does not cover. */
+  function backorderLabel(l) { return l.backorderQty ? tr('{n} on backorder, ships by {date}', { n: l.backorderQty, date: shipDate(l.backorder) }) : ''; }
   function here(path) { return LANG_PREFIX + path; }
   function removedText(names) {
     return names.length === 1 ? tr('{items} is sold out and was left out of the cart.', { items: names[0] }) : tr('{items} are sold out and were left out of the cart.', { items: names.join(', ') });
@@ -194,7 +203,7 @@ function safeUrl(u) {
   }
   function capFor(slug) {
     var p = DATA.products[slug];
-    var stock = p ? p.stock : null;
+    var stock = p && !p.backorder ? p.stock : null;
     return Math.min(DATA.maxPerPiece, stock === null || stock === undefined ? DATA.maxPerPiece : stock);
   }
   /** Lines for products this page knows, capped to stock and the per-order limit. */
@@ -205,7 +214,7 @@ function safeUrl(u) {
       seen[l.slug] = true;
       var p = DATA.products[l.slug];
       if (!p) return;
-      if (p.stock === 0) { removed.push(p.variant ? p.name + ' (' + p.variant + ')' : p.name); return; }
+      if (gone(p)) { removed.push(p.variant ? p.name + ' (' + p.variant + ')' : p.name); return; }
       var qty = Math.min(capFor(l.slug), Math.max(0, Math.floor(l.quantity)));
       // A subscription line keeps its plan; the server checks it and prices the saving.
       var plan = Number.isInteger(l.plan) && l.plan > 0 ? l.plan : null;
@@ -217,7 +226,8 @@ function safeUrl(u) {
         else { priceCents = amount; priceSats = null; }
         plan = null;
       }
-      if (qty > 0) lines.push({ slug: l.slug, name: p.name, variant: p.variant || '', preorder: p.preorder || '', image: p.image, priceCents: priceCents, priceSats: priceSats, quantity: qty, lineCents: priceCents * qty, lineSats: priceSats != null ? priceSats * qty : null, plan: plan, planLabel: plan ? String(l.planLabel || 'Subscription').slice(0, 80) : '', amount: amount, amountLabel: amount !== null ? 'Your price: ' + amountText(amount, p.pwyw.unit) + ' each' : '' });
+      var short = p.backorder && p.stock !== null && p.stock !== undefined ? Math.max(0, qty - p.stock) : 0;
+      if (qty > 0) lines.push({ backorder: short ? p.backorder : '', backorderQty: short, slug: l.slug, name: p.name, variant: p.variant || '', preorder: p.preorder || '', image: p.image, priceCents: priceCents, priceSats: priceSats, quantity: qty, lineCents: priceCents * qty, lineSats: priceSats != null ? priceSats * qty : null, plan: plan, planLabel: plan ? String(l.planLabel || 'Subscription').slice(0, 80) : '', amount: amount, amountLabel: amount !== null ? 'Your price: ' + amountText(amount, p.pwyw.unit) + ' each' : '' });
     });
     var total = lines.reduce(function (s, l) { return s + l.lineCents; }, 0);
     return { lines: lines, removed: removed, totalCents: total, totalSats: lines.length ? totalSats(lines) : null };
@@ -245,7 +255,7 @@ function safeUrl(u) {
   }
   function addToCart(slug, qty, plan, amount) {
     var p = DATA.products[slug];
-    if (!p || p.stock === 0) return { ok: false, message: tr('This piece is not available.') };
+    if (!p || gone(p)) return { ok: false, message: tr('This piece is not available.') };
     var existing = readLines().find(function (l) { return l.slug === slug; }) || {};
     var current = existing.quantity || 0;
     // Pay what you want: a cart line has one price for all its items, so a new price applies to the ones already in it.
@@ -626,14 +636,20 @@ function safeUrl(u) {
         var key = find(opts);
         var item = key ? DATA.products[key] : null;
         var q = item ? item.stock : 0;
-        var out = !item || (q !== null && q <= 0);
+        var date = item && item.backorder;
+        var out = !item || (q !== null && q <= 0 && !date);
+        var note = document.getElementById('backorder-note');
+        if (note) {
+          note.hidden = !date;
+          note.querySelector('[data-backorder-text]').textContent = !date ? '' : q !== null && q <= 0 ? tr('You pay now; we ship by {date}.', { date: shipDate(date) }) : tr('Orders beyond the stock shown ship by {date}.', { date: shipDate(date) });
+        }
         product.setAttribute('data-slug', key || productSlug);
         product.querySelectorAll('[data-opt-value]').forEach(function (el) { el.textContent = opts[+el.getAttribute('data-opt-value')] ? ': ' + opts[+el.getAttribute('data-opt-value')] : ''; });
         // Pills whose combination with the other choices is sold out are struck through (still selectable).
         product.querySelectorAll('input[data-opt]').forEach(function (inp) {
           var i = +inp.getAttribute('data-opt'), trial = opts.slice(); trial[i] = inp.value;
           var k = find(trial), st = k ? DATA.products[k].stock : 0;
-          inp.parentElement.classList.toggle('oos', !k || (st !== null && st <= 0));
+          inp.parentElement.classList.toggle('oos', !k || (st !== null && st <= 0 && !DATA.products[k].backorder));
         });
         var price = document.getElementById('product-price');
         if (price && item) {
@@ -643,8 +659,8 @@ function safeUrl(u) {
           if (was) { var onSale = item.wasCents && item.wasCents > item.priceCents; was.hidden = !onSale; was.textContent = onSale ? fiat(item.wasCents, item.wasSats) : ''; if (pill) { pill.hidden = !onSale; pill.textContent = onSale ? tr('Save {percent}%', { percent: Math.max(1, Math.round((1 - item.priceCents / item.wasCents) * 100)) }) : ''; } }
         }
         var badge = document.getElementById('stock-badge');
-        if (badge) { badge.textContent = item ? stockText(q) : tr('Unavailable'); badge.className = 'stock-badge ' + (q === null ? 'unknown' : out ? 'out' : 'in'); }
-        if (qtyInput) { var cap = Math.max(1, Math.min(DATA.maxPerPiece, q === null ? DATA.maxPerPiece : q)); qtyInput.max = String(cap); if (readQty() > cap) qtyInput.value = String(cap); }
+        if (badge) { badge.textContent = !item ? tr('Unavailable') : date && q !== null && q <= 0 ? tr('On backorder') : stockText(q); badge.className = 'stock-badge ' + (q === null ? 'unknown' : out ? 'out' : 'in'); }
+        if (qtyInput) { var cap = Math.max(1, Math.min(DATA.maxPerPiece, q === null || date ? DATA.maxPerPiece : q)); qtyInput.max = String(cap); if (readQty() > cap) qtyInput.value = String(cap); }
         product.querySelectorAll('[data-add-to-cart],[data-buy-now]').forEach(function (btn) {
           btn.disabled = out;
           btn.setAttribute(btn.hasAttribute('data-buy-now') ? 'data-buy-now' : 'data-add-to-cart', key || '');
@@ -668,6 +684,7 @@ function safeUrl(u) {
   var show = function (el, msg) { if (el) { el.textContent = msg || ''; el.hidden = !msg; } };
   function stockText(slug) {
     var p = DATA.products[slug];
+    if (p && p.backorder && p.stock !== null && p.stock <= 0) return tr('On backorder');
     return !p || p.stock === null || p.stock === undefined ? tr('Ask about stock') : tr('{n} available', { n: p.stock });
   }
   function renderLines(editable) {
@@ -688,7 +705,8 @@ function safeUrl(u) {
       art.dataset.qty = String(l.quantity);
       frag.querySelector('[data-line-name]').textContent = l.name;
       var vEl = frag.querySelector('[data-line-variant]');
-      if (vEl) { var vt = [l.variant, l.planLabel, l.amountLabel, l.preorder ? tr('Pre-order: {date}', { date: l.preorder }) : ''].filter(Boolean).join(' · '); vEl.textContent = vt; vEl.hidden = !vt; }
+      art.dataset.backorder = l.backorder;
+      if (vEl) { var vt = [l.variant, l.planLabel, l.amountLabel, l.preorder ? tr('Pre-order: {date}', { date: l.preorder }) : '', backorderLabel(l)].filter(Boolean).join(' · '); vEl.textContent = vt; vEl.hidden = !vt; }
       art.dataset.plan = l.plan ? String(l.plan) : '';
       art.dataset.amount = l.amount !== null && l.amount !== undefined ? String(l.amount) : '';
       var img = frag.querySelector('[data-line-image]');
@@ -831,7 +849,7 @@ function safeUrl(u) {
       var applied = setQuantity(slug, want);
       var p = DATA.products[slug];
       if (want > applied && applied > 0) {
-        show(message, p && p.stock !== null && p.stock !== undefined && p.stock < DATA.maxPerPiece
+        show(message, p && !p.backorder && p.stock !== null && p.stock !== undefined && p.stock < DATA.maxPerPiece
           ? tr('That is the published stock for this piece. Stock is confirmed again before invoicing.')
           : tr('That is the most you can order of one piece.'));
       } else show(message, '');
@@ -921,7 +939,7 @@ function safeUrl(u) {
       var frag = tpl.content.cloneNode(true), art = frag.querySelector('[data-line]');
       art.dataset.slug = l.slug; art.dataset.qty = String(l.quantity);
       frag.querySelector('[data-line-name]').textContent = l.name;
-      var v = frag.querySelector('[data-line-variant]'); if (v) { var vt2 = [l.variant, l.planLabel, l.amountLabel].filter(Boolean).join(' · '); v.textContent = vt2; v.hidden = !vt2; }
+      var v = frag.querySelector('[data-line-variant]'); if (v) { var vt2 = [l.variant, l.planLabel, l.amountLabel, backorderLabel(l)].filter(Boolean).join(' · '); v.textContent = vt2; v.hidden = !vt2; }
       var img = frag.querySelector('[data-line-image]'); if (l.image) { img.src = l.image; img.alt = l.name; } else img.remove();
       var qi = frag.querySelector('[data-line-qty-input]'); qi.value = String(l.quantity); qi.max = String(capFor(l.slug)); qi.setAttribute('aria-label', tr('Quantity for {name}', { name: l.name }));
       frag.querySelector('[data-line-total]').textContent = fiat(l.lineCents, l.lineSats);
@@ -1108,6 +1126,8 @@ function safeUrl(u) {
         var plan = Number(n.dataset.plan), out = { slug: n.dataset.slug, qty: Number(n.dataset.qty) };
         if (plan > 0) out.plan = plan;
         if (n.dataset.amount) out.amount = Number(n.dataset.amount);
+        // The ship date this page shows for the line: the server refuses a backorder the buyer was not shown.
+        if (n.dataset.backorder) out.backorder = n.dataset.backorder;
         return out;
       });
     }
@@ -1241,6 +1261,14 @@ function safeUrl(u) {
         if (r.status === 400 && r.body.field === 'balance') { show(formError, tr('Store credit and gift cards can’t pay for a gift card. Remove them to send this order.')); return; }
         if (r.status === 409 && r.body.error === 'balance_changed') { show(formError, tr('Your balance changed. Check the new total and send again.')); refreshTotals(); return; }
         if (r.status === 409 && r.body.error === 'price_changed') { show(formError, r.body.message || tr('The price of an item changed. Check your cart and send again.')); refreshTotals(); return; }
+        if (r.status === 409 && r.body.error === 'backorder_changed') {
+          // Show what is true now; sending again then accepts that date.
+          var item = DATA.products[r.body.slug];
+          if (item) { item.stock = r.body.stock; item.backorder = r.body.backorder || ''; }
+          renderLines(false); refreshTotals();
+          show(formError, tr('Some items are now on backorder. Check the ship date in your order, then send again.'));
+          return;
+        }
         if (r.status === 409) { lineError(r.body.slug || '', tr('That quantity is no longer available.')); return; }
         if (r.status === 400) {
           var f = r.body.field || '';
@@ -1497,7 +1525,7 @@ function safeUrl(u) {
           var list = document.getElementById('summary-lines');
           s.lines.forEach(function (l) {
             var li = document.createElement('li');
-            var name = document.createElement('span'); name.textContent = l.qty + ' × ' + l.name;
+            var name = document.createElement('span'); name.textContent = l.qty + ' × ' + l.name + (l.backorderQty ? ' · ' + tr('{n} on backorder, ships by {date}', { n: l.backorderQty, date: shipDate(l.backorderDate) }) : '');
             var price = document.createElement('span'); price.textContent = fiat(l.lineCents);
             li.appendChild(name); li.appendChild(price); list.appendChild(li);
           });

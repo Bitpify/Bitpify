@@ -13,6 +13,8 @@ import {
 } from '../../core/catalog';
 import { getBtcRate, isRateExpired, parseBtc, satsToInput } from '../../lib/btcRate';
 import { readAllStock } from '../../core/stock';
+import { readBackorderDates } from '../../core/backorders';
+import { fillBackorders } from '../../lib/backorders';
 import { newVariantId, parseSpecs, parseTags } from '../../core/productFields';
 import { can } from '../../lib/permissions';
 import { allFieldValues, fieldStatements, fieldValuesOf, loadFieldDefs, parseFieldForm, type FieldDef } from '../../core/customFields';
@@ -287,7 +289,7 @@ const InventoryCard = ({ p, hasVariants, gift }: { p: Partial<Form>; hasVariants
       <div class="field"><label for="p-mintage">Edition size</label><input id="p-mintage" form={FORM} type="number" name="mintage" value={p.mintage ?? ''} min="1" max="10000000" step="1" placeholder="Unlimited" /><span class="hint">For a limited edition: the most that will ever be made. Shown as "Limited to N".</span></div>
     </div>
     <div class="field"><label for="p-barcode">Barcode (ISBN, UPC, GTIN, etc.)</label><input id="p-barcode" form={FORM} type="text" name="barcode" value={p.barcode ?? ''} maxlength={40} inputmode="numeric" /><span class="hint">Digits only; spaces and dashes are removed. {hasVariants ? 'Each variant has its own barcode below. ' : ''}A valid 8, 12, 13 or 14 digit code goes into the product's structured data (GTIN).</span></div>
-    <div class="field"><label for="p-preorder">Pre-order</label><input id="p-preorder" form={FORM} type="text" name="preorder" value={p.preorder ?? ''} maxlength={120} placeholder="Ships in March 2027" /><span class="hint">Leave empty for a normal sale. A note here sells the product ahead of shipping: the button says Pre-order and buyers see this text in the cart, checkout and emails. Stock still limits how many can be ordered. Quantities are on the <a href="/admin/stock">Stock</a> page.</span></div>
+    <div class="field"><label for="p-preorder">Pre-order</label><input id="p-preorder" form={FORM} type="text" name="preorder" value={p.preorder ?? ''} maxlength={120} placeholder="Ships in March 2027" /><span class="hint">Leave empty for a normal sale. A note here sells the product ahead of shipping: the button says Pre-order and buyers see this text in the cart, checkout and emails. Stock still limits how many can be ordered, unless the item takes backorders. Quantities and backorder ship dates are on the <a href="/admin/stock">Stock</a> page.</span></div>
   </div>
 );
 
@@ -396,7 +398,7 @@ r.get('/export.csv', async (c) => {
   await seedCatalog(c.env.DB);
   const [products, stock, fields, values] = await Promise.all([loadProducts(c.env.DB), readAllStock(c.env.DB), loadFieldDefs(c.env.DB, 'product'), allFieldValues(c.env.DB, 'product')]);
   await logActivity(c, `products exported: ${products.length}`);
-  return c.body(exportCsv(products, stock, { cost: can(c.var.admin!, 'cost'), fields, values }), 200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="products.csv"' });
+  return c.body(exportCsv(products, stock, { cost: can(c.var.admin!, 'cost'), fields, values, backorder: await readBackorderDates(c.env.DB) }), 200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="products.csv"' });
 });
 
 r.get('/import-template.csv', async (c) => {
@@ -520,6 +522,7 @@ r.post('/import/apply', async (c) => {
   const { plan, existing } = await planFrom(c, csv);
   if (plan.errors.length || !plan.products.length) { flash(c, 'err', 'The file no longer passes the checks. Upload it again.'); return c.redirect('/admin/products/import', 303); }
   const res = await applyPlan(c.env.DB, plan, existing, await readAllStock(c.env.DB));
+  await fillBackorders(c.env.DB);
   await logActivity(c, `products imported: ${res.created} created, ${res.updated} updated, ${res.failed.length} failed`);
   const bits = [`${res.created} added`, `${res.updated} updated`];
   if (res.failed.length) bits.push(`${res.failed.length} failed (${res.failed.slice(0, 5).map((x) => `${x.slug}: ${x.message}`).join('; ')})`);

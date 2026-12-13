@@ -196,6 +196,8 @@ export interface OrderMeta {
   customer_id: string | null;
   /** "Ships in March 2027": the pre-order note(s) the order was placed with; '' = none. */
   preorder_note: string;
+  /** Units of this order that were sold on backorder. */
+  backorder_units?: number;
   /** 'digital': every item is a digital product, delivered when paid (lib/digital.ts). */
   delivery: '' | 'digital';
   /** On-chain transaction ids that paid the order, comma-separated; '' = none known (lib/txid.ts). */
@@ -236,6 +238,10 @@ export interface OrderLine {
   digital: boolean;
   /** What a price rule took off this line (core/priceRules.ts). */
   break_cents?: number;
+  /** Backorder (core/backorders.ts): units not in stock when ordered, how many still are not, and the date promised. */
+  backorder_qty?: number;
+  backorder_owed?: number;
+  backorder_date?: string | null;
   /** This line sold gift cards (order_lines.gift_card): no VAT, no discount, and codes once paid. */
   giftCard?: boolean;
   /**
