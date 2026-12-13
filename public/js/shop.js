@@ -78,8 +78,14 @@ function safeUrl(u) {
     if (e.key !== 'Escape') return;
     var open = document.querySelector('.t-drop[open]');
     if (!open) return;
+    var inside = open.contains(document.activeElement);
     closeDrops(null);
-    open.querySelector('summary').focus();
+    if (inside) open.querySelector('summary').focus();
+  });
+  // Tabbing out of an open sub-menu closes it too.
+  document.addEventListener('focusout', function (e) {
+    var d = e.target.closest && e.target.closest('.t-drop');
+    if (d && e.relatedTarget && !d.contains(e.relatedTarget)) d.open = false;
   });
 
   // "Buy again" on an account order: put its lines in the cart (slug~qty,…) and open it.

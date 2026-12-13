@@ -177,6 +177,7 @@ html:not(.js) .t-announce-items > :first-child{display:block}
 .t-drop[open] summary::after{margin-top:3px;transform:rotate(225deg)}
 .t-drop summary:hover{color:var(--text)}
 .t-drop ul{position:absolute;left:-10px;top:calc(100% + 8px);z-index:40;min-width:200px;max-width:280px;margin:0;padding:6px;list-style:none;background:var(--bg);border:1px solid var(--border);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.18)}
+.t-nav-item:last-child:not(:first-child) .t-drop ul{left:auto;right:-8px}
 .t-drop li a{display:block;padding:8px 10px;border-radius:8px}
 .t-drop li a:hover{background:var(--surface)}
 .t-header .s-icons{margin-left:auto}
