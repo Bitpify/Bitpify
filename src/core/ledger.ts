@@ -14,6 +14,7 @@ export const MIN_BITCOIN_REMAINDER_CENTS = 100;
 export const MAX_ADJUST_CENTS = 10_000_000;
 
 export const creditAccount = (customerId: string) => `credit:${customerId}`;
+export const giftAccount = (cardId: string) => `gift:${cardId}`;
 
 export type LedgerEntry = { id: number; account: string; currency: string; amount_cents: number; kind: string; order_id: string | null; note: string; created_by: string; created_at: number };
 

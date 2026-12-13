@@ -220,7 +220,7 @@ test("refunds never exceed what was paid, and the balance part never goes back i
   assert.equal((await issueRefund(env(), ON, o, { cents: 1, note: "", by: "owner", emailBuyer: false, fetchImpl: btc })).ok, false);
 
   o = (await getOrder(db as never, orderId))!;
-  assert.deepEqual(refundLeft(o, await listRefunds(db as never, orderId)), { total: total - inBitcoin, bitcoin: 0 });
+  assert.deepEqual(refundLeft(o, await listRefunds(db as never, orderId)), { total: total - inBitcoin, bitcoin: 0, credit: total - inBitcoin, card: 0 });
   const both = await Promise.all([1, 2].map(() => issueCreditRefund(env(), ON, o, { cents: total - inBitcoin, note: "", by: "owner", emailBuyer: false })));
   assert.equal(both.filter((r) => r.ok).length, 1);
   assert.equal(await balance(cu), total - inBitcoin);

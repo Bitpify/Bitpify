@@ -17,7 +17,7 @@ import { addOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags'
 import { MAX_TAGS_PER_ORDER, parseOrderTags } from '../../core/orderTags';
 import { appOfShop, noRefundMessage } from '../../lib/paymentApp';
 import type { PaymentApp } from '../../core/paymentApps';
-import { canRefund, canRefundToBalance, exchangedCents, isInterruptedRefund, issueCreditRefund, issueRefund, listRefunds, refundLeft, releaseInterruptedRefund, type RefundRow } from '../../lib/refunds';
+import { canRefund, canRefundToBalance, exchangedCents, giftContext, isInterruptedRefund, issueCardRefund, issueCreditRefund, issueRefund, listRefunds, refundLeft, releaseInterruptedRefund, type GiftContext, type RefundRow } from '../../lib/refunds';
 import { listReturnRows, returnedPieces } from '../../lib/exchanges';
 import { addEvent, closeOrder, getLines, getOrder, invoiceTotal, ORDER_SELECT } from '../../lib/orders';
 import { openOrders } from '../../lib/pii';
@@ -156,15 +156,17 @@ r.post('/:id/tags/remove', async (c) => {
 
 // ── Refunds (BTCPay pull payment) ───────────────────────────────────────
 export const loadRefunds = (c: Context<AppEnv>, id: string) => listRefunds(c.env.DB, id);
+export { giftContext };
 
 export const loadExchanged = (c: Context<AppEnv>, id: string) => exchangedCents(c.env.DB, id);
 /** Refunds card: what was refunded, what is left, and (owner only) a form to refund through BTCPay. */
 
-export const RefundsCard = ({ o, rows, owner, app, credit = false, exchanged = 0 }: { o: OrderView; rows: RefundRow[]; owner: boolean; app?: PaymentApp; credit?: boolean; exchanged?: number }) => {
+export const RefundsCard = ({ o, rows, owner, app, credit = false, gift, exchanged = 0 }: { o: OrderView; rows: RefundRow[]; owner: boolean; app?: PaymentApp; credit?: boolean; gift?: GiftContext; exchanged?: number }) => {
   // Back to store credit: while the feature is on, and always for an order a balance paid towards.
   const toCredit = (credit || !!o.tender_cents) && canRefundToBalance(o) && invoiceTotal(o) > 0;
-  if (!rows.length && !canRefund(o) && !toCredit) return null;
-  const { total: left, bitcoin } = refundLeft(o, rows, exchanged);
+  const { total: left, bitcoin, credit: asCredit, card } = refundLeft(o, rows, gift, exchanged);
+  const toCard = !!gift?.card && !gift.card.voided && canRefundToBalance(o) && card > 0;
+  if (!rows.length && !canRefund(o) && !toCredit && !toCard) return null;
   return (
     <div class="card">
       <div class="card-h"><h2>Refunds</h2>{left > 0 ? <span class="muted">{money(left)} left to refund</span> : <span class="badge b-ok">{exchanged ? 'Nothing left to refund' : 'Refunded in full'}</span>}</div>
@@ -172,7 +174,7 @@ export const RefundsCard = ({ o, rows, owner, app, credit = false, exchanged = 0
       {rows.map((x) => (
         <div class="card-section mt-0">
           <div class="spread"><b>{money(x.amount_cents)}</b><span class="muted">{fmtDate(x.created_at)}</span></div>
-          <div class="muted">{x.note || 'Refund'}{x.method === 'credit' ? ' · to store credit' : ''}{x.created_by ? ` · by ${x.created_by}` : ''}</div>
+          <div class="muted">{x.note || 'Refund'}{x.method === 'credit' ? ' · to store credit' : x.method === 'gift' ? ' · to gift card' : ''}{x.created_by ? ` · by ${x.created_by}` : ''}</div>
           {x.view_link ? <div class="subtle">Claim link: <a href={x.view_link} rel="noopener noreferrer" target="_blank">open in BTCPay</a>. Approve the payout there once the buyer enters an address.</div> : null}
           {isInterruptedRefund(x) ? (
             <div class="subtle" data-refund-interrupted>
@@ -198,18 +200,30 @@ export const RefundsCard = ({ o, rows, owner, app, credit = false, exchanged = 0
           <button class="btn" type="submit" data-confirm={`Create a refund in BTCPay? The buyer then enters their own address, and you approve the payout in BTCPay.`}>Refund through BTCPay</button>
         </form>
       ) : null}
-      {owner && toCredit && left > 0 ? (
+      {gift?.lockedCents ? <p class="subtle m-0">This order bought gift cards: {money(gift.lockedCents)} of it can be refunded once they are voided.</p> : null}
+      {owner && toCard ? (
+        <form method="post" action={`/admin/orders/${o.id}/refund`} class="card-section">
+          <input type="hidden" name="method" value="gift" />
+          <div class="row">
+            <div class="field"><label for="rg-amount">Amount back to gift card ····{gift!.card!.last4}</label><input id="rg-amount" type="text" name="amount" inputmode="decimal" value={(card / 100).toFixed(2)} /></div>
+            <div class="field"><label for="rg-note">Note</label><input id="rg-note" type="text" name="note" maxlength={300} placeholder="Optional" /></div>
+          </div>
+          <label class="check"><input type="checkbox" name="email" value="1" checked /> Email the buyer about it</label>
+          <button class="btn" type="submit" data-confirm="Put this back on the gift card that paid?">Refund to gift card</button>
+        </form>
+      ) : null}
+      {owner && toCredit && asCredit > 0 ? (
         <form method="post" action={`/admin/orders/${o.id}/refund`} class="card-section">
           <input type="hidden" name="method" value="credit" />
           <div class="row">
-            <div class="field"><label for="rc-amount">Amount to store credit</label><input id="rc-amount" type="text" name="amount" inputmode="decimal" value={(left / 100).toFixed(2)} /></div>
+            <div class="field"><label for="rc-amount">Amount to store credit</label><input id="rc-amount" type="text" name="amount" inputmode="decimal" value={(asCredit / 100).toFixed(2)} /></div>
             <div class="field"><label for="rc-note">Note</label><input id="rc-note" type="text" name="note" maxlength={300} placeholder="Optional" /></div>
           </div>
           <label class="check"><input type="checkbox" name="email" value="1" checked /> Email the buyer about the credit</label>
           <button class="btn" type="submit" data-confirm="Add this to the customer’s store credit? It is not sent in bitcoin.">Refund to store credit</button>
         </form>
       ) : null}
-      {!owner && (canRefund(o) || toCredit) && left > 0 ? <p class="subtle m-0">Only the owner can issue refunds.</p> : null}
+      {!owner && (canRefund(o) || toCredit || toCard) && left > 0 ? <p class="subtle m-0">Only the owner can issue refunds.</p> : null}
     </div>
   );
 };
@@ -219,10 +233,12 @@ r.post('/:id/refund', async (c) => {
   if (!o) return c.notFound();
   const b = await c.req.parseBody();
   const opts = { cents: parseMoney(b.amount), note: str(b.note, 300), by: who(c), emailBuyer: !!b.email };
-  const toCredit = str(b.method, 10) === 'credit';
-  const res = toCredit ? await issueCreditRefund(c.env, c.var.settings, o, opts) : await issueRefund(c.env, c.var.settings, o, opts);
+  const method = str(b.method, 10);
+  const res = method === 'credit' ? await issueCreditRefund(c.env, c.var.settings, o, opts)
+    : method === 'gift' ? await issueCardRefund(c.env, c.var.settings, o, opts) : await issueRefund(c.env, c.var.settings, o, opts);
   if (!res.ok) flash(c, 'err', res.error);
-  else if (toCredit) flash(c, 'ok', `${money(res.cents)} added to the customer’s store credit${res.emailed ? ' and the buyer was emailed' : ''}.`);
+  else if (method === 'credit') flash(c, 'ok', `${money(res.cents)} added to the customer’s store credit${res.emailed ? ' and the buyer was emailed' : ''}.`);
+  else if (method === 'gift') flash(c, 'ok', `${money(res.cents)} put back on the gift card${res.emailed ? ' and the buyer was emailed' : ''}.`);
   else flash(c, 'ok', `Refund of ${money(res.cents)} created in BTCPay${res.emailed ? ' and the buyer was emailed' : ''}. Approve the payout there once the buyer enters an address.`);
   return back(c, o.id);
 });

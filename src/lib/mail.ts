@@ -144,7 +144,7 @@ function itemsTable(o: OrderView, lines: OrderLine[]) {
     : '';
   // Part or all of it paid from a balance: the whole amount, what the balance paid and what is left in Bitcoin.
   const whole = o.tender_cents ? bitcoinPart(o) + o.tender_cents : o.total_cents + (o.shipping_cents ?? 0);
-  const paidFrom = o.tender_cents ? `${row(esc(t('Store credit')), `−${money(o.tender_cents)}`)}${row(esc(t('To pay in Bitcoin')), money(bitcoinPart(o)))}` : '';
+  const paidFrom = o.tender_cents ? `${row(esc(t('Balance applied')), `−${money(o.tender_cents)}`)}${row(esc(t('To pay in Bitcoin')), money(bitcoinPart(o)))}` : '';
   return `<table width="100%" style="font-size:14px;border-collapse:collapse">${rows}${disc}${tip}${ship}${vat}
 <tr><td style="font-weight:700;padding-top:6px">${esc(t('Total'))}</td><td align="right" style="font-weight:700;padding-top:6px">${money(whole)}</td></tr>${paidFrom}</table>${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>${esc(t('Pre-order:'))}</b> ${th('{note}. We ship when it is ready.', { note: esc(o.preorder_note) })}</p>` : ''}`;
 }
@@ -336,6 +336,24 @@ export const creditRefundEmail = inOrderLang(function creditRefundEmail(s: Setti
   };
 });
 
+/** The codes of the gift cards a paid order bought (lib/giftcards.ts). The only time they are ever written out. */
+export const giftCardEmail = inOrderLang(function giftCardEmail(s: Settings, o: OrderView, cards: { code: string; amount: string }[], shop: string): Omit<Mail, 'to'> {
+  const how = t('Enter the code at checkout to pay with it. What you don’t use stays on the card.');
+  const keep = t('Keep this email safe: anyone with the code can spend it.');
+  const box = cards.map((c) => `<div style="border:1px solid #eee;border-radius:8px;padding:12px 14px;margin:0 0 12px"><b>${esc(c.amount)}</b><div style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:18px;margin-top:6px;word-break:break-all">${esc(c.code)}</div></div>`).join('');
+  return {
+    subject: t('Your {store} gift card', { store: s.store_name }),
+    html: shell(s, t('Your gift card'), `${box}<p>${esc(how)}</p>${btn(shop, t('Browse the shop'))}<p style="color:#71717a;font-size:13px">${esc(keep)}</p>`),
+    text: `${cards.map((c) => `${c.amount}: ${c.code}`).join('\n')}\n\n${how}\n${keep}\n${shop}\n${t('Order {order} is paid.', { order: o.id })}`,
+  };
+});
+
+/** A refund that went back onto the gift card that paid (lib/refunds.ts). */
+export const cardRefundEmail = inOrderLang(function cardRefundEmail(s: Settings, o: OrderView, amount: string, last4: string): Omit<Mail, 'to'> {
+  const line = t('We refunded {amount} of order {order} to your gift card ending {last4}. The same code works again.', { amount, order: o.id, last4 });
+  return { subject: t('Gift card refunded'), html: shell(s, t('Gift card refunded'), `<p>${esc(line)}</p>`), text: line };
+});
+
 /**
  * A paid pickup order's collection details (lib/pickup.ts pickupFor, revealed only once paid): where, how, and the
  * code to give at pickup. Nothing here is ever put in an email sent before the payment. In the language of the email it is part of.
@@ -354,7 +372,7 @@ export const orderPaidEmail = inOrderLang(function orderPaidEmail(s: Settings, o
   const tp = tpl(s, 'paid', vOrder(s, o));
   const d = digital?.items.length ? digitalParts(digital) : null;
   const pk = pickup?.revealed ? pickupParts(pickup) : null;
-  const next = digitalOnly ? t('Your downloads are ready.') : pk ? t('Collect it with your pickup code once we tell you it is ready.') : d ? t('Your downloads are ready. We’ll email tracking when the rest ships.') : t('We’ll email tracking when it ships.');
+  const next = lines.length && lines.every((l) => l.giftCard) ? t('Your gift card code comes in a separate email.') : digitalOnly ? t('Your downloads are ready.') : pk ? t('Collect it with your pickup code once we tell you it is ready.') : d ? t('Your downloads are ready. We’ll email tracking when the rest ships.') : t('We’ll email tracking when it ships.');
   // Only with an explorer link set by the owner (Settings → Payments); without one the email says nothing about the transaction.
   const tx = txidList(o.payment_txids).map((id) => ({ id, url: explorerUrl(s.txid_explorer, id) })).filter((x) => x.url);
   const txLabel = tx.length > 1 ? t('Transactions') : t('Transaction');

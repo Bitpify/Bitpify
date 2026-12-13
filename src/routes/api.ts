@@ -3,6 +3,8 @@
 
 import { planTender } from '../core/ledger';
 import { creditBalance, creditOn } from '../lib/credit';
+import { redeemableGiftCard } from '../lib/giftcards';
+import { clientIp as requestIp } from '../core/turnstile';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { Address, AppEnv } from '../types';
@@ -242,14 +244,28 @@ api.post('/discounts/preview', async (c) => {
     ? orderVatForCountry(await loadTaxRates(c.env.DB), mode, country, r.lineCents, r.discountCents, shippingCents ?? 0)
     : { rateBps: 0, vatCents: 0, netCents: 0 };
   const grandTotalCents = r.subtotalCents - r.discountCents + tipCents + (shippingCents ?? 0) + (mode === 'exclusive' ? vat.vatCents : 0);
-  // What store credit would pay of that, for the signed-in customer who ticked it. Checkout works it out again.
-  const credit = body?.useCredit === true && creditOn(c.var.settings) && c.var.customer?.email_verified_at
-    ? planTender([{ account: 'credit', cents: await creditBalance(c.env.DB, c.var.customer.id) }], grandTotalCents).reduce((n, p) => n + p.cents, 0)
-    : 0;
+  // What a gift card, then store credit, would pay of that. Checkout works it all out again. An order that
+  // buys a gift card takes no balance (core/placeOrder.ts).
+  const buysGiftCard = lines.some((l: { slug: string }) => kindOf(l.slug)?.giftCard);
+  const balances: { account: string; cents: number }[] = [];
+  let giftError: 'invalid' | 'rate' | null = null;
+  if (!buysGiftCard && typeof body?.giftCard === 'string' && body.giftCard.trim()) {
+    const card = await redeemableGiftCard(c.env.DB, c.env.PII_INDEX_KEY, requestIp(c.req.raw), body.giftCard);
+    if (card.ok) balances.push({ account: card.account, cents: card.balanceCents });
+    else giftError = card.reason;
+  }
+  if (!buysGiftCard && body?.useCredit === true && creditOn(c.var.settings) && c.var.customer?.email_verified_at) {
+    balances.push({ account: 'credit', cents: await creditBalance(c.env.DB, c.var.customer.id) });
+  }
+  const parts = planTender(balances, grandTotalCents);
+  const giftCents = parts.find((p) => p.account !== 'credit')?.cents ?? 0;
+  const creditCents = parts.find((p) => p.account === 'credit')?.cents ?? 0;
   return c.json({
     shipping, shippingCents, digitalOnly,
+    ...(buysGiftCard && (body?.useCredit === true || (typeof body?.giftCard === 'string' && body.giftCard.trim())) ? { balanceError: true } : {}),
     grandTotalCents,
-    ...(credit > 0 ? { creditCents: credit, dueCents: grandTotalCents - credit } : {}),
+    ...(giftCents + creditCents > 0 ? { giftCents, creditCents, dueCents: grandTotalCents - giftCents - creditCents } : {}),
+    ...(giftError ? { giftError } : {}),
     subtotalCents: r.subtotalCents, discountCents: r.discountCents, totalCents: r.subtotalCents - r.discountCents + tipCents,
     tipCents, tipError: tipped.ok ? null : tipped.error, lineErrors,
     tax: vat.rateBps > 0 ? { rate: formatRate(vat.rateBps), vatCents: vat.vatCents, added: mode === 'exclusive' } : null,

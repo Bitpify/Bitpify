@@ -18,6 +18,7 @@ import { like, logAccess, logActivity, OrderTable, PAGE_SIZE, pageNum, render, w
 import { can, canOpen } from '../../lib/permissions';
 import { adjustBalance, closeStatements, creditAccount, entriesOf, MAX_ADJUST_CENTS } from '../../core/ledger';
 import { creditBalance, creditOn } from '../../lib/credit';
+import { giftCardsOn } from '../../lib/giftcards';
 import { CURRENCY } from '../../core/catalog';
 import { randomToken } from '../../lib/crypto';
 import { PEOPLE } from '../../lib/people';
@@ -85,6 +86,7 @@ r.get('/', async (c) => {
       <PageHeader title={saved ? saved.name : 'Customers'} back={saved ? '/admin/customers/segments' : undefined} sub={saved ? describe(parseStored(saved.filters), money) : undefined}>
         {saved ? <a class="btn" href={`/admin/customers/segments/${saved.id}`}>Edit segment</a> : <a class="btn" href="/admin/customers/segments">Segments</a>}
         <a class="btn" href="/admin/customers/import">Import</a>
+        {giftCardsOn(c.var.settings) && can(c.var.admin!, 'credit') ? <a class="btn" href="/admin/gift-cards">Gift cards</a> : null}
         {canOpen(c.var.admin!, '/admin/customers/export.csv') ? <a class="btn" href={`/admin/customers/export.csv${saved ? `?segment=${saved.id}` : ''}`}>Export</a> : null}
       </PageHeader>
       <div class="card card-flush">

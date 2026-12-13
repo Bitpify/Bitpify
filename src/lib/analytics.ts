@@ -30,6 +30,8 @@ export type Report = {
 /** Milliseconds the shop's clock is ahead of UTC right now (for SQL day grouping of orders). */
 const tzOffset = (now: number) => Date.parse(`${toTzInput(now)}:00Z`) - Math.floor(now / 60_000) * 60_000;
 
+// What a paid order sold. Selling a gift card is not a sale yet: it counts when the card is spent.
+const SALES = 'o.total_cents + COALESCE(m.shipping_cents, 0) - COALESCE((SELECT SUM(g.line_cents) FROM order_lines g WHERE g.order_id = o.id AND g.gift_card = 1), 0)';
 const PAID_AT = "COALESCE(m.paid_at, CAST(strftime('%s', o.updated_at) AS INTEGER) * 1000)";
 const CREATED = "CAST(strftime('%s', o.created_at) AS INTEGER) * 1000";
 const sqlDay = (msExpr: string) => `date((${msExpr} + ?3) / 1000, 'unixepoch')`;
@@ -39,7 +41,7 @@ async function totalsFor(db: D1Database, from: string, to: string, off: number) 
     db.prepare(`SELECT COALESCE(SUM(v), 0) AS visitors, COALESCE(SUM(n), 0) AS views FROM
       (SELECT COUNT(DISTINCT visitor) AS v, SUM(kind = 'view') AS n FROM analytics_hits WHERE day BETWEEN ?1 AND ?2 GROUP BY day)`).bind(from, to),
     db.prepare(`SELECT COUNT(*) AS n FROM orders o WHERE ${sqlDay(CREATED)} BETWEEN ?1 AND ?2`).bind(from, to, off),
-    db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(o.total_cents + COALESCE(m.shipping_cents, 0)), 0) AS cents
+    db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(${SALES}), 0) AS cents
       FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id
       WHERE o.status IN ('paid', 'shipped') AND ${sqlDay(PAID_AT)} BETWEEN ?1 AND ?2`).bind(from, to, off),
   ]);
@@ -65,7 +67,7 @@ export async function analyticsReport(db: D1Database, range: RangeId, now = Date
       WHERE day BETWEEN ?1 AND ?2 AND ${where} GROUP BY label ORDER BY value DESC, extra DESC LIMIT 10`).bind(from, to);
   const [daily, sales, funnel, pages, refs, sources, countries, devices, prodHits, prodSales] = await db.batch<any>([
     db.prepare(`SELECT day, COUNT(DISTINCT visitor) AS visitors, SUM(kind = 'view') AS views FROM analytics_hits WHERE day BETWEEN ?1 AND ?2 GROUP BY day`).bind(from, to),
-    db.prepare(`SELECT ${sqlDay(PAID_AT)} AS day, COUNT(*) AS n, SUM(o.total_cents + COALESCE(m.shipping_cents, 0)) AS cents
+    db.prepare(`SELECT ${sqlDay(PAID_AT)} AS day, COUNT(*) AS n, SUM(${SALES}) AS cents
       FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id
       WHERE o.status IN ('paid', 'shipped') AND ${sqlDay(PAID_AT)} BETWEEN ?1 AND ?2 GROUP BY day`).bind(from, to, off),
     db.prepare(`SELECT COUNT(DISTINCT ${visitorDay}) AS visitors,

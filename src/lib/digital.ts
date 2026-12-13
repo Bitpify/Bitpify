@@ -129,7 +129,7 @@ async function orderDigitalProducts(db: D1Database, orderId: string): Promise<Di
   return (await db.prepare(
     `SELECT p.slug, p.name, p.license_keys, p.download_days, p.download_limit, SUM(l.quantity) AS qty
        FROM order_lines l JOIN products p ON p.slug = ${keySlugSql('l.slug')}
-      WHERE l.order_id = ?1 AND p.kind = 'digital'
+      WHERE l.order_id = ?1 AND p.kind = 'digital' AND l.gift_card = 0
       GROUP BY p.slug ORDER BY p.name`,
   ).bind(orderId).all<DigitalProductRow>()).results ?? [];
 }

@@ -25,16 +25,18 @@ import { defaultShipping } from '../../lib/settings';
 import { createOrderId, loadProducts, paymentPolicy, productImageUrl, readAllStock, reserveOrder, StockError } from '../../lib/site';
 import { hasLiveTracking, refreshTracking } from '../../lib/tracking';
 import { creditOn } from '../../lib/credit';
+import { cardsOfOrder } from '../../lib/giftcards';
+import { GiftCardRow } from './giftCards';
 import { CARRIERS, centsToInput, chosenAmountText, fmtDate, isEmail, money, now, parseMoney, str, trackingUrl } from '../../lib/util';
 import { AddressBlock, Banner, EmptyState, FulBadge, Icon, PageHeader, Pager, PayBadge, ProductBadge, orderAddress, Amount } from '../../views/ui';
 import { eidx, openOrders, orderSealKeys, sealOrderPii } from '../../lib/pii';
 import { DEFAULT_COUNTRY, OPTIONAL_ACK } from '../../core/store';
 import { like, logAccess, logActivity, OrderTable, PAGE_SIZE, pageNum, render, who } from './common';
-import { loadExchanged, loadOrderTags, loadRefunds, loadReturnRequests, loadReturns, RefundsCard, ReturnsCard, TagsCard } from './orderTools';
+import { loadExchanged, loadOrderTags, giftContext, loadRefunds, loadReturnRequests, loadReturns, RefundsCard, ReturnsCard, TagsCard } from './orderTools';
 import { isOwner } from '../../lib/permissions';
 import { exchangeLinks } from '../../lib/exchanges';
 import { addShipment, clearShipments, listShipments, planParcel, remaining, shippedQuantities } from '../../core/shipments';
-import { canOpen } from '../../lib/permissions';
+import { can, canOpen } from '../../lib/permissions';
 import { emitWebhook } from '../../lib/webhooks';
 import { explorerUrl, txidList } from '../../lib/txid';
 import { addOrderTags, allOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags';
@@ -284,7 +286,7 @@ r.post('/new', async (c) => {
   const dmMode = taxMode(c.var.settings);
   await stampOrderVat(c.env.DB, id, orderVatForCountry(
     await loadTaxRates(c.env.DB), dmMode, str(f.country, 80),
-    reserved.lines.map((l) => l.lineCents), 0, 0,
+    reserved.lines.map((l) => (l.giftCard ? 0 : l.lineCents)), 0, 0,
   ), dmMode);
   await updateMeta(c.env.DB, id, {}, 'admin');
   await addEvent(c.env.DB, id, 'system', `Order created by ${who(c)} — stock reserved`, who(c));
@@ -325,6 +327,8 @@ r.get('/:id', async (c) => {
   const exchanged = await loadExchanged(c, o.id);
   const returnRequests = await loadReturnRequests(c, o.id);
   const refunds = await loadRefunds(c, o.id);
+  const gift = await giftContext(c.env.DB, o.id);
+  const bought = await cardsOfOrder(c.env.DB, o.id);
   const orderTags = await loadOrderTags(c, o.id);
   const pickup = await pickupForStaff(c.env.DB, o);
   const shipDefault = o.shipping_cents ?? (o.free_shipping ? 0 : o.shipping_quote_cents ?? (zoneQuote?.ok ? zoneQuote.rates[0]?.priceCents : undefined) ?? defaultShipping(s, o.buyer_country));
@@ -528,7 +532,13 @@ r.get('/:id', async (c) => {
 
           <TagsCard o={o} tags={orderTags} />
           <ReturnsCard o={o} rows={returns} lines={lines} requests={returnRequests} />
-          <RefundsCard o={o} rows={refunds} exchanged={exchanged} credit={creditOn(c.var.settings)} owner={isOwner(c.var.admin)} app={appOfShop(c.var.settings, c.env)} />
+          <RefundsCard o={o} rows={refunds} exchanged={exchanged} owner={isOwner(c.var.admin)} app={appOfShop(c.var.settings, c.env)} credit={creditOn(c.var.settings)} gift={gift} />
+          {bought.length ? (
+            <div class="card">
+              <div class="card-h"><h2>Gift cards bought</h2></div>
+              {bought.map((g) => can(c.var.admin!, 'credit') ? <GiftCardRow g={g} back={`/admin/orders/${o.id}`} /> : <p class="m-0">····{g.last4} · {money(g.value_cents)}</p>)}
+            </div>
+          ) : null}
 
           {/* Timeline */}
           <div class="card">

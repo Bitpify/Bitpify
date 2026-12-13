@@ -7,9 +7,9 @@ import { CURRENCY } from '../core/catalog';
 import type { Env, OrderView, Settings } from '../types';
 import { createRefund, RefundRefused } from './btcpay';
 import { appOfShop, noRefundMessage } from './paymentApp';
-import { creditRefundEmail, refundEmail, sendMail } from './mail';
+import { cardRefundEmail, creditRefundEmail, refundEmail, sendMail } from './mail';
 import { addEvent, bitcoinDue, ERASED, invoiceTotal } from './orders';
-import { creditAccount } from '../core/ledger';
+import { creditAccount, giftAccount } from '../core/ledger';
 import { creditAccountForOrder, creditOn } from './credit';
 import { money } from './util';
 import { emitWebhook } from './webhooks';
@@ -56,11 +56,90 @@ export const canRefundToBalance = (o: Pick<OrderView, 'status' | 'paid_at'>) => 
  * What is still refundable each way. All refunds together never exceed what was paid; bitcoin refunds never exceed
  * the part paid in bitcoin, so a balance is never turned into bitcoin.
  */
-export function refundLeft(o: OrderView, rows: Pick<RefundRow, 'amount_cents' | 'method'>[], exchanged = 0): { total: number; bitcoin: number } {
+export function refundLeft(o: OrderView, rows: Pick<RefundRow, 'amount_cents' | 'method'>[], g: GiftContext = NO_GIFT, exchanged = 0): { total: number; bitcoin: number; credit: number; card: number } {
   const total = refundable(invoiceTotal(o), refundedCents(rows) + exchanged);
-  const sent = refundedCents(rows.filter((r) => r.method !== 'credit'));
+  const toCard = refundedCents(rows.filter((r) => r.method === 'gift'));
+  // What a gift card paid only ever goes back to that card, and the value of cards this order bought (and that can
+  // still be spent) is not refundable until they are voided.
+  const other = Math.max(0, Math.min(total, invoiceTotal(o) - g.paidByCard - g.lockedCents - exchanged - (refundedCents(rows) - toCard)));
+  const inBitcoin = refundedCents(rows.filter((r) => (r.method ?? 'bitcoin') === 'bitcoin'));
   // An exchange counts against the bitcoin part first, so it can never free up balance money to go out as bitcoin.
-  return { total, bitcoin: Math.min(total, refundable(bitcoinDue(o), sent + exchanged)) };
+  return { total, bitcoin: Math.min(other, refundable(bitcoinDue(o), inBitcoin + exchanged)), credit: other, card: Math.min(total, Math.max(0, g.paidByCard - toCard)) };
+}
+
+/** paidByCard: what gift cards paid towards the order. lockedCents: cards the order bought that are not voided. */
+export type GiftContext = { paidByCard: number; lockedCents: number; card: { id: string; last4: string; voided: boolean } | null };
+const NO_GIFT: GiftContext = { paidByCard: 0, lockedCents: 0, card: null };
+
+/**
+ * The value of the gift cards an order (?1) bought that is still out: what was sold (or issued, on a cancelled
+ * order), less what voiding removed. In the claim itself, so a refund and a void can't slip past each other.
+ */
+const LOCKED_SQL = `(MAX(0,
+  MAX(COALESCE((SELECT SUM(value_cents) FROM gift_cards WHERE order_id = ?1), 0),
+      COALESCE((SELECT SUM(l.line_cents) FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE l.order_id = ?1 AND l.gift_card = 1 AND o.status IN ('paid', 'shipped')), 0))
+  + COALESCE((SELECT SUM(e.amount_cents) FROM ledger_entries e JOIN gift_cards g ON e.account = 'gift:' || g.id WHERE g.order_id = ?1 AND e.kind = 'close'), 0)))`;
+const PAID_BY_CARD_SQL = `COALESCE((SELECT -SUM(amount_cents) FROM ledger_entries WHERE order_id = ?1 AND kind IN ('hold', 'excess') AND account LIKE 'gift:%'), 0)`;
+
+export async function giftContext(db: D1Database, orderId: string): Promise<GiftContext> {
+  const r = await db.prepare(
+    `SELECT ${PAID_BY_CARD_SQL} AS paid, ${LOCKED_SQL} AS locked,
+       (SELECT g.id FROM ledger_entries e JOIN gift_cards g ON e.account = 'gift:' || g.id WHERE e.order_id = ?1 AND e.kind = 'hold') AS id`,
+  ).bind(orderId).first<{ paid: number; locked: number; id: string | null }>();
+  const card = r?.id ? await db.prepare('SELECT id, last4, voided_at FROM gift_cards WHERE id = ?1').bind(r.id).first<{ id: string; last4: string; voided_at: number | null }>() : null;
+  return { paidByCard: r?.paid ?? 0, lockedCents: r?.locked ?? 0, card: card ? { id: card.id, last4: card.last4, voided: !!card.voided_at } : null };
+}
+
+/** Puts money a gift card paid back onto that card, never more than it paid. */
+export async function issueCardRefund(
+  env: Env, s: Settings, o: OrderView,
+  opts: { cents: number | null; note: string; by: string; emailBuyer: boolean },
+): Promise<{ ok: true; cents: number; emailed: boolean } | { ok: false; error: string }> {
+  if (!canRefundToBalance(o)) return { ok: false, error: 'Only an order that was paid can be refunded.' };
+  const g = await giftContext(env.DB, o.id);
+  if (!g.card) return { ok: false, error: 'No gift card paid towards this order.' };
+  if (g.card.voided) return { ok: false, error: 'That gift card was voided, so nothing can go back onto it.' };
+  const left = refundLeft(o, await listRefunds(env.DB, o.id), g, await exchangedCents(env.DB, o.id));
+  const check = checkRefund(opts.cents, left.card, 0);
+  if (!check.ok) return check;
+  const at = Date.now();
+  const [claim] = await env.DB.batch<{ id: number }>([
+    env.DB.prepare(
+      `INSERT INTO order_refunds (order_id, amount_cents, currency, pull_payment_id, view_link, note, created_by, created_at, method)
+       SELECT ?1, ?2, ?3, 'gift-card', '', ?4, ?5, ?6, 'gift'
+       WHERE (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1) + ${exchangedSql} + ?2 <= ?7
+         AND (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1 AND method = 'gift') + ?2 <= ${PAID_BY_CARD_SQL}
+       RETURNING id`,
+    ).bind(o.id, check.cents, CURRENCY, opts.note.slice(0, 300), opts.by, at, invoiceTotal(o)),
+    env.DB.prepare(
+      `INSERT INTO ledger_entries (account, currency, amount_cents, kind, order_id, note, created_by, created_at)
+       SELECT ?1, ?2, ?3, 'refund', ?4, ?5, ?6, ?7 WHERE changes() = 1`,
+    ).bind(giftAccount(g.card.id), CURRENCY, check.cents, o.id, opts.note.slice(0, 300), opts.by, at),
+  ]);
+  if (!claim?.results?.length) return { ok: false, error: 'That is more than is left to refund: another refund was recorded meanwhile. Reload the order and check what is left.' };
+  await afterBalanceRefund(env, o, check.cents, 'gift_card', `to the gift card ending ${g.card.last4}`, opts);
+  let emailed = false;
+  if (opts.emailBuyer && o.buyer_email && o.buyer_email !== ERASED) {
+    const m = await sendMail(env, { to: o.buyer_email, ...cardRefundEmail(s, o, money(check.cents), g.card.last4) });
+    await addEvent(env.DB, o.id, 'email', m.ok ? 'Gift card refund email sent to the buyer' : `Refund email failed: ${m.error}`);
+    emailed = m.ok;
+  }
+  return { ok: true, cents: check.cents, emailed };
+}
+
+async function afterBalanceRefund(env: Env, o: OrderView, cents: number, method: string, where: string, opts: { note: string; by: string }) {
+  const after = refundedCents(await listRefunds(env.DB, o.id)) + await exchangedCents(env.DB, o.id);
+  await addEvent(env.DB, o.id, 'refund', `Refund of ${money(cents)} added ${where} (${money(refundable(invoiceTotal(o), after))} left to refund)${opts.note ? ` · ${opts.note}` : ''}`, opts.by);
+  await emitWebhook(env, 'order.refunded', o.id, { extra: { refund: { amount_cents: cents, currency: CURRENCY, method } } });
+  if (await revokeAccess(env.DB, o.id)) await addEvent(env.DB, o.id, 'digital', 'Downloads closed by the refund', opts.by);
+}
+
+/** Why an amount within what is left of the order can still not go this way. */
+function blocked(left: { total: number; bitcoin: number }, g: GiftContext, cents: number | null): { ok: false; error: string } | null {
+  if (cents === null || cents <= 0 || cents > left.total) return null;
+  if (g.lockedCents > 0) return { ok: false, error: `${money(g.lockedCents)} of this order is gift card value that was spent or can still be spent. Void the cards (on this page) to free what is left on them, then refund.` };
+  if (cents > left.bitcoin) return { ok: false, error: `Only ${money(left.bitcoin)} of this order can be refunded this way: the rest was paid from a balance, and goes back there.` };
+  return null;
 }
 
 /**
@@ -77,15 +156,17 @@ export async function issueCreditRefund(
   const customerId = await creditAccountForOrder(env.DB, o.id);
   if (!customerId) return { ok: false, error: 'This buyer has no account with a verified email, so there is nowhere to put the credit.' };
   const total = invoiceTotal(o);
-  const exchanged = await exchangedCents(env.DB, o.id);
-  const check = checkRefund(opts.cents, total, refundedCents(await listRefunds(env.DB, o.id)) + exchanged);
-  if (!check.ok) return check;
+  const g = await giftContext(env.DB, o.id);
+  const left = refundLeft(o, await listRefunds(env.DB, o.id), g, await exchangedCents(env.DB, o.id));
+  const check = checkRefund(opts.cents, left.credit, 0);
+  if (!check.ok) return blocked(left, g, opts.cents) ?? check;
   const at = Date.now();
   const [claim] = await env.DB.batch<{ id: number }>([
     env.DB.prepare(
       `INSERT INTO order_refunds (order_id, amount_cents, currency, pull_payment_id, view_link, note, created_by, created_at, method)
        SELECT ?1, ?2, ?3, 'store-credit', '', ?4, ?5, ?6, 'credit'
        WHERE (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1) + ${exchangedSql} + ?2 <= ?7
+         AND (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1 AND method <> 'gift') + ${exchangedSql} + ?2 <= ?7 - ${PAID_BY_CARD_SQL} - ${LOCKED_SQL}
        RETURNING id`,
     ).bind(o.id, check.cents, CURRENCY, opts.note.slice(0, 300), opts.by, at, total),
     env.DB.prepare(
@@ -94,10 +175,7 @@ export async function issueCreditRefund(
     ).bind(creditAccount(customerId), CURRENCY, check.cents, o.id, opts.note.slice(0, 300), opts.by, at),
   ]);
   if (!claim?.results?.length) return { ok: false, error: 'That is more than is left to refund: another refund was recorded meanwhile. Reload the order and check what is left.' };
-  const after = refundedCents(await listRefunds(env.DB, o.id));
-  await addEvent(env.DB, o.id, 'refund', `Refund of ${money(check.cents)} added to the customer’s store credit (${money(refundable(total, after + exchanged))} left to refund)${opts.note ? ` · ${opts.note}` : ''}`, opts.by);
-  await emitWebhook(env, 'order.refunded', o.id, { extra: { refund: { amount_cents: check.cents, currency: CURRENCY, method: 'store_credit' } } });
-  if (await revokeAccess(env.DB, o.id)) await addEvent(env.DB, o.id, 'digital', 'Downloads closed by the refund', opts.by);
+  await afterBalanceRefund(env, o, check.cents, 'store_credit', 'to the customer’s store credit', opts);
   let emailed = false;
   if (opts.emailBuyer && o.buyer_email && o.buyer_email !== ERASED) {
     const m = await sendMail(env, { to: o.buyer_email, ...creditRefundEmail(s, o, money(check.cents), `${env.PUBLIC_URL.replace(/\/$/, '')}/account/credit`) });
@@ -120,15 +198,10 @@ export async function issueRefund(
   if (!canRefund(o)) return { ok: false, error: 'Only a paid order with a BTCPay invoice can be refunded here.' };
   const total = invoiceTotal(o);
   const paidInBitcoin = bitcoinDue(o);
-  const exchanged = await exchangedCents(env.DB, o.id);
-  const left = refundLeft(o, await listRefunds(env.DB, o.id), exchanged);
+  const g = await giftContext(env.DB, o.id);
+  const left = refundLeft(o, await listRefunds(env.DB, o.id), g, await exchangedCents(env.DB, o.id));
   const check = checkRefund(opts.cents, left.bitcoin, 0);
-  if (!check.ok) {
-    if (left.total > 0 && left.bitcoin < left.total && opts.cents !== null && opts.cents > left.bitcoin) {
-      return { ok: false, error: `Only ${money(left.bitcoin)} of this order can be refunded in bitcoin: the rest was paid from a balance, and goes back there.` };
-    }
-    return check;
-  }
+  if (!check.ok) return blocked(left, g, opts.cents) ?? check;
   // Claim the amount before asking BTCPay, in one statement that re-adds every refund already recorded: two refunds
   // sent at once can never together exceed what the order was invoiced (and paid), less what exchanges used. The claim is dropped if BTCPay refuses.
   const claim = await env.DB.prepare(
@@ -136,6 +209,7 @@ export async function issueRefund(
      SELECT ?1, ?2, ?3, '', '', ?4, ?5, ?6
      WHERE (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1) + ${exchangedSql} + ?2 <= ?7
        AND (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1 AND method = 'bitcoin') + ${exchangedSql} + ?2 <= ?8
+       AND (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1 AND method <> 'gift') + ?2 <= ?7 - ${PAID_BY_CARD_SQL} - ${LOCKED_SQL}
      RETURNING id`,
   ).bind(o.id, check.cents, CURRENCY, opts.note.slice(0, 300), opts.by, Date.now(), total, paidInBitcoin).first<{ id: number }>();
   if (!claim) return { ok: false, error: 'That is more than is left to refund: another refund was recorded meanwhile. Reload the order and check what is left.' };
@@ -158,7 +232,7 @@ export async function issueRefund(
   }
   await env.DB.prepare('UPDATE order_refunds SET pull_payment_id = ?2, view_link = ?3 WHERE id = ?1').bind(claim.id, pp.id, pp.viewLink).run();
   const after = refundedCents(await listRefunds(env.DB, o.id));
-  await addEvent(env.DB, o.id, 'refund', `Refund of ${money(check.cents)} created in BTCPay (${money(refundable(total, after + exchanged))} left to refund)${opts.note ? ` · ${opts.note}` : ''}`, opts.by);
+  await addEvent(env.DB, o.id, 'refund', `Refund of ${money(check.cents)} created in BTCPay (${money(refundable(total, after + await exchangedCents(env.DB, o.id)))} left to refund)${opts.note ? ` · ${opts.note}` : ''}`, opts.by);
   await emitWebhook(env, 'order.refunded', o.id, { extra: { refund: { amount_cents: check.cents, currency: CURRENCY } } });
   // A refund closes the order's downloads (staff can reset access on the order page). Keys stay assigned.
   if (await revokeAccess(env.DB, o.id)) await addEvent(env.DB, o.id, 'digital', 'Downloads closed by the refund', opts.by);

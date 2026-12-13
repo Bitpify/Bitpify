@@ -19,6 +19,7 @@ import { serveMedia } from '../lib/media';
 import { skipTurnstile } from '../lib/devmode';
 import { checkoutOpen } from '../lib/autoInvoice';
 import { creditBalance, creditOn } from '../lib/credit';
+import { anyCardWithBalance, giftCardsOn } from '../lib/giftcards';
 import { claimIpSlot } from '../core/placeOrder';
 import { clientIp } from '../lib/util';
 import { escapeHtml } from '../core/markdown';
@@ -227,8 +228,10 @@ shop.get('/shop/checkout', async (c) => {
   const skipped = skipTurnstile(c.env, c.req.url, c.req.header('host'));
   const cu = c.var.customer;
   const credit = creditOn(c.var.settings) && cu?.email_verified_at ? await creditBalance(c.env.DB, cu.id) : 0;
+  // Cards already sold stay spendable after the setting is turned off.
+  const giftBox = giftCardsOn(c.var.settings) || await anyCardWithBalance(c.env.DB);
   return page(c, t('Checkout'), <>
-    <CheckoutPage siteKey={siteKey} turnstileSkipped={skipped} paymentsReady={checkoutOpen(c.env)} saveCheckout={!!c.var.settings.abandoned_checkouts} reminder={!!reminder} contact={c.var.settings.contact_email} policies={c.var.policies} countries={zones.length ? shippableCountries(zones) : null} tips={tipSettings(c.var.settings)} credit={credit} />
+    <CheckoutPage siteKey={siteKey} turnstileSkipped={skipped} paymentsReady={checkoutOpen(c.env)} saveCheckout={!!c.var.settings.abandoned_checkouts} reminder={!!reminder} contact={c.var.settings.contact_email} policies={c.var.policies} countries={zones.length ? shippableCountries(zones) : null} tips={tipSettings(c.var.settings)} credit={credit} giftCard={giftBox} />
     <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
   </>, { noindex: true, active: 'cart' });
 });

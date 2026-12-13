@@ -767,7 +767,7 @@ function safeUrl(u) {
   function previewDiscount(lines, codes, extra) {
     var seq = ++previewSeq;
     var body = { lines: lines, codes: codes.length ? codes : undefined };
-    if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; if (extra.tip) body.tip = extra.tip; if (extra.useCredit) body.useCredit = true; }
+    if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; if (extra.tip) body.tip = extra.tip; if (extra.useCredit) body.useCredit = true; if (extra.giftCard) body.giftCard = extra.giftCard; }
     return fetch('/api/cms/discounts/preview', {
       method: 'POST',
       credentials: 'same-origin',
@@ -1158,6 +1158,7 @@ function safeUrl(u) {
       var rate = selectedRate();
       if (rate) payload.shippingRate = rate;
       if (checked('use-credit')) payload.useCredit = true;
+      if (appliedGift) payload.giftCard = appliedGift;
       return { payload: payload };
     }
     function showErrors(errors) {
@@ -1235,6 +1236,9 @@ function safeUrl(u) {
           setCodes([]); show(discountError, tr('That discount just ran out, so it was removed. Check the new total and send again.'));
           return;
         }
+        if (r.status === 429 && r.body.error === 'gift_card_rate_limited') { show(giftError, tr('Too many tries. Wait a few minutes.')); return; }
+        if (r.status === 400 && r.body.field === 'giftCard') { setGift(''); show(giftError, tr('This gift card code can’t be used.')); refreshTotals(); return; }
+        if (r.status === 400 && r.body.field === 'balance') { show(formError, tr('Store credit and gift cards can’t pay for a gift card. Remove them to send this order.')); return; }
         if (r.status === 409 && r.body.error === 'balance_changed') { show(formError, tr('Your balance changed. Check the new total and send again.')); refreshTotals(); return; }
         if (r.status === 409 && r.body.error === 'price_changed') { show(formError, r.body.message || tr('The price of an item changed. Check your cart and send again.')); refreshTotals(); return; }
         if (r.status === 409) { lineError(r.body.slug || '', tr('That quantity is no longer available.')); return; }
@@ -1277,15 +1281,30 @@ function safeUrl(u) {
     var appliedCodes = [];
     var codeInput = document.getElementById('discount-code');
     var discountError = document.getElementById('discount-error');
-    var refreshTotals = function (tryCodes) {
+    // A gift card code pays; it is checked by the server, kept in memory only and never stored in the browser.
+    var appliedGift = '';
+    var giftInput = document.getElementById('gift-code');
+    var giftError = document.getElementById('gift-error');
+    function setGift(code) {
+      appliedGift = code;
+      var tag = document.getElementById('gift-tag');
+      if (!tag) return;
+      tag.hidden = !code;
+      document.getElementById('gift-tag-code').textContent = code ? '····' + code.replace(/[\s-]/g, '').slice(-4).toUpperCase() : '';
+      if (code) giftInput.value = '';
+    }
+    var refreshTotals = function (tryCodes, tryGift) {
       var lines = currentLines();
       var dLines = document.getElementById('discount-lines');
       if (!lines.length) { if (dLines) dLines.hidden = true; showFreeShipping(null); return Promise.resolve(); }
       var codes = tryCodes || appliedCodes;
       var tip = selectedTip();
       show(document.getElementById('tip-error'), tip === 'bad' ? 'Enter the tip as an amount, like 2.00.' : '');
-      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate(), tip: tip === 'bad' ? null : tip, useCredit: checked('use-credit') }).then(function (r) {
+      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate(), tip: tip === 'bad' ? null : tip, useCredit: checked('use-credit'), giftCard: tryGift || appliedGift }).then(function (r) {
         if (!r) return;
+        if (r.balanceError) show(formError, tr('Store credit and gift cards can’t pay for a gift card. Remove them to send this order.'));
+        if (r.giftError) { setGift(''); show(giftError, r.giftError === 'rate' ? tr('Too many tries. Wait a few minutes.') : tr('This gift card code can’t be used.')); }
+        else if (tryGift && r.giftCents > 0) { setGift(tryGift); show(giftError, ''); }
         if (codes.length) {
           if (r.codes) setCodes(r.codes);
           show(discountError, r.codeError ? codeMessages(r) : '');
@@ -1294,11 +1313,13 @@ function safeUrl(u) {
         setDigitalOnly(r.digitalOnly);
         renderShipping(r.shipping);
         var on = r.discountCents > 0, ship = r.shippingCents !== null && r.shippingCents !== undefined, tipOn = r.tipCents > 0;
-        var creditOn = r.creditCents > 0;
-        if (dLines) dLines.hidden = !on && !ship && !tipOn && !creditOn;
+        var creditOn = r.creditCents > 0, giftOn = r.giftCents > 0, paidOn = creditOn || giftOn;
+        if (dLines) dLines.hidden = !on && !ship && !tipOn && !paidOn;
         var creditRow = document.getElementById('credit-row'), dueRow = document.getElementById('due-row');
         if (creditRow) { creditRow.hidden = !creditOn; if (creditOn) document.getElementById('credit-fiat').textContent = '−' + fiat(r.creditCents); }
-        if (dueRow) { dueRow.hidden = !creditOn; if (creditOn) document.getElementById('due-fiat').textContent = fiat(r.dueCents); }
+        if (dueRow) { dueRow.hidden = !paidOn; if (paidOn) document.getElementById('due-fiat').textContent = fiat(r.dueCents); }
+        var giftRow = document.getElementById('gift-row');
+        if (giftRow) { giftRow.hidden = !giftOn; if (giftOn) document.getElementById('gift-fiat').textContent = '−' + fiat(r.giftCents); }
         var tipRow = document.getElementById('tip-row');
         if (tipRow) { tipRow.hidden = !tipOn; if (tipOn) document.getElementById('tip-fiat').textContent = fiat(r.tipCents); }
         if (r.tipError) show(document.getElementById('tip-error'), r.tipError);
@@ -1355,6 +1376,13 @@ function safeUrl(u) {
         label.appendChild(input); label.appendChild(name); label.appendChild(price); opts.appendChild(label);
       });
       applyKind();
+    }
+    var giftApply = document.getElementById('gift-apply');
+    if (giftApply) {
+      var tryGiftCode = function () { var v = clean(giftInput.value); if (v) refreshTotals(undefined, v); };
+      giftApply.addEventListener('click', tryGiftCode);
+      giftInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); tryGiftCode(); } });
+      document.getElementById('gift-remove').addEventListener('click', function () { setGift(''); show(giftError, ''); refreshTotals(); });
     }
     var useCredit = document.getElementById('use-credit');
     if (useCredit) useCredit.addEventListener('change', function () { refreshTotals(); });
@@ -1487,7 +1515,7 @@ function safeUrl(u) {
           }
           if (s.tenderCents) {
             var cl = document.createElement('li');
-            var cn = document.createElement('span'); cn.textContent = tr('Store credit');
+            var cn = document.createElement('span'); cn.textContent = tr('Balance applied');
             var cp = document.createElement('span'); cp.textContent = fiat(s.tenderCents);
             cl.appendChild(cn); cl.appendChild(cp); list.appendChild(cl);
           }

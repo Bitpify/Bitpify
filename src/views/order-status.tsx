@@ -240,13 +240,13 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
                  <span class="muted">{t('VAT included ({rate})', { rate: formatRate(o.vat_rate_bps) })}</span><span>{money(o.vat_cents ?? 0)}</span></>
             ) : null}
             <span class="grand">{t('Total')}</span><span class="grand">{money(invoiceTotal(o))}</span>
-            {o.tender_cents ? <><span class="muted">{t('Store credit')}</span><span>−{money(o.tender_cents)}</span><span class="muted">{t('To pay in Bitcoin')}</span><span>{money(bitcoinDue(o))}</span></> : null}
+            {o.tender_cents ? <><span class="muted">{t('Balance applied')}</span><span>−{money(o.tender_cents)}</span><span class="muted">{t('To pay in Bitcoin')}</span><span>{money(bitcoinDue(o))}</span></> : null}
           </div>
         </div>
         <div class="card">
           <h2 style="margin-bottom:8px">{digitalOnly || isPickup || isLocker ? t('Delivery') : t('Shipping to')}</h2>
           {digitalOnly ? (
-            <p class="muted">{t('Digital: nothing ships. Downloads and keys are on this page and in your email.')}</p>
+            <p class="muted">{lines.length && lines.every((l) => l.giftCard) ? t('Gift card: nothing ships. The code is emailed to you once the order is paid.') : t('Digital: nothing ships. Downloads and keys are on this page and in your email.')}</p>
           ) : isPickup ? (
             <p class="m-0">{t('Pickup')}{o.shipping_rate ? ` (${o.shipping_rate})` : ''}{pickup?.area ? `, ${pickup.area}` : ''}. {t('No address was collected.')}</p>
           ) : o.pii_erased_at ? (

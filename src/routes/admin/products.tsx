@@ -25,6 +25,7 @@ import { loadCollections } from '../../core/collections';
 import { productLink } from '../../core/store';
 import { deleteProductImage, MAX_IMAGES_PER_PRODUCT, MAX_UPLOAD_BYTES, mediaConfigured, storeProductImage } from '../../lib/media';
 import { productImageUrl } from '../../lib/site';
+import { giftCardsOn } from '../../lib/giftcards';
 import { centsToInput, money, parseMoney, slugify, str } from '../../lib/util';
 import { cleanBarcode, marginOf } from '../../core/pricing';
 import { PWYW_HARD_MAX, validateTerms, type PwywTerms } from '../../core/pwyw';
@@ -57,7 +58,7 @@ type Form = { pwyw?: boolean; pwywSuggested?: string; pwywMax?: string; kind?: s
 
 export { parseTags };
 
-function validate(f: Form, isNew: boolean): { ok: true; v: { pwyw: PwywTerms | null; kind: ProductKind; downloadDays: number; downloadLimit: number; licenseKeys: boolean; preorderNote: string; seoTitle: string; seoDescription: string; name: string; slug: string; priceCents: number; status: ProductStatus; sortKey: number; mintage: number | null; weightG: number | null; description: string; specs: { label: string; value: string }[]; tags: string[]; productType: string; vendor: string; compareAtCents: number | null; costCents: number | null; barcode: string; priceUnit: PriceUnit } } | { ok: false; error: string } {
+function validate(f: Form, isNew: boolean): { ok: true; v: { pwyw: PwywTerms | null; kind: ProductKind; giftCard: boolean; downloadDays: number; downloadLimit: number; licenseKeys: boolean; preorderNote: string; seoTitle: string; seoDescription: string; name: string; slug: string; priceCents: number; status: ProductStatus; sortKey: number; mintage: number | null; weightG: number | null; description: string; specs: { label: string; value: string }[]; tags: string[]; productType: string; vendor: string; compareAtCents: number | null; costCents: number | null; barcode: string; priceUnit: PriceUnit } } | { ok: false; error: string } {
   const name = f.name.replace(/\s+/g, ' ').trim();
   if (!name || name.length > 120) return { ok: false, error: 'Name is required (up to 120 characters).' };
   const slug = f.slug.trim();
@@ -81,7 +82,11 @@ function validate(f: Form, isNew: boolean): { ok: true; v: { pwyw: PwywTerms | n
   if (!Number.isInteger(sortKey) || Math.abs(sortKey) > 100_000) return { ok: false, error: 'Position must be a whole number.' };
   const mintage = f.mintage.trim() === '' ? null : Number(f.mintage);
   if (mintage !== null && (!Number.isInteger(mintage) || mintage < 1 || mintage > 10_000_000)) return { ok: false, error: 'Edition size must be a whole number above 0, or empty.' };
-  const kind: ProductKind = f.kind === 'digital' ? 'digital' : 'physical';
+  // A gift card is a digital product whose price is its value: no BTC price (it would change) and no pay what you want.
+  const giftCard = f.kind === 'gift';
+  if (giftCard && priceUnit === 'btc') return { ok: false, error: 'A gift card has a fixed value in the store currency: price it in that, not in BTC.' };
+  if (giftCard && f.pwyw) return { ok: false, error: 'A gift card has fixed values: turn off Pay what you want, or offer variants.' };
+  const kind: ProductKind = f.kind === 'digital' || giftCard ? 'digital' : 'physical';
   // A digital product weighs nothing: shipping never counts it.
   const weightG = kind === 'digital' || f.weight.trim() === '' ? null : Number(f.weight);
   if (weightG !== null && (!Number.isInteger(weightG) || weightG < 0 || weightG > 10_000_000)) return { ok: false, error: 'Weight must be whole grams, or empty.' };
@@ -109,7 +114,7 @@ function validate(f: Form, isNew: boolean): { ok: true; v: { pwyw: PwywTerms | n
     if (!t.ok) return { ok: false, error: t.error };
     pwyw = t.terms;
   }
-  return { ok: true, v: { pwyw, kind, downloadDays, downloadLimit, licenseKeys: kind === 'digital' && !!f.licenseKeys, preorderNote, seoTitle, seoDescription, name, slug, priceCents, status: f.status as ProductStatus, sortKey, mintage, weightG, description, specs, tags: parseTags(f.tags), productType, vendor, compareAtCents, costCents, barcode: cleanBarcode(f.barcode ?? ''), priceUnit } };
+  return { ok: true, v: { pwyw, kind, giftCard, downloadDays, downloadLimit, licenseKeys: kind === 'digital' && !giftCard && !!f.licenseKeys, preorderNote, seoTitle, seoDescription, name, slug, priceCents, status: f.status as ProductStatus, sortKey, mintage, weightG, description, specs, tags: parseTags(f.tags), productType, vendor, compareAtCents, costCents, barcode: cleanBarcode(f.barcode ?? ''), priceUnit } };
 }
 
 const readForm = async (c: Context<AppEnv>): Promise<Form & { photos: File[] }> => {
@@ -263,15 +268,16 @@ const PricingCard = ({ p, hasVariants, showCost }: { p: Partial<Form>; hasVarian
   );
 };
 
-const InventoryCard = ({ p, hasVariants }: { p: Partial<Form>; hasVariants?: boolean }) => (
+const InventoryCard = ({ p, hasVariants, gift }: { p: Partial<Form>; hasVariants?: boolean; gift?: boolean }) => (
   <div class="card">
     <div class="card-h"><h2>Inventory and shipping</h2></div>
     <div class="field"><label for="p-kind">Delivery</label>
       <select id="p-kind" form={FORM} name="kind">
         <option value="physical" selected={p.kind !== 'digital'}>Physical: shipped to the buyer</option>
         <option value="digital" selected={p.kind === 'digital'}>Digital: files to download, license keys</option>
+        {gift || p.kind === 'gift' ? <option value="gift" selected={p.kind === 'gift'}>Gift card: a code emailed after payment</option> : null}
       </select>
-      <span class="hint">A digital product has no weight and no shipping. Buyers download its files after the payment confirms; a cart of only digital products asks for no address. Files and keys are added on the product page after saving.</span>
+      <span class="hint">A digital product has no weight and no shipping. Buyers download its files after the payment confirms; a cart of only digital products asks for no address. Files and keys are added on the product page after saving.{gift ? ' A gift card’s price is its value; use variants to offer several values.' : ''}</span>
     </div>
     <div class="row">
       <div class="field"><label for="p-weight">Weight (g)</label><input id="p-weight" form={FORM} type="number" name="weight" value={p.weight ?? ''} min="0" max="10000000" step="1" placeholder="Not weighed" /><span class="hint">Whole grams, for weight-based shipping rates. Leave empty to ignore weight.</span></div>
@@ -513,7 +519,7 @@ r.post('/import/apply', async (c) => {
 });
 
 // ── Create ──────────────────────────────────────────────────────────────
-const NewPage = ({ p, collections, selected, media, error, showCost }: { showCost?: boolean; p: Partial<Form>; collections: { handle: string; title: string }[]; selected: string[]; media: boolean; error?: string }) => (
+const NewPage = ({ p, collections, selected, media, error, showCost, gift }: { gift?: boolean; showCost?: boolean; p: Partial<Form>; collections: { handle: string; title: string }[]; selected: string[]; media: boolean; error?: string }) => (
   <div class="page">
     <PageHeader title="Add product" back="/admin/products" sub="Saved as a draft unless you make it active." />
     {error ? <div class="flash flash-err" role="alert">{error}</div> : null}
@@ -522,7 +528,7 @@ const NewPage = ({ p, collections, selected, media, error, showCost }: { showCos
         <TitleCard p={p} isNew />
         <MediaCard name={p.name || 'Product'} images={[]} media={media} />
         <PricingCard p={p} showCost={showCost} />
-        <InventoryCard p={p} />
+        <InventoryCard p={p} gift={gift} />
         <SearchCard p={p} slug={p.slug ?? ''} />
       </div>
       <div>
@@ -537,7 +543,7 @@ const NewPage = ({ p, collections, selected, media, error, showCost }: { showCos
 const collectionChoices = async (c: Context<AppEnv>) => (await loadCollections(c.env.DB)).filter((x) => x.kind === 'manual').map((x) => ({ handle: x.handle, title: x.title }));
 
 r.get('/new', async (c) => render(c, 'Add product', 'products', (
-  <NewPage showCost={can(c.var.admin!, 'cost')} p={{ status: 'draft', sort: '0' }} collections={await collectionChoices(c)} selected={[]} media={mediaConfigured(c.env)} />
+  <NewPage gift={giftCardsOn(c.var.settings)} showCost={can(c.var.admin!, 'cost')} p={{ status: 'draft', sort: '0' }} collections={await collectionChoices(c)} selected={[]} media={mediaConfigured(c.env)} />
 )));
 
 r.post('/new', async (c) => {
@@ -547,7 +553,7 @@ r.post('/new', async (c) => {
   const res = validate(f, true);
   if (!res.ok) {
     return render(c, 'Add product', 'products', (
-      <NewPage showCost={can(c.var.admin!, 'cost')} p={f} collections={await collectionChoices(c)} selected={f.collections ?? []} media={mediaConfigured(c.env)} error={`${res.error}${f.photos.length ? ' Choose the photos again.' : ''}`} />
+      <NewPage gift={giftCardsOn(c.var.settings)} showCost={can(c.var.admin!, 'cost')} p={f} collections={await collectionChoices(c)} selected={f.collections ?? []} media={mediaConfigured(c.env)} error={`${res.error}${f.photos.length ? ' Choose the photos again.' : ''}`} />
     ));
   }
   // Without the Cost permission a new product starts with no cost.
@@ -556,10 +562,10 @@ r.post('/new', async (c) => {
   try {
     await c.env.DB.batch([
       c.env.DB.prepare(
-        `INSERT INTO products (slug, name, price_cents, description, status, sort_key, mintage, weight_g, specs, images, created_at, updated_at, tags, product_type, seo_title, seo_description, preorder_note, vendor, compare_at_cents, cost_cents, barcode, price_unit, kind, download_days, download_limit, license_keys, pwyw, pwyw_suggested, pwyw_max)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?12, ?8, '[]', ?9, ?9, ?10, ?11, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)`,
+        `INSERT INTO products (slug, name, price_cents, description, status, sort_key, mintage, weight_g, specs, images, created_at, updated_at, tags, product_type, seo_title, seo_description, preorder_note, vendor, compare_at_cents, cost_cents, barcode, price_unit, kind, download_days, download_limit, license_keys, pwyw, pwyw_suggested, pwyw_max, gift_card)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?12, ?8, '[]', ?9, ?9, ?10, ?11, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)`,
       ).bind(v.slug, v.name, v.priceCents, v.description, v.status, v.sortKey, v.mintage, JSON.stringify(v.specs), t, JSON.stringify(v.tags), v.productType, v.weightG, v.seoTitle, v.seoDescription, v.preorderNote, v.vendor, v.compareAtCents, v.costCents, v.barcode, v.priceUnit, v.kind, v.downloadDays, v.downloadLimit, v.licenseKeys ? 1 : 0,
-        v.pwyw ? 1 : 0, v.pwyw?.suggested ?? null, pwywMaxColumn(v.pwyw)),
+        v.pwyw ? 1 : 0, v.pwyw?.suggested ?? null, pwywMaxColumn(v.pwyw), v.giftCard ? 1 : 0),
       c.env.DB.prepare('INSERT OR IGNORE INTO stock (slug, qty) VALUES (?1, 0)').bind(v.slug),
     ]);
   } catch {
@@ -599,7 +605,7 @@ r.get('/:slug', async (c) => {
   const form: Partial<Form> = {
     name: p.name, unit: p.priceUnit, price: p.priceUnit === 'btc' ? satsToInput(p.priceSats) : centsToInput(p.priceCents), status: p.status, sort: String(p.sortKey),
     mintage: p.mintage === null ? '' : String(p.mintage), weight: p.weightG === null || p.weightG === undefined ? '' : String(p.weightG), description: p.description, specs: specsToText(p),
-    kind: p.kind, downloadDays: String(p.downloadDays), downloadLimit: String(p.downloadLimit), licenseKeys: p.licenseKeys,
+    kind: p.giftCard ? 'gift' : p.kind, downloadDays: String(p.downloadDays), downloadLimit: String(p.downloadLimit), licenseKeys: p.licenseKeys,
     tags: p.tags.join(', '), ptype: p.productType, vendor: p.vendor, compareAt: p.priceUnit === 'btc' ? satsToInput(p.compareAtSats) : p.compareAtCents === null ? '' : centsToInput(p.compareAtCents), cost: p.costCents === null ? '' : centsToInput(p.costCents), barcode: p.barcode, seoTitle: p.seoTitle, seoDescription: p.seoDescription, preorder: p.preorderNote, slug: p.slug,
     pwyw: !!p.pwyw,
     pwywSuggested: p.pwyw?.suggested != null ? (p.priceUnit === 'btc' ? satsToInput(p.pwyw.suggested) : centsToInput(p.pwyw.suggested)) : '',
@@ -616,8 +622,8 @@ r.get('/:slug', async (c) => {
           <TitleCard p={form} isNew={false} />
           <MediaCard slug={p.slug} name={p.name} images={p.images} media={media} />
           <PricingCard p={form} hasVariants={p.variants.length > 0} showCost={can(c.var.admin!, 'cost')} />
-          <InventoryCard p={form} hasVariants={p.variants.length > 0} />
-          {p.kind === 'digital' ? <DigitalCard p={p} form={form} files={files} pool={pool} freeKeys={freeKeys} media={media} stock={stock ?? 0} /> : null}
+          <InventoryCard p={form} hasVariants={p.variants.length > 0} gift={giftCardsOn(c.var.settings)} />
+          {p.kind === 'digital' && !p.giftCard ? <DigitalCard p={p} form={form} files={files} pool={pool} freeKeys={freeKeys} media={media} stock={stock ?? 0} /> : null}
           <OptionsCard p={p} />
           {p.variants.length ? <VariantsCard p={p} stock={allStock} /> : null}
           <PurchaseOptionsCard p={p} plans={planRows.results} />
@@ -681,6 +687,12 @@ r.post('/:slug', async (c) => {
       return c.redirect(`/admin/products/${p.slug}`, 303);
     }
   }
+  if (res.v.giftCard && !p.giftCard) {
+    // A renewal at a subscription discount would issue a full card for less than its value.
+    const used = await c.env.DB.prepare("SELECT (SELECT COUNT(*) FROM subscription_plans WHERE product_slug = ?1 AND active = 1) + (SELECT COUNT(*) FROM subscriptions s JOIN subscription_plans sp ON sp.id = s.plan_id WHERE sp.product_slug = ?1 AND s.status IN ('active','paused','pending')) AS n")
+      .bind(p.slug).first<{ n: number }>();
+    if ((used?.n ?? 0) > 0) { flash(c, 'err', 'A gift card can’t be sold as a subscription. Remove the subscription plans first (current subscribers must cancel or finish before you switch).'); return c.redirect(`/admin/products/${p.slug}`, 303); }
+  }
   // Without the Cost permission the saved cost stays as it is.
   const v = can(c.var.admin!, 'cost') ? res.v : { ...res.v, costCents: p.costCents };
   if (factor !== null) {
@@ -688,8 +700,8 @@ r.post('/:slug', async (c) => {
   }
   // The download terms are only on the page of a digital product: without them the stored terms stay.
   const terms = f.termsSent ? v : { ...v, downloadDays: p.downloadDays, downloadLimit: p.downloadLimit, licenseKeys: v.kind === 'digital' && p.licenseKeys };
-  await c.env.DB.prepare('UPDATE products SET kind = ?1, download_days = ?2, download_limit = ?3, license_keys = ?4, pwyw = ?6, pwyw_suggested = ?7, pwyw_max = ?8 WHERE slug = ?5')
-    .bind(v.kind, terms.downloadDays, terms.downloadLimit, terms.licenseKeys ? 1 : 0, p.slug, v.pwyw ? 1 : 0, v.pwyw?.suggested ?? null, pwywMaxColumn(v.pwyw)).run();
+  await c.env.DB.prepare('UPDATE products SET kind = ?1, download_days = ?2, download_limit = ?3, license_keys = ?4, pwyw = ?6, pwyw_suggested = ?7, pwyw_max = ?8, gift_card = ?9 WHERE slug = ?5')
+    .bind(v.kind, terms.downloadDays, terms.downloadLimit, terms.licenseKeys && !v.giftCard ? 1 : 0, p.slug, v.pwyw ? 1 : 0, v.pwyw?.suggested ?? null, pwywMaxColumn(v.pwyw), v.giftCard ? 1 : 0).run();
   await c.env.DB.prepare(
     `UPDATE products SET price_unit = ?20, vendor = ?16, compare_at_cents = ?17, cost_cents = ?18, barcode = ?19, name = ?1, price_cents = ?2, description = ?3, status = ?4, sort_key = ?5, mintage = ?6, weight_g = ?12, specs = ?7, updated_at = ?8, tags = ?10, product_type = ?11, seo_title = ?13, seo_description = ?14, preorder_note = ?15 WHERE slug = ?9`,
   ).bind(v.name, v.priceCents, v.description, v.status, v.sortKey, v.mintage, JSON.stringify(v.specs), Date.now(), p.slug, JSON.stringify(v.tags), v.productType, v.weightG, v.seoTitle, v.seoDescription, v.preorderNote, v.vendor, v.compareAtCents, v.costCents, v.barcode, v.priceUnit).run();
@@ -742,6 +754,7 @@ const PurchaseOptionsCard = ({ p, plans }: { p: Product; plans: (SubPlan & { sub
 r.post('/:slug/plans', async (c) => {
   const p = await getProduct(c.env.DB, c.req.param('slug'));
   if (!p) return c.notFound();
+  if (p.giftCard) { flash(c, 'err', 'A gift card can’t be sold as a subscription.'); return c.redirect(`/admin/products/${p.slug}#po-h`, 303); }
   if (p.pwyw) { flash(c, 'err', 'A pay-what-you-want product can’t be sold as a subscription: a renewal has nobody to choose its price. Turn off Pay what you want first.'); return c.redirect(`/admin/products/${p.slug}#po-h`, 303); }
   const v = parsePlanForm(await c.req.parseBody());
   if ('error' in v) { flash(c, 'err', v.error, { field: v.field }); return c.redirect(`/admin/products/${p.slug}#po-h`, 303); }

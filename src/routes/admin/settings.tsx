@@ -39,6 +39,7 @@ import { REQUEST_DAYS_RANGE } from '../../core/reviews';
 import { BODY_MAX, fill, parseCustom, SUBJECT_MAX, TEMPLATE_KEYS, TEMPLATES, unknownPlaceholders, type Custom } from '../../core/emailTemplates';
 import { isOrderId } from '../../core/stock';
 import { outstandingCredit } from '../../lib/credit';
+import { outstandingGiftCards } from '../../lib/giftcards';
 import { MIN_BITCOIN_REMAINDER_CENTS } from '../../core/ledger';
 import { INDEX_CHECK, shopLink } from '../../core/store';
 
@@ -53,6 +54,7 @@ const SECTIONS = [
   ['checkout-text', 'Checkout', 'Optional checkbox and the "Why shop with us" points'],
   ['reviews', 'Product reviews', 'Reviews with verified buyers, and the review request email'],
   ['store-credit', 'Store credit', 'Balances customers can pay with, and what is outstanding'],
+  ['gift-cards', 'Gift cards', 'Sell codes that pay at checkout, and what is outstanding'],
   ['notifications', 'Notifications', 'Email, Telegram, live tracking'],
   ['emails', 'Email templates', 'Reword the order emails buyers receive'],
   ['webhooks', 'Webhooks', 'Send order events to your own systems'],
@@ -633,6 +635,29 @@ r.post('/store-credit', async (c) => {
   if (before !== v.store_credit) await logActivity(c, `Store credit: ${v.store_credit ? 'on' : 'off'}`);
   flash(c, 'ok', 'Saved.');
   return c.redirect('/admin/settings/store-credit', 303);
+});
+
+// Gift cards (lib/giftcards.ts). Owner only, like store credit.
+r.get('/gift-cards', async (c) => {
+  const owed = await outstandingGiftCards(c.env.DB);
+  return render(c, 'Gift cards', 'settings', (
+    <Section title="Gift cards" action="/admin/settings/gift-cards" about="A product whose code, emailed once the order is paid, pays at checkout. Off until you turn it on.">
+      <label class="check mb-12"><input type="checkbox" name="gift_cards" value="1" checked={!!c.var.settings.gift_cards} /> Sell gift cards</label>
+      <p class="hint mt-0">Then set a product’s <b>Delivery</b> to <b>Gift card</b>; its price, or its variants’ prices, are the values on sale. Gift cards are paid in bitcoin, get no discount and no VAT when sold (VAT applies to what they later buy). Turning this off stops sales; cards already sold can still be spent.</p>
+      <p>Outstanding now: <b>{money(owed)}</b> · <a href="/admin/gift-cards">All gift cards</a></p>
+      <p class="hint">Outstanding cards are money you owe their holders. Ask your accountant how to book them, and check the rules on expiry where you sell: Bitpify sets no expiry.</p>
+    </Section>
+  ));
+});
+
+r.post('/gift-cards', async (c) => {
+  const f = await c.req.parseBody();
+  const v = { gift_cards: f.gift_cards === '1' ? 1 : 0 };
+  const before = c.var.settings.gift_cards;
+  await saveSettings(c.env.DB, v);
+  if (before !== v.gift_cards) await logActivity(c, `Gift cards: ${v.gift_cards ? 'on' : 'off'}`);
+  flash(c, 'ok', 'Saved.');
+  return c.redirect('/admin/settings/gift-cards', 303);
 });
 
 // Checkout text: the optional checkbox and the "Why shop with us" card beside the cart.

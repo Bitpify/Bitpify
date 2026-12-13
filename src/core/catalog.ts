@@ -88,6 +88,8 @@ export type Product = {
   preorderNote: string;
   /** 'digital': sold as downloads (and license keys), with no shipping and no weight (core/digital.ts). */
   kind: ProductKind;
+  /** A gift card (lib/giftcards.ts): digital, and its price is what the card is worth. */
+  giftCard?: boolean;
   /** Digital: days a paid order can download for (0 = no end), and downloads per order (0 = no limit). */
   downloadDays: number;
   downloadLimit: number;
@@ -194,6 +196,7 @@ type ProductRow = {
   preorder_note?: string;
   price_unit?: string;
   kind?: string;
+  gift_card?: number;
   download_days?: number;
   download_limit?: number;
   license_keys?: number;
@@ -248,6 +251,7 @@ export function rowToProduct(row: ProductRow): Product {
     seoDescription: row.seo_description ?? '',
     preorderNote: row.preorder_note ?? '',
     kind: row.kind === 'digital' ? 'digital' : 'physical',
+    giftCard: row.kind === 'digital' && row.gift_card === 1,
     downloadDays: row.download_days ?? 30,
     downloadLimit: row.download_limit ?? 5,
     licenseKeys: row.license_keys === 1,

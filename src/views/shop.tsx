@@ -546,7 +546,7 @@ const TipBox: FC<{ t: TipSettings }> = ({ t: tips }) => (
   </fieldset>
 );
 
-export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paymentsReady?: boolean; saveCheckout?: boolean; reminder?: boolean; contact: string; policies?: { path: string; title: string }[]; countries?: { code: string; name: string }[] | null; tips?: TipSettings | null; credit?: number }> = ({ siteKey, turnstileSkipped, paymentsReady = true, saveCheckout = false, reminder = false, contact, policies = [], countries = null, tips = null, credit = 0 }) => (
+export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paymentsReady?: boolean; saveCheckout?: boolean; reminder?: boolean; contact: string; policies?: { path: string; title: string }[]; countries?: { code: string; name: string }[] | null; tips?: TipSettings | null; credit?: number; giftCard?: boolean }> = ({ siteKey, turnstileSkipped, paymentsReady = true, saveCheckout = false, reminder = false, contact, policies = [], countries = null, tips = null, credit = 0, giftCard = false }) => (
   <section class="section" data-page="checkout" data-turnstile={siteKey ? 'on' : turnstileSkipped ? 'skip' : 'off'} data-payments={paymentsReady ? 'on' : 'off'} data-abandoned={saveCheckout ? 'on' : 'off'} data-phone={PHONE_POLICY}>
     <header class="sf-head">
       <p class="kicker">{STORE_NAME}</p>
@@ -574,6 +574,17 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
             <div class="discount-tags" id="discount-tag" hidden></div>
           </div>
           {tips?.enabled ? <TipBox t={tips} /> : null}
+          {giftCard ? (
+            <div class="discount-box" id="gift-box">
+              <div class="discount-entry">
+                <label class="sr-only" for="gift-code">{t('Gift card code')}</label>
+                <input id="gift-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck={false} maxlength={40} placeholder={t('Gift card code')} />
+                <button type="button" class="btn" id="gift-apply">{t('Apply')}</button>
+              </div>
+              <p class="field-error" id="gift-error" role="alert" hidden></p>
+              <p class="discount-tag" id="gift-tag" hidden><span id="gift-tag-code"></span><button type="button" class="link-btn" id="gift-remove" aria-label={t('Remove the gift card')}>{t('Remove')}</button></p>
+            </div>
+          ) : null}
           {credit > 0 ? <label class="check" id="credit-box"><input type="checkbox" id="use-credit" /> {t('Use my store credit ({amount})', { amount: money(credit) })}</label> : null}
           <div class="sub-lines" id="discount-lines" hidden>
             <div class="spread"><span class="muted">{t('Subtotal')}</span><span id="subtotal-fiat"></span></div>
@@ -581,8 +592,9 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
             <div class="spread" id="tip-row" hidden><span class="muted">{t('Tip')}</span><span id="tip-fiat"></span></div>
             <div class="spread" id="shipping-row" hidden><span class="muted" id="shipping-label">{t('Shipping')}</span><span id="shipping-fiat"></span></div>
             <div class="spread" id="tax-row" hidden><span class="muted" id="tax-label">{t('Includes VAT')}</span><span id="tax-fiat"></span></div>
-            {credit > 0 ? <><div class="spread" id="credit-row" hidden><span class="muted">{t('Store credit')}</span><span id="credit-fiat"></span></div>
-            <div class="spread" id="due-row" hidden><span class="muted">{t('To pay in Bitcoin')}</span><span id="due-fiat"></span></div></> : null}
+            {giftCard ? <div class="spread" id="gift-row" hidden><span class="muted">{t('Gift card')}</span><span id="gift-fiat"></span></div> : null}
+            {credit > 0 ? <div class="spread" id="credit-row" hidden><span class="muted">{t('Store credit')}</span><span id="credit-fiat"></span></div> : null}
+            {giftCard || credit > 0 ? <div class="spread" id="due-row" hidden><span class="muted">{t('To pay in Bitcoin')}</span><span id="due-fiat"></span></div> : null}
           </div>
           <p class="hint free-ship" id="free-shipping" hidden></p>
           <div class="total-line">
