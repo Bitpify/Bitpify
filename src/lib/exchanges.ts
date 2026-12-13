@@ -132,9 +132,10 @@ export async function quoteExchange(db: D1Database, s: Settings, o: OrderView, i
   const locked = (await giftContext(db, o.id)).lockedCents;
   const spent = refundedCents(await listRefunds(db, o.id)) + await exchangedCents(db, o.id) + locked;
   const m = priceExchange({
-    // Gift card lines are never discounted, so none of the order's discount belongs to them.
-    bought: lines.map((l) => ({ slug: l.slug, quantity: l.quantity, lineCents: l.giftCard ? 0 : l.line_cents })),
-    orderDiscountCents: o.discount_cents ?? 0,
+    // Gift card lines are never discounted, so none of the order's discount belongs to them. A price rule's saving
+    // belongs to its own line (break_cents); only the rest of the discount is shared out.
+    bought: lines.map((l) => ({ slug: l.slug, quantity: l.quantity, lineCents: l.giftCard ? 0 : l.line_cents - (l.break_cents ?? 0) })),
+    orderDiscountCents: Math.max(0, (o.discount_cents ?? 0) - lines.reduce((n, l) => n + (l.break_cents ?? 0), 0)),
     returned,
     soldTax: { mode: (o.vat_mode ?? 'off') as TaxMode, rateBps: o.vat_rate_bps ?? 0 },
     tax: { mode, rateBps: mode === 'off' ? 0 : taxRateFor(rates, o.buyer_country) },

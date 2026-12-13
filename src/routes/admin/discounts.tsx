@@ -193,7 +193,7 @@ async function options(c: Context<AppEnv>): Promise<Options> {
 }
 const knownSets = (o: Options) => ({ products: new Set(o.products.map((p) => p.slug)), collections: new Set(o.collections.map((x) => x.handle)) });
 
-const TargetPicker = ({ prefix, kind, ids, opts, allLabel }: { prefix: 'target' | 'buy'; kind: string; ids: string[]; opts: Options; allLabel: string }) => {
+export const TargetPicker = ({ prefix, kind, ids, opts, allLabel }: { prefix: 'target' | 'buy'; kind: string; ids: string[]; opts: Pick<Options, 'products' | 'collections'>; allLabel: string }) => {
   const name = prefix === 'target' ? 'target' : 'buy';
   return (
     <>
@@ -323,6 +323,7 @@ r.get('/', async (c) => {
   return render(c, 'Discounts', 'discounts', (
     <div class="page">
       <PageHeader title="Discounts" sub="Codes buyers type at checkout, and discounts that apply on their own. Discounts apply together only when both allow it; otherwise the buyer gets whatever saves the most.">
+        <a class="btn" href="/admin/discounts/price-rules">Price rules</a>
         <a class="btn btn-primary" href="/admin/discounts/new"><Icon name="plus" />Create discount</a>
       </PageHeader>
       <div class="card card-flush">

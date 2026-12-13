@@ -12,6 +12,8 @@ import { paginate } from '../core/paging';
 import { applyFilters, facetsOf, filterParams, isNarrowed, parseFilters, type Filters } from '../core/filters';
 import { breadcrumbLd, organizationLd, productLd, productSeo, websiteLd } from '../core/seo';
 import { readShopStock } from '../core/stock';
+import { cartLines } from '../core/discounts';
+import { customerSegments, loadPriceRules, productOffers } from '../core/priceRules';
 import { relatedProducts } from '../core/related';
 import { SHOP_URL, STORE_DESCRIPTION } from '../core/store';
 import { getBtcRate, type BtcRate } from '../lib/btcRate';
@@ -323,7 +325,17 @@ async function productPage(c: Context<AppEnv>, attempt?: ReviewAttempt, status =
   const { results: planRows } = await db.prepare('SELECT * FROM subscription_plans WHERE product_slug = ?1 AND active = 1 ORDER BY interval DESC, interval_count, id').bind(p.slug).all<Plan>();
   const plans = planRows.map((x) => ({ id: x.id, label: planLabel(x), discountPct: x.discount_pct }));
   const fields = await entityFields(db, 'product', p.slug);
-  const main = <ProductPage fields={fields} p={p} stock={stock.bySlug} rate={rate} variant={c.req.query('variant')} layout={layout} plans={p.pwyw ? [] : plans} signedIn={!!c.var.customer?.email_verified_at} />;
+  // Quantity and wholesale prices (core/priceRules.ts). Segment rules show only to a signed-in member, whose page is never cached.
+  const priceRules = p.pwyw || p.giftCard ? [] : await loadPriceRules(db);
+  let offers: ReturnType<typeof productOffers> = [];
+  if (priceRules.length) {
+    const [[line], segments] = await Promise.all([
+      cartLines(db, [{ slug: p.slug, quantity: 1, unitPriceCents: p.priceCents }], [p], priceRules),
+      customerSegments(db, c.var.customer?.email_verified_at ? c.var.customer.id : null, priceRules),
+    ]);
+    offers = productOffers(line, priceRules, segments);
+  }
+  const main = <ProductPage offers={offers} fields={fields} p={p} stock={stock.bySlug} rate={rate} variant={c.req.query('variant')} layout={layout} plans={p.pwyw ? [] : plans} signedIn={!!c.var.customer?.email_verified_at} />;
   // Automatic related products (core/related.ts): from the full catalog, with their own stock.
   const catalog = d ? d.products : await loadProducts(db, { status: 'active' });
   const relStock = d ? stock.bySlug : (await readShopStock(db, catalog)).bySlug;

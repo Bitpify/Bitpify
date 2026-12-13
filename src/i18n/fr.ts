@@ -920,4 +920,7 @@ export const fr: Record<string, string> = {
   "A change to your order is waiting for payment": "Une modification de votre commande attend le paiement",
   "Pay the difference of {amount} in on-chain Bitcoin. Your order ships once it is paid.": "Payez la différence de {amount} en Bitcoin on-chain. Votre commande sera expédiée une fois ce montant payé.",
   "The items of this order were changed: {amount} is owed to you and the shop refunds it separately.": "Les articles de cette commande ont été modifiés : {amount} vous sont dus et la boutique les rembourse séparément.",
+  "On orders of {amount} or more": "Pour les commandes de {amount} ou plus",
+  "{qty} or more: {percent}% off each": "{qty} ou plus : {percent} % de remise par article",
+  "{qty} or more: {price} each": "{qty} ou plus : {price} l’unité",
 };

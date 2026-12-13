@@ -204,10 +204,12 @@ api.post('/discounts/preview', async (c) => {
   const want = Number.isInteger(body?.shippingRate) ? body.shippingRate : null;
   const zones = country.trim() && !digitalOnly ? await shippingZones(c.env.DB, c.var.settings) : null;
   const picked = await pickDiscounts(c.env.DB, products, lines, codes, null, (goodsCents) =>
-    digitalOnly ? 0 : zones ? freeShippingValue(zones, country, goodsCents - subs.cents, weightG, want, lines.some((l) => l.plan != null)) : null);
+    digitalOnly ? 0 : zones ? freeShippingValue(zones, country, goodsCents - subs.cents, weightG, want, lines.some((l) => l.plan != null)) : null,
+    // Segment prices only for a signed-in customer with a verified email, as at checkout (core/placeOrder.ts).
+    c.var.customer?.email_verified_at ? c.var.customer.id : null);
   const invalid = new Set(picked.codeErrors.filter((e) => e.message === 'This code isn’t valid.').map((e) => e.code));
   for (const [code, id] of tries) if (!invalid.has(code)) await c.env.DB.prepare('DELETE FROM cms_login_attempts WHERE rowid = ?1 AND key = ?2').bind(id, ipKeyD).run();
-  const r = { ...picked, discountCents: Math.min(picked.subtotalCents, picked.discountCents + subs.cents) };
+  const r = { ...picked, discountCents: Math.min(picked.subtotalCents, picked.breakCents + picked.discountCents + subs.cents) };
   // Tip on the goods after discounts, priced as checkout prices it.
   const tips = tipSettings(c.var.settings);
   const tipped = tipChoice === 'invalid' ? { ok: false as const, error: 'That tip is not offered.' } : priceTip(tips, r.subtotalCents - r.discountCents, tipChoice);
@@ -215,6 +217,7 @@ api.post('/discounts/preview', async (c) => {
   const amounts = r.applied.filter((a) => !a.freeShipping);
   // One row per discount taken off the goods; the subscription saving is its own row. Together never above discountCents.
   const rows = capDiscounts([
+    ...picked.breaks.map((b) => ({ id: null, title: b.title, code: null, amountCents: b.amountCents, freeShipping: false })),
     ...(subs.cents > 0 ? [{ id: null, title: '', code: null, amountCents: subs.cents, freeShipping: false }] : []),
     ...amounts.map((a) => ({ id: a.discount.id, title: a.discount.title, code: a.discount.code, amountCents: a.amountCents, freeShipping: false })),
   ], r.discountCents);
@@ -272,7 +275,8 @@ api.post('/discounts/preview', async (c) => {
     subscriptionCents: subs.cents, subscriptionError: subs.bad ? 'A subscription option in your cart isn’t available any more.' : null,
     title: amounts.map((a) => a.discount.title).join(', ') || null, freeShipping: r.freeShipping,
     shippingTitle: r.applied.find((a) => a.freeShipping)?.discount.title ?? null,
-    discounts: rows.map((x) => ({ title: x.id === null ? null : x.title, subscription: x.id === null, amountCents: x.amountCents })),
+    // The subscription saving is the only row with no title of its own.
+    discounts: rows.map((x) => ({ title: x.title || null, subscription: x.id === null && !x.title, amountCents: x.amountCents })),
     codes: kept, codeErrors: r.codeErrors,
     // The single-code form of the same answer.
     code: codes.length === 1 && !codeError ? codes[0] : null, codeError,

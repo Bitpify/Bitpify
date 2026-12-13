@@ -91,3 +91,8 @@ test("the payment-issues screen: refunding and accepting are owner-only, resolvi
   assert.equal(allowed(s, "/orders/issues/BP-1/resolve", "POST"), true);
   assert.equal(allowed(s, "/orders/issues/BP-1"), true);
 });
+
+test("price rules fall under the Discounts permission", () => {
+  assert.deepEqual(required("/discounts/price-rules/1/delete"), ["discounts"]);
+  assert.equal(allowed(staff("products"), "/discounts/price-rules"), false);
+});

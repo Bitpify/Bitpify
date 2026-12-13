@@ -44,6 +44,7 @@ import products from './products';
 import theme from './theme';
 import collections from './collections';
 import discounts from './discounts';
+import priceRules from './priceRules';
 import giftCards from './giftCards';
 import shipping from './shipping';
 import taxes from './taxes';
@@ -732,6 +733,8 @@ admin.route('/products', products);
 admin.route('/theme/translate', bulkTranslateRoutes());
 admin.route('/theme', theme);
 admin.route('/collections', collections);
+// Before the discounts, so /discounts/price-rules is not read as a discount id.
+admin.route('/discounts/price-rules', priceRules);
 admin.route('/discounts', discounts);
 admin.route('/gift-cards', giftCards);
 admin.route('/pages', pagesAdmin);

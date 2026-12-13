@@ -1480,6 +1480,18 @@ const gP = priceOf(GREEN), wP = priceOf(WHITE), rP = priceOf(RED);
 const preview = (lines, code) => visitor.req('POST', '/api/cms/discounts/preview', { json: { lines, code }, origin: W }).then((x) => ({ status: x.status, ...JSON.parse(x.text) }));
 // The combination boxes as the form has them ticked for a new discount: an amount discount with free shipping.
 const dForm = (over = {}) => ({ combines_shipping: '1', method: 'code', code: '', title: '', value_kind: 'percent', value: '10', min_kind: 'none', min_value: '', usage_limit: '', starts_at: '', ends_at: '', active: '1', ...over });
+// Price rules (quantity breaks): the admin form, the cart preview, the product page.
+r = await admin.post('/admin/discounts/price-rules/new', { title: 'Bulk bars', target_kind: 'products', target_products: WHITE, value_kind: 'fixed', tiers: '3 = 50', allow_discounts: '1', active: '1' });
+const ruleRow = one("SELECT * FROM price_rules WHERE title = 'Bulk bars'");
+ok(ruleRow && r.loc === `/admin/discounts/price-rules/${ruleRow.id}` && JSON.parse(ruleRow.tiers)[0].value === 5000, 'a price rule is saved', `${r.status} ${r.loc} ${JSON.stringify(ruleRow)}`);
+ok((await admin.get('/admin/discounts/price-rules')).text.includes('Bulk bars') && (await admin.get(r.loc)).text.includes('3 = 50.00'), 'the rule is listed and editable');
+let pb = await preview([{ slug: WHITE, qty: 3 }]);
+ok(pb.discounts?.length === 1 && pb.discounts[0].title === 'Bulk bars' && pb.discounts[0].subscription === false && pb.discountCents === 2700, 'the cart preview shows the quantity price', JSON.stringify(pb));
+ok((await preview([{ slug: WHITE, qty: 2 }])).discountCents === 0, 'below the quantity nothing changes');
+ok((await visitor.req('GET', `/shop/${WHITE}`)).text.includes('3 or more:'), 'the product page lists the break');
+ok((await admin.post('/admin/discounts/price-rules/new', { title: 'x', target_kind: 'all', value_kind: 'fixed', tiers: '3 = 50' })).text.includes('exactly one product'), 'a set price needs one product');
+await admin.post(`/admin/discounts/price-rules/${ruleRow.id}/delete`, {});
+ok(!one('SELECT id FROM price_rules') && (await preview([{ slug: WHITE, qty: 3 }])).discountCents === 0, 'deleting the rule ends it');
 r = await admin.get('/admin/discounts/new');
 ok(r.status === 200 && r.text.includes('Amount off products') && r.text.includes('Buy X get Y') && r.text.includes('Free shipping'), 'creating a discount starts with the four Shopify types');
 {

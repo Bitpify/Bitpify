@@ -234,6 +234,8 @@ export interface OrderLine {
   weightG: number | null;
   /** A digital product: downloaded, never shipped. */
   digital: boolean;
+  /** What a price rule took off this line (core/priceRules.ts). */
+  break_cents?: number;
   /** This line sold gift cards (order_lines.gift_card): no VAT, no discount, and codes once paid. */
   giftCard?: boolean;
   /**

@@ -6,6 +6,7 @@ import { FieldList } from './customFields';
 import type { FieldValue } from '../core/customFields';
 import { EAGER_CARDS, imageSrcSet, SIZES } from '../core/images';
 import type { PublicPlan } from '../core/subscriptions';
+import type { Offer } from '../core/priceRules';
 import type { FC } from 'hono/jsx';
 import { Stars } from './reviews';
 import { raw } from 'hono/html';
@@ -286,7 +287,7 @@ export function initialVariant(p: Product, stock: Record<string, number | null>,
   return p.variants.find((v) => v.id === wanted) ?? p.variants.find((v) => (stock[v.key] ?? 1) > 0) ?? p.variants[0];
 }
 
-export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>; rate: BtcRate | null; variant?: string | null; layout?: ProductLayout; plans?: PublicPlan[]; signedIn?: boolean; fields?: FieldValue[] }> = ({ p, stock: stockBy, rate, variant: wanted, layout = PRODUCT_DEFAULT, plans = [], signedIn = false, fields = [] }) => {
+export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>; rate: BtcRate | null; variant?: string | null; layout?: ProductLayout; plans?: PublicPlan[]; signedIn?: boolean; fields?: FieldValue[]; offers?: Offer[] }> = ({ p, stock: stockBy, rate, variant: wanted, layout = PRODUCT_DEFAULT, plans = [], signedIn = false, fields = [], offers = [] }) => {
   const v = initialVariant(p, stockBy, wanted);
   const key = v ? v.key : p.slug;
   const stock = stockBy[key] ?? null;
@@ -317,6 +318,16 @@ export const ProductPage: FC<{ p: Product; stock: Record<string, number | null>;
           <h1>{p.name}</h1>
           {p.rating ? <a class="p-rating" href="#reviews"><Stars r={p.rating} /></a> : null}
           <div id="product-price"><Price cents={v ? v.priceCents : p.priceCents} sats={v ? v.priceSats : p.priceSats} wasSats={v ? v.compareAtSats : p.compareAtSats} unpriced={p.unpriced} rate={rate} size="product" note from={!!p.pwyw} sale={!p.pwyw} was={p.pwyw ? null : saleOf(v ? v.priceCents : p.priceCents, v ? v.compareAtCents : p.compareAtCents)?.wasCents} /></div>
+          {offers.map((o) => (
+            <div class="price-breaks">
+              <p><b>{o.title}</b>{o.minOrderCents > 0 ? <span class="muted"> · {t('On orders of {amount} or more', { amount: money(o.minOrderCents) })}</span> : null}</p>
+              <ul>
+                {o.tiers.map((x) => (
+                  <li>{'percent' in x ? t('{qty} or more: {percent}% off each', { qty: x.qty, percent: x.percent }) : t('{qty} or more: {price} each', { qty: x.qty, price: money(x.cents) })}</li>
+                ))}
+              </ul>
+            </div>
+          ))}
           <StockBadge qty={stock} />
           {allSoldOut ? (
             <p class="muted">{t('Sold out. Join the newsletter at the bottom of the page to hear about restocks.')}</p>
