@@ -869,6 +869,7 @@ export const uk: Record<string, string> = {
   "An exchange": "Обмін",
   "For an exchange, say which item, size or colour you want instead.": "Для обміну вкажіть, який товар, розмір чи колір ви хочете натомість.",
   "Exchange requested": "Запит на обмін надіслано",
+  "This bundle contains": "До набору входить",
   "This order replaces items you returned from order {id}.": "Це замовлення замінює товари, які ви повернули із замовлення {id}.",
   "Items from this order are being exchanged. The replacement is order {id}.": "Товари з цього замовлення обмінюються. Заміна — замовлення {id}.",
   "We’re sending you a replacement for items from order {order}. It is order {id} and there is nothing to pay.": "Ми надсилаємо вам заміну товарів із замовлення {order}. Це замовлення {id}, і платити нічого не потрібно.",

@@ -12,6 +12,7 @@ import type { ProductKind } from './digital.ts';
 import { checkAmount, termsOf, type PwywTerms } from './pwyw.ts';
 import { numberLocale } from '../i18n/index.ts';
 import { localize, localizeOne } from './translations.ts';
+import { loadBundles, type Bundle } from './bundles.ts';
 
 type D1Database = import('@cloudflare/workers-types').D1Database;
 
@@ -105,6 +106,8 @@ export type Product = {
    * (priceCents / priceSats are the minimum). Null for a fixed price, and always null on a product with variants.
    */
   pwyw: PwywTerms | null;
+  /** Set for a bundle (core/bundles.ts): what it contains. It has no stock of its own. */
+  bundle?: Bundle | null;
   /** The BTC rate this product's store-currency prices were converted at (BTC-priced products), else null. */
   perBtc: number | null;
   /** Lowest and highest price a buyer can pay (equal without variants). */
@@ -318,6 +321,14 @@ async function withVariants(db: D1Database, products: Product[]): Promise<Produc
   return products;
 }
 
+/** Attaches the contents to the products that are bundles. */
+async function withBundles(db: D1Database, products: Product[], all = false): Promise<Product[]> {
+  if (!products.length) return products;
+  const bundles = await loadBundles(db, all ? undefined : products.map((p) => p.slug));
+  if (bundles.size) for (const p of products) p.bundle = bundles.get(p.slug) ?? null;
+  return products;
+}
+
 /** Sats → minor units of the store currency at `perBtc`, rounded half up. */
 export const satsToCents = (sats: number, perBtc: number) => Math.round((sats * perBtc) / 1e6);
 
@@ -365,13 +376,13 @@ export async function loadProducts(db: D1Database, opts: { status?: ProductStatu
     ? db.prepare('SELECT * FROM products WHERE status = ?1').bind(opts.status)
     : db.prepare('SELECT * FROM products');
   const { results } = await stmt.all<ProductRow>();
-  return localize(db, 'product', await withBtcPrices(await withVariants(db, (results ?? []).map(rowToProduct).sort(byDisplayOrder))), bySlug);
+  return localize(db, 'product', await withBtcPrices(await withBundles(db, await withVariants(db, (results ?? []).map(rowToProduct).sort(byDisplayOrder)), true)), bySlug);
 }
 
 export async function getProduct(db: D1Database, slug: string): Promise<Product | null> {
   if (!SLUG_RE.test(slug)) return null;
   const row = await db.prepare('SELECT * FROM products WHERE slug = ?1').bind(slug).first<ProductRow>();
-  return row ? localizeOne(db, 'product', (await withBtcPrices(await withVariants(db, [rowToProduct(row)])))[0], bySlug) : null;
+  return row ? localizeOne(db, 'product', (await withBtcPrices(await withBundles(db, await withVariants(db, [rowToProduct(row)]))))[0], bySlug) : null;
 }
 
 /** Products by slug, for the given slugs only. */
@@ -382,7 +393,7 @@ export async function getProducts(db: D1Database, slugs: readonly string[]): Pro
     .prepare(`SELECT * FROM products WHERE slug IN (${wanted.map((_, i) => `?${i + 1}`).join(', ')})`)
     .bind(...wanted)
     .all<ProductRow>();
-  const list = await localize(db, 'product', await withBtcPrices(await withVariants(db, (results ?? []).map(rowToProduct))), bySlug);
+  const list = await localize(db, 'product', await withBtcPrices(await withBundles(db, await withVariants(db, (results ?? []).map(rowToProduct)))), bySlug);
   return new Map(list.map((p) => [p.slug, p]));
 }
 

@@ -159,6 +159,8 @@ function productJson(p: Product, custom: Record<string, string>, defs: readonly 
     slug: p.slug, name: p.name, status: p.status, kind: p.giftCard ? 'gift_card' : p.kind, description: p.description,
     price_unit: btc ? 'btc' : 'currency', currency: CURRENCY,
     ...prices(p.priceCents, p.priceSats, p.compareAtCents, p.compareAtSats),
+    // Only on a bundle: what one unit contains. Its stock is what the items allow.
+    ...(p.bundle ? { bundle_items: p.bundle.items.map((i) => ({ key: i.key, quantity: i.quantity })) } : {}),
     pay_what_you_want: !!p.pwyw, barcode: p.barcode, vendor: p.vendor, product_type: p.productType, tags: p.tags,
     options: p.options.map((o) => o.name),
     variants: p.variants.map((v) => ({ id: v.id, key: v.key, title: v.title, sku: v.sku, barcode: v.barcode, ...prices(v.priceCents, v.priceSats, v.compareAtCents, v.compareAtSats) })),
@@ -368,6 +370,7 @@ api.patch('/inventory/:key', need('inventory:write'), async (c) => {
   const p = await stockKey(c, key);
   if (!p) return fail(c, 404, 'not_found', 'No such stock key.');
   if (p.giftCard) return fail(c, 403, 'not_allowed', 'Gift card products can only be changed in the admin.');
+  if (p.bundle) return fail(c, 403, 'not_allowed', 'A bundle has no stock of its own: change the stock of its items.');
   const body = await jsonBody(c);
   if (body instanceof Response) return body;
   const keys = Object.keys(body).sort().join(',');
@@ -431,6 +434,14 @@ async function orderJson(db: D1Database, rows: OrderRow[]) {
        LEFT JOIN product_variants v ON instr(l.slug, ':') > 0 AND v.product_slug = substr(l.slug, 1, instr(l.slug, ':') - 1) AND v.id = substr(l.slug, instr(l.slug, ':') + 1)
       WHERE l.order_id IN (SELECT value FROM json_each(?1)) ORDER BY l.order_id, l.slug`,
   ).bind(JSON.stringify(rows.map((r) => r.id))).all<LineRow>();
+  const { results: parts } = await db.prepare(
+    `SELECT order_id, line_slug, slug, quantity FROM order_line_components
+      WHERE order_id IN (SELECT value FROM json_each(?1)) ORDER BY order_id, line_slug, position, slug`,
+  ).bind(JSON.stringify(rows.map((r) => r.id))).all<{ order_id: string; line_slug: string; slug: string; quantity: number }>();
+  const components = (orderId: string, line: string) => {
+    const list = parts.filter((x) => x.order_id === orderId && x.line_slug === line).map((x) => ({ key: x.slug, quantity: x.quantity }));
+    return list.length ? { components: list } : {};
+  };
   return rows.map((o) => ({
     id: o.id, status: o.status, currency: o.currency,
     subtotal_cents: o.subtotal_cents ?? o.total_cents, discount_cents: o.discount_cents ?? 0, tip_cents: o.tip_cents,
@@ -444,6 +455,8 @@ async function orderJson(db: D1Database, rows: OrderRow[]) {
     country: o.buyer_country, created_at: o.created_at, updated_at: o.updated_at,
     items: results.filter((l) => l.order_id === o.id).map((l) => ({
       key: l.slug, sku: l.sku, title: l.variant_title, quantity: l.quantity, unit_price_cents: l.unit_price_cents, line_cents: l.line_cents,
+      // A bundle line: what one unit held when it was ordered.
+      ...components(o.id, l.slug),
     })),
   }));
 }

@@ -33,6 +33,8 @@
  *   that exist, separated by `|`. Nothing is ever downloaded from a URL.
  * - The shop's custom fields for products are columns named `field:<key>` (core/customFields.ts), read from the
  *   product's first row and checked like the product form; an empty cell clears the field.
+ * - Bundles (core/bundles.ts) are set up on the product page, not in the file. A bundle's `quantity` is left empty
+ *   and ignored. A change that would break a bundle (its own or one containing the product) is refused.
  * - Nothing is written unless the whole file is valid: the plan lists every
  *   problem by line first.
  */
@@ -119,7 +121,7 @@ export function exportCsv(products: readonly Product[], stock: Record<string, nu
       cost_per_item: !withCost || p.costCents == null ? '' : money(p.costCents),
     };
     if (!p.variants.length) {
-      lines.push(csvLine(head({ ...product, price: money(p.priceCents), compare_at_price: p.compareAtCents == null ? '' : money(p.compareAtCents), barcode: p.barcode, quantity: stock[p.slug] ?? 0 })));
+      lines.push(csvLine(head({ ...product, price: money(p.priceCents), compare_at_price: p.compareAtCents == null ? '' : money(p.compareAtCents), barcode: p.barcode, quantity: p.bundle ? '' : stock[p.slug] ?? 0 })));
       continue;
     }
     p.variants.forEach((v, i) => {
@@ -210,6 +212,15 @@ export function planImport(text: string, existing: ReadonlyMap<string, Product>,
     groups.set(h, [...(groups.get(h) ?? []), r]);
   }
   if (groups.size > MAX_CSV_PRODUCTS) { err(1, `At most ${MAX_CSV_PRODUCTS} products per file (this has ${groups.size}).`); return plan; }
+
+  // The stock keys bundles hold, by their product (core/bundles.ts).
+  const inBundles = new Map<string, string[]>();
+  for (const b of existing.values()) {
+    for (const i of b.bundle?.items ?? []) {
+      const of = i.key.split(':')[0];
+      inBundles.set(of, [...(inBundles.get(of) ?? []), i.key]);
+    }
+  }
 
   const parseInt0 = (s: string) => (/^\d+$/.test(s) ? Number(s) : NaN);
   const parsePrice = (s: string): number | null => {
@@ -368,6 +379,22 @@ export function planImport(text: string, existing: ReadonlyMap<string, Product>,
       if (bc !== undefined) p.barcode = bc;
       if (optionsDefined) { p.options = []; p.variants = []; p.removedVariants = old?.variants.length ?? 0; }
       if (has('sku') && (cellOf(first, 'sku') ?? '') !== '') plan.warnings.push(`Line ${first.line}: “sku” is only used on variants, so it was ignored for ${slug}.`);
+    }
+
+    // ── Bundles ──
+    if (old?.bundle) {
+      if (p.variants?.length) err(first.line, `“${slug}” is a bundle, so it can’t have options.`);
+      if (p.kind === 'digital') err(first.line, `“${slug}” is a bundle, so it can’t be digital.`);
+      if (p.qty !== null) plan.warnings.push(`Line ${first.line}: “${slug}” is a bundle and has no stock of its own, so its quantity was ignored.`);
+      p.qty = null;
+    }
+    const used = inBundles.get(slug);
+    if (used) {
+      if (p.kind === 'digital' || p.preorderNote) err(first.line, `“${slug}” is part of a bundle, so it can’t be digital or a pre-order.`);
+      if (p.variants) {
+        const stays = new Set(p.variants.length ? p.variants.filter((v) => v.id).map((v) => `${slug}:${v.id}`) : [slug]);
+        if (used.some((k) => !stays.has(k))) err(first.line, `“${slug}” is part of a bundle, and these rows would remove the item the bundle holds. Change the bundle first.`);
+      }
     }
 
     if (plan.errors.length === before) {
