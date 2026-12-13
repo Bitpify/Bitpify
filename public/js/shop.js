@@ -69,14 +69,14 @@ function safeUrl(u) {
     if (f && f.dataset && f.dataset.confirm && !confirm(f.dataset.confirm)) e.preventDefault();
   });
 
-  // Header sub-menus are <details>: also close them on a click elsewhere and on Escape.
+  // Header sub-menus and filter drop-downs are <details>: also close them on a click elsewhere and on Escape.
   function closeDrops(keep) {
-    document.querySelectorAll('.t-drop[open]').forEach(function (d) { if (d !== keep) d.open = false; });
+    document.querySelectorAll('.t-drop[open], .facet[open]').forEach(function (d) { if (d !== keep) d.open = false; });
   }
-  document.addEventListener('click', function (e) { closeDrops(e.target.closest && e.target.closest('.t-drop')); });
+  document.addEventListener('click', function (e) { closeDrops(e.target.closest && e.target.closest('.t-drop, .facet')); });
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape') return;
-    var open = document.querySelector('.t-drop[open]');
+    var open = document.querySelector('.t-drop[open], .facet[open]');
     if (!open) return;
     var inside = open.contains(document.activeElement);
     closeDrops(null);
@@ -84,7 +84,7 @@ function safeUrl(u) {
   });
   // Tabbing out of an open sub-menu closes it too.
   document.addEventListener('focusout', function (e) {
-    var d = e.target.closest && e.target.closest('.t-drop');
+    var d = e.target.closest && e.target.closest('.t-drop, .facet');
     if (d && e.relatedTarget && !d.contains(e.relatedTarget)) d.open = false;
   });
 
@@ -269,7 +269,19 @@ function safeUrl(u) {
   // Sort and filter forms on product lists apply as soon as they change.
   document.addEventListener('change', function (e) {
     var f = e.target.closest && e.target.closest('form[data-autosubmit]');
-    if (f) f.submit();
+    // Inside a filter drop-down several boxes are ticked before "Apply".
+    if (f && !e.target.closest('.facet')) { dropEmpty(f); f.submit(); }
+  });
+  // Empty price boxes stay out of the address (they would also keep the page out of the cache).
+  function dropEmpty(f) {
+    f.querySelectorAll('input[type=number]').forEach(function (i) { if (!i.value) i.disabled = true; });
+  }
+  document.addEventListener('submit', function (e) {
+    if (e.target.matches && e.target.matches('form[data-autosubmit]')) dropEmpty(e.target);
+  });
+  // Coming back with the Back button must not leave them disabled.
+  window.addEventListener('pageshow', function () {
+    document.querySelectorAll('form[data-autosubmit] input[type=number]').forEach(function (i) { i.disabled = false; });
   });
 
   // ── Theme: announcement rotation, reveal on scroll ────────────────────

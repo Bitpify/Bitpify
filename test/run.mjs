@@ -1193,6 +1193,19 @@ ok(r.status === 409 && JSON.parse(r.text).slug === `proof-coin:${pv[0].id}`, 'a 
 r = await admin.get(`/admin/orders/${vOrder}`);
 ok(r.text.includes('Proof Coin — Proof / 2 oz'), 'the order page shows the variant');
 r = await visitor.get(`/api/cms/orders/${vOrder}/summary?t=x`);
+{
+  // Filters on the list: by option and price, and by variant stock. proof-coin: Proof / 2 oz costs €35 and is the only one in stock.
+  const main = (html) => html.slice(html.indexOf('<main'), html.indexOf('id="shop-data"'));
+  const names = async (q) => { const x = await visitor.get(`/shop?${q}`); return { x, coin: main(x.text).includes('Proof Coin') }; };
+  let f = await names('o.Finish=Matte');
+  ok(f.x.status === 200 && f.coin && !main(f.x.text).includes('Silver Bar 1 oz') && f.x.text.includes('name="o.Size"') && /noindex/.test(f.x.text), 'filtering by an option lists only products that have it, and is not indexed');
+  ok((await names('o.Finish=Proof&o.Size=2+oz&min=30')).coin && !(await names('o.Finish=Matte&o.Size=2+oz&min=30')).coin, 'one variant has to match the options and the price together');
+  ok((await names('o.Size=2+oz&available=1')).coin && !(await names('o.Size=1+oz&available=1')).coin, '"In stock only" looks at the chosen variant');
+  f = await names('o.Finish=Matte&max=0.01');
+  ok(!f.coin && main(f.x.text).includes('No products match these filters') && f.x.text.includes('Clear filters') && f.x.text.includes('value="0.01"'), 'an empty result says so and offers to clear');
+  f = await names('o.Finish=%3Cscript%3E&o.Nope=1&min=abc');
+  ok(f.x.status === 200 && f.coin && main(f.x.text).includes('Silver Bar 1 oz') && !f.x.text.includes('value="<script>'), 'filters the shop does not have are ignored');
+}
 await admin.post('/admin/products/proof-coin/options', { name_0: 'Finish', values_0: 'Proof', name_1: 'Size', values_1: '1 oz, 2 oz' });
 ok(sql("SELECT id FROM product_variants WHERE product_slug = 'proof-coin'").length === 2 && one(`SELECT price_cents FROM product_variants WHERE id = '${big.id}'`)?.price_cents === 3500, 'removing a value keeps the other variants as they were');
 ok(sql("SELECT slug FROM stock WHERE slug LIKE 'proof-coin:%'").length === 2, 'removed variants lose their stock rows when no order uses them');

@@ -252,7 +252,7 @@ Taken from `npm run demo`, with invented products, customers and orders.
 </tr>
 <tr>
 <td width="50%" valign="top"><img alt="Checkout" src=".github/assets/screenshots/shop-checkout.png"><p align="center"><sub>Checkout: BTC amounts, buyer confirmations, Turnstile, on-chain invoice</sub></p></td>
-<td width="50%" valign="top"><img alt="A collection page" src=".github/assets/screenshots/shop-collection.webp"><p align="center"><sub>Collection page: sorting, an in-stock filter and product cards</sub></p></td>
+<td width="50%" valign="top"><img alt="A collection page" src=".github/assets/screenshots/shop-collection.webp"><p align="center"><sub>Collection page: sorting, filters (stock, price, options) and product cards</sub></p></td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img alt="Theme editor" src=".github/assets/screenshots/admin-theme-editor.png"><p align="center"><sub>Theme editor: sections on the left, live preview, settings on the right</sub></p></td>

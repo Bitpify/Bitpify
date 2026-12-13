@@ -9,6 +9,7 @@ import type { Context } from 'hono';
 import type { AppEnv } from '../types';
 import { CURRENCY, getProduct, loadProducts, productImageUrl, seedCatalog, type Product } from '../core/catalog';
 import { paginate } from '../core/paging';
+import { applyFilters, facetsOf, filterParams, isNarrowed, parseFilters, type Filters } from '../core/filters';
 import { breadcrumbLd, organizationLd, productLd, productSeo, websiteLd } from '../core/seo';
 import { readShopStock } from '../core/stock';
 import { relatedProducts } from '../core/related';
@@ -126,10 +127,16 @@ shop.get('/', async (c) => {
   });
 });
 
-/** The list's own URL with its sort and filter, which the page links build on. */
-const listBase = (c: Context<AppEnv>, sort: CollectionSort, fallbackSort: CollectionSort, available: boolean) => {
-  const q = [sort !== fallbackSort ? `sort=${sort}` : '', available ? 'available=1' : ''].filter(Boolean).join('&');
+/** The list's own URL with its sort and filters, which the page links build on. */
+const listBase = (c: Context<AppEnv>, sort: CollectionSort, fallbackSort: CollectionSort, filters: Filters) => {
+  const q = new URLSearchParams([...(sort !== fallbackSort ? [['sort', sort]] : []), ...filterParams(filters)]).toString();
   return `${c.req.path}${q ? `?${q}` : ''}`;
+};
+
+/** The filters in the address, among what this list can be filtered on. */
+const filtersOf = (c: Context<AppEnv>, list: Product[]) => {
+  const facets = facetsOf(list);
+  return { facets, filters: parseFilters(new URL(c.req.url).searchParams, facets) };
 };
 
 const sortOf = (c: Context<AppEnv>, fallback: CollectionSort): CollectionSort => (SORT_OPTIONS.find((o) => o.value === c.req.query('sort'))?.value ?? fallback);
@@ -137,16 +144,15 @@ const sortOf = (c: Context<AppEnv>, fallback: CollectionSort): CollectionSort =>
 shop.get('/shop', async (c) => {
   const d = await load(c);
   const sort = sortOf(c, 'manual');
-  const available = c.req.query('available') === '1';
-  let list = sortProducts(d.products, sort, sort === 'best-selling' ? await unitsSold(c.env.DB) : {});
-  if (available) list = list.filter((p) => (d.stock[p.slug] ?? 1) > 0);
+  const { facets, filters } = filtersOf(c, d.products);
+  const list = applyFilters(sortProducts(d.products, sort, sort === 'best-selling' ? await unitsSold(c.env.DB) : {}), d.stock, filters);
   const ctx = await templateCtx(c, d, 'collection');
   const pg = paginate(list, c.req.query('page'));
-  const main = <ShopIndexPage products={pg.items} stock={d.stock} rate={d.rate} sort={sort} available={available} total={d.products.length} layout={gridLayout(c.var.theme)} paging={{ page: pg.page, pages: pg.pages, count: pg.total, base: listBase(c, sort, 'manual', available) }} />;
+  const main = <ShopIndexPage products={pg.items} stock={d.stock} rate={d.rate} sort={sort} facets={facets} filters={filters} total={d.products.length} layout={gridLayout(c.var.theme)} paging={{ page: pg.page, pages: pg.pages, count: pg.total, base: listBase(c, sort, 'manual', filters) }} />;
   return page(c, pg.page > 1 ? t('Shop · Page {n}', { n: pg.page }) : t('Shop'), <>
     <GroupSections group="collection" ctx={{ ...ctx, main }} />
     <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
-  </>, { description: STORE_DESCRIPTION, active: 'shop', noindex: c.req.query('sort') !== undefined || available, canonicalQuery: pg.page > 1 ? `?page=${pg.page}` : '', sections: true });
+  </>, { description: STORE_DESCRIPTION, active: 'shop', noindex: c.req.query('sort') !== undefined || filters.available || isNarrowed(filters), canonicalQuery: pg.page > 1 ? `?page=${pg.page}` : '', sections: true });
 });
 
 shop.get('/collections', async (c) => {
@@ -189,13 +195,13 @@ shop.get('/collections/:handle', async (c) => {
   if (!col || (col.status !== 'active' && !c.var.themeEditor)) return c.notFound();
   const d = await load(c);
   const sort = sortOf(c, col.sort);
-  const available = c.req.query('available') === '1';
   const sales = sort === 'best-selling' ? await unitsSold(c.env.DB) : {};
   const all = collectionProducts(col, d.products, d.stock, sales, sort);
-  const list = available ? all.filter((p) => (d.stock[p.slug] ?? 1) > 0) : all;
+  const { facets, filters } = filtersOf(c, all);
+  const list = applyFilters(all, d.stock, filters);
   const ctx = await templateCtx(c, d, 'collection');
   const pg = paginate(list, c.req.query('page'));
-  const main = <ShopIndexPage products={pg.items} stock={d.stock} rate={d.rate} title={col.title} description={col.description} image={col.image} sort={sort} available={available} total={all.length} layout={gridLayout(c.var.theme)} paging={{ page: pg.page, pages: pg.pages, count: pg.total, base: listBase(c, sort, col.sort, available) }} />;
+  const main = <ShopIndexPage products={pg.items} stock={d.stock} rate={d.rate} title={col.title} description={col.description} image={col.image} sort={sort} facets={facets} filters={filters} total={all.length} layout={gridLayout(c.var.theme)} paging={{ page: pg.page, pages: pg.pages, count: pg.total, base: listBase(c, sort, col.sort, filters) }} />;
   return page(c, `${col.seoTitle || col.title}${pg.page > 1 ? ` · ${t('Page {n}', { n: pg.page })}` : ''}`, <>
     <GroupSections group="collection" ctx={{ ...ctx, main }} />
     <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
@@ -203,7 +209,7 @@ shop.get('/collections/:handle', async (c) => {
     sections: true,
     description: col.seoDescription || col.description.split('\n')[0]?.slice(0, 200) || STORE_DESCRIPTION,
     image: col.image ? `${SHOP_URL}${productImageUrl(col.image)}` : undefined,
-    active: 'shop', noindex: c.req.query('sort') !== undefined || available, canonicalQuery: pg.page > 1 ? `?page=${pg.page}` : '',
+    active: 'shop', noindex: c.req.query('sort') !== undefined || filters.available || isNarrowed(filters), canonicalQuery: pg.page > 1 ? `?page=${pg.page}` : '',
   });
 });
 

@@ -13,6 +13,7 @@ import type { Product, Variant } from '../core/catalog';
 import type { Collection, CollectionSort } from '../core/collections';
 import { pageWindow } from '../core/paging';
 import { formatMoney, CURRENCY, productImageUrl } from '../core/catalog';
+import { isNarrowed, priceValue, type Facets, type Filters } from '../core/filters';
 import { LIMITS } from '../core/orderLimits';
 import { overpaymentThresholdLabel, paymentPolicy } from '../core/paymentPolicy';
 import { stockLabel } from '../core/stock';
@@ -153,14 +154,55 @@ export const Pagination: FC<{ page: number; pages: number; base: string }> = ({ 
   );
 };
 
+const NO_FACETS: Facets = { options: [], price: false };
+const NO_FILTERS: Filters = { available: false, min: null, max: null, options: {} };
+
+/**
+ * One drop-down per product option, and one for the price. They are <details> with their own
+ * Apply button, so several values can be ticked before the page reloads, with or without script.
+ */
+const FilterMenus: FC<{ facets: Facets; filters: Filters }> = ({ facets, filters }) => {
+  const priced = filters.min !== null || filters.max !== null;
+  return (
+    <>
+      {facets.options.map((o) => {
+        const chosen = filters.options[o.name] ?? [];
+        return (
+          <details class="facet" name="facet">
+            <summary>{o.name}{chosen.length ? ` (${chosen.length})` : ''}</summary>
+            <div class="facet-panel">
+              {o.values.map((v) => <label class="check"><input type="checkbox" name={`o.${o.name}`} value={v} checked={chosen.includes(v)} /> {v}</label>)}
+              <button class="btn" type="submit">{t('Apply')}</button>
+            </div>
+          </details>
+        );
+      })}
+      {facets.price || priced ? (
+        <details class="facet" name="facet">
+          <summary>{t('Price')}{priced ? ' (1)' : ''}</summary>
+          <div class="facet-panel">
+            <label>{t('Minimum price')} ({CURRENCY})<input type="number" name="min" min="0" step="0.01" inputmode="decimal" value={priceValue(filters.min)} /></label>
+            <label>{t('Maximum price')} ({CURRENCY})<input type="number" name="max" min="0" step="0.01" inputmode="decimal" value={priceValue(filters.max)} /></label>
+            <button class="btn" type="submit">{t('Apply')}</button>
+          </div>
+        </details>
+      ) : null}
+    </>
+  );
+};
+
 export const ShopIndexPage: FC<{
   products: Product[]; stock: Record<string, number | null>; rate: BtcRate | null;
-  title?: string; description?: string; image?: string | null; sort?: CollectionSort; available?: boolean; total?: number; layout?: GridLayout;
+  title?: string; description?: string; image?: string | null; sort?: CollectionSort; facets?: Facets; filters?: Filters; total?: number; layout?: GridLayout;
   /** Which page of `count` products this is, and the URL (with sort and filter) the page links build on. */
   paging?: { page: number; pages: number; count: number; base: string };
-}> = ({ products, stock, rate, title = 'Shop', description, image: image0, sort = 'manual', available = false, total, layout = GRID_DEFAULT, paging }) => {
+}> = ({ products, stock, rate, title = 'Shop', description, image: image0, sort = 'manual', facets = NO_FACETS, filters = NO_FILTERS, total, layout = GRID_DEFAULT, paging }) => {
   const count = paging?.count ?? products.length;
   const image = layout.showImage ? image0 : null;
+  const { available } = filters;
+  const narrowed = isNarrowed(filters);
+  // Clearing keeps the sort order.
+  const clear = sort === 'manual' ? '?' : `?sort=${sort}`;
   return (
   <section class="section">
     {layout.showDescription ? (
@@ -175,7 +217,9 @@ export const ShopIndexPage: FC<{
     {layout.showFilters ? (
     <form class="facets" method="get" data-autosubmit>
       <label class="check"><input type="checkbox" name="available" value="1" checked={available} /> {t('In stock only')}</label>
+      <FilterMenus facets={facets} filters={filters} />
       <span class="muted">{total !== undefined && total !== count ? t('{n} of {total} products', { n: count, total }) : count === 1 ? t('1 product') : t('{n} products', { n: count })}</span>
+      {narrowed ? <a href={clear}>{t('Clear filters')}</a> : null}
       <label class="facet-sort">{t('Sort by')}
         <select name="sort">{SORT_OPTIONS.map((o) => <option value={o.value} selected={o.value === sort}>{t(o.label)}</option>)}</select>
       </label>
@@ -184,7 +228,9 @@ export const ShopIndexPage: FC<{
     ) : null}
     {products.length
       ? <div class={`p-grid${layout.columns !== 'auto' ? ` cols-${layout.columns}` : ''}`}>{products.map((x, i) => <ProductCard p={x} stock={stock[x.slug] ?? null} rate={rate} eager={i < EAGER_CARDS} />)}</div>
-      : <div class="card empty"><b>{available ? t('Nothing in stock here right now') : t('Nothing for sale yet')}</b>{available ? <a href="?">{t('Show sold-out items too')}</a> : t('Check back soon.')}</div>}
+      : narrowed
+        ? <div class="card empty"><b>{t('No products match these filters')}</b><a href={clear}>{t('Clear filters')}</a></div>
+        : <div class="card empty"><b>{available ? t('Nothing in stock here right now') : t('Nothing for sale yet')}</b>{available ? <a href="?">{t('Show sold-out items too')}</a> : t('Check back soon.')}</div>}
     {paging && paging.pages > 1 ? <Pagination page={paging.page} pages={paging.pages} base={paging.base} /> : null}
   </section>
   );
