@@ -90,7 +90,7 @@ Open <http://127.0.0.1:8787> for the shop. The admin is at <http://127.0.0.1:878
 Everything below ships in the box and is covered by the test suite. [CHANGELOG.md](CHANGELOG.md) has the detail behind each line.
 
 > [!NOTE]
-> **On `main`, not yet in a release:** collection filters, [discounts that combine](#combining-discounts), [exchanges](#exchanges), [store credit and gift cards](#store-credit-and-gift-cards) (both off until you turn them on), [changes to a paid order](#changing-a-paid-order), header sub-links and a contact form. Upgrading needs migrations 0058 to 0061 and 0067; see [CHANGELOG.md](CHANGELOG.md).
+> **On `main`, not yet in a release:** collection filters, [discounts that combine](#combining-discounts), [exchanges](#exchanges), [store credit and gift cards](#store-credit-and-gift-cards) (both off until you turn them on), [changes to a paid order](#changing-a-paid-order), header sub-links, a contact form and [price breaks and wholesale prices](#price-rules). Upgrading needs migrations 0058 to 0061 and 0065 to 0068; see [CHANGELOG.md](CHANGELOG.md).
 
 > [!NOTE]
 > **New in 1.4:** sell in up to seven languages (off until you turn one on), each at its own addresses, with your content translated by hand or drafted by Google Cloud Translation. 1.4.1 adds a monthly limit on those drafts. See [docs/i18n.md](docs/i18n.md) and the [CHANGELOG](CHANGELOG.md).
@@ -216,6 +216,7 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 - Discount codes and automatic discounts: amount off, buy X get Y, free shipping, and [combinations you allow](#combining-discounts)
 - [Store credit and gift cards](#store-credit-and-gift-cards), off until you turn them on
 - Subscribe and save: every renewal gets its own Bitcoin invoice
+- [Quantity price breaks and wholesale prices](#price-rules) for everyone or a customer segment
 - Bitpify Email: block-built campaigns, scheduling and automations
 - Click counts with no open pixel; bounces unsubscribe automatically
 - Abandoned-checkout recovery, by hand or automatically
@@ -404,6 +405,10 @@ Replacing an invoice marks the previous one Invalid in BTCPay first, so the buye
 ### Combining discounts
 
 Each discount says which others it may combine with: product discounts (amount off products, buy X get Y), order discounts and free shipping. Two apply together only when each allows the other. Product discounts come off first, at most one per cart line, then order discounts on what is left, and the total never goes below zero. A shopper can enter up to 5 codes; automatic discounts take part, and the order gets the allowed set that saves the most.
+
+### Price rules
+
+*Discounts → Price rules* lowers the price of products from a quantity up, for everyone or for the signed-in customers (verified email) in one saved segment, with an optional minimum order. Variants of a product count together. Where several rules fit, the buyer gets the lowest price; rules don't add up, and each says whether discount codes can be used on top. Pay-what-you-want, gift card and subscription lines keep their normal price, and staff-created orders are not repriced.
 
 ### Store credit and gift cards
 
@@ -659,12 +664,12 @@ Bitpify **1.0** is feature-complete for a small shop, reviewed internally (inclu
 - [ ] Accessibility: a screen-reader pass (NVDA, VoiceOver) on the storefront, checkout and admin. Contrast, focus rings and keyboard paths are checked by tests since 1.3.0.
 - [ ] Human security audit of payments, the BTCPay webhook, admin sign-in and customer-data encryption, then fixes
 
-**On `main`, for the next release:** collection filters, combining discounts, exchanges, store credit, gift cards, header sub-links and the contact form.
+**On `main`, for the next release:** collection filters, combining discounts, exchanges, store credit, gift cards, price breaks and wholesale prices, header sub-links and the contact form.
 
 **Planned**
 
 - [ ] More languages work (1.4.2): translated product options and variant names, and theme section text you wrote; then native-speaker reviews to take the six beta languages out of beta (the multi-language storefront itself shipped in 1.4.0)
-- [ ] Quantity price breaks and wholesale prices, backorders and product bundles
+- [ ] Backorders and product bundles
 - [ ] Custom fields, scoped API tokens and a shopping product feed
 - [ ] Product modifiers and pre-order deposits (pre-order notes, such as “Ships in March 2027”, already exist)
 - [ ] The rest of the Universal Commerce Protocol (UCP): cart, checkout and orders for AI shopping agents. Only the read-only catalog is built (1.3.0); agents send the buyer to the product page to pay.

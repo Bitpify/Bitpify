@@ -3,6 +3,7 @@
 
 import { chosenPrice, getProducts, resolveKey, splitKey, STOCK_KEY_RE, type Product } from "./catalog.ts";
 import { parseTipChoice, priceTip, tipSettings, type TipChoice } from "./pwyw.ts";
+import { applyPriceRules, customerSegments, loadPriceRules, type Break } from "./priceRules.ts";
 import { cartLines, chooseDiscounts, CODE_RE, loadLiveDiscounts, loadUsage, MAX_CODES, normalizeCode, type Applied, type CodeError } from "./discounts.ts";
 import { defaultRate, freeShippingValue, loadZones, newPickupCode, quoteShipping, zonePhonePolicy, type QuoteRate } from "./shipping.ts";
 import { loadTaxRates, orderVatForCountry, taxMode, type OrderVat } from "./vat.ts";
@@ -235,43 +236,57 @@ export function unitPriceOf(p: Product | undefined, l: { slug: string; amount?: 
 }
 
 /**
- * The discounts these lines get (core/discounts.ts). Shared by checkout and
- * the cart/checkout preview, so the buyer sees exactly what the order gets.
- * `lineCents` is each priced line's gross, for per-line VAT extraction.
- * `shippingCentsFor` is what free shipping would save on goods of this value
- * (null: not known yet).
+ * The price breaks (core/priceRules.ts) and discounts (core/discounts.ts) these
+ * lines get. Shared by checkout and the cart/checkout preview, so the buyer sees
+ * exactly what the order gets. `subtotalCents` is at normal prices; `breakCents`
+ * comes off it first, then `discountCents`. `lineCents` is each priced line's
+ * gross, for per-line VAT extraction. `shippingCentsFor` is what free shipping
+ * would save on goods of this value (null: not known yet). `customerId` is a
+ * signed-in customer with a verified email: only they get segment prices.
  */
 export async function pickDiscounts(
   db: import("@cloudflare/workers-types").D1Database,
   products: Product[],
-  lines: Array<{ slug: string; quantity: number; amount?: number }>,
+  lines: Array<{ slug: string; quantity: number; amount?: number; plan?: number }>,
   codes: string[],
   emailIdx: string | null,
   shippingCentsFor: (goodsCents: number) => number | null = () => null,
-): Promise<{ applied: Applied[]; waiting: string[]; codeErrors: CodeError[]; subtotalCents: number; discountCents: number; freeShipping: boolean; lineCents: number[] }> {
+  customerId: string | null = null,
+): Promise<{ applied: Applied[]; waiting: string[]; codeErrors: CodeError[]; subtotalCents: number; discountCents: number; breaks: Break[]; breakCents: number; freeShipping: boolean; lineCents: number[] }> {
   const bySlug = new Map(products.map((p) => [p.slug, p]));
   const priced = lines.flatMap((l) => {
     const price = unitPriceOf(bySlug.get(splitKey(l.slug).slug), l);
-    return price ? [{ slug: l.slug, quantity: l.quantity, unitPriceCents: price.cents, chosen: price.chosen }] : [];
+    return price ? [{ slug: l.slug, quantity: l.quantity, unitPriceCents: price.cents, chosen: price.chosen, plan: l.plan != null }] : [];
   });
   const subtotalCents = priced.reduce((n, l) => n + l.unitPriceCents * l.quantity, 0);
   // A gift card is money, not goods: no VAT when it is sold (it is due when the card is spent), and no discount.
   const isGift = (slug: string) => !!bySlug.get(splitKey(slug).slug)?.giftCard;
   const lineCents = priced.map((l) => (isGift(l.slug) ? 0 : l.unitPriceCents * l.quantity));
-  const live = await loadLiveDiscounts(db);
-  if (!live.length) {
+  const [live, rules] = await Promise.all([loadLiveDiscounts(db), loadPriceRules(db)]);
+  if (!live.length && !rules.length) {
     const codeErrors = codes.map((code) => ({ code, message: "This code isn’t valid." }));
-    return { applied: [], waiting: [], codeErrors, subtotalCents, discountCents: 0, freeShipping: false, lineCents };
+    return { applied: [], waiting: [], codeErrors, subtotalCents, discountCents: 0, breaks: [], breakCents: 0, freeShipping: false, lineCents };
   }
-  // A price the buyer named is not discounted again: those lines neither count towards a discount nor receive one.
+  // A price the buyer named is not lowered again: those lines neither count towards a discount nor receive one.
   // Free shipping still applies to the order.
-  const [usage, cart] = await Promise.all([
+  const eligible = priced.filter((l) => !l.chosen && !isGift(l.slug));
+  const [usage, cart, segments] = await Promise.all([
     loadUsage(db, live.map((d) => d.id), emailIdx),
-    cartLines(db, priced.filter((l) => !l.chosen && !isGift(l.slug)), products, live),
+    cartLines(db, eligible, products, [...live, ...rules]),
+    customerSegments(db, customerId, rules),
   ]);
-  const r = chooseDiscounts(live, codes, cart, Date.now(), usage, shippingCentsFor(subtotalCents));
-  const discountCents = Math.min(subtotalCents, r.applied.reduce((n, a) => n + a.amountCents, 0));
-  return { applied: r.applied, waiting: r.waiting, codeErrors: r.errors, subtotalCents, discountCents, freeShipping: r.applied.some((a) => a.freeShipping), lineCents };
+  // A subscription line keeps its normal price: its renewals are priced without the buyer.
+  const onPlan = new Set(eligible.filter((l) => l.plan).map((l) => l.slug));
+  const breaks = applyPriceRules(cart.filter((l) => !onPlan.has(l.key)), rules, segments);
+  const soldAt = new Map(breaks.lines.map((l) => [l.key, l]));
+  const forDiscounts = cart.map((l) => soldAt.get(l.key) ?? l).filter((l) => !breaks.noDiscount.has(l.key));
+  priced.forEach((l, i) => {
+    const sold = soldAt.get(l.slug);
+    if (sold) lineCents[i] = sold.unitCents * l.quantity;
+  });
+  const r = chooseDiscounts(live, codes, forDiscounts, Date.now(), usage, shippingCentsFor(subtotalCents - breaks.breakCents));
+  const discountCents = Math.min(subtotalCents - breaks.breakCents, r.applied.reduce((n, a) => n + a.amountCents, 0));
+  return { applied: r.applied, waiting: r.waiting, codeErrors: r.errors, subtotalCents, discountCents, breaks: breaks.breaks, breakCents: breaks.breakCents, freeShipping: r.applied.some((a) => a.freeShipping), lineCents };
 }
 
 /**
@@ -450,11 +465,12 @@ export async function placeOrder(input: {
   // Discounts: computed here from the products table, never sent by the browser.
   const emailIdx = await sealKeys.indexer(parsed.buyerEmail);
   const picked = await pickDiscounts(db, [...products.values()], parsed.lines, parsed.discountCodes, emailIdx, (goodsCents) =>
-    digitalOnly ? 0 : freeShippingValue(zones, parsed.buyerCountry, goodsCents - planCents, weightG, parsed.shippingRate, planLines.length > 0));
+    digitalOnly ? 0 : freeShippingValue(zones, parsed.buyerCountry, goodsCents - planCents, weightG, parsed.shippingRate, planLines.length > 0),
+    input.customer?.verified ? input.customer.id : null);
   const refused = picked.codeErrors[0];
   if (refused) return json(400, { error: "invalid", field: "discountCode", code: refused.code, message: refused.message });
-  // Codes and automatic discounts first, then the subscription saving; never below zero.
-  const discountCents = Math.min(picked.subtotalCents, picked.discountCents + planCents);
+  // Price breaks, then codes and automatic discounts, then the subscription saving; never below zero.
+  const discountCents = Math.min(picked.subtotalCents, picked.breakCents + picked.discountCents + planCents);
 
   // Tip: priced here from the goods after discounts, never taken as a total from the browser.
   const tips = tipSettings(taxSettings);
@@ -556,7 +572,7 @@ export async function placeOrder(input: {
       id: a.discount.id, amountCents: a.amountCents, freeShipping: a.freeShipping, title: a.discount.title, code: a.discount.code,
       usageLimit: a.discount.usageLimit, oncePerCustomer: a.discount.oncePerCustomer,
     })),
-    extraDiscounts: planCents > 0 ? [{ title: "Subscribe and save", amountCents: planCents }] : [],
+    extraDiscounts: [...picked.breaks, ...(planCents > 0 ? [{ title: "Subscribe and save", amountCents: planCents }] : [])],
     emailIdx,
     shipping: rate ? { name: rate.name, quoteCents: rate.priceCents, kind: rate.kind, rateId: rate.id } : null,
     locker: parsed.buyerLocker,

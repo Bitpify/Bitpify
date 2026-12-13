@@ -354,8 +354,8 @@ export async function loadUsage(db: D1Database, ids: number[], emailIdx: string 
 }
 
 /** Cart lines with prices and collection membership, for discount evaluation. */
-export async function cartLines(db: D1Database, priced: { slug: string; quantity: number; unitPriceCents: number }[], products: Product[], discounts: Discount[], stock: Record<string, number | null> = {}): Promise<CartLine[]> {
-  const needCollections = discounts.some((d) => d.targets.kind === 'collections' || d.buyTargets.kind === 'collections');
+export async function cartLines(db: D1Database, priced: { slug: string; quantity: number; unitPriceCents: number }[], products: Product[], discounts: Array<{ targets: Target; buyTargets?: Target }>, stock: Record<string, number | null> = {}): Promise<CartLine[]> {
+  const needCollections = discounts.some((d) => d.targets.kind === 'collections' || d.buyTargets?.kind === 'collections');
   const member = new Map<string, string[]>();
   if (needCollections) {
     const cols = await loadCollections(db, { status: 'active' });

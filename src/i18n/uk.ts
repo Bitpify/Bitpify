@@ -920,4 +920,7 @@ export const uk: Record<string, string> = {
   "A change to your order is waiting for payment": "Зміна вашого замовлення очікує на оплату",
   "Pay the difference of {amount} in on-chain Bitcoin. Your order ships once it is paid.": "Сплатіть різницю {amount} біткоїнами в мережі (on-chain). Замовлення буде відправлено після оплати.",
   "The items of this order were changed: {amount} is owed to you and the shop refunds it separately.": "Товари в цьому замовленні змінено: вам належить {amount}, магазин поверне цю суму окремо.",
+  "On orders of {amount} or more": "Для замовлень від {amount}",
+  "{qty} or more: {percent}% off each": "Від {qty} шт.: знижка {percent}% на кожен",
+  "{qty} or more: {price} each": "Від {qty} шт.: {price} за штуку",
 };
