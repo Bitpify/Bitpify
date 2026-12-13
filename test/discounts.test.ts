@@ -212,3 +212,12 @@ test("admin dates round-trip in the shop time zone", () => {
   assert.equal(fromTzInput("2026-07-01T11:30", "Europe/Berlin"), ms);
   assert.equal(fromTzInput("tomorrow"), null);
 });
+
+test("several product discounts on different lines never share a line", () => {
+  const lines = [line("a", 100), line("b", 1000), line("c", 5000)];
+  const on = (id: number, value: number, ids: string[]) => auto(id, { type: "products", value, combines: ALL, targets: ids.length ? { kind: "products", ids } : { kind: "all", ids: [] } });
+  const all = [on(1, 90, ["a"]), on(2, 50, ["c"]), on(3, 40, [])];
+  const got = pick(all, [], lines).got;
+  // a: 90% of 100, c: half of 5000, and the discount on everything gets only b: 400.
+  assert.deepEqual(got, { 1: 90, 2: 2500, 3: 400 });
+});

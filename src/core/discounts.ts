@@ -185,7 +185,8 @@ export const canCombine = (a: Discount, b: Discount) => {
 function solver(lines: CartLine[], subtotal: number) {
   const memo = new Map<string, ReturnType<typeof productHit>>();
   const hitOf = (d: Discount, claimed: boolean[]) => {
-    const key = `${d.id}:${claimed.map((c) => (c ? 1 : 0)).join('')}`;
+    // One digit for every line. `claimed` has holes, which map() skips, so different sets of lines shared a key.
+    const key = `${d.id}:${lines.map((_, i) => (claimed[i] ? 1 : 0)).join('')}`;
     let h = memo.get(key);
     if (!h) memo.set(key, (h = productHit(d, lines, claimed)));
     return h;
