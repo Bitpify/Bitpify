@@ -195,11 +195,11 @@ type RuntimeLocals = {
   };
 };
 
-const DECREMENT_SQL = `UPDATE stock
+export const DECREMENT_SQL = `UPDATE stock
   SET qty = qty - ?1, updated_at = ?2
   WHERE slug = ?3 AND qty >= ?1`;
 
-const GUARD_SQL = `INSERT INTO stock_write_guard (sentinel, slug) SELECT 1, ?1 WHERE changes() <> 1`;
+export const GUARD_SQL = `INSERT INTO stock_write_guard (sentinel, slug) SELECT 1, ?1 WHERE changes() <> 1`;
 
 export function isOrderId(id: string): boolean {
   return ORDER_ID_PATTERN.test(id);

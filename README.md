@@ -178,6 +178,7 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 - Draft orders, and edit a request before you invoice it
 - Partial shipments, tracking per parcel, packing slips and invoices
 - Returns with restock and refund, and [exchanges](#exchanges) with a new invoice for a dearer item
+- [Change the items of a paid order](#changing-a-paid-order) before it ships
 - Order emails at every step, with wording you can change
 
 </td>
@@ -419,6 +420,16 @@ On a shipped order (a pickup order once collected), *Returns → Exchange* swaps
 - **Returned items:** mark them *Items received* and choose whether they go back in stock. To undo an exchange, cancel the replacement order before it ships.
 
 Not covered: digital items, an order that is itself a replacement, orders not fully shipped, and orders whose buyer details were already erased (30 days after delivery).
+
+### Changing a paid order
+
+Before anything of a paid order has shipped, the owner can add, remove or swap its lines: *Change items* on the order page. Check the price, then confirm.
+
+- **Prices:** lines already on the order keep the price the buyer paid, also when you raise their quantity; added products use today's price and get no discount. Removed items are worth what was paid for them (after their share of the order discount). Shipping and any tip stay as they are.
+- **Equal or cheaper:** items, stock and totals change at once. The difference is owed to the buyer: the order page shows it and pre-fills *Refunds* with it (to Bitcoin, store credit or a gift card as for any refund). Nothing is sent by itself.
+- **Dearer:** the extra stock is held and the buyer is emailed a second Bitcoin invoice for the difference. The order cannot ship until it is paid, and the items change only then. If the invoice expires, or you cancel the change, the order stays as it was. Money that arrives on a dropped invoice is listed under *Payment issues*.
+
+Not supported, and refused with the reason: shipped or partly shipped orders; orders with a refund, return or open payment issue; pre-orders, subscription orders, exchange replacements; digital items and gift cards; adding pay-what-you-want items; a difference under 1.00; a higher total on an order paid fully with store credit or a gift card, or with a payment app that holds invoices for manual approval. The VAT rate and shipping price are not re-quoted, and no outbound webhook is sent for a change.
 
 ## Security and privacy
 

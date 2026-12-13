@@ -4648,6 +4648,73 @@ console.log('Gift cards');
   await admin.post('/admin/settings/gift-cards', {});
 }
 
+console.log('Changing a paid order');
+{
+  sql("DELETE FROM cms_login_attempts");
+  const slug = 'change-coin', other = 'change-bar';
+  await admin.post('/admin/products/new', { ...newProduct, slug, name: 'Change Coin', price: '40.00', status: 'active', mintage: '' });
+  await admin.post('/admin/products/new', { ...newProduct, slug: other, name: 'Change Bar', price: '25.00', status: 'active', mintage: '' });
+  sql(`UPDATE stock SET qty = 10 WHERE slug IN ('${slug}', '${other}')`);
+  const pay = async (id) => { await mock(`/_set/${id}`, { status: 'Settled' }); await mock(`/_webhook/${id}`, { type: 'InvoiceSettled' }); };
+  const shopper = new Browser();
+  const x0 = await shopper.req('POST', '/api/cms/orders', { json: shopOrder({ lines: [{ slug, qty: 2 }], buyer: { ...shopOrder().buyer, email: 'change.buyer@example.com' } }), origin: W });
+  const id = JSON.parse(x0.text).orderId;
+  await pay(order(id).btcpay_invoice_id);
+  const paid = order(id).invoice_total_cents;
+  let x = await admin.get(`/admin/orders/${id}`);
+  ok(order(id).status === 'paid' && x.text.includes(`/admin/orders/${id}/change"`), 'a paid order offers Change items');
+
+  const hidden = (t) => Object.fromEntries([...t.matchAll(/name="(expect_due|expect_owed|expect_value|seen)" value="(\d+)"/g)].map((m) => [m[1], m[2]]));
+  const preview = async (form) => { const r = await admin.post(`/admin/orders/${id}/change`, { ...form, step: 'preview' }); return { r, h: hidden(r.text) }; };
+
+  // Costs more: an invoice for the difference; nothing ships until it is paid.
+  const add = { [`qty_${slug}`]: '2', key_0: other, add_0: '1' };
+  let p = await preview(add);
+  ok(p.h.expect_due === '2500' && qty(other) === 10 && !one(`SELECT 1 x FROM order_edits WHERE order_id = '${id}'`), 'the preview shows the difference and changes nothing', JSON.stringify(p.h));
+  const count = (await invoices()).length;
+  await admin.post(`/admin/orders/${id}/change`, { ...add, ...p.h, step: 'confirm' });
+  await admin.post(`/admin/orders/${id}/change`, { ...add, ...p.h, step: 'confirm' });
+  const edit = one(`SELECT * FROM order_edits WHERE order_id = '${id}'`);
+  ok((await invoices()).length === count + 1 && edit?.status === 'pending' && qty(other) === 9, 'confirmed twice: one invoice, stock held once', JSON.stringify(edit));
+  ok((await invoice(edit.invoice_id)).amount === '25.00', 'the second invoice is for the difference only');
+  await admin.post(`/admin/orders/${id}/ship`, { carrier: 'usps', tracking: 'CHANGE-1' });
+  ok(order(id).status === 'paid' && !one(`SELECT 1 x FROM order_shipments WHERE order_id = '${id}'`), 'it cannot ship while the difference is unpaid');
+  await admin.post(`/admin/orders/${id}/refund`, { amount: '1.00', method: 'bitcoin' });
+  await admin.post(`/admin/orders/${id}/close`, { to: 'cancelled' });
+  ok(!one(`SELECT 1 x FROM order_refunds WHERE order_id = '${id}'`) && order(id).status === 'paid', 'nor be refunded or cancelled');
+  x = await shopper.get(guestLinkFor(id));
+  ok(x.text.includes('Pay the difference') && x.text.includes(edit.checkout_link), 'the buyer\'s order page asks for the difference');
+  await pay(edit.invoice_id);
+  await mock(`/_webhook/${edit.invoice_id}`, { type: 'InvoiceSettled' });
+  ok(one(`SELECT status v FROM order_edits WHERE order_id = '${id}'`).v === 'applied' && one(`SELECT quantity v FROM order_lines WHERE order_id = '${id}' AND slug = '${other}'`)?.v === 1
+    && order(id).invoice_total_cents === paid + 2500 && order(id).flag === '' && qty(other) === 9, 'paid: the items change once, the total paid grows', JSON.stringify(order(id)));
+
+  // Costs less: applies at once and the difference is owed.
+  const less = { [`qty_${slug}`]: '1', [`qty_${other}`]: '1' };
+  p = await preview(less);
+  ok(p.h.expect_owed === '4000' && p.h.expect_due === '0', 'removing an item: the difference is owed', JSON.stringify(p.h));
+  x = await admin.follow(await admin.post(`/admin/orders/${id}/change`, { ...less, ...p.h, step: 'confirm', notify: '1' }));
+  ok(qty(slug) === 9 && order(id).invoice_total_cents === paid + 2500 && x.text.includes('is owed to the buyer') && x.text.includes('value="40.00"'), 'stock back, and the refund form starts with what is owed');
+  await admin.post(`/admin/orders/${id}/refund`, { amount: ((paid + 2500) / 100 + 0.01).toFixed(2), method: 'bitcoin' });
+  ok(!one(`SELECT 1 x FROM order_refunds WHERE order_id = '${id}'`), 'never more refunded than paid');
+  await admin.post(`/admin/orders/${id}/refund`, { amount: '40.00', method: 'bitcoin' });
+  ok(one(`SELECT amount_cents v FROM order_refunds WHERE order_id = '${id}'`)?.v === 4000, 'the difference is refunded by pull payment');
+  x = await admin.follow(await admin.get(`/admin/orders/${id}/change`));
+  ok(x.text.includes('after a refund'), 'no further change after a refund');
+
+  // Staff with the Orders area cannot; a cancelled change leaves the order as it was.
+  const x1 = await shopper.req('POST', '/api/cms/orders', { json: shopOrder({ lines: [{ slug, qty: 1 }], buyer: { ...shopOrder().buyer, email: 'change.two@example.com' } }), origin: W });
+  const id2 = JSON.parse(x1.text).orderId;
+  await pay(order(id2).btcpay_invoice_id);
+  const two = { [`qty_${slug}`]: '1', key_0: other, add_0: '1' };
+  const r2 = await admin.post(`/admin/orders/${id2}/change`, { ...two, step: 'preview' });
+  await admin.post(`/admin/orders/${id2}/change`, { ...two, ...hidden(r2.text), step: 'confirm' });
+  const e2 = one(`SELECT * FROM order_edits WHERE order_id = '${id2}'`);
+  const held = qty(other);
+  await admin.post(`/admin/orders/${id2}/change/cancel`, {});
+  ok(one(`SELECT status v FROM order_edits WHERE order_id = '${id2}'`).v === 'cancelled' && qty(other) === held + 1 && (await invoice(e2.invoice_id)).status === 'Invalid', 'cancelled: invoice voided, stock back');
+}
+
 // Exit only once stdout has drained: in CI stdout is a pipe, and process.exit() right after a large
 // console.log cut the report at the pipe buffer (64 KiB), hiding the summary and every later ✘ line.
 process.stdout.write(`${out.join('\n')}\n\n${pass} passed, ${fail} failed\n`, () => process.exit(fail ? 1 : 0));

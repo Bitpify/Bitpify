@@ -428,7 +428,7 @@ async function stepUp(c: Context<AppEnv>, code: unknown): Promise<string | null>
 }
 
 const unpaidInvoices = async (c: Context<AppEnv>) =>
-  (await c.env.DB.prepare("SELECT COUNT(*) n FROM orders o JOIN cms_order_meta m ON m.order_id = o.id WHERE o.status = 'awaiting_payment' AND m.btcpay_invoice_id IS NOT NULL").first<{ n: number }>())?.n ?? 0;
+  (await c.env.DB.prepare("SELECT (SELECT COUNT(*) FROM orders o JOIN cms_order_meta m ON m.order_id = o.id WHERE o.status = 'awaiting_payment' AND m.btcpay_invoice_id IS NOT NULL) + (SELECT COUNT(*) FROM order_edits WHERE status = 'pending' AND invoice_id IS NOT NULL) AS n").first<{ n: number }>())?.n ?? 0;
 
 // ── Payment app connection (OpenTill or BTCPay Server) ──────────────────────────────────────────────────────
 // Whoever controls these four values controls where buyers pay, so: owner only, password re-check, tested against the

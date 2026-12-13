@@ -17,6 +17,8 @@ import { hashPassword, newId, verifyPassword, DUMMY_HASH, needsRehash } from '..
 import { emailChangeEmail, loginCodeEmail, resetEmail, sendMail, verifyEmail, accountExistsEmail, securityNoticeEmail } from '../lib/mail';
 import { subscribe, subscriberStatus, unsubscribe } from '../lib/newsletter';
 import { addEvent, checkOrderToken, erasePii, getLines, getOrder, invoiceTotal, ORDER_SELECT, refreshFromBtcpay } from '../lib/orders';
+import { changeView, owedCents, refreshChange } from '../lib/orderEdits';
+import { listRefunds, refundedCents } from '../lib/refunds';
 import { maybeRefreshTracking } from '../lib/tracking';
 import { fmtDate, isEmail, money, now, publicUrl, str } from '../lib/util';
 import { addInterval } from '../core/subscriptions';
@@ -602,6 +604,8 @@ acc.get('/account/orders/:id', requireCustomer, async (c) => {
   let o = await getOrder(c.env.DB, c.req.param('id'));
   if (!o || !ownsOrder(o, cu)) return c.notFound();
   o = await refreshFromBtcpay(c.env, c.var.settings, o);
+  const extra = await orderChange(c, o.id);
+  o = (await getOrder(c.env.DB, o.id))!;
   o = await maybeRefreshTracking(c.env, o);
   const again = await buyAgainLines(c.env.DB, o.id);
   return page(c, t('Order {id}', { id: o.id }), (
@@ -613,7 +617,7 @@ acc.get('/account/orders/:id', requireCustomer, async (c) => {
           {again.skipped ? <span class="muted" style="margin-left:10px">{again.skipped === 1 ? t('1 item is no longer available and will be left out.') : t('{n} items are no longer available and will be left out.', { n: again.skipped })}</span> : null}
         </div>
       ) : null}
-      <div style="margin-top:10px"><OrderStatusView o={o} lines={await getLines(c.env.DB, o.id)} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'owner')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} full /></div>
+      <div style="margin-top:10px"><OrderStatusView o={o} lines={await getLines(c.env.DB, o.id)} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'owner')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} change={extra.change} owed={owedCents(o, refundedCents(await listRefunds(c.env.DB, o.id)))} full /></div>
       {o.status === 'shipped' && o.delivery !== 'digital' && (o.shipping_kind !== 'pickup' || o.delivered_at) ? await ReturnRequest(c, o.id, creditOn(c.var.settings) || !!o.tender_cents) : null}
     </AccountShell>
   ), { heading: t('My account') });
@@ -664,6 +668,12 @@ acc.post('/account/orders/:id/return', requireCustomer, async (c) => {
   return c.redirect(back, 303);
 });
 
+/** A change of items waiting for the buyer's payment (lib/orderEdits.ts), its invoice re-read first. */
+async function orderChange(c: Context<AppEnv>, orderId: string) {
+  await refreshChange(c.env, c.var.settings, orderId);
+  return { change: await changeView(c.env.DB, orderId) };
+}
+
 /** Signed review links for a delivered order, while reviews are on (lib/reviews.ts). */
 const orderReviewLinks = async (c: Context<AppEnv>, o: { id: string; status: string; delivered_at: number | null }) =>
   reviewsOn(c.var.settings) && o.status === 'shipped' && o.delivered_at ? reviewLinks(c.env, o.id) : [];
@@ -678,12 +688,14 @@ acc.get('/account/order/:id', async (c) => {
   let o = await getOrder(c.env.DB, id);
   if (!o) return c.notFound();
   o = await refreshFromBtcpay(c.env, c.var.settings, o);
+  const extra = await orderChange(c, o.id);
+  o = (await getOrder(c.env.DB, o.id))!;
   o = await maybeRefreshTracking(c.env, o);
   c.header('referrer-policy', 'no-referrer');
   const cu = c.var.customer;
   return page(c, t('Order {id}', { id: o.id }), (
     <div class="page">
-      <OrderStatusView o={o} lines={await getLines(c.env.DB, o.id)} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'guest')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} />
+      <OrderStatusView o={o} lines={await getLines(c.env.DB, o.id)} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'guest')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} change={extra.change} owed={owedCents(o, refundedCents(await listRefunds(c.env.DB, o.id)))} />
       {!cu && !o.pii_erased_at ? (
         <div class="card" style="margin-top:16px">
           <div class="spread">

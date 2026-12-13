@@ -3,6 +3,7 @@
 
 import type { Env, Settings } from '../types';
 import { getInvoice, verifyWebhook } from './btcpay';
+import { changeByInvoice } from './orderEdits';
 import { applyInvoice, getOrder, issuedInvoice } from './orders';
 import { isOrderId } from './site';
 import { now } from './util';
@@ -45,7 +46,8 @@ export async function handleBtcpayWebhook(input: {
   // The metadata orderId is only a fallback so applyInvoice can flag money
   // that arrived on an invoice the shop did not issue; it never marks paid.
   const issued = await issuedInvoice(env.DB, inv.id);
-  const orderId = issued?.order_id ?? (typeof inv.metadata?.orderId === 'string' && isOrderId(inv.metadata.orderId) ? inv.metadata.orderId : null);
+  const change = issued ? null : await changeByInvoice(env.DB, inv.id);
+  const orderId = issued?.order_id ?? change?.order_id ?? (typeof inv.metadata?.orderId === 'string' && isOrderId(inv.metadata.orderId) ? inv.metadata.orderId : null);
   const o = orderId ? await getOrder(env.DB, orderId) : null;
   if (!o) return new Response('no order');
   await applyInvoice(env, settings, o, inv);

@@ -33,6 +33,8 @@ import { issueGiftCards } from './giftcards';
 import { digitalBlock, onPaidDigital, revokeAccess } from './digital';
 import { htmlCacheBump } from '../core/htmlCacheVersion';
 import { pickupFor } from './pickup';
+// The cycle (orderEdits imports this file) is safe: only called inside a request.
+import { applyChangeInvoice, changeByInvoice, pendingChange } from './orderEdits';
 
 const META_COLS = `m.source, m.shipping_cents, m.invoice_total_cents, m.btcpay_invoice_id, m.checkout_link, m.invoice_status,
   m.invoice_additional, m.invoice_hold, m.invoice_checked_at, COALESCE(m.invoice_attempts, 0) AS invoice_attempts, m.invoice_next_at, m.stock_release_at, m.invoice_invalidate_id,
@@ -40,7 +42,7 @@ const META_COLS = `m.source, m.shipping_cents, m.invoice_total_cents, m.btcpay_i
   COALESCE(m.issue, '') AS issue, COALESCE(m.issue_invoice, '') AS issue_invoice, m.issue_at, m.issue_resolved_at, COALESCE(m.issue_resolution, '') AS issue_resolution, COALESCE(m.issue_payout_link, '') AS issue_payout_link,
   COALESCE(m.tracking_carrier, '') AS tracking_carrier, COALESCE(m.tracking_number, '') AS tracking_number,
   COALESCE(m.tracking_status, '') AS tracking_status, COALESCE(m.tracking_code, '') AS tracking_code, m.tracking_checked_at,
-  m.shipped_at, m.delivered_at, m.pii_erased_at, m.customer_id, COALESCE(m.preorder_note, '') AS preorder_note, COALESCE(m.delivery, '') AS delivery, COALESCE(m.payment_txids, '') AS payment_txids`;
+  m.shipped_at, m.delivered_at, m.pii_erased_at, (SELECT e.value_cents FROM order_edits e WHERE e.order_id = o.id AND e.status = 'applied' ORDER BY e.rowid DESC LIMIT 1) AS edited_value_cents, m.customer_id, COALESCE(m.preorder_note, '') AS preorder_note, COALESCE(m.delivery, '') AS delivery, COALESCE(m.payment_txids, '') AS payment_txids`;
 
 export const ORDER_SELECT = `SELECT o.id, o.status, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, o.discount_title, o.discount_lines, o.free_shipping, o.shipping_rate, o.shipping_quote_cents, o.vat_rate_bps, o.vat_cents, o.vat_mode, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.shipping_rate_id, COALESCE(o.tip_cents, 0) AS tip_cents, o.tip_max_pct, o.tender_cents, o.buyer_name, o.buyer_email, o.buyer_country,
   o.buyer_address, o.buyer_city, o.buyer_postal_code, o.buyer_phone, o.buyer_note, o.buyer_pii, o.buyer_email_idx, o.ack_optional, o.invoice_sent_at, o.lang,
@@ -75,6 +77,11 @@ export async function getLines(db: D1Database, id: string): Promise<OrderLine[]>
  * The invoice (cms_order_meta.invoice_total_cents) is only for what the balance does not cover.
  */
 export const invoiceTotal = (o: OrderView) => (o.invoice_total_cents != null ? o.invoice_total_cents + (o.tender_cents ?? 0) : o.total_cents + (o.shipping_cents ?? 0));
+/**
+ * What the order is worth. Differs from invoiceTotal (what was paid) only after a paid order's items were changed to
+ * cost less (lib/orderEdits.ts): the difference is owed to the buyer.
+ */
+export const orderValue = (o: OrderView) => o.edited_value_cents ?? invoiceTotal(o);
 /** The part of it paid (or still to pay) in Bitcoin. */
 export const bitcoinDue = (o: OrderView) => Math.max(0, invoiceTotal(o) - (o.tender_cents ?? 0));
 
@@ -360,6 +367,12 @@ export async function applyInvoice(env: Env, s: Settings, o: OrderView, inv: Inv
   // can move it. Anything else that names the order (BTCPay metadata is free
   // text: pay buttons, other plugins and the BTCPay UI can all set it) is
   // flagged when money arrives on it, and never counts as payment.
+  // The invoice for the difference of a changed paid order has its own path: it never moves the order's status.
+  const change = await changeByInvoice(env.DB, inv.id);
+  if (change) {
+    await applyChangeInvoice(env, s, change, inv);
+    return (await getOrder(env.DB, change.order_id))!;
+  }
   let rec = await issuedInvoice(env.DB, inv.id);
   // A status only counts from the connection that created the invoice: another server cannot confirm it by echoing its id and amount.
   if (fromOtherConnection(env, rec)) {
@@ -523,6 +536,8 @@ export async function closeOrder(env: Env, o: OrderView, to: 'cancelled' | 'expi
     return r.restored;
   }
   if (o.status === 'paid' && to === 'cancelled') {
+    // A change waiting for payment holds stock and money of its own: it is cancelled first.
+    if (await pendingChange(env.DB, o.id)) return false;
     const iso = new Date().toISOString();
     const stmts = [env.DB.prepare("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'paid'").bind(iso, o.id)];
     if (restockPaid) {

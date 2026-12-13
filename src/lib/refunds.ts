@@ -14,8 +14,11 @@ import { creditAccountForOrder, creditOn } from './credit';
 import { money } from './util';
 import { emitWebhook } from './webhooks';
 import { revokeAccess } from './digital';
+import { pendingChange } from './orderEdits';
 
 export type RefundRow = { id: number; amount_cents: number; currency: string; pull_payment_id: string; view_link: string; note: string; created_by: string; created_at: number; method?: string };
+
+const CHANGE_WAITS = 'A change to this order is waiting for payment. Cancel it, or wait until it is paid, then refund.';
 
 export async function listRefunds(db: D1Database, orderId: string): Promise<RefundRow[]> {
   return (await db.prepare('SELECT id, amount_cents, currency, pull_payment_id, view_link, note, created_by, created_at, method FROM order_refunds WHERE order_id = ?1 ORDER BY id').bind(orderId).all<RefundRow>()).results ?? [];
@@ -96,6 +99,7 @@ export async function issueCardRefund(
   opts: { cents: number | null; note: string; by: string; emailBuyer: boolean },
 ): Promise<{ ok: true; cents: number; emailed: boolean } | { ok: false; error: string }> {
   if (!canRefundToBalance(o)) return { ok: false, error: 'Only an order that was paid can be refunded.' };
+  if (await pendingChange(env.DB, o.id)) return { ok: false, error: CHANGE_WAITS };
   const g = await giftContext(env.DB, o.id);
   if (!g.card) return { ok: false, error: 'No gift card paid towards this order.' };
   if (g.card.voided) return { ok: false, error: 'That gift card was voided, so nothing can go back onto it.' };
@@ -153,6 +157,7 @@ export async function issueCreditRefund(
   // Money that came from a balance can go back to it even after the feature is turned off.
   if (!creditOn(s) && !o.tender_cents) return { ok: false, error: 'Store credit is off (Settings → Store credit).' };
   if (!canRefundToBalance(o)) return { ok: false, error: 'Only an order that was paid can be refunded.' };
+  if (await pendingChange(env.DB, o.id)) return { ok: false, error: CHANGE_WAITS };
   const customerId = await creditAccountForOrder(env.DB, o.id);
   if (!customerId) return { ok: false, error: 'This buyer has no account with a verified email, so there is nowhere to put the credit.' };
   const total = invoiceTotal(o);
@@ -196,6 +201,7 @@ export async function issueRefund(
   const app = appOfShop(s, env);
   if (!app.refunds) return { ok: false, error: noRefundMessage(app) };
   if (!canRefund(o)) return { ok: false, error: 'Only a paid order with a BTCPay invoice can be refunded here.' };
+  if (await pendingChange(env.DB, o.id)) return { ok: false, error: CHANGE_WAITS };
   const total = invoiceTotal(o);
   const paidInBitcoin = bitcoinDue(o);
   const g = await giftContext(env.DB, o.id);
