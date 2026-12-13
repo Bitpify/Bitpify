@@ -855,4 +855,9 @@ export const it: Record<string, string> = {
   "Too many messages from here just now. Try again in a while.": "Troppi messaggi da qui in questo momento. Riprova più tardi.",
   "Your message couldn’t be sent. Please write to {email} instead.": "Non è stato possibile inviare il messaggio. Scrivi a {email}.",
   "Show the {name} menu": "Mostra il menu {name}",
+  "Price": "Prezzo",
+  "Minimum price": "Prezzo minimo",
+  "Maximum price": "Prezzo massimo",
+  "Clear filters": "Cancella filtri",
+  "No products match these filters": "Nessun prodotto corrisponde a questi filtri",
 };

@@ -318,3 +318,10 @@ test('placing, cancelling and returning an order each change the cache version',
     await mf.dispose();
   }
 });
+
+test('filtered product lists are never served from, or stored in, the cache', () => {
+  for (const q of ['min=10', 'max=10', 'o.Size=M', 'o.Size=M&o.Size=L', 'available=1&min=1']) {
+    assert.equal(why(`/shop?${q}`), 'query', q);
+    assert.equal(why(`/collections/coins?${q}`), 'query', q);
+  }
+});
