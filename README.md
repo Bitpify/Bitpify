@@ -234,7 +234,7 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 
 **🧰 Team and operations**
 
-- Staff access per area; money actions stay with the owner
+- Staff access per area; refunds stay with the owner
 - An owner-only activity log of every change
 - Analytics with no cookies: visitors, sales in BTC, funnel, top products
 - Signed webhooks, and alerts on ntfy or Telegram
@@ -406,7 +406,7 @@ Both are off by default. Each is a balance that pays part or all of an order; th
 - **Store credit** (Settings → Store credit) is held by a customer account with a verified email. Staff with the *Store credit and gift cards* permission add or remove it with a reason, and the owner can refund an order to it.
 - **Gift cards** (Settings → Gift cards): set a product's Delivery to *Gift card*. Once an order for it is fully paid, a code is emailed to the buyer, and whoever has it can pay with it at checkout, in one go or bit by bit. A card can't buy a gift card.
 - **Codes can't be read back.** Only a keyed hash of each code is stored, so a lost code is replaced from the buyer's order. Keep `PII_INDEX_KEY`: changing it voids every code.
-- **Refunds stay where they came from.** What a card paid goes back to the card, and what a balance paid is never refunded in bitcoin. Void a card before refunding its purchase.
+- **Refunds stay where they came from.** What a gift card paid goes back to that card, and what store credit paid goes back to store credit, never to bitcoin. The part paid in bitcoin is refunded in bitcoin, or to store credit if the owner chooses. Void a card before refunding its purchase.
 - **Before you turn them on:** outstanding balances are money you owe your customers. Check how to book them, and the rules on expiry and cash refunds where you sell. Neither feature has had an independent security audit.
 
 ### Exchanges
@@ -616,7 +616,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0057_machine_translation_usage)
+migrations/          D1 schema (0001_shop … 0061_gift_cards)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules
