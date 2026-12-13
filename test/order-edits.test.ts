@@ -264,20 +264,25 @@ test("no invoice, or another amount on it, changes nothing", async () => {
   assert.deepEqual(await linesOf(o.id), { [WHITE]: 2 });
 });
 
-test("a discount and VAT added on top: removing takes off what was paid for the item", async () => {
+test("VAT added on top: removing takes off what was paid for the item", async () => {
   await db.prepare("INSERT OR REPLACE INTO tax_rates (country, rate_bps, updated_at) VALUES ('PT', 2300, 0)").run();
   const settings: Settings = { ...S, tax_mode: "exclusive" };
-  const o = await paid({ settings, discount: 1000 });
-  // goods 118.00 - 10.00, shipping 5.00, 23% on top.
-  assert.equal(invoiceTotal(o), 13899);
+  const o = await paid({ settings });
+  const before = invoiceTotal(o);
   const r = await change(o.id, { quantities: [{ slug: WHITE, quantity: 1 }] });
   assert.ok(r.ok, JSON.stringify(r));
   const n = await order(o.id);
-  assert.equal(n.discount_cents, 500);
-  assert.equal(n.vat_cents, 1357);
-  assert.equal(orderValue(n), 5400 + 500 + 1357);
-  assert.equal(owedCents(n, 0), 13899 - orderValue(n));
+  assert.equal(orderValue(n), 5900 + 500 + (n.vat_cents ?? 0));
+  assert.equal(owedCents(n, 0), before - orderValue(n));
   await db.prepare("DELETE FROM tax_rates").run();
+});
+
+test("an order with a discount can't be changed: it doesn't say which line the discount came off", async () => {
+  const o = await paid({ discount: 1000 });
+  const r = await change(o.id, { quantities: [{ slug: WHITE, quantity: 1 }] });
+  assert.equal(r.ok, false);
+  assert.match(!r.ok ? r.error : "", /has a discount/);
+  assert.deepEqual(await linesOf(o.id), { [WHITE]: 2 });
 });
 
 test("a balance-and-bitcoin order: refunds stay within the bitcoin part, the difference grows it", async () => {

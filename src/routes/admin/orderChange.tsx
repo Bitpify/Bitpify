@@ -38,7 +38,7 @@ async function formPage(c: Context<AppEnv>, o: OrderView, values: Body, preview?
       <PageHeader title="Change items" back={`/admin/orders/${o.id}`} sub={`${o.id} · paid ${money(invoiceTotal(o))}, not shipped`} />
       <div class="card">
         <h2 class="mb-8">Items</h2>
-        <p class="muted mt-0">Set a quantity to 0 to remove a line. Lines already on the order keep their price; added products use today's price and get no discount. Shipping and any tip stay as they are.</p>
+        <p class="muted mt-0">Set a quantity to 0 to remove a line. Lines already on the order keep their price; added products use today's price. Shipping and any tip stay as they are.</p>
         <div class="lines">
           {lines.map((l) => (
             <div class="line">

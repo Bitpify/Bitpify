@@ -83,6 +83,8 @@ export async function changeBlocked(db: D1Database, o: OrderView): Promise<strin
   if (o.flag === 'needs_attention' || (o.issue && !o.issue_resolved_at)) return 'This order’s payment needs attention first.';
   if (o.currency !== CURRENCY) return `This order is in ${o.currency}, not the shop currency.`;
   if (o.invoice_total_cents == null) return 'This order was marked as paid without an invoice, so the shop doesn’t know what was paid. Make a new order for extra items, or refund outside the shop.';
+  // Orders don't record which line a discount came off, so a share of it can't be given back or kept correctly.
+  if ((o.discount_cents ?? 0) > 0) return 'This order has a discount, so its items can’t be changed here. Cancel it and make a new order, or exchange items after it ships.';
   if (o.preorder_note) return 'Pre-orders can’t be changed here. Cancel and make a new order.';
   const n = await db.prepare(
     `SELECT (SELECT COUNT(*) FROM order_edits WHERE order_id = ?1 AND status = 'pending') AS pending,
