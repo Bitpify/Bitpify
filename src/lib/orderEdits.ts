@@ -493,6 +493,7 @@ export async function cancelChange(env: Env, s: Settings, orderId: string, autho
 export async function refreshChange(env: Env, s: Settings, orderId: string, minAgeMs = 20_000, fetchImpl?: typeof fetch): Promise<void> {
   const edit = await pendingChange(env.DB, orderId);
   if (!edit) return;
+  const checked = () => env.DB.prepare('UPDATE order_edits SET invoice_checked_at = ?2 WHERE id = ?1').bind(edit.id, Date.now()).run();
   if (!edit.invoice_id) {
     if (Date.now() - edit.created_at >= ORPHAN_MS && await dropChange(env.DB, edit.id, 'cancelled')) {
       await addEvent(env.DB, orderId, 'edit', 'A change was interrupted before its invoice was saved: it was dropped and the order is as before.');
@@ -500,10 +501,11 @@ export async function refreshChange(env: Env, s: Settings, orderId: string, minA
     return;
   }
   if (edit.invoice_checked_at && Date.now() - edit.invoice_checked_at < minAgeMs) return;
-  if (edit.connection !== connectionOf(env)) return;
+  // Stamped even when there is nothing to ask, so changes that can't be read don't crowd out the others in the cron.
+  if (edit.connection !== connectionOf(env)) { await checked(); return; }
   try {
     const inv = await getInvoice(env, edit.invoice_id, fetchImpl);
-    await env.DB.prepare('UPDATE order_edits SET invoice_checked_at = ?2 WHERE id = ?1').bind(edit.id, Date.now()).run();
+    await checked();
     if (inv) await applyChangeInvoice(env, s, edit, inv);
   } catch (e) {
     console.error('change refresh failed', orderId, e instanceof Error ? e.name : 'Error');

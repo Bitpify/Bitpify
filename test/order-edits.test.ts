@@ -375,3 +375,12 @@ test("an overpayment reported after the change applied is raised", async () => {
   await settle(o.id, { additionalStatus: "PaidOver" });
   assert.equal((await order(o.id)).issue, "overpaid");
 });
+
+test("a change made on another payment connection is still stamped, so it can't crowd out the others", async () => {
+  const o = await paid();
+  assert.ok((await change(o.id, { quantities: [{ slug: WHITE, quantity: 3 }] })).ok);
+  await db.prepare("UPDATE order_edits SET connection = 'other', invoice_checked_at = NULL WHERE order_id = ?1").bind(o.id).run();
+  await refreshChange(env(), S, o.id, 0, btc);
+  const row = await db.prepare("SELECT invoice_checked_at FROM order_edits WHERE order_id = ?1").bind(o.id).first<{ invoice_checked_at: number | null }>();
+  assert.ok(row?.invoice_checked_at);
+});
