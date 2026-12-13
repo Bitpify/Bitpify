@@ -415,7 +415,7 @@ Each discount says which others it may combine with: product discounts (amount o
 
 A bundle is a product with its own price, made of set quantities of other products or variants: open a product and use *Make this product a bundle*. It has no stock of its own (saving it sets that count to 0): it is available as many times as its items allow, and selling one reserves them in the same transaction as the order, so a bundle and one of its items bought at the same moment cannot oversell. The product page lists the contents, order pages and packing slips show them, and each order keeps the items it was placed with, whatever the bundle holds later. Give the bundle a weight, or leave it empty to use its items' weights together.
 
-Not supported, and refused with the reason: choosing your own items, a bundle inside a bundle, a digital, gift card or pay-what-you-want bundle or item, a bundle sold as a subscription, and pre-order items (put the pre-order note on the bundle). Returns and exchanges take whole bundles. An archived item makes its bundles unavailable.
+Not supported, and refused with the reason: choosing your own items, a bundle inside a bundle, a digital, gift card or pay-what-you-want bundle or item, a bundle sold as a subscription, and pre-order items (put the pre-order note on the bundle). Returns and exchanges take whole bundles. Items must be active products, so that a bundle's page never names an unpublished one. An item that is later unpublished or archived makes its bundles unavailable, and their contents are not listed. On an order made before a bundle changed, staff can lower that line or take it off, but not add more of it.
 
 ### Store credit and gift cards
 
@@ -652,7 +652,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0068_price_rules)
+migrations/          D1 schema (0001_shop … 0070_bundles)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules

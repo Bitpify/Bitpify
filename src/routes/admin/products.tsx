@@ -355,14 +355,14 @@ const saveBar = (label: string) => (
  */
 const BundleCard = ({ p, all, available }: { p: Product; all: Product[]; available: number }) => {
   const choices = all
-    .filter((x) => x.slug !== p.slug && !x.bundle && x.status !== 'archived' && x.kind === 'physical' && !x.pwyw && !x.preorderNote)
+    .filter((x) => x.slug !== p.slug && !x.bundle && x.status === 'active' && x.kind === 'physical' && !x.pwyw && !x.preorderNote)
     .flatMap((x) => (x.variants.length ? x.variants.map((v) => ({ key: v.key, label: `${x.name} — ${v.title}` })) : [{ key: x.slug, label: x.name }]));
   const items = p.bundle?.items ?? [];
   const rows = [...items, ...Array.from({ length: Math.max(0, Math.min(3, MAX_BUNDLE_ITEMS - items.length)) }, () => null)];
   return (
     <section class="card" id="bundle" aria-labelledby="bundle-h">
       <div class="card-h"><h2 id="bundle-h">Bundle</h2>{p.bundle ? <span class="muted">{available} available</span> : null}</div>
-      {p.bundle && !p.bundle.sellable ? <div class="flash flash-err" role="alert">This bundle can’t be sold right now: an item is archived, removed or no longer fit for a bundle. Change it below.</div> : null}
+      {p.bundle && !p.bundle.sellable ? <div class="flash flash-err" role="alert">This bundle can’t be sold right now: an item is not active, removed or no longer fit for a bundle. Change it below.</div> : null}
       <details open={!!p.bundle}>
         <summary>{p.bundle ? 'Items in one bundle' : 'Make this product a bundle'}</summary>
         <p class="hint">A bundle is sold at its own price and has no stock of its own: selling one takes these quantities out of each item’s stock.{p.bundle ? ' Leave the bundle’s weight empty to ship it at its items’ weights together.' : ' Saving a bundle sets this product’s own stock to 0.'} Orders keep the items they were placed with.</p>
@@ -401,8 +401,10 @@ r.post('/:slug/bundle', async (c) => {
   }
   const res = await saveBundle(c.env.DB, p.slug, items);
   if (!res.ok) { flash(c, 'err', res.error); return c.redirect(back, 303); }
-  await logActivity(c, items.length ? `bundle saved: ${p.slug} (${items.map((i) => `${i.quantity}× ${i.key}`).join(', ')})` : `bundle removed: ${p.slug}`);
-  flash(c, 'ok', items.length ? 'Bundle saved.' : p.bundle ? 'No longer a bundle. Set its stock on the Stock page.' : 'No changes.');
+  // The product's own count is set to 0 (core/bundles.ts): say and log what it was.
+  const dropped = res.droppedStock ? `its own stock of ${res.droppedStock} set to 0` : '';
+  await logActivity(c, items.length ? `bundle saved: ${p.slug} (${items.map((i) => `${i.quantity}× ${i.key}`).join(', ')})${dropped ? `; ${dropped}` : ''}` : `bundle removed: ${p.slug}`);
+  flash(c, 'ok', items.length ? `Bundle saved.${dropped ? ` A bundle has no stock of its own, so ${dropped}.` : ''}` : p.bundle ? 'No longer a bundle. Set its stock on the Stock page.' : 'No changes.');
   return c.redirect(back, 303);
 });
 
@@ -659,7 +661,7 @@ r.post('/new', async (c) => {
 r.get('/:slug', async (c) => {
   const slug = c.req.param('slug');
   // The four reads do not depend on each other: one round trip's time instead of four.
-  const [p, allStock, collections, selectedRows, planRows, files, pool, freeKeys, fieldDefs, fieldValues, within, all] = await Promise.all([
+  const [p, allStock, collections, selectedRows, planRows, files, pool, freeKeys, fieldDefs, fieldValues, within] = await Promise.all([
     getProduct(c.env.DB, slug),
     readAllStock(c.env.DB),
     collectionChoices(c),
@@ -674,11 +676,12 @@ r.get('/:slug', async (c) => {
     loadFieldDefs(c.env.DB, 'product'),
     fieldValuesOf(c.env.DB, 'product', slug),
     bundlesUsing(c.env.DB, slug),
-    loadProducts(c.env.DB),
   ]);
   if (!p) return c.notFound();
   // A card to bundle items only where one is possible: physical, fixed price, no variants or plans, not itself an item.
   const bundleCard = !!p.bundle || (!p.options.length && p.kind === 'physical' && !p.pwyw && !planRows.results.length && !within.length);
+  // Every product is read only when there is a picker to fill.
+  const all = bundleCard ? await loadProducts(c.env.DB) : [];
   const stock = p.variants.length ? p.variants.reduce((n, v) => n + (allStock[v.key] ?? 0), 0) : allStock[p.slug];
   const media = mediaConfigured(c.env);
   const selected = selectedRows.results.map((x) => x.handle);

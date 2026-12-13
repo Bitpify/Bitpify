@@ -17,7 +17,7 @@ import { createOrderId, editReservedOrder, ensureStockRows, readAllStock, record
 import { ensureInvoice } from "../src/lib/autoInvoice.ts";
 import type { Invoice } from "../src/lib/btcpay.ts";
 import { createExchange, quoteExchange, receiveExchange } from "../src/lib/exchanges.ts";
-import { createChange, pendingChange, quoteChange, cancelChange, type ChangeInput } from "../src/lib/orderEdits.ts";
+import { applyChangeInvoice, createChange, pendingChange, quoteChange, cancelChange, type ChangeInput } from "../src/lib/orderEdits.ts";
 import { applyInvoice, closeOrder, getLines, getOrder } from "../src/lib/orders.ts";
 import { initPii } from "../src/lib/pii.ts";
 import { DEFAULT_SETTINGS } from "../src/lib/settings.ts";
@@ -92,7 +92,7 @@ beforeEach(async () => {
   await db.prepare("UPDATE products SET status = 'active', kind = 'physical', pwyw = 0, preorder_note = ''").run();
   await ensureStockRows(db as never);
   await db.prepare("UPDATE stock SET qty = 10").run();
-  assert.deepEqual(await save(SET, items(2, 1)), { ok: true });
+  assert.ok((await save(SET, items(2, 1))).ok);
 });
 
 test("a bundle has no stock of its own: what is available is what its items allow", async () => {
@@ -166,7 +166,7 @@ test("a bundle and its item bought at once never oversell", async () => {
 
 test("editing a bundle later never moves the wrong stock", async () => {
   const r = await buy([{ slug: SET, quantity: 2 }]);
-  assert.deepEqual(await save(SET, [{ key: ROUND, quantity: 4 }]), { ok: true });
+  assert.ok((await save(SET, [{ key: ROUND, quantity: 4 }])).ok);
   await restoreOrder(db as never, r.id, "cancelled");
   assert.deepEqual([await stockOf(BAR), await stockOf(CHIP), await stockOf(ROUND)], [10, 10, 10]);
 });
@@ -184,11 +184,40 @@ test("a bundle edited while the order is written rolls the order back", async ()
   await db.batch([bundleGuard(db as never, SET, [{ slug: BAR, quantity: 3, name: "" }, { slug: CHIP, quantity: 1, name: "" }])] as never);
 });
 
+test("an unpublished item can't be bundled, and one unpublished later stops the bundle", async () => {
+  await db.prepare("UPDATE products SET status = 'draft' WHERE slug = ?1").bind(ROUND).run();
+  const refused = await save(SET, [{ key: ROUND, quantity: 1 }]);
+  assert.ok(!refused.ok && /is a draft/.test(refused.error), JSON.stringify(refused));
+  await db.prepare("UPDATE products SET status = 'draft' WHERE slug = ?1").bind(CHIP).run();
+  assert.equal((await readAllStock(db as never))[SET], 0);
+  await assert.rejects(buy([{ slug: SET, quantity: 1 }]), (e: StockError) => e.code === "unavailable");
+});
+
+test("saving a bundle reports the own stock it set to 0", async () => {
+  await db.prepare("UPDATE stock SET qty = 4 WHERE slug = ?1").bind(SET).run();
+  assert.deepEqual(await save(SET, items(2, 1)), { ok: true, droppedStock: 4 });
+});
+
+test("more of a paid order's bundle line is refused once the bundle changed", async () => {
+  const o = await paidSet(1);
+  const raise: ChangeInput = { quantities: [{ slug: SET, quantity: 2 }], add: [] };
+  assert.ok((await quoteChange(db as never, await order(o.id), raise)).ok);
+  await db.prepare("UPDATE products SET status = 'archived' WHERE slug = ?1").bind(CHIP).run();
+  const unfit = await quoteChange(db as never, await order(o.id), raise);
+  assert.ok(!unfit.ok && /can’t be sold/.test(unfit.error), JSON.stringify(unfit));
+  await db.prepare("UPDATE products SET status = 'active' WHERE slug = ?1").bind(CHIP).run();
+  assert.ok((await save(SET, [{ key: ROUND, quantity: 1 }])).ok);
+  const changed = await quoteChange(db as never, await order(o.id), raise);
+  assert.ok(!changed.ok && /has changed/.test(changed.error), JSON.stringify(changed));
+});
+
 test("staff editing an order request keeps a kept bundle line's items, and new lines take today's", async () => {
   const r = await buy([{ slug: SET, quantity: 1 }]);
-  assert.deepEqual(await save(SET, [{ key: ROUND, quantity: 1 }]), { ok: true });
-  await editReservedOrder(db as never, r.id, [{ slug: SET, quantity: 3 }, { slug: ROUND, quantity: 1 }]);
-  assert.deepEqual([await stockOf(BAR), await stockOf(CHIP), await stockOf(ROUND)], [4, 7, 9]);
+  assert.ok((await save(SET, [{ key: ROUND, quantity: 1 }])).ok);
+  // More of it would mean items the bundle no longer holds: refused, and nothing moves.
+  await assert.rejects(editReservedOrder(db as never, r.id, [{ slug: SET, quantity: 3 }]), (e: StockError) => e.code === "unavailable" && e.slug === SET);
+  await editReservedOrder(db as never, r.id, [{ slug: SET, quantity: 1 }, { slug: ROUND, quantity: 1 }]);
+  assert.deepEqual([await stockOf(BAR), await stockOf(CHIP), await stockOf(ROUND)], [8, 9, 9]);
   // Taken off and put back: it is a new line, with today's items.
   await editReservedOrder(db as never, r.id, [{ slug: ROUND, quantity: 1 }]);
   await editReservedOrder(db as never, r.id, [{ slug: SET, quantity: 2 }]);
@@ -232,6 +261,13 @@ test("a changed paid order holds the items, applies them, and dropping the chang
   await ask({ quantities: [{ slug: SET, quantity: 2 }], add: [{ slug: BAR, quantity: 1 }] });
   assert.deepEqual(await stocks(), [5, 8, 0]);
   assert.deepEqual(await cancelChange(env(), S, o.id, "owner", btc), { ok: true });
+  assert.deepEqual(await stocks(), [8, 9, 0]);
+  // The same held stock comes back when the invoice for the difference expires unpaid.
+  await ask({ quantities: [{ slug: SET, quantity: 2 }], add: [{ slug: BAR, quantity: 1 }] });
+  const inv = lastInvoice();
+  inv.status = "Expired";
+  await applyChangeInvoice(env(), S, (await pendingChange(db as never, o.id))!, inv);
+  assert.equal(await pendingChange(db as never, o.id), null);
   assert.deepEqual(await stocks(), [8, 9, 0]);
   // Down to a single bar: applies at once and the set's items go back.
   await ask({ quantities: [{ slug: SET, quantity: 0 }], add: [{ slug: BAR, quantity: 1 }] });

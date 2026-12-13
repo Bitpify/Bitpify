@@ -14,7 +14,7 @@
  * order's new worth is kept beside it (orderValue).
  */
 import { getProducts, splitKey, CURRENCY } from '../core/catalog';
-import { bundleGuard, lineStock, type Component } from '../core/bundles';
+import { bundleGuard, lineStock, sameItems, type Component } from '../core/bundles';
 import { capDiscounts, parseOrderDiscounts } from '../core/discounts';
 import { htmlCacheBump } from '../core/htmlCacheVersion';
 import { notifyOwner } from '../core/notify';
@@ -152,7 +152,7 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
   const products = await getProducts(db, extra.map((l) => l.slug));
   if (extra.length) {
     try {
-      priced = await pricedLines(db, extra, new Set(lines.map((l) => l.slug)));
+      priced = await pricedLines(db, extra);
     } catch (e) {
       if (e instanceof StockError) return fail(e.message);
       throw e;
@@ -163,6 +163,7 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
     if (p.kind !== 'physical' || p.giftCard) return fail(`${p.name} does not ship, so it can’t be added here.`);
     if (p.preorderNote) return fail(`${p.name} is a pre-order, so it can’t be added here.`);
     const line = lines.find((x) => x.slug === l.slug);
+    if (line && !sameItems(line.components ?? [], l.components)) return fail(`${p.name} has changed since this order was made, so more of it can’t be added here.`);
     if (line ? line.chosen_amount != null : p.pwyw) return fail(`The buyer names the price of ${p.name}, so more of it can’t be added here.`);
   }
 
