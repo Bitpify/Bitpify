@@ -1,0 +1,65 @@
+# Selling features
+
+How the features that touch prices, stock and money behave, and what they refuse. The [README](../README.md#features) has the overview.
+
+## Combining discounts
+
+Each discount says which others it may combine with: product discounts (amount off products, buy X get Y), order discounts and free shipping. Two apply together only when each allows the other. Product discounts come off first, at most one per cart line, then order discounts on what is left, and the total never goes below zero. A shopper can enter up to 5 codes; automatic discounts take part, and the order gets the allowed set that saves the most.
+
+## Price rules
+
+*Discounts → Price rules* lowers the price of products from a quantity up, for everyone or for the signed-in customers (verified email) in one saved segment, with an optional minimum order (gift card, subscription and pay-what-you-want lines don't count towards it). Variants of a product count together. Where several rules fit, the buyer gets the lowest price; rules don't add up, and each says whether discount codes can be used on top. Pay-what-you-want, gift card and subscription lines keep their normal price, and staff-created orders are not repriced.
+
+## Bundles
+
+A bundle is a product with its own price, made of set quantities of other products or variants: open a product and use *Make this product a bundle*. It has no stock of its own (saving it sets that count to 0): it is available as many times as its items allow, and selling one reserves them in the same transaction as the order, so a bundle and one of its items bought at the same moment cannot oversell. The product page lists the contents, order pages and packing slips show them, and each order keeps the items it was placed with, whatever the bundle holds later. Give the bundle a weight, or leave it empty to use its items' weights together.
+
+Not supported, and refused with the reason: choosing your own items, a bundle inside a bundle, a digital, gift card or pay-what-you-want bundle or item, a bundle sold as a subscription, and pre-order items (put the pre-order note on the bundle). Returns and exchanges take whole bundles. Items must be active products, so that a bundle's page never names an unpublished one. An item that is later unpublished or archived makes its bundles unavailable, and their contents are not listed. On an order made before a bundle changed, staff can lower that line or take it off, but not add more of it.
+
+## Store credit and gift cards
+
+Both are off by default. Each is a balance that pays part or all of an order; the Bitcoin invoice is for the rest, and an order covered in full is paid with no invoice.
+
+- **Store credit** (Settings → Store credit) is held by a customer account with a verified email. Only the owner adds it, up to 500.00 at a time; staff with the *Store credit and gift cards* permission can remove it. Both need a reason, and the owner can refund an order to it.
+- **Gift cards** (Settings → Gift cards): set a product's Delivery to *Gift card*. Once an order for it is fully paid, a code is emailed to the buyer, and whoever has it can pay with it at checkout, in one go or bit by bit. A card can't buy a gift card.
+- **Codes can't be read back.** Only a keyed hash of each code is stored, so a lost code is replaced from the buyer's order. Keep `PII_INDEX_KEY`: changing it voids every code.
+- **Refunds stay where they came from.** What a gift card paid goes back to that card, and what store credit paid goes back to store credit, never to bitcoin. The part paid in bitcoin is refunded in bitcoin, or to store credit if the owner chooses. Void a card before refunding its purchase.
+- **Before you turn them on:** outstanding balances are money you owe your customers. Check how to book them, and the rules on expiry and cash refunds where you sell. Neither feature has had an independent security audit.
+
+## Custom fields
+
+The owner adds fields under *Settings → Custom fields*: text, long text, number, yes/no, date or web address, for products or for collections (up to 30 of each). Staff fill them in on the product or collection page. A filled field marked *Show on the page* is listed on its storefront page; the theme editor's *Custom field* section places one field wherever you want it in the product or collection template. Product fields are also columns `field:<key>` in the product CSV export and import. A web address must be `https://`, `http://` or a path of your shop. Names and values are not translated, and everything in them is public once shown.
+
+## Backorders
+
+Give a product or variant a ship date under *Admin → Inventory*, or in the product CSV (`backorder_date`, `YYYY-MM-DD`), and it keeps selling when its stock reaches zero. An empty or past date turns it off, which is the default. Digital products and gift cards can't be backordered. Neither can a bundle: it sells only what its items have in stock, even when one of them takes backorders on its own.
+
+- **What buyers see:** an *On backorder* note with the date on the product page, in the cart, at checkout, on the order page and in the order emails. If an item went on backorder or its date changed while they were shopping, checkout asks them to look again before the order is placed. It checks the date, not the count: with the same date, more units may be backordered than the page showed.
+- **Stock:** it never goes below zero. The order records how many units it is waiting for. When stock comes in, it is set aside for waiting orders first (paid ones, then the oldest) before anyone else can buy it. The *Waiting* column on the Inventory page shows what is still owed.
+- **Orders:** staff see which units are waiting. The shop does not hold back shipping, so check the order before you mark it shipped. The items of a paid order with a backorder can't be changed. Staff orders, exchanges and subscription renewals may also backorder.
+- **Programs:** your own checkout must send the date it showed as `lines[].backorder`, otherwise a backorder is refused with `409 backorder_changed`.
+
+## Admin API
+
+Off until the owner turns it on under *Settings → API access*. A token can read or write products and inventory and read orders (without any buyer data), expires after at most a year, is shown once and can be revoked. It cannot reach settings, staff, secrets, customers, refunds, store credit or gift cards. See [docs/api.md](api.md).
+
+## Exchanges
+
+On a shipped order (a pickup order once collected), *Returns → Exchange* swaps returned items for other variants or products. Check the price, then confirm. The replacement becomes its own order: stock is held at once, it ships and tracks like any order, and shipping on it is free.
+
+- **The value of a returned item is what the buyer paid for it**: after the order's discount, VAT included, without shipping or tip. Replacements are priced at today's prices. The owner can tick *Waive any price difference*, for example for a size swap of an item bought with a discount.
+- **Equal or cheaper:** only the owner can confirm it, because there is nothing to pay and the replacement can ship before the returned items are back. It is then ready to ship and the buyer is emailed. A difference stays refundable on the original order; send it with *Refunds* (OpenTill: from your own wallet).
+- **Dearer:** the buyer gets a Bitcoin invoice for the difference. The replacement cannot ship until it is paid. If it expires unpaid, the order closes, its stock goes back and the exchange counts as never made.
+- **Returned items:** mark them *Items received* and choose whether they go back in stock. To undo an exchange, cancel the replacement order before it ships.
+
+Not covered: digital items, an order that is itself a replacement, orders not fully shipped, and orders whose buyer details were already erased (30 days after delivery).
+
+## Changing a paid order
+
+Before anything of a paid order has shipped, the owner can add, remove or swap its lines: *Change items* on the order page. Check the price, then confirm.
+
+- **Prices:** lines already on the order keep the price the buyer paid, also when you raise their quantity; added products use today's price. An order with a discount can't be changed, because it doesn't record which line the discount came off. Shipping and any tip stay as they are.
+- **Equal or cheaper:** items, stock and totals change at once. The difference is owed to the buyer: the order page shows it and pre-fills *Refunds* with it (to Bitcoin, store credit or a gift card as for any refund). Nothing is sent by itself.
+- **Dearer:** the extra stock is held and the buyer is emailed a second Bitcoin invoice for the difference. The order cannot ship until it is paid, and the items change only then. If the invoice expires, or you cancel the change, the order stays as it was. Money that arrives on a dropped invoice is listed under *Payment issues*.
+
+Not supported, and refused with the reason: shipped or partly shipped orders; orders with a refund, return or open payment issue; pre-orders, subscription orders, exchange replacements; digital items and gift cards; adding pay-what-you-want items; a difference under 1.00; a higher total on an order paid fully with store credit or a gift card, or with a payment app that holds invoices for manual approval. The VAT rate and shipping price are not re-quoted, and no outbound webhook is sent for a change.

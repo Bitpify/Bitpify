@@ -8,19 +8,19 @@
   </picture>
 </a>
 
-<h3>The all-in-one, Bitcoin-only store</h3>
+<h3>A complete shop that takes only Bitcoin</h3>
 
 <p>
   Storefront, checkout, customer accounts and admin in one Cloudflare Worker.<br>
-  Paid on-chain to your own BTCPay Server. No card processor, no custodian.
+  Paid on-chain to your own BTCPay Server or OpenTill. No card processor, no custodian.
 </p>
 
 <p>
   <a href="LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-F7931A?style=flat-square"></a>
   <a href="https://github.com/Bitpify/Bitpify/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Bitpify/Bitpify/ci.yml?branch=main&label=CI&style=flat-square"></a>
   <a href="https://github.com/Bitpify/Bitpify/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/Bitpify/Bitpify/codeql.yml?branch=main&label=CodeQL&style=flat-square"></a>
-  <a href="package.json"><img alt="Version 1.4.1" src="https://img.shields.io/badge/version-1.4.1-3f3f46?style=flat-square"></a>
-  <a href="#known-limits"><img alt="Status: 1.0, independent audit pending" src="https://img.shields.io/badge/status-1.0_·_audit_pending-EAB308?style=flat-square"></a>
+  <a href="package.json"><img alt="Version 1.5.0" src="https://img.shields.io/badge/version-1.5.0-3f3f46?style=flat-square"></a>
+  <a href="#known-limits"><img alt="Status: independent audit pending" src="https://img.shields.io/badge/status-audit_pending-EAB308?style=flat-square"></a>
   <a href="SECURITY.md"><img alt="Security policy" src="https://img.shields.io/badge/security-policy-22C55E?style=flat-square"></a>
   <a href="#how-it-works"><img alt="Runs on Cloudflare Workers" src="https://img.shields.io/badge/runs_on-Cloudflare_Workers-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white"></a>
   <a href="#how-it-works"><img alt="Payments: Bitcoin on-chain" src="https://img.shields.io/badge/payments-Bitcoin_on--chain-F7931A?style=flat-square&logo=bitcoin&logoColor=white"></a>
@@ -50,16 +50,19 @@
 
 ---
 
-Bitpify is an open source Bitcoin store for merchants who only take Bitcoin, with everything a real shop needs built in. Customers pay on-chain through your own [BTCPay Server](https://btcpayserver.org/). The whole shop (storefront, checkout, customer accounts and admin) runs as one [Cloudflare Workers](https://workers.cloudflare.com/) app on D1 and R2, and you can read, change and run all of it under the AGPL-3.0.
+Bitpify is an open source online shop for merchants who sell for Bitcoin only. One [Cloudflare Workers](https://workers.cloudflare.com/) app gives you the storefront, checkout, customer accounts and admin on D1 and R2. Buyers pay on-chain to your own [BTCPay Server](https://btcpayserver.org/) or OpenTill, so the money never passes through anyone else. All of it is AGPL-3.0: read it, change it, run it.
 
 <table>
 <tr>
-<td width="25%" valign="top"><b>You hold the money</b><br>Payments go to your BTCPay Server and your wallet. No card processor, no custodian, no Lightning by design.</td>
-<td width="25%" valign="top"><b>A complete shop</b><br>Catalog, digital products, subscriptions, orders, email, reviews, discounts, shipping, VAT and a live theme editor, with no plugins to bolt on.</td>
+<td width="25%" valign="top"><b>You hold the money</b><br>Payments go to your own wallet. No card processor, no custodian, no Lightning by design.</td>
+<td width="25%" valign="top"><b>Everything is included</b><br>Catalog, bundles, subscriptions, discounts, wholesale prices, returns, email, VAT and a theme editor. No plugins.</td>
 <td width="25%" valign="top"><b>Private by default</b><br>Customer details are encrypted before they reach the database and erased on a schedule. Analytics use no cookies.</td>
 <td width="25%" valign="top"><b>Yours to run</b><br>Self-host it on your own Cloudflare account for free, or wait for managed hosting. Same code, nothing held back.</td>
 </tr>
 </table>
+
+> [!IMPORTANT]
+> Bitpify has **not had an independent security audit**. That includes store credit, gift cards, discounts and paid-order changes, which handle your money. Internal reviews, tests and a [threat model](docs/threat-model.md) are no substitute: decide with that in mind.
 
 ## Start here
 
@@ -87,169 +90,47 @@ Open <http://127.0.0.1:8787> for the shop. The admin is at <http://127.0.0.1:878
 
 ## Features
 
-Everything below ships in the box and is covered by the test suite. [CHANGELOG.md](CHANGELOG.md) has the detail behind each line.
+Everything below ships in the box and is covered by the test suite. Parts that handle money or open access are off until you turn them on or set them up.
 
 > [!NOTE]
-> **On `main`, not yet in a release:** collection filters, [discounts that combine](#combining-discounts), [exchanges](#exchanges), [store credit and gift cards](#store-credit-and-gift-cards) (both off until you turn them on), [changes to a paid order](#changing-a-paid-order), [custom fields](#custom-fields), an admin API (off until you turn it on), a product feed (off until you turn it on), header sub-links, a contact form, [price breaks and wholesale prices](#price-rules) and [product bundles](#bundles). Upgrading needs migrations 0058 to 0061, 0065 to 0068 and 0070; see [CHANGELOG.md](CHANGELOG.md).
+> **New in 1.5:** [product bundles, backorders](docs/selling.md#bundles), [price breaks and wholesale prices](docs/selling.md#price-rules), [discounts that combine](docs/selling.md#combining-discounts), [store credit and gift cards](docs/selling.md#store-credit-and-gift-cards), [exchanges](docs/selling.md#exchanges), [changes to a paid order](docs/selling.md#changing-a-paid-order), collection filters, custom fields, an admin API, a product feed and a contact form. Upgrading needs migrations; see [CHANGELOG.md](CHANGELOG.md).
 
-> [!NOTE]
-> **New in 1.4:** sell in up to seven languages (off until you turn one on), each at its own addresses, with your content translated by hand or drafted by Google Cloud Translation. 1.4.1 adds a monthly limit on those drafts. See [docs/i18n.md](docs/i18n.md) and the [CHANGELOG](CHANGELOG.md).
+### Sell
 
-<table>
-<tr>
-<td width="50%" valign="top">
+| | |
+|---|---|
+| **Catalog** | Up to 3 options per product, each variant with its own price, stock, SKU and photo. Digital downloads and licence keys. Collections by hand or by rule. [Custom fields](docs/selling.md#custom-fields). CSV import and export. |
+| **Stock** | Held while an invoice is open and never below zero. [Bundles](docs/selling.md#bundles) share their items' stock. [Backorders](docs/selling.md#backorders) with a ship date, and pre-order notes. |
+| **Prices** | BTC first with your currency underneath, or fixed BTC prices. Pay what you want, compare-at price, cost per item. [Price breaks and wholesale](docs/selling.md#price-rules) for everyone or a customer segment. |
+| **Discounts and balances** | Codes and automatic discounts: amount off, buy X get Y, free shipping, and [combinations you allow](docs/selling.md#combining-discounts). [Store credit and gift cards](docs/selling.md#store-credit-and-gift-cards). Subscribe and save, one Bitcoin invoice per renewal. |
 
-**🛍️ Storefront**
+### Get paid and ship
 
-- Home, shop grid, collections, product pages, blog and pages, with header sub-links
-- Filter by price, options and stock, with no JavaScript needed
-- Search across products, collections, pages and posts, and a contact form that stores nothing
-- Cart page or slide-in drawer, with discount codes
-- Prices in BTC first with your currency underneath, or fixed BTC prices
-- A password page while you build
+| | |
+|---|---|
+| **Payments** | On-chain to your OpenTill or BTCPay Server. Underpaid, overpaid, paid twice or late each have a one-click fix. Refunds from the order page (BTCPay), or from your own wallet (OpenTill). |
+| **Orders** | Tags, saved views, bulk actions, draft orders, partial shipments, packing slips and invoices. [Change a paid order](docs/selling.md#changing-a-paid-order) before it ships. |
+| **Returns** | Returns with restock and refund, and [exchanges](docs/selling.md#exchanges) that invoice the difference for a dearer item. |
+| **Shipping and taxes** | Zones with flat, free-over and weight-based rates, pickup and parcel lockers. Live tracking for Nova Poshta, DHL, InPost and Ukrposhta. VAT per country. |
 
-</td>
-<td width="50%" valign="top">
+### Reach buyers
 
-**🎨 Theme editor**
+| | |
+|---|---|
+| **Storefront** | Home, collections, product pages, blog and pages. Search, and filters by price, options and stock that work without JavaScript. A contact form that stores nothing. |
+| **Theme editor** | Live preview, private drafts, version history, 26 self-hosted fonts and ready-made sections. Two built-in themes: Shop and Launch. |
+| **Languages** | English plus French, German, Spanish, Portuguese, Italian and Ukrainian (the six are beta), each at its own addresses. Optional machine-translated drafts. [Details](docs/i18n.md). |
+| **Discovery** | Canonical links, structured data, sitemap, redirects and optional [page caching](docs/html-caching.md). Optional [product feed](docs/product-feed.md) and read-only [catalog for AI shopping agents](docs/ucp.md). |
+| **Marketing** | Block-built email campaigns and automations with no open pixel, abandoned-checkout recovery, product reviews. |
 
-- Live editor with desktop, mobile and full-screen preview
-- Private drafts; every published version can be restored
-- Colour schemes, 26 self-hosted fonts, a styled cart and checkout
-- Sections: hero, slideshow, video, FAQ, contact form, pricing, stats and more
-- Built-in themes: Shop and Launch
+### Run it safely
 
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-**🌍 Languages**
-
-- English plus French, German, Spanish, Portuguese, Italian and Ukrainian, off until you turn one on
-- The six are beta: drafted by Claude, awaiting a native speaker's review
-- Each language at its own addresses (`/fr/shop`); emails in the shopper's language
-- Translate products, collections, pages, blog and policies
-- Optional Google Cloud Translation drafts, with a monthly limit · [docs/i18n.md](docs/i18n.md)
-
-</td>
-<td width="50%" valign="top">
-
-**🔎 Search engines and discovery**
-
-- Server-rendered pages with canonical links and structured data
-- A sitemap and hreflang links for every language
-- Search titles and descriptions per product, collection, page and post
-- A redirects manager, and optional page caching ([docs](docs/html-caching.md))
-- Optional read-only catalog for AI shopping agents, UCP ([docs](docs/ucp.md))
-- Optional product feed for shopping services ([docs](docs/product-feed.md))
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-**📦 Catalog and inventory**
-
-- Up to 3 options per product; each variant has its own price, stock, SKU and photo
-- Digital products: download limits and licence keys
-- [Product bundles](#bundles): fixed sets at their own price, sharing their items' stock
-- Pre-orders, pay what you want, compare-at price and cost per item
-- [Backorders](#backorders): keep selling at zero stock, with a ship date
-- Collections by hand or by rule (tag, type, price, stock)
-- Custom fields of your own on products and collections
-- Optional admin API for your own programs, with scoped, expiring tokens ([docs](docs/api.md))
-- Available and Committed stock, CSV import and export
-
-</td>
-<td width="50%" valign="top">
-
-**₿ Bitcoin payments**
-
-- On-chain to your own OpenTill or BTCPay Server, connected and tested in Settings
-- Stock held while the invoice is open, released if it expires
-- Underpaid, overpaid, paid twice or late: a one-click fix each
-- Refunds from the order page (BTCPay pull payments; OpenTill: from your wallet)
-- Transaction id kept per order, with an optional explorer link
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-**🧾 Orders and fulfilment**
-
-- Badges, tabs, tags, saved views and bulk actions
-- Draft orders, and edit a request before you invoice it
-- Partial shipments, tracking per parcel, packing slips and invoices
-- Returns with restock and refund, and [exchanges](#exchanges) with a new invoice for a dearer item
-- [Change the items of a paid order](#changing-a-paid-order) before it ships
-- Order emails at every step, with wording you can change
-
-</td>
-<td width="50%" valign="top">
-
-**🚚 Shipping and taxes**
-
-- Zones with flat, free-over and weight-based rates
-- Pickup (address shown once paid) and parcel lockers
-- Live tracking for Nova Poshta, DHL, InPost and Ukrposhta; links for any carrier
-- VAT per country: none, included or added at checkout
-- Phone rule per zone; digital-only carts skip the address
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-**👤 Customers and accounts**
-
-- Sign in with a password or an emailed code, optional two-step
-- Order history, tracking, buy again, returns and saved addresses
-- Shoppers can download their data or delete their account
-- Customer notes, tags, saved segments, CSV import and export
-- Product reviews with verified buyers and moderation (off by default)
-
-</td>
-<td width="50%" valign="top">
-
-**💌 Selling and marketing**
-
-- Discount codes and automatic discounts: amount off, buy X get Y, free shipping, and [combinations you allow](#combining-discounts)
-- [Store credit and gift cards](#store-credit-and-gift-cards), off until you turn them on
-- Subscribe and save: every renewal gets its own Bitcoin invoice
-- [Quantity price breaks and wholesale prices](#price-rules) for everyone or a customer segment
-- Bitpify Email: block-built campaigns, scheduling and automations
-- Click counts with no open pixel; bounces unsubscribe automatically
-- Abandoned-checkout recovery, by hand or automatically
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-**🔐 Security and privacy**
-
-- Names, emails, addresses and phones sealed (X25519, AES-256-GCM)
-- Erased 30 days after delivery; every view or export is logged
-- Cloudflare Access, passkeys or authenticator codes, breach-checked passwords
-- A strict content security policy with no inline scripts
-- Order limits per item, email and IP; fails closed without its keys
-
-</td>
-<td width="50%" valign="top">
-
-**🧰 Team and operations**
-
-- Staff access per area; refunds stay with the owner
-- An owner-only activity log of every change
-- Analytics with no cookies: visitors, sales in BTC, funnel, top products
-- Signed webhooks, and alerts on ntfy or Telegram
-- Managed-hosting switches: claim link, forced two-step, suspend, health check
-
-</td>
-</tr>
-</table>
+| | |
+|---|---|
+| **Accounts** | Password or emailed code with optional two-step; order history, returns, saved addresses; shoppers can download or delete their data. |
+| **Privacy and security** | Buyer details sealed and erased on schedule, a strict content security policy, passkeys, breach-checked passwords, order limits. [More](#security-and-privacy). |
+| **Team and operations** | Staff access per area, owner-only refunds and activity log, cookie-free analytics, signed webhooks, ntfy and Telegram alerts. |
+| **Your own programs** | Optional [admin API](docs/api.md) with scoped tokens that expire. |
 
 ## Screenshots
 
@@ -404,68 +285,6 @@ Replacing an invoice marks the previous one Invalid in BTCPay first, so the buye
 
 </details>
 
-### Combining discounts
-
-Each discount says which others it may combine with: product discounts (amount off products, buy X get Y), order discounts and free shipping. Two apply together only when each allows the other. Product discounts come off first, at most one per cart line, then order discounts on what is left, and the total never goes below zero. A shopper can enter up to 5 codes; automatic discounts take part, and the order gets the allowed set that saves the most.
-
-### Price rules
-
-*Discounts → Price rules* lowers the price of products from a quantity up, for everyone or for the signed-in customers (verified email) in one saved segment, with an optional minimum order (gift card, subscription and pay-what-you-want lines don't count towards it). Variants of a product count together. Where several rules fit, the buyer gets the lowest price; rules don't add up, and each says whether discount codes can be used on top. Pay-what-you-want, gift card and subscription lines keep their normal price, and staff-created orders are not repriced.
-
-### Bundles
-
-A bundle is a product with its own price, made of set quantities of other products or variants: open a product and use *Make this product a bundle*. It has no stock of its own (saving it sets that count to 0): it is available as many times as its items allow, and selling one reserves them in the same transaction as the order, so a bundle and one of its items bought at the same moment cannot oversell. The product page lists the contents, order pages and packing slips show them, and each order keeps the items it was placed with, whatever the bundle holds later. Give the bundle a weight, or leave it empty to use its items' weights together.
-
-Not supported, and refused with the reason: choosing your own items, a bundle inside a bundle, a digital, gift card or pay-what-you-want bundle or item, a bundle sold as a subscription, and pre-order items (put the pre-order note on the bundle). Returns and exchanges take whole bundles. Items must be active products, so that a bundle's page never names an unpublished one. An item that is later unpublished or archived makes its bundles unavailable, and their contents are not listed. On an order made before a bundle changed, staff can lower that line or take it off, but not add more of it.
-
-### Store credit and gift cards
-
-Both are off by default. Each is a balance that pays part or all of an order; the Bitcoin invoice is for the rest, and an order covered in full is paid with no invoice.
-
-- **Store credit** (Settings → Store credit) is held by a customer account with a verified email. Only the owner adds it, up to 500.00 at a time; staff with the *Store credit and gift cards* permission can remove it. Both need a reason, and the owner can refund an order to it.
-- **Gift cards** (Settings → Gift cards): set a product's Delivery to *Gift card*. Once an order for it is fully paid, a code is emailed to the buyer, and whoever has it can pay with it at checkout, in one go or bit by bit. A card can't buy a gift card.
-- **Codes can't be read back.** Only a keyed hash of each code is stored, so a lost code is replaced from the buyer's order. Keep `PII_INDEX_KEY`: changing it voids every code.
-- **Refunds stay where they came from.** What a gift card paid goes back to that card, and what store credit paid goes back to store credit, never to bitcoin. The part paid in bitcoin is refunded in bitcoin, or to store credit if the owner chooses. Void a card before refunding its purchase.
-- **Before you turn them on:** outstanding balances are money you owe your customers. Check how to book them, and the rules on expiry and cash refunds where you sell. Neither feature has had an independent security audit.
-
-### Custom fields
-
-The owner adds fields under *Settings → Custom fields*: text, long text, number, yes/no, date or web address, for products or for collections (up to 30 of each). Staff fill them in on the product or collection page. A filled field marked *Show on the page* is listed on its storefront page; the theme editor's *Custom field* section places one field wherever you want it in the product or collection template. Product fields are also columns `field:<key>` in the product CSV export and import. A web address must be `https://`, `http://` or a path of your shop. Names and values are not translated, and everything in them is public once shown.
-
-### Backorders
-
-Give a product or variant a ship date under *Admin → Inventory*, or in the product CSV (`backorder_date`, `YYYY-MM-DD`), and it keeps selling when its stock reaches zero. An empty or past date turns it off, which is the default. Digital products and gift cards can't be backordered. Neither can a bundle: it sells only what its items have in stock, even when one of them takes backorders on its own.
-
-- **What buyers see:** an *On backorder* note with the date on the product page, in the cart, at checkout, on the order page and in the order emails. If an item went on backorder or its date changed while they were shopping, checkout asks them to look again before the order is placed. It checks the date, not the count: with the same date, more units may be backordered than the page showed.
-- **Stock:** it never goes below zero. The order records how many units it is waiting for. When stock comes in, it is set aside for waiting orders first (paid ones, then the oldest) before anyone else can buy it. The *Waiting* column on the Inventory page shows what is still owed.
-- **Orders:** staff see which units are waiting. The shop does not hold back shipping, so check the order before you mark it shipped. The items of a paid order with a backorder can't be changed. Staff orders, exchanges and subscription renewals may also backorder.
-- **Programs:** your own checkout must send the date it showed as `lines[].backorder`, otherwise a backorder is refused with `409 backorder_changed`.
-
-### Admin API
-
-Off until the owner turns it on under *Settings → API access*. A token can read or write products and inventory and read orders (without any buyer data), expires after at most a year, is shown once and can be revoked. It cannot reach settings, staff, secrets, customers, refunds, store credit or gift cards. See [docs/api.md](docs/api.md).
-
-### Exchanges
-
-On a shipped order (a pickup order once collected), *Returns → Exchange* swaps returned items for other variants or products. Check the price, then confirm. The replacement becomes its own order: stock is held at once, it ships and tracks like any order, and shipping on it is free.
-
-- **The value of a returned item is what the buyer paid for it**: after the order's discount, VAT included, without shipping or tip. Replacements are priced at today's prices. The owner can tick *Waive any price difference*, for example for a size swap of an item bought with a discount.
-- **Equal or cheaper:** only the owner can confirm it, because there is nothing to pay and the replacement can ship before the returned items are back. It is then ready to ship and the buyer is emailed. A difference stays refundable on the original order; send it with *Refunds* (OpenTill: from your own wallet).
-- **Dearer:** the buyer gets a Bitcoin invoice for the difference. The replacement cannot ship until it is paid. If it expires unpaid, the order closes, its stock goes back and the exchange counts as never made.
-- **Returned items:** mark them *Items received* and choose whether they go back in stock. To undo an exchange, cancel the replacement order before it ships.
-
-Not covered: digital items, an order that is itself a replacement, orders not fully shipped, and orders whose buyer details were already erased (30 days after delivery).
-
-### Changing a paid order
-
-Before anything of a paid order has shipped, the owner can add, remove or swap its lines: *Change items* on the order page. Check the price, then confirm.
-
-- **Prices:** lines already on the order keep the price the buyer paid, also when you raise their quantity; added products use today's price. An order with a discount can't be changed, because it doesn't record which line the discount came off. Shipping and any tip stay as they are.
-- **Equal or cheaper:** items, stock and totals change at once. The difference is owed to the buyer: the order page shows it and pre-fills *Refunds* with it (to Bitcoin, store credit or a gift card as for any refund). Nothing is sent by itself.
-- **Dearer:** the extra stock is held and the buyer is emailed a second Bitcoin invoice for the difference. The order cannot ship until it is paid, and the items change only then. If the invoice expires, or you cancel the change, the order stays as it was. Money that arrives on a dropped invoice is listed under *Payment issues*.
-
-Not supported, and refused with the reason: shipped or partly shipped orders; orders with a refund, return or open payment issue; pre-orders, subscription orders, exchange replacements; digital items and gift cards; adding pay-what-you-want items; a difference under 1.00; a higher total on an order paid fully with store credit or a gift card, or with a payment app that holds invoices for manual approval. The VAT rate and shipping price are not re-quoted, and no outbound webhook is sent for a change.
-
 ## Security and privacy
 
 - **Encrypted at rest.** Names, emails, addresses and phones are sealed (X25519, HKDF-SHA256, AES-256-GCM, a fresh key per record, bound to its table and row) before they reach D1. Emails get an HMAC blind index, so no plaintext address is stored.
@@ -599,7 +418,7 @@ Route only `/admin*`, `/account*` and `/api/cms/*` to the Worker. Your checkout 
 | `400 invalid` + `field` | A field failed validation. `lines.slug` means the product isn't for sale |
 | `403 turnstile_failed` | The bot check failed |
 | `409 out_of_stock` + `slug` | Not enough stock; nothing was reserved |
-| `409 backorder_changed` + `slug`, `stock`, `backorder` | Part of the order would be [backordered](#backorders) and `lines[].backorder` did not carry that date; show `backorder` to the buyer and send it again. Nothing was reserved |
+| `409 backorder_changed` + `slug`, `stock`, `backorder` | Part of the order would be [backordered](docs/selling.md#backorders) and `lines[].backorder` did not carry that date; show `backorder` to the buyer and send it again. Nothing was reserved |
 | `429 too_many_open_orders` | This email already has the maximum number of unpaid orders |
 | `429 rate_limited` | This IP placed the maximum number of orders in the last hour |
 | `503 not_configured` | The encryption keys, Turnstile or the database aren't set up |
@@ -673,26 +492,29 @@ docs/                threat model, settings map, managed hosting, admin design r
 
 ## Roadmap
 
-Bitpify **1.0** is feature-complete for a small shop, reviewed internally (including a comparison with industry account-security practice) and tested against a real BTCPay Server. It has not had an independent human security audit yet, so until that is done, run it on a real shop at your own risk.
+**1.5.0** is the current release. What each version added is in [CHANGELOG.md](CHANGELOG.md).
 
-**Shipped since 1.0:** OpenTill and BTCPay Server as payment apps, and invoices held for your approval in OpenTill (1.1); the privacy shipping kit, pay what you want and tips (1.2); page caching and the UCP product catalog for AI shopping agents, both off by default (1.3); the multi-language storefront, translations and machine translation (1.4). Details in [CHANGELOG.md](CHANGELOG.md).
+**Next**
 
-**Still open**
+- [ ] Stock in several locations
+- [ ] Shipping labels and live carrier rates
+- [ ] Deeper taxes, including VAT reverse charge for businesses
+- [ ] Deeper reports, and more than 100 variants per product
+- [ ] Point of sale
+- [ ] An importer for products, customers and redirects from another shop
 
-- [ ] Lawyer review of the contributor agreement and the trademark policy, then switch the CLA bot on ([CLA.md](CLA.md), [TRADEMARKS.md](TRADEMARKS.md))
-- [ ] Accessibility: a screen-reader pass (NVDA, VoiceOver) on the storefront, checkout and admin. Contrast, focus rings and keyboard paths are checked by tests since 1.3.0.
-- [ ] Human security audit of payments, the BTCPay webhook, admin sign-in and customer-data encryption, then fixes
+**Also planned**
 
-**On `main`, for the next release:** collection filters, combining discounts, exchanges, store credit, gift cards, changes to a paid order, custom fields, the admin API, the product feed, price breaks and wholesale prices, product bundles, header sub-links, the contact form and backorders.
+- [ ] Translated product options, variant names and theme text, then native-speaker reviews of the six beta languages
+- [ ] Product modifiers and pre-order deposits
+- [ ] Cart, checkout and orders in the Universal Commerce Protocol (only the read-only catalog exists)
+- [ ] **Bitpify.com managed hosting**. Self-hosting stays free and AGPL.
 
-**Planned**
+**Before we call it audited**
 
-- [ ] More languages work (1.4.2): translated product options and variant names, and theme section text you wrote; then native-speaker reviews to take the six beta languages out of beta (the multi-language storefront itself shipped in 1.4.0)
-- [ ] Product modifiers and pre-order deposits (pre-order notes, such as “Ships in March 2027”, already exist)
-- [ ] The rest of the Universal Commerce Protocol (UCP): cart, checkout and orders for AI shopping agents. Only the read-only catalog is built (1.3.0); agents send the buyer to the product page to pay.
-- [ ] **Bitpify.com managed hosting** for merchants who do not want to run their own Cloudflare account. Self-hosting stays free and AGPL.
-
-Everything already shipped is in [CHANGELOG.md](CHANGELOG.md).
+- [ ] Independent security audit of payments, the webhook, admin sign-in, money features and customer-data encryption
+- [ ] Screen-reader pass (NVDA, VoiceOver); contrast, focus and keyboard paths are already tested
+- [ ] Lawyer review of the contributor agreement and trademark policy ([CLA.md](CLA.md), [TRADEMARKS.md](TRADEMARKS.md))
 
 <details>
 <summary id="known-limits"><b>Known limits</b></summary>

@@ -78,7 +78,7 @@ A product has `slug`, `name`, `status`, `kind` (`physical`, `digital`, `gift_car
 ```
 
 - Prices are from 1 to 100000000; `compare_at_price_cents` is higher than the price, or `null`. A product with variants is priced under `variants`.
-- A [custom field](../README.md#custom-fields) is checked as in the admin; `null` or `""` clears it.
+- A [custom field](selling.md#custom-fields) is checked as in the admin; `null` or `""` clears it.
 - With `if_updated_at`, the change is made only if the product has not changed since you read it (else 409).
 - An unknown field is refused, so a typing mistake does not pass silently. One wrong value refuses the whole request.
 - The answer is the product and `changed`, the list of what moved.
@@ -93,7 +93,7 @@ Only in the admin: creating and deleting products, options, photos, files, tags,
 | `GET /inventory/{key}` | `inventory:read` |
 | `PATCH /inventory/{key}` | `inventory:write` |
 
-The `key` is the product slug, or `slug:variantid` for a variant. `available` is what is in stock and free to order now: units held by unpaid orders are already taken off. An item that may be [backordered](../README.md#backorders) also has `backorder_date`; it can be ordered beyond `available`. The date is set in the admin, not here. After a change, `available` is what is left once waiting backorders have taken their units.
+The `key` is the product slug, or `slug:variantid` for a variant. `available` is what is in stock and free to order now: units held by unpaid orders are already taken off. An item that may be [backordered](selling.md#backorders) also has `backorder_date`; it can be ordered beyond `available`. The date is set in the admin, not here. After a change, `available` is what is left once waiting backorders have taken their units.
 
 Change it in one of two ways:
 
