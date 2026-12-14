@@ -22,7 +22,7 @@ Stock never goes below zero. An order cannot take more units than are available,
 3. Change the **Available** number.
 4. Choose **Save**.
 
-A row with a low number is outlined in amber when it is at or below the low-stock threshold. The default threshold is 3. You can change it under Settings, in **Store details**, as **Low-stock alert at**.
+A row with a low number is outlined in amber when it is at or below the low-stock threshold. The default threshold is 5. You can change it under Settings, in **Store details**, as **Low-stock alert at**.
 
 If a checkout reserves units while you are editing, that row is not saved. The page says so. Reload the page and enter the number again.
 

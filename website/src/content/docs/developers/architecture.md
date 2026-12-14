@@ -3,13 +3,13 @@ title: Architecture
 description: How the Bitpify code is laid out, how a request is routed, what runs on the schedule, and which outside services the shop talks to.
 ---
 
-Bitpify is one Cloudflare Worker. It uses Hono for routes, a D1 database for data, and optional R2 and Cloudflare Images bindings for photos. The code is licensed under AGPL-3.0-only, as the file headers and `LICENSE` state.
+Bitpify is one Cloudflare Worker. It uses Hono for routes, a D1 database for data, and optional R2 and Cloudflare Images bindings for photos. The code is licensed under AGPL-3.0-only, as the file headers and `package.json` state. `LICENSE` holds the licence text.
 
 ## Code layout
 
 | Folder | Holds |
 |---|---|
-| `src/core/` | Pure logic with no I/O: pricing, webhook bodies and signatures, the product feed, UCP shapes, filters, and so on. |
+| `src/core/` | The shop's rules and shapes: pricing, webhook signing, the product feed, UCP, filters. Some modules also query D1. |
 | `src/lib/` | Code that touches the outside world: the database, BTCPay, mail, webhook delivery, tracking, tokens and sessions |
 | `src/routes/` | HTTP handlers: `shop.tsx`, `account.tsx`, `admin/`, `api.ts`, `adminApi.ts`, `ucp.ts`, `productFeed.ts` |
 | `src/views/` | Server-rendered pages (JSX) |
@@ -19,7 +19,7 @@ Bitpify is one Cloudflare Worker. It uses Hono for routes, a D1 database for dat
 | `store.config.ts` | Settings for one shop. See [Configuration](/developers/configuration/). |
 | `test/` | Unit and end-to-end tests |
 
-The rule that matters most: business rules go in `core/`, and anything that talks to D1 or an outside service goes in `lib/`. A deployment's own changes belong outside `core/`.
+The aim is that business rules go in `core/` and anything that talks to D1 or an outside service goes in `lib/`, though some `core/` modules query D1 today. A deployment's own changes belong outside `core/`.
 
 ## Money and time
 
@@ -27,7 +27,7 @@ Every amount is an integer in minor units. Nothing is stored as a float. Times a
 
 ## How a request is routed
 
-`src/index.tsx` builds the app. The order matters:
+`src/index.tsx` builds the app. Global middleware first handles language prefixes, settings, the theme and page caching. Then the order matters:
 
 1. `/health` checks that the database answers.
 2. Webhooks from BTCPay (`/api/cms/btcpay/webhook`) and from the mail provider (`/api/cms/email/webhook`) are answered before the shop's password and suspension checks.
@@ -59,7 +59,7 @@ The hourly retention job deletes old access logs, activity logs and API request 
 | Resend | Sending email, and bounce and complaint events | `/api/cms/email/webhook` |
 | Cloudflare Access | Protects `/admin`. The Worker verifies its token. | None |
 | Cloudflare Turnstile | Checks checkout, sign-up and password reset | None |
-| Parcel trackers: Nova Poshta, DHL, Ukrposhta | Live tracking, optional | None |
+| Parcel trackers: Nova Poshta, DHL, InPost, Ukrposhta | Live tracking, optional | None |
 | Google Cloud Translation | Machine translation drafts, optional | None |
 
 The two webhook endpoints above exist to receive events from those services. They are not a public API for your code.

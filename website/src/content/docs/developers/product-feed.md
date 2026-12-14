@@ -44,7 +44,7 @@ Prices are written in the store currency only.
 
 - Stock of zero or less is `backorder` when the item has a ship date, and `out_of_stock` otherwise.
 - An item with no stock row counts as `out_of_stock`. The shop could not sell it, so it is never shown as in stock.
-- A preorder note gives `preorder`. Anything else is `in_stock`.
+- Otherwise, a preorder note gives `preorder` and anything else is `in_stock`. An item at zero stock is never `preorder`.
 
 ## Access and limits
 
