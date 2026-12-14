@@ -16,6 +16,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 - **Deploy to Cloudflare template:** the form asks only for the six generated keys. The shop saves its address when the owner account is created; the sender is set in the admin and the Turnstile keys in the Cloudflare dashboard. Controlled by `SETUP_AFTER_DEPLOY=1`, which is off everywhere else.
 - Every page now starts with `<!DOCTYPE html>`, so browsers lay it out in standards mode instead of quirks mode.
 - Storefront pages without the bot check now enforce Trusted Types: the browser refuses HTML written from strings there.
+- Docs site: `css-what` is pinned to 8.1.0 or later, which closes three advisories in a build-time dependency. The shop does not use it.
 
 ## 1.5.0 — 2026-12-14
 
