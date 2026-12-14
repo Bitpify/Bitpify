@@ -48,10 +48,10 @@ Set them with `npx wrangler secret put NAME`. Never put them in a file in the re
 | Secret | Needed |
 |---|---|
 | `PII_SEAL_PRIVATE_KEY`, `PII_INDEX_KEY` | Yes. Without them and the public key, the Worker refuses requests rather than handle plain customer data. |
-| `PASSWORD_PEPPER` | Yes. Used for password hashes and to seal webhook signing secrets. Changing it breaks both. |
+| `PASSWORD_PEPPER` | Yes. Used for password hashes and to seal webhook signing secrets and keys saved in the admin. Changing it breaks all of them. |
 | `TURNSTILE_SECRET_KEY` | Yes. Without it, checkout, sign-up and password reset refuse every request. |
 | `ORDER_LINK_SECRET` | Yes. Signs links to order status pages. |
-| `BTCPAY_API_KEY`, `BTCPAY_WEBHOOK_SECRET` | Yes, for bitcoin payments. |
+| `BTCPAY_API_KEY`, `BTCPAY_WEBHOOK_SECRET` | For bitcoin payments, unless you save them in Settings → Payments. |
 | `RESEND_API_KEY` | For email. |
 | `ADMIN_SETUP_TOKEN` | Optional. Only for `/admin/setup` when there is no Access email. |
 | `NP_API_KEY`, `DHL_API_KEY`, `UKRPOSHTA_BEARER` | Optional. Live parcel tracking. |
@@ -63,7 +63,7 @@ Keep `PASSWORD_PEPPER` and the two customer-data private values in a safe place.
 
 Copy `.dev.vars.example` to `.dev.vars`. Its values are public test values. Never use them in production. The Worker refuses to serve if a production value matches one of them.
 
-`DEV=1` skips Cloudflare Access and Turnstile, and only when the request host is `localhost`, `127.0.0.1` or `::1`. It does nothing on any other host.
+`DEV=1` skips Cloudflare Access and Turnstile, and only when the request host is `localhost`, `127.0.0.1`, `::1` or `host.docker.internal`. It does nothing on any other host.
 
 ## store.config.ts
 
@@ -97,7 +97,7 @@ Password protection also closes the UCP catalog and the product feed to visitors
 ## Watch out for
 
 - Never set `DEV=1` on a public deployment.
-- Changing `PASSWORD_PEPPER` resets every password and breaks the sealed webhook signing secrets.
+- Changing `PASSWORD_PEPPER` breaks every password, the webhook signing secrets and the keys saved in the admin.
 - Follow the README steps for the first deploy. Some features need a secret before the admin will save them.
 - These pages were written from the source code, not tested against a live deployment.
 

@@ -23,7 +23,7 @@ To keep a filter you use often, type a name next to **Save view**. The team can 
 ## Work through a request
 
 1. Open the order and check the items, the buyer note and the shipping address.
-2. Under **Payment**, enter the shipping cost and select the button that starts with **Quote shipping & send the invoice**. If your store approves orders by hand, the button reads **Approve and create ... invoice** instead.
+2. Under **Payment**, find **Quote shipping & send the invoice**, enter the shipping cost and choose **Create [payment app] invoice**. If you approve orders by hand, the button reads **Approve and create [payment app] invoice**.
 3. Wait for payment. Select **Re-check payment** to ask your payment app for the latest status. Select **Email invoice again** if the buyer lost the link.
 4. Select **Mark as paid** only when the money has arrived. For a request paid some other way, use **Mark as paid (outside BTCPay)**.
 
@@ -50,8 +50,8 @@ Pickup orders use **Ready for pickup** instead. Then select **Mark as picked up*
 
 - Reserved stock goes back at the time shown under the payment total, unless a payment arrives or you send a new invoice.
 - **Erase shipping details** removes the name, phone and address for good. It is offered only on delivered, cancelled or expired orders.
-- Every time staff open or print an order, the access log records it. See [Privacy and data](/admin/privacy-and-data/).
-- Only the owner can create an order marked **Already paid**. Staff save it as an order request instead.
+- The access log records each time staff open an order that still has its shipping details, or print packing slips or invoices. See [Privacy and data](/admin/privacy-and-data/).
+- Only the owner can create an order marked **Already paid**. If staff choose it, nothing is saved: they save it as an order request instead.
 - **Cancel unpaid** in the bulk bar skips paid and shipped orders. Open those one by one.
 - Packing slips and invoices print from the **Packing slip** and **Invoice** buttons, or from the bulk bar.
 

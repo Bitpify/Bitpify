@@ -45,10 +45,10 @@ Agents see what any visitor sees:
 - Active products only. Drafts and archived products are not listed, and they are "not found" by id.
 - Products with a price the shop can state. Bitcoin-priced products appear in the store currency at the current rate, and are left out while there is no rate.
 - No pay-what-you-want products. The price is not fixed, so they are left out.
-- Stock: whether each item is in stock, and its ship date when it is on backorder.
+- Stock: whether each item is available, with a status such as `backorder` or `preorder`. The ship date is not sent.
 - Ratings, when reviews are on.
 
-SKUs are not shown and cannot be searched.
+SKUs are not shown. Search matches them, but lookup by id does not.
 
 ## Limits and closed states
 

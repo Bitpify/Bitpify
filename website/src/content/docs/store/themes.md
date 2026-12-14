@@ -18,7 +18,7 @@ The banner **Unpublished changes** on the Themes page means the draft differs fr
 
 ## Upload images and fonts
 
-In the editor you can upload pictures and fonts. Each picture or font upload is one file of up to 8 MB.
+In the editor you can upload pictures and fonts. A picture can be up to 8 MB and a font file up to 2 MB.
 
 ## Load a theme from the library
 

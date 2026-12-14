@@ -22,7 +22,7 @@ Keys are added in batches of up to 1000. A key already in the pool is skipped. A
 
 ### Refunds and cancellations
 
-A refund or a cancelled order revokes the download access for that order. Staff can restore access on the order page with **Reset access**.
+A refund or a cancelled order revokes the download access for that order. Staff can restore access on the order page with **Restore access**. The button reads **Reset access** while access is still open.
 
 ## Offer a subscription
 

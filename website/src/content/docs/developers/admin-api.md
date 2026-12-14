@@ -14,7 +14,7 @@ It is off by default. The owner turns it on under Settings → API access.
 3. Choose how long the token lasts: 7, 30, 90, 180 or 365 days. Every token expires.
 4. Copy the token. It is shown once. Bitpify keeps only a hash of it.
 
-Creating a token asks for the same password and code. Bitpify emails every owner when a token is created. Each owner can keep at most 20 live tokens, and two live tokens cannot share a name.
+Creating a token asks for the same password and code. When email is set up, Bitpify emails every owner about a new token. A shop can keep at most 20 live tokens in total, and two live tokens cannot share a name.
 
 **Revoke** ends a token at once and does not ask for the password. **Turn the API off** stops every token until the API is turned on again.
 
@@ -52,7 +52,7 @@ A stock key is a product slug, or a slug and a variant id joined by a colon.
 
 `PATCH /products/:slug` accepts `name`, `description`, `status` (`active`, `draft` or `archived`), `price_cents`, `compare_at_price_cents`, `variants`, `custom_fields` and `if_updated_at`. Any other field is refused. A variant entry takes `id` and any of `price_cents`, `compare_at_price_cents`, `sku` and `barcode`.
 
-Some products cannot be changed through the API. Gift cards, bitcoin-priced products and pay-what-you-want products get `403 not_allowed`, and their prices are changed in the admin. A product with variants takes its prices under `variants`. A compare-at price must be higher than the price, or `null`.
+Some products cannot be changed through the API. Gift card products get `403 not_allowed` for any change. Bitcoin-priced and pay-what-you-want products get it only when a request sets `price_cents` or `compare_at_price_cents`; change those prices in the admin. A product with variants takes its prices under `variants`. A compare-at price must be higher than the price, or `null`.
 
 Send `if_updated_at` with the value you read. If the product changed since, the answer is `409`.
 
@@ -85,7 +85,7 @@ Every error body is `{"error": "code", "message": "what happened"}`.
 - 120 requests a minute per token, and 60 of them may be changes.
 - After 30 refused sign-ins from one address in 15 minutes, that address gets `429` instead of `401`.
 - Request bodies are at most 64 KB.
-- `limit` is 1 to 100, default 50. Products and stock return `next_after`. Pass it as `after`. Orders return `next_before`. Pass it as `before`. `null` means there is nothing more.
+- `limit` defaults to 50. Values above 100 are cut to 100, and anything that is not a whole number of 1 or more gets 50. Products and stock return `next_after`. Pass it as `after`. Orders return `next_before`. Pass it as `before`. `null` means there is nothing more.
 
 ## What orders contain
 

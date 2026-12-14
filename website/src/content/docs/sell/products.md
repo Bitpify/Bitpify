@@ -29,7 +29,7 @@ A product can have up to three options, such as Finish or Size, and up to 100 va
 
 ## Other fields
 
-- **Barcode** accepts digits only. A valid 8, 12, 13 or 14 digit code is written into the product's structured data.
+- **Barcode**: spaces and dashes are removed. An 8, 12, 13 or 14 digit code is also written into the product's structured data.
 - **Weight** in whole grams is used for weight-based shipping rates. Leave it empty to ignore weight. A digital product never counts toward shipping weight.
 - **Edition size** shows the buyer "Limited to N".
 - **Pre-order** adds a note such as a ship date. The button then says Pre-order. Stock still limits how many can be ordered, unless the item takes backorders.

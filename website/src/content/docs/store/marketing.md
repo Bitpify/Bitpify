@@ -20,7 +20,7 @@ The **Automations** tab holds three emails. Each one shows **Off** until you tur
 
 - **Welcome new subscribers** is sent once, right after someone confirms their subscription.
 - **Win back past customers** is sent once to a subscribed customer whose last order was a while ago. You set how many days.
-- **Abandoned checkout** is sent once, a few hours after a shopper leaves checkout without sending the order. It carries their cart and a link back. You choose whether it goes to everyone who left an email or only to subscribers.
+- **Abandoned checkout** is sent once, a set number of hours (1 to 72, 10 by default) after a shopper leaves checkout without sending the order. It carries their cart and a link back. You choose whether it goes to everyone who left an email or only to subscribers.
 
 Turning an automation on asks you to confirm. From then on it applies to new people only.
 
