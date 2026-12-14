@@ -57,7 +57,7 @@ async function catalog(c: Context<AppEnv>): Promise<Catalog> {
   // loadProducts converts BTC-priced products at the current rate, or marks them unpriced (core/catalog.ts withBtcPrices).
   const products = await withRatings(db, c.var.settings, await loadProducts(db, { status: 'active' }));
   const stock = await readShopStock(db, products);
-  const cat = { products, stock: stock.bySlug, shopUrl: SHOP_URL, currency: CURRENCY };
+  const cat = { products, stock: stock.bySlug, backorder: stock.backorder, shopUrl: SHOP_URL, currency: CURRENCY };
   kept = { version, at: now, cat };
   return cat;
 }

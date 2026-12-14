@@ -14,7 +14,8 @@ import type { DigitalBlock } from '../lib/mail';
 import { formatBytes } from '../core/digital';
 import { explorerUrl, txidList } from '../lib/txid';
 import type { PickupView } from '../lib/pickup';
-import { t, tj } from '../i18n/index.ts';
+import { dateLocale, t, tj } from '../i18n/index.ts';
+import { formatShipDate } from '../core/backorders';
 import { orderDiscounts } from '../core/discounts';
 
 /** The order's downloads and license keys (lib/digital.ts digitalBlock). */
@@ -232,7 +233,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
             {lines.map((l) => (
               <div class="line">
                 {l.image ? <img class="thumb" src={productImageUrl(l.image)} alt="" /> : <div class="thumb"><Icon name="image" /></div>}
-                <div style="flex:1;font-weight:600">{l.name}{chosenAmountText(l) ? <div class="muted" style="font-weight:400">{t('Your price: {amount} each', { amount: chosenAmountText(l) ?? '' })}</div> : null}{l.components ? <div class="muted" style="font-weight:400">{l.components.map((x) => `${x.quantity} × ${x.name}`).join(', ')}</div> : null}</div>
+                <div style="flex:1;font-weight:600">{l.name}{chosenAmountText(l) ? <div class="muted" style="font-weight:400">{t('Your price: {amount} each', { amount: chosenAmountText(l) ?? '' })}</div> : null}{l.backorder_qty && l.backorder_date && !closed && !shipped ? <div class="muted" style="font-weight:400" data-backorder>{t('On backorder: {n}, ships by {date}', { n: l.backorder_qty, date: formatShipDate(l.backorder_date, dateLocale()) })}</div> : null}{l.components ? <div class="muted" style="font-weight:400">{l.components.map((x) => `${x.quantity} × ${x.name}`).join(', ')}</div> : null}</div>
                 <div class="muted">× {l.quantity}</div>
                 <div style="min-width:80px;text-align:right">{money(l.line_cents)}</div>
               </div>

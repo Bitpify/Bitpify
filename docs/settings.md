@@ -9,6 +9,7 @@ The rule: the owner edits business settings in the admin; platform and security 
 | Store name, contact email, low-stock alert | Settings → Store details | In the admin |
 | Search engine description | Settings → Store details | In the admin (part 1) |
 | Time zone | Settings → Store details | In the admin (part 1) |
+| Backorders: the ship date of a product or variant (none by default) | Inventory, or the product CSV | In the admin |
 | Order limits (per item, per email, per IP) | Settings → Order limits | In the admin (part 1) |
 | Logo, favicon, menus, announcement, colors, fonts, tagline and footer text | Online store → Themes | In the admin |
 | Password protection (on/off, the store password, the message on the password page) | Online store → Preferences | In the admin |

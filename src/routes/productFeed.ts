@@ -36,7 +36,7 @@ async function build(c: Context<AppEnv>): Promise<string | null> {
   const stock = await readShopStock(c.env.DB, products);
   // A failed stock read must not publish every product as sold out (or in stock).
   if (!stock.known) return null;
-  const xml = productFeed({ products, stock: stock.bySlug, shopUrl: SHOP_URL, currency: CURRENCY, storeName: c.var.settings.store_name, storeDescription: STORE_DESCRIPTION });
+  const xml = productFeed({ products, stock: stock.bySlug, backorder: stock.backorder, shopUrl: SHOP_URL, currency: CURRENCY, storeName: c.var.settings.store_name, storeDescription: STORE_DESCRIPTION });
   kept = { version, at: now, xml };
   return xml;
 }

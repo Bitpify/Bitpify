@@ -18,6 +18,7 @@ import { readCapped } from '../core/http';
 import { claimIpSlot } from '../core/placeOrder';
 import { cleanBarcode } from '../core/pricing';
 import { ensureStockRows, isOrderId, readAllStock } from '../core/stock';
+import { fillStatement, readBackorderDates, today } from '../core/backorders';
 import { API_BASE, findToken, hasScope, logPath, logStatement, TOKEN_RE, type ApiScope, type ApiToken } from '../lib/apiTokens';
 import { ipKey } from '../lib/auth';
 
@@ -335,15 +336,18 @@ api.patch('/products/:slug', need('products:write'), async (c) => {
 });
 
 // ── Inventory ────────────────────────────────────────────────────────────
-type StockRow = { key: string; product: string; variant_id: string | null; sku: string | null; title: string | null; available: number | null };
-const stockRows = (products: Product[], stock: Record<string, number>): StockRow[] => products.flatMap((p): StockRow[] => (p.variants.length
+type StockRow = { key: string; product: string; variant_id: string | null; sku: string | null; title: string | null; available: number | null; backorder_date?: string };
+/** Ship dates that are still ahead: the keys that sell on backorder today. */
+const backorderNow = async (db: D1Database) => Object.fromEntries(Object.entries(await readBackorderDates(db)).filter(([, d]) => d >= today()));
+const stockRows = (products: Product[], stock: Record<string, number>, backorder: Record<string, string>): StockRow[] => products.flatMap((p): StockRow[] => (p.variants.length
   ? p.variants.map((v) => ({ key: v.key, product: p.slug, variant_id: v.id, sku: v.sku, title: v.title, available: stock[v.key] ?? null }))
-  : [{ key: p.slug, product: p.slug, variant_id: null, sku: null, title: null, available: stock[p.slug] ?? null }]));
+  : [{ key: p.slug, product: p.slug, variant_id: null, sku: null, title: null, available: stock[p.slug] ?? null }])
+  .map((r) => (p.kind === 'physical' && backorder[r.key] ? { ...r, backorder_date: backorder[r.key] } : r)));
 
 api.get('/inventory', need('inventory:read'), async (c) => {
   const after = c.req.query('after') ?? '';
   const limit = limitOf(c);
-  const all = stockRows(await loadProducts(c.env.DB), await readAllStock(c.env.DB))
+  const all = stockRows(await loadProducts(c.env.DB), await readAllStock(c.env.DB), await backorderNow(c.env.DB))
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).filter((r) => !after || r.key > after);
   const page = all.slice(0, limit);
   return c.json({ inventory: page, next_after: all.length > page.length ? page[page.length - 1].key : null });
@@ -360,7 +364,7 @@ api.get('/inventory/:key', need('inventory:read'), async (c) => {
   const key = c.req.param('key') ?? '';
   const p = await stockKey(c, key);
   if (!p) return fail(c, 404, 'not_found', 'No such stock key.');
-  return c.json(stockRows([p], await readAllStock(c.env.DB)).find((r) => r.key === key)!);
+  return c.json(stockRows([p], await readAllStock(c.env.DB), await backorderNow(c.env.DB)).find((r) => r.key === key)!);
 });
 
 const whole = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
@@ -397,11 +401,14 @@ api.patch('/inventory/:key', need('inventory:write'), async (c) => {
       .bind(Date.now(), t.id, `API token “${t.name}”`, key, delta),
     touched(db, t.id),
     htmlCacheBump(db),
+    // Last: new units go to waiting backorders before anyone can buy them.
+    fillStatement(db),
   ];
   let available: number;
   try {
-    const res = await db.batch<{ qty: number }>(stmts);
-    available = res[0].results[0].qty;
+    const res = await db.batch<{ qty: number; slug?: string; quantity?: number }>(stmts);
+    // Answer with what is left to sell.
+    available = res[0].results[0].qty - (res[res.length - 1].results ?? []).reduce((n, r) => n + (r.slug === key ? r.quantity! : 0), 0);
   } catch (e) {
     if (!conflict(e)) throw e;
     const now = (await readAllStock(db))[key] ?? 0;
@@ -424,12 +431,12 @@ type OrderRow = {
   vat_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; shipping_kind: string; buyer_country: string | null; created_at: string; updated_at: string;
   shipping_cents: number | null; invoice_total_cents: number | null;
 };
-type LineRow = { order_id: string; slug: string; quantity: number; unit_price_cents: number; line_cents: number; variant_title: string | null; sku: string | null };
+type LineRow = { order_id: string; slug: string; quantity: number; unit_price_cents: number; line_cents: number; variant_title: string | null; sku: string | null; backorder_qty: number; backorder_date: string | null };
 
 async function orderJson(db: D1Database, rows: OrderRow[]) {
   if (!rows.length) return [];
   const { results } = await db.prepare(
-    `SELECT l.order_id, l.slug, l.quantity, l.unit_price_cents, l.line_cents, l.variant_title, v.sku
+    `SELECT l.order_id, l.slug, l.quantity, l.unit_price_cents, l.line_cents, l.variant_title, l.backorder_qty, l.backorder_date, v.sku
        FROM order_lines l
        LEFT JOIN product_variants v ON instr(l.slug, ':') > 0 AND v.product_slug = substr(l.slug, 1, instr(l.slug, ':') - 1) AND v.id = substr(l.slug, instr(l.slug, ':') + 1)
       WHERE l.order_id IN (SELECT value FROM json_each(?1)) ORDER BY l.order_id, l.slug`,
@@ -455,6 +462,7 @@ async function orderJson(db: D1Database, rows: OrderRow[]) {
     country: o.buyer_country, created_at: o.created_at, updated_at: o.updated_at,
     items: results.filter((l) => l.order_id === o.id).map((l) => ({
       key: l.slug, sku: l.sku, title: l.variant_title, quantity: l.quantity, unit_price_cents: l.unit_price_cents, line_cents: l.line_cents,
+      ...(l.backorder_qty ? { backorder_quantity: l.backorder_qty, backorder_date: l.backorder_date } : {}),
       // A bundle line: what one unit held when it was ordered.
       ...components(o.id, l.slug),
     })),

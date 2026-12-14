@@ -6,6 +6,7 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { AppEnv, OrderView } from '../../types';
 import { loadProducts, purchaseKeys, resolveKey } from '../../core/catalog';
+import { formatShipDate, readBackorderDates, today } from '../../core/backorders';
 import { readAllStock, RETURN_REASONS, type ReturnReason } from '../../core/stock';
 import { flash } from '../../lib/auth';
 import { createExchange, OWNER_ONLY, exchangeBlocked, listReturnRows, quoteExchange, receiveExchange, returnedPieces, type ExchangeRequest, type Quote } from '../../lib/exchanges';
@@ -22,17 +23,18 @@ const NEW_ROWS = 4;
 type Body = Record<string, unknown>;
 
 async function formPage(c: Context<AppEnv>, o: OrderView, values: Body, preview?: Quote) {
-  const [lines, rows, products, stock, request] = await Promise.all([
+  const [lines, rows, products, stock, request, backorder] = await Promise.all([
     getLines(c.env.DB, o.id),
     listReturnRows(c.env.DB, o.id),
     loadProducts(c.env.DB),
     readAllStock(c.env.DB),
     c.env.DB.prepare("SELECT note, want FROM return_requests WHERE order_id = ?1 AND status = 'open'").bind(o.id).first<{ note: string; want: string }>(),
+    readBackorderDates(c.env.DB),
   ]);
   const gone = returnedPieces(rows);
   const choices = products.filter((p) => p.status !== 'archived' && p.kind === 'physical').flatMap((p) => purchaseKeys(p).flatMap((key) => {
     const item = resolveKey(p, key);
-    return item ? [{ key, label: `${p.name}${item.title ? ` — ${item.title}` : ''}`, price: item.priceCents, stock: stock[key] ?? 0, draft: p.status === 'draft' }] : [];
+    return item ? [{ key, label: `${p.name}${item.title ? ` — ${item.title}` : ''}`, price: item.priceCents, stock: stock[key] ?? 0, draft: p.status === 'draft', backorder: backorder[key] >= today() ? backorder[key] : null }] : [];
   }));
   const v = (k: string) => String(values[k] ?? '');
   return render(c, `Exchange ${o.id}`, 'orders', (
@@ -58,7 +60,7 @@ async function formPage(c: Context<AppEnv>, o: OrderView, values: Body, preview?
           {Array.from({ length: NEW_ROWS }, (_, i) => (
             <div class="row">
               <div class="field" style="flex:3"><label for={`x-key-${i}`}>Replacement {i + 1}</label>
-                <select id={`x-key-${i}`} name={`key_${i}`}><option value="">—</option>{choices.map((x) => <option value={x.key} selected={v(`key_${i}`) === x.key} disabled={!x.stock}>{x.label} · {money(x.price)} · {x.stock ? `${x.stock} in stock` : 'sold out'}{x.draft ? ' · draft' : ''}</option>)}</select></div>
+                <select id={`x-key-${i}`} name={`key_${i}`}><option value="">—</option>{choices.map((x) => <option value={x.key} selected={v(`key_${i}`) === x.key} disabled={!x.stock && !x.backorder}>{x.label} · {money(x.price)} · {x.stock ? `${x.stock} in stock` : x.backorder ? `backorder, ships by ${formatShipDate(x.backorder, 'en-GB')}` : 'sold out'}{x.draft ? ' · draft' : ''}</option>)}</select></div>
               <div class="field flex-1"><label for={`x-qty-${i}`}>Quantity</label><input id={`x-qty-${i}`} type="number" name={`qty_${i}`} value={v(`qty_${i}`) || '1'} min={1} max={100} /></div>
             </div>
           ))}

@@ -23,6 +23,7 @@ import type { Env } from "../types";
 import { emitWebhook } from "../lib/webhooks.ts";
 import { notifyOwner, orderReservedNotice, type WaitUntilCtx } from "./notify.ts";
 import { createReceiptToken, receiptExpiresAt, sha256Hex } from "./receipt.ts";
+import { isShipDate } from "./backorders.ts";
 import { createOrderId, getDb, reserveOrder, StockError } from "./stock.ts";
 import { AVAILABLE, isLang, type Lang } from "../i18n/index.ts";
 import { createSubscriptionId, planDiscountCents, type Plan } from "./subscriptions.ts";
@@ -74,7 +75,7 @@ export type ParsedOrder = {
    * `plan`: a subscription plan id (core/subscriptions.ts); absent = one-time purchase.
    * `amount`: pay what you want (core/pwyw.ts), the buyer's price for one item in the product's price unit.
    */
-  lines: Array<{ slug: string; quantity: number; plan?: number; amount?: number }>;
+  lines: Array<{ slug: string; quantity: number; plan?: number; amount?: number; backorder?: string }>;
   /** A tip the buyer picked (core/pwyw.ts), priced by the server; null for none. */
   tip: TipChoice | null;
   buyerName: string;
@@ -170,7 +171,10 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
     if (row.plan != null && (!Number.isInteger(row.plan) || (row.plan as number) < 1)) return invalid("lines.plan");
     // A chosen amount is a whole number of minor units; its bounds are the product's (checked in placeOrder and reserveOrder).
     if (row.amount != null && (typeof row.amount !== "number" || !Number.isSafeInteger(row.amount) || row.amount < 0)) return { error: "invalid", field: "lines.amount", slug: row.slug };
+    // The ship date the buyer was shown for a backordered line; only ever compared with the shop's own.
+    if (row.backorder != null && (typeof row.backorder !== "string" || !isShipDate(row.backorder))) return invalid("lines.backorder");
     const out: ParsedOrder["lines"][number] = { slug: row.slug, quantity: row.qty as number };
+    if (row.backorder != null) out.backorder = row.backorder as string;
     if (row.plan != null) out.plan = row.plan as number;
     if (row.amount != null) out.amount = row.amount as number;
     lines.push(out);
@@ -547,6 +551,8 @@ export async function placeOrder(input: {
     receiptSha256,
     receiptExpiresAt: receiptExpiresAt(),
     lines: parsed.lines,
+    // A backordered line must be one the buyer saw as such, with that ship date.
+    seenBackorders: Object.fromEntries(parsed.lines.flatMap((l) => (l.backorder ? [[l.slug, l.backorder]] : []))),
     buyerName: parsed.buyerName,
     buyerEmail: parsed.buyerEmail,
     buyerCountry: parsed.buyerCountry,
@@ -590,6 +596,11 @@ export async function placeOrder(input: {
     }
   } catch (error) {
     if (ipSlot != null) await db.prepare("DELETE FROM cms_login_attempts WHERE rowid = ?1").bind(ipSlot).run();
+    if (error instanceof StockError && error.code === "backorder") {
+      // The page is out of date: say what is true now, so it can show it and the buyer can send again.
+      const row = await db.prepare("SELECT qty, backorder_date FROM stock WHERE slug = ?1").bind(error.slug ?? "").first<{ qty: number; backorder_date: string | null }>();
+      return json(409, { error: "backorder_changed", slug: error.slug, stock: row?.qty ?? 0, backorder: row?.backorder_date ?? null });
+    }
     if (error instanceof StockError && error.code === "unavailable") {
       return json(409, { error: "out_of_stock", slug: error.slug ?? parsed.lines[0]?.slug });
     }
@@ -689,9 +700,10 @@ export async function placeOrder(input: {
   const itemCount = reserved.lines.reduce((sum, line) => sum + line.quantity, 0);
   // Cloudflare cancels a bare fire-and-forget fetch once the response returns.
   // waitUntil keeps it alive; without ctx we await with a short timeout instead.
+  const backorder = !!(await db.prepare("SELECT 1 FROM order_lines WHERE order_id = ?1 AND backorder_qty > 0 LIMIT 1").bind(reserved.id).first());
   await notifyOwner(
     input.env,
-    orderReservedNotice({ id: reserved.id, totalCents: reserved.totalCents, itemCount }),
+    orderReservedNotice({ id: reserved.id, totalCents: reserved.totalCents, itemCount, backorder }),
     { ctx: input.ctx, fetchImpl: input.fetchImpl },
   );
 

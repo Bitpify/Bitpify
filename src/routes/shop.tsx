@@ -61,7 +61,7 @@ import { ArticlePage, atomFeed, BlogPage, ContentPage, excerptOf, pageDescriptio
  */
 const shop = new Hono<AppEnv>();
 
-type Loaded = { products: Product[]; stock: Record<string, number | null>; rate: BtcRate | null };
+type Loaded = { products: Product[]; stock: Record<string, number | null>; backorder: Record<string, string>; rate: BtcRate | null };
 
 async function load(c: Context<AppEnv>): Promise<Loaded> {
   const db = c.env.DB;
@@ -71,7 +71,7 @@ async function load(c: Context<AppEnv>): Promise<Loaded> {
     readShopStock(db, products),
     getBtcRate((p) => { try { c.executionCtx.waitUntil(p); } catch { /* no ctx in tests */ } }),
   ]);
-  return { products, stock: stock.bySlug, rate };
+  return { products, stock: stock.bySlug, backorder: stock.backorder, rate };
 }
 
 const page = (c: Context<AppEnv>, title: string, body: any, opts: { description?: string; image?: string; noindex?: boolean; canonicalQuery?: string; jsonLd?: object[]; ogType?: string; active?: 'home' | 'shop' | 'cart' | 'search'; status?: number; turnstile?: boolean; sections?: boolean } = {}) =>
@@ -102,7 +102,7 @@ async function templateCtx(c: Context<AppEnv>, d: Loaded, group: string): Promis
   const collections = has('featured-products', 'collection-list') ? await loadCollections(c.env.DB, { status: 'active' }) : [];
   const [blogs, posts] = has('blog-posts') ? await Promise.all([loadBlogs(c.env.DB), loadArticles(c.env.DB, { live: true, limit: 50 })]) : [[], { articles: [] }];
   return {
-    theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor, products: d.products, stock: d.stock, rate: d.rate, collections,
+    theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor, products: d.products, stock: d.stock, backorder: d.backorder, rate: d.rate, collections,
     blogs, articles: posts.articles, turnstileKey: turnstileKey(c),
   };
 }
@@ -120,12 +120,12 @@ shop.get('/', async (c) => {
   const wantsPosts = c.var.theme.groups.home.some((n) => n.type === 'blog-posts');
   const [blogs, posts] = wantsPosts ? await Promise.all([loadBlogs(c.env.DB), loadArticles(c.env.DB, { live: true, limit: 50 })]) : [[], { articles: [] }];
   const ctx = {
-    theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor, products: d.products, stock: d.stock, rate: d.rate, collections,
+    theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor, products: d.products, stock: d.stock, backorder: d.backorder, rate: d.rate, collections,
     blogs, articles: posts.articles, turnstileKey: turnstileKey(c),
   };
   return page(c, c.var.settings.store_name, <>
     <GroupSections group="home" ctx={ctx} />
-    <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
+    <ShopDataScript data={shopData(d.products, d.stock, d.rate, d.backorder)} />
   </>, {
     description: STORE_DESCRIPTION, active: 'home', sections: true,
     jsonLd: [organizationLd({ name: c.var.settings.store_name, url: SHOP_URL, email: c.var.settings.contact_email || undefined }), websiteLd({ name: c.var.settings.store_name, url: SHOP_URL })],
@@ -153,10 +153,10 @@ shop.get('/shop', async (c) => {
   const list = applyFilters(sortProducts(d.products, sort, sort === 'best-selling' ? await unitsSold(c.env.DB) : {}), d.stock, filters);
   const ctx = await templateCtx(c, d, 'collection');
   const pg = paginate(list, c.req.query('page'));
-  const main = <ShopIndexPage products={pg.items} stock={d.stock} rate={d.rate} sort={sort} facets={facets} filters={filters} total={d.products.length} layout={gridLayout(c.var.theme)} paging={{ page: pg.page, pages: pg.pages, count: pg.total, base: listBase(c, sort, 'manual', filters) }} />;
+  const main = <ShopIndexPage products={pg.items} stock={d.stock} backorder={d.backorder} rate={d.rate} sort={sort} facets={facets} filters={filters} total={d.products.length} layout={gridLayout(c.var.theme)} paging={{ page: pg.page, pages: pg.pages, count: pg.total, base: listBase(c, sort, 'manual', filters) }} />;
   return page(c, pg.page > 1 ? t('Shop · Page {n}', { n: pg.page }) : t('Shop'), <>
     <GroupSections group="collection" ctx={{ ...ctx, main }} />
-    <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
+    <ShopDataScript data={shopData(d.products, d.stock, d.rate, d.backorder)} />
   </>, { description: STORE_DESCRIPTION, active: 'shop', noindex: c.req.query('sort') !== undefined || filters.available || isNarrowed(filters), canonicalQuery: pg.page > 1 ? `?page=${pg.page}` : '', sections: true });
 });
 
@@ -190,8 +190,8 @@ shop.get('/search', async (c) => {
   }
   const { d, r } = await storeSearch(c, q);
   return page(c, t('Search: {q}', { q: q.trim() }), <>
-    <SearchPage q={q} r={r} stock={d.stock} rate={d.rate} />
-    <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
+    <SearchPage q={q} r={r} stock={d.stock} backorder={d.backorder} rate={d.rate} />
+    <ShopDataScript data={shopData(d.products, d.stock, d.rate, d.backorder)} />
   </>, { noindex: true, active: 'search' });
 });
 
@@ -207,10 +207,10 @@ shop.get('/collections/:handle', async (c) => {
   const ctx = await templateCtx(c, d, 'collection');
   const pg = paginate(list, c.req.query('page'));
   const fields = await entityFields(c.env.DB, 'collection', col.handle);
-  const main = <ShopIndexPage fields={fields} products={pg.items} stock={d.stock} rate={d.rate} title={col.title} description={col.description} image={col.image} sort={sort} facets={facets} filters={filters} total={all.length} layout={gridLayout(c.var.theme)} paging={{ page: pg.page, pages: pg.pages, count: pg.total, base: listBase(c, sort, col.sort, filters) }} />;
+  const main = <ShopIndexPage fields={fields} products={pg.items} stock={d.stock} backorder={d.backorder} rate={d.rate} title={col.title} description={col.description} image={col.image} sort={sort} facets={facets} filters={filters} total={all.length} layout={gridLayout(c.var.theme)} paging={{ page: pg.page, pages: pg.pages, count: pg.total, base: listBase(c, sort, col.sort, filters) }} />;
   return page(c, `${col.seoTitle || col.title}${pg.page > 1 ? ` · ${t('Page {n}', { n: pg.page })}` : ''}`, <>
     <GroupSections group="collection" ctx={{ ...ctx, main, fields: { resource: 'collection', values: fields } }} />
-    <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
+    <ShopDataScript data={shopData(d.products, d.stock, d.rate, d.backorder)} />
   </>, {
     sections: true,
     description: col.seoDescription || col.description.split('\n')[0]?.slice(0, 200) || STORE_DESCRIPTION,
@@ -221,7 +221,7 @@ shop.get('/collections/:handle', async (c) => {
 
 shop.get('/shop/cart', async (c) => {
   const d = await load(c);
-  return page(c, t('Cart'), <><CartPage /><ShopDataScript data={shopData(d.products, d.stock, d.rate)} /></>, { noindex: true, active: 'cart' });
+  return page(c, t('Cart'), <><CartPage /><ShopDataScript data={shopData(d.products, d.stock, d.rate, d.backorder)} /></>, { noindex: true, active: 'cart' });
 });
 
 shop.get('/shop/checkout', async (c) => {
@@ -236,7 +236,7 @@ shop.get('/shop/checkout', async (c) => {
   const giftBox = giftCardsOn(c.var.settings) || await anyCardWithBalance(c.env.DB);
   return page(c, t('Checkout'), <>
     <CheckoutPage siteKey={siteKey} turnstileSkipped={skipped} paymentsReady={checkoutOpen(c.env)} saveCheckout={!!c.var.settings.abandoned_checkouts} reminder={!!reminder} contact={c.var.settings.contact_email} policies={c.var.policies} countries={zones.length ? shippableCountries(zones) : null} tips={tipSettings(c.var.settings)} credit={credit} giftCard={giftBox} />
-    <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
+    <ShopDataScript data={shopData(d.products, d.stock, d.rate, d.backorder)} />
   </>, { noindex: true, active: 'cart' });
 });
 
@@ -244,7 +244,7 @@ shop.get('/shop/order/received', async (c) => {
   const d = await load(c);
   return page(c, t('Request received'), <>
     <ReceivedPage contact={c.var.settings.contact_email} />
-    <ShopDataScript data={shopData(d.products, d.stock, d.rate)} />
+    <ShopDataScript data={shopData(d.products, d.stock, d.rate, d.backorder)} />
   </>, { noindex: true });
 });
 
@@ -315,7 +315,7 @@ async function productPage(c: Context<AppEnv>, attempt?: ReviewAttempt, status =
   // A template with only its main section needs just this product; extra sections (featured products…) need the catalog.
   const extra = (c.var.theme.groups.product?.length ?? 0) > 1;
   const d = extra ? await load(c) : null;
-  const [stock, rate] = d ? [{ bySlug: d.stock }, d.rate] : await Promise.all([
+  const [stock, rate] = d ? [{ bySlug: d.stock, backorder: d.backorder }, d.rate] : await Promise.all([
     readShopStock(db, [p]),
     getBtcRate((x) => { try { c.executionCtx.waitUntil(x); } catch { /* no ctx */ } }),
   ]);
@@ -352,23 +352,25 @@ async function productPage(c: Context<AppEnv>, attempt?: ReviewAttempt, status =
       };
     });
   }
-  const main = <ProductPage contents={contents} offers={offers} fields={fields} p={p} stock={stock.bySlug} rate={rate} variant={c.req.query('variant')} layout={layout} plans={p.pwyw ? [] : plans} signedIn={!!c.var.customer?.email_verified_at} />;
+  const main = <ProductPage contents={contents} offers={offers} fields={fields} p={p} stock={stock.bySlug} backorder={stock.backorder} rate={rate} variant={c.req.query('variant')} layout={layout} plans={p.pwyw ? [] : plans} signedIn={!!c.var.customer?.email_verified_at} />;
   // Automatic related products (core/related.ts): from the full catalog, with their own stock.
   const catalog = d ? d.products : await loadProducts(db, { status: 'active' });
-  const relStock = d ? stock.bySlug : (await readShopStock(db, catalog)).bySlug;
-  const related = await withRatings(db, c.var.settings, relatedProducts(p, catalog, (x) => (x.variants.length ? x.variants.map((vv) => vv.key) : [x.slug]).some((k) => (relStock[k] ?? 1) > 0)));
+  const rel = d ? stock : await readShopStock(db, catalog);
+  const relStock = rel.bySlug;
+  const related = await withRatings(db, c.var.settings, relatedProducts(p, catalog, (x) => (x.variants.length ? x.variants.map((vv) => vv.key) : [x.slug]).some((k) => (relStock[k] ?? 1) > 0 || !!rel.backorder[k])));
   const seo = productSeo(p, STORE_DESCRIPTION);
   const url = `${SHOP_URL}/shop/${p.slug}`;
   const image = p.image ? `${SHOP_URL}${productImageUrl(p.image)}` : undefined;
   const inStock = (p.variants.length ? p.variants.map((v) => v.key) : [p.slug]).some((k) => (stock.bySlug[k] ?? 1) > 0);
+  const onBackorder = !inStock && !!stock.backorder[p.slug];
   return page(c, seo.title, <>
-    <GroupSections group="product" ctx={{ ...ctx, main, related, reviews, fields: { resource: 'product', values: fields }, stock: { ...ctx.stock, ...relStock } }} />
-    <ShopDataScript data={shopData(d ? d.products : [p, ...related], { ...stock.bySlug, ...relStock }, rate)} />
+    <GroupSections group="product" ctx={{ ...ctx, main, related, reviews, fields: { resource: 'product', values: fields }, stock: { ...ctx.stock, ...relStock }, backorder: { ...ctx.backorder, ...rel.backorder } }} />
+    <ShopDataScript data={shopData(d ? d.products : [p, ...related], { ...stock.bySlug, ...relStock }, rate, { ...stock.backorder, ...rel.backorder })} />
   </>, {
     description: seo.description, image, ogType: 'product',
     jsonLd: [
       // Ratings and reviews only from approved reviews, and only while reviews are on.
-      { ...productLd(p, { url, image, currency: CURRENCY, inStock, description: seo.description }), ...(reviews ? reviewsLd(reviews.rating, reviews.page === 1 ? reviews.list : (await approvedReviews(db, p.slug, 1)).list) : {}) },
+      { ...productLd(p, { url, image, currency: CURRENCY, inStock, backorder: onBackorder, description: seo.description }), ...(reviews ? reviewsLd(reviews.rating, reviews.page === 1 ? reviews.list : (await approvedReviews(db, p.slug, 1)).list) : {}) },
       breadcrumbLd([{ name: t('Home'), url: SHOP_URL }, { name: t('Shop'), url: `${SHOP_URL}/shop` }, { name: p.name, url }]),
     ],
     active: 'shop', sections: true, status,
@@ -498,7 +500,7 @@ shop.get('/pages/:handle', async (c) => {
   const layout: PageLayout = { width: m.width === 'wide' ? 'wide' : 'narrow', alignment: m.alignment === 'center' ? 'center' : 'left', showTitle: m.show_title !== false };
   return page(c, p.seoTitle || p.title, <>
     <GroupSections group={group as any} ctx={{ ...ctx, main: <ContentPage title={p.title} body={p.body} layout={layout} /> }} />
-    {d ? <ShopDataScript data={shopData(d.products, d.stock, d.rate)} /> : null}
+    {d ? <ShopDataScript data={shopData(d.products, d.stock, d.rate, d.backorder)} /> : null}
   </>, { description: pageDescription(p), noindex: false, sections: true });
 });
 

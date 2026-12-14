@@ -54,6 +54,8 @@ export type RenderCtx = {
   products?: Product[];
   collections?: Collection[];
   stock?: Record<string, number | null>;
+  /** Ship dates of the keys (and product slugs) on backorder (core/stock.ts readShopStock). */
+  backorder?: Record<string, string>;
   rate?: BtcRate | null;
   /** Blogs and their live posts, newest first, for the blog posts section. */
   blogs?: Blog[];
@@ -246,7 +248,7 @@ const FeaturedProducts: SectionFC = ({ n, ctx }) => {
         <div class="t-head">{s.heading ? <h2 class="t-heading">{s.heading}</h2> : <span />}{s.view_all ? <a href={viewAll}>{col ? t('View all →') : t('All products →')}</a> : null}</div>
       ) : null}
       {list.length
-        ? <div class="p-grid" style={`--cols:${s.columns};--cols-m:${s.columns_mobile}`}>{list.map((p) => <ProductCard p={p} stock={ctx.stock?.[p.slug] ?? null} rate={ctx.rate ?? null} />)}</div>
+        ? <div class="p-grid" style={`--cols:${s.columns};--cols-m:${s.columns_mobile}`}>{list.map((p) => <ProductCard p={p} stock={ctx.stock?.[p.slug] ?? null} backorder={!!ctx.backorder?.[p.slug]} rate={ctx.rate ?? null} />)}</div>
         : <div class="card empty"><b>{t('No products to show')}</b>{ctx.editor ? 'Publish products in Admin → Products.' : 'Check back soon.'}</div>}
     </div>
   ));
@@ -263,7 +265,7 @@ const ProductRecommendations: SectionFC = ({ n, ctx }) => {
   return wrap(n, ctx, 't-products related', (
     <div class="t-wrap">
       {s.heading ? <div class="t-head"><h2 class="t-heading">{s.heading}</h2></div> : null}
-      <div class="p-grid" style={`--cols:${s.columns};--cols-m:${s.columns_mobile}`}>{list.map((p) => <ProductCard p={p} stock={ctx.stock?.[p.slug] ?? null} rate={ctx.rate ?? null} />)}</div>
+      <div class="p-grid" style={`--cols:${s.columns};--cols-m:${s.columns_mobile}`}>{list.map((p) => <ProductCard p={p} stock={ctx.stock?.[p.slug] ?? null} backorder={!!ctx.backorder?.[p.slug]} rate={ctx.rate ?? null} />)}</div>
     </div>
   ));
 };

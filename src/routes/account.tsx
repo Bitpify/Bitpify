@@ -34,6 +34,7 @@ import { eraseReviewsOf, reviewLinks, reviewsOn } from '../lib/reviews';
 import { eidx, openAddress, openOrders, openRow, sealAddress, sealCustomer, sealRow } from '../lib/pii';
 import { DEFAULT_COUNTRY, PHONE_POLICY, shopLink, STORE_NAME } from '../core/store';
 import { loadProducts, readAllStock } from '../lib/site';
+import { readBackorderDates, today } from '../core/backorders';
 import { LIMITS } from '../core/orderLimits';
 import { beginTotp, confirmTotp, groupSecret, hasTotp, issueRecoveryCodes, otpauthUri, pendingTotpSecret, recoveryLeft, removeTotp, useRecoveryCode, verifyTotpLogin } from '../lib/totp';
 import { qrSvg } from '../lib/qr';
@@ -522,14 +523,15 @@ acc.post('/account/reset/:token', async (c) => {
 
 /** Lines of an earlier order that can still be bought: product live, variant exists, in stock. The cart re-checks everything and the server re-prices at checkout. */
 async function buyAgainLines(db: D1Database, orderId: string) {
-  const [lines, products, stock] = await Promise.all([getLines(db, orderId), loadProducts(db, { status: 'active' }), readAllStock(db)]);
+  const [lines, products, stock, backorder] = await Promise.all([getLines(db, orderId), loadProducts(db, { status: 'active' }), readAllStock(db), readBackorderDates(db)]);
   const live = new Set(products.flatMap((p) => (p.variants.length ? p.variants.map((v) => v.key) : [p.slug])));
   const add: { key: string; qty: number }[] = [];
   let skipped = 0;
   for (const l of lines) {
+    const onBackorder = backorder[l.slug] >= today();
     const left = stock[l.slug];
-    if (!live.has(l.slug) || left === 0) { skipped++; continue; }
-    add.push({ key: l.slug, qty: Math.min(l.quantity, LIMITS.maxPerPiece, left ?? LIMITS.maxPerPiece) });
+    if (!live.has(l.slug) || (left === 0 && !onBackorder)) { skipped++; continue; }
+    add.push({ key: l.slug, qty: Math.min(l.quantity, LIMITS.maxPerPiece, onBackorder ? LIMITS.maxPerPiece : left ?? LIMITS.maxPerPiece) });
   }
   return { add, skipped };
 }
@@ -1121,7 +1123,7 @@ acc.post('/account/data', requireCustomer, async (c) => {
       shipping_to: o.pii_erased_at ? null : { name: o.buyer_name, address: o.buyer_address, city: o.buyer_city, postal_code: o.buyer_postal_code, country: o.buyer_country, phone: o.buyer_phone },
       note: o.pii_erased_at ? null : o.buyer_note,
       tracking: o.tracking_number ? { carrier: o.tracking_carrier, number: o.tracking_number } : null,
-      items: (await getLines(c.env.DB, o.id)).map((l) => ({ product: l.slug, quantity: l.quantity, unit_price_cents: l.unit_price_cents, ...(l.chosen_amount != null ? { chosen_amount: l.chosen_amount, chosen_unit: l.chosen_unit === 'btc' ? 'sats' : 'minor' } : {}) })),
+      items: (await getLines(c.env.DB, o.id)).map((l) => ({ product: l.slug, quantity: l.quantity, unit_price_cents: l.unit_price_cents, ...(l.backorder_qty ? { backorder_quantity: l.backorder_qty, backorder_date: l.backorder_date } : {}), ...(l.chosen_amount != null ? { chosen_amount: l.chosen_amount, chosen_unit: l.chosen_unit === 'btc' ? 'sats' : 'minor' } : {}) })),
       personal_data_erased: !!o.pii_erased_at,
     }))),
   };
