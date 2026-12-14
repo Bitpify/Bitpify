@@ -288,7 +288,7 @@ const InventoryCard = ({ p, hasVariants, gift }: { p: Partial<Form>; hasVariants
       <div class="field"><label for="p-weight">Weight (g)</label><input id="p-weight" form={FORM} type="number" name="weight" value={p.weight ?? ''} min="0" max="10000000" step="1" placeholder="Not weighed" /><span class="hint">Whole grams, for weight-based shipping rates. Leave empty to ignore weight.</span></div>
       <div class="field"><label for="p-mintage">Edition size</label><input id="p-mintage" form={FORM} type="number" name="mintage" value={p.mintage ?? ''} min="1" max="10000000" step="1" placeholder="Unlimited" /><span class="hint">For a limited edition: the most that will ever be made. Shown as "Limited to N".</span></div>
     </div>
-    <div class="field"><label for="p-barcode">Barcode (ISBN, UPC, GTIN, etc.)</label><input id="p-barcode" form={FORM} type="text" name="barcode" value={p.barcode ?? ''} maxlength={40} inputmode="numeric" /><span class="hint">Digits only; spaces and dashes are removed. {hasVariants ? 'Each variant has its own barcode below. ' : ''}A valid 8, 12, 13 or 14 digit code goes into the product's structured data (GTIN).</span></div>
+    <div class="field"><label for="p-barcode">Barcode (ISBN, UPC, GTIN, etc.)</label><input id="p-barcode" form={FORM} type="text" name="barcode" value={p.barcode ?? ''} maxlength={40} /><span class="hint">Spaces and dashes are removed. {hasVariants ? 'Each variant has its own barcode below. ' : ''}A valid 8, 12, 13 or 14 digit GTIN goes into the product's structured data.</span></div>
     <div class="field"><label for="p-preorder">Pre-order</label><input id="p-preorder" form={FORM} type="text" name="preorder" value={p.preorder ?? ''} maxlength={120} placeholder="Ships in March 2027" /><span class="hint">Leave empty for a normal sale. A note here sells the product ahead of shipping: the button says Pre-order and buyers see this text in the cart, checkout and emails. Stock still limits how many can be ordered, unless the item takes backorders. Quantities and backorder ship dates are on the <a href="/admin/stock">Stock</a> page.</span></div>
   </div>
 );
@@ -910,7 +910,7 @@ const VariantsCard = ({ p, stock }: { p: Product; stock: Record<string, number> 
             <td><input type="text" inputmode="decimal" name={`price_${v.id}`} value={p.priceUnit === 'btc' ? satsToInput(v.priceSats) : centsToInput(v.priceCents)} aria-label={`${v.title} price${p.priceUnit === 'btc' ? ' in BTC' : ''}`} required /></td>
             <td><input type="text" inputmode="decimal" name={`compare_${v.id}`} value={p.priceUnit === 'btc' ? satsToInput(v.compareAtSats) : v.compareAtCents === null ? '' : centsToInput(v.compareAtCents)} aria-label={`${v.title} compare-at price`} placeholder="—" /></td>
             <td><input type="text" name={`sku_${v.id}`} value={v.sku} maxlength={60} aria-label={`${v.title} SKU`} /></td>
-            <td><input type="text" name={`barcode_${v.id}`} value={v.barcode} maxlength={40} inputmode="numeric" aria-label={`${v.title} barcode`} /></td>
+            <td><input type="text" name={`barcode_${v.id}`} value={v.barcode} maxlength={40} aria-label={`${v.title} barcode`} /></td>
             <td>
               <select name={`image_${v.id}`} aria-label={`${v.title} photo`}>
                 <option value="">Main photo</option>
