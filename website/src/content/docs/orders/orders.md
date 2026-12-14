@@ -22,6 +22,14 @@ To keep a filter you use often, type a name next to **Save view**. The team can 
 
 ## Work through a request
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/invoice-still.webp" />
+<img src="/media/invoice.webp" alt="An order request is opened, the shipping cost is typed in, the invoice is created and the order changes to Invoice sent." width="1120" height="700" loading="lazy" decoding="async" />
+</picture>
+<figcaption>From order request to invoice. The pictures use example data.</figcaption>
+</figure>
+
 1. Open the order and check the items, the buyer note and the shipping address.
 2. Under **Payment**, find **Quote shipping & send the invoice**, enter the shipping cost and choose **Create [payment app] invoice**. If you approve orders by hand, the button reads **Approve and create [payment app] invoice**.
 3. Wait for payment. Select **Re-check payment** to ask your payment app for the latest status. Select **Email invoice again** if the buyer lost the link.
@@ -30,6 +38,14 @@ To keep a filter you use often, type a name next to **Save view**. The team can 
 If your payment app holds the invoice for approval, the order page says so. Approve or decline it in that app. It cannot be done from the admin.
 
 ## Ship an order
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/ship-still.webp" />
+<img src="/media/ship.webp" alt="A paid order is opened, a tracking number is typed in and the order is marked as shipped." width="1120" height="700" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Shipping a paid order. The pictures use example data.</figcaption>
+</figure>
 
 1. Under **Ship this order**, choose the **Carrier** and type the **Tracking number (TTN)**.
 2. Leave **Email the buyer the tracking number** ticked to send it, or untick it.

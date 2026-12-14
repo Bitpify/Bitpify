@@ -116,3 +116,8 @@
 	margin-inline: auto;
 	padding-inline: var(--sl-content-pad-x);
 }
+
+/* Animated walkthroughs of the admin. */
+.walkthrough{margin:1.5rem 0}
+.walkthrough img{display:block;width:100%;height:auto;border:1px solid var(--sl-color-hairline);border-radius:.75rem}
+.walkthrough figcaption{margin-top:.5rem;font-size:var(--sl-text-sm);color:var(--sl-color-gray-3)}

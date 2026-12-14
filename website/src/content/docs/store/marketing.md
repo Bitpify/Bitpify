@@ -34,6 +34,18 @@ Sign-ups made on the password page are tagged `password-page`, so you can find t
 
 **Segments** are saved groups of customers, such as repeat buyers. You make them under **Customers**. See [Customers](/orders/customers/).
 
+## See how the shop is doing
+
+**Analytics** shows visitors, page views, order requests, sales, the average order value and the funnel from visit to payment, for a range you pick. Visits are counted without cookies and without storing IP addresses, and a visitor counts once per day.
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/analytics-still.webp" />
+<img src="/media/analytics.webp" alt="The analytics page is switched between date ranges and scrolled through its charts, funnel and product table." width="1120" height="700" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Reading the analytics page. The pictures use example data.</figcaption>
+</figure>
+
 ## Watch out for
 
 - A draft campaign that uses a segment blocks the segment's deletion.

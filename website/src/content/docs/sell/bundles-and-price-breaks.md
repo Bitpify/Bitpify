@@ -31,6 +31,14 @@ Each order keeps the items as they were when it was placed. Editing a bundle lat
 
 ## Price rules
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/price-breaks-still.webp" />
+<img src="/media/price-breaks.webp" alt="A price rule with three quantity breaks is saved, then a product page lists the lower prices." width="1120" height="700" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Making a price rule and seeing it on the shop. The pictures use example data.</figcaption>
+</figure>
+
 A price rule lowers the price of some products from a set quantity up. Rules are for everyone, or for one saved customer segment.
 
 1. Go to **Discounts** and choose **Price rules**.
