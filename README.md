@@ -50,6 +50,16 @@
 
 ---
 
+## Deploy to Cloudflare
+
+Clone this repository into your own GitHub account and deploy it to Cloudflare Workers, with its database and photo storage:
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Bitpify/Bitpify-deploy)
+
+The copy is made from [Bitpify-deploy](https://github.com/Bitpify/Bitpify-deploy), the ready-to-deploy build of this repository. The form asks for six keys that you make with an offline generator, so read [the deploy guide](docs/deploy-button.md) first. This route is new and has not been fully tested on Cloudflare yet.
+
+---
+
 Bitpify is an open source online shop for merchants who sell for Bitcoin only. One [Cloudflare Workers](https://workers.cloudflare.com/) app gives you the storefront, checkout, customer accounts and admin on D1 and R2. Buyers pay on-chain to your own [BTCPay Server](https://btcpayserver.org/) or OpenTill, so the money never passes through anyone else. All of it is AGPL-3.0: read it, change it, run it.
 
 <table>
@@ -69,7 +79,7 @@ Bitpify is an open source online shop for merchants who sell for Bitcoin only. O
 | If you want to… | Go to |
 |---|---|
 | See it running in two minutes | [Quick start](#quick-start) |
-| Try a shop on Cloudflare with no command line | [Deploy to Cloudflare](#deploy-with-one-click) |
+| Try a shop on Cloudflare with no command line | [Deploy to Cloudflare](#deploy-to-cloudflare) |
 | Put a real shop on your own domain | [Self-hosting](#self-hosting-or-managed-hosting) and [`wrangler.example.toml`](wrangler.example.toml) |
 | Know what is in the box | [Features](#features), [Screenshots](#screenshots) and the [settings reference](docs/settings.md) |
 | Understand how it is built and how safe it is | [How it works](#how-it-works), [threat model](docs/threat-model.md) and [SECURITY.md](SECURITY.md) |
@@ -301,11 +311,7 @@ Bitpify has had internal reviews, a [threat model](docs/threat-model.md) and aut
 
 ## Self-hosting or managed hosting
 
-### Deploy with one click
-
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Bitpify/Bitpify-deploy)
-
-The button makes your own copy of Bitpify on your Cloudflare account, on a `workers.dev` address, so you need no domain or command line to start. The form asks for six keys that you make with an offline generator. Read [the deploy guide](docs/deploy-button.md) before you click. This route is new and has not been fully tested on Cloudflare yet, so try it before you rely on it for a real shop.
+To start without a command line, use the [Deploy to Cloudflare](#deploy-to-cloudflare) button.
 
 ### From the command line
 
