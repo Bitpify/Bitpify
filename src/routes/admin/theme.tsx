@@ -470,22 +470,25 @@ r.get('/editor', async (c) => {
   };
   const json = JSON.stringify(data).replace(/</g, '\\u003c');
   return c.html(
-    <html lang="en">
-      <head>
-        <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width,initial-scale=1" />
-        <meta name="robots" content="noindex" />
-        <title>{`Customize theme · ${c.var.settings.store_name}`}</title>
-        <link rel="icon" href={BITPIFY_FAVICON} />
-        <style>{raw(EDITOR_CSS)}</style>
-        <script type="application/json" id="editor-data">{raw(json)}</script>
-        <script src="/js/theme-editor.js" defer></script>
-      </head>
-      <body>
-        <div id="te" class="te"><p class="te-loading">Loading the theme editor…</p></div>
-        <noscript>The theme editor needs JavaScript.</noscript>
-      </body>
-    </html>,
+    <>
+      {raw('<!DOCTYPE html>')}
+      <html lang="en">
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width,initial-scale=1" />
+          <meta name="robots" content="noindex" />
+          <title>{`Customize theme · ${c.var.settings.store_name}`}</title>
+          <link rel="icon" href={BITPIFY_FAVICON} />
+          <style>{raw(EDITOR_CSS)}</style>
+          <script type="application/json" id="editor-data">{raw(json)}</script>
+          <script src="/js/theme-editor.js" defer></script>
+        </head>
+        <body>
+          <div id="te" class="te"><p class="te-loading">Loading the theme editor…</p></div>
+          <noscript>The theme editor needs JavaScript.</noscript>
+        </body>
+      </html>,
+    </>,
   );
 });
 

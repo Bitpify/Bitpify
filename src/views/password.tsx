@@ -10,6 +10,7 @@
  * plus any sections the merchant adds. No header or footer, since every other
  * page leads back here.
  */
+import { raw } from 'hono/html';
 import { currentLang } from '../i18n/index.ts';
 import type { FC } from 'hono/jsx';
 import type { Settings } from '../types';
@@ -27,14 +28,17 @@ export const PasswordPage: FC<{
 }> = ({ settings, theme, next, error, editor, flash }) => {
   const ctx: RenderCtx = { theme, settings, customer: null, editor, turnstileKey: '', password: { next, error } };
   return (
-    <html lang={currentLang()} class={editor ? 't-editor' : undefined}>
-      <StoreHead title={`Opening soon · ${settings.store_name}`} theme={theme} noindex editor={editor} />
-      <body class={`shop scheme-${theme.settings.page_scheme}`}>
-        <main class="t-main" id="main" tabindex={-1}>
-          <Flash f={flash ?? null} />
-          <GroupSections group="password" ctx={ctx} />
-        </main>
-      </body>
-    </html>
+    <>
+      {raw('<!DOCTYPE html>')}
+      <html lang={currentLang()} class={editor ? 't-editor' : undefined}>
+        <StoreHead title={`Opening soon · ${settings.store_name}`} theme={theme} noindex editor={editor} />
+        <body class={`shop scheme-${theme.settings.page_scheme}`}>
+          <main class="t-main" id="main" tabindex={-1}>
+            <Flash f={flash ?? null} />
+            <GroupSections group="password" ctx={ctx} />
+          </main>
+        </body>
+      </html>
+    </>
   );
 };

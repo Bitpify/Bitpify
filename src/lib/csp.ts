@@ -29,6 +29,13 @@ const directives = (script: string) => [
 export const CSP = directives("'self' https://challenges.cloudflare.com");
 
 /**
+ * Storefront pages that don't load the bot check: the shop's own scripts never
+ * write HTML from strings, so the browser may refuse that outright (Trusted
+ * Types). Pages with Turnstile, accounts and the admin keep CSP.
+ */
+export const CSP_STOREFRONT = `${CSP}; require-trusted-types-for 'script'; trusted-types 'none'`;
+
+/**
  * Account pages rendered inside an external storefront's own HTML
  * (SITE_SHELL_URL): that HTML may carry its own inline scripts, which Bitpify
  * can't vet, so these pages alone keep 'unsafe-inline' for scripts.

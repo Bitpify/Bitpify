@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { CSP_STOREFRONT } from '../lib/csp';
 import { tipSettings } from '../core/pwyw';
 import { Hono } from 'hono';
 import { planLabel, type Plan } from '../core/subscriptions';
@@ -74,14 +75,17 @@ async function load(c: Context<AppEnv>): Promise<Loaded> {
   return { products, stock: stock.bySlug, backorder: stock.backorder, rate };
 }
 
-const page = (c: Context<AppEnv>, title: string, body: any, opts: { description?: string; image?: string; noindex?: boolean; canonicalQuery?: string; jsonLd?: object[]; ogType?: string; active?: 'home' | 'shop' | 'cart' | 'search'; status?: number; turnstile?: boolean; sections?: boolean } = {}) =>
-  c.html(
+const page = async (c: Context<AppEnv>, title: string, body: any, opts: { description?: string; image?: string; noindex?: boolean; canonicalQuery?: string; jsonLd?: object[]; ogType?: string; active?: 'home' | 'shop' | 'cart' | 'search'; status?: number; turnstile?: boolean; sections?: boolean } = {}) => {
+  const html = String(await (
     <StoreLayout policies={c.var.policies} title={title} settings={c.var.settings} customer={c.var.customer ?? null} flash={c.var.flash} theme={c.var.theme} editor={c.var.themeEditor}
       description={opts.description} image={opts.image} noindex={opts.noindex ?? false} canonical={`${SHOP_URL}${c.req.path === '/' ? '' : c.req.path}${opts.canonicalQuery ?? ''}`} ogType={opts.ogType} jsonLd={opts.jsonLd} active={opts.active} sections={opts.sections}>
       {body}
-    </StoreLayout>,
-    (opts.status ?? 200) as any,
-  );
+    </StoreLayout>
+  ));
+  // A page without the bot check also refuses HTML written from strings. Turnstile is not known to work under that rule.
+  if (!c.var.themeEditor && !html.includes('turnstile/v0/api.js')) c.header('content-security-policy', CSP_STOREFRONT);
+  return c.html(html, (opts.status ?? 200) as any);
+};
 
 /** The bot-check key for storefront forms; none where the check is skipped (local development). */
 const turnstileKey = (c: Context<AppEnv>) => (skipTurnstile(c.env, c.req.url, c.req.header('host')) ? '' : (c.env.PUBLIC_TURNSTILE_SITE_KEY ?? ''));
