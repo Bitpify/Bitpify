@@ -339,14 +339,16 @@ async function productPage(c: Context<AppEnv>, attempt?: ReviewAttempt, status =
   let contents: BundleContent[] = [];
   if (p.bundle) {
     const items = await getProducts(db, p.bundle.items.map((i) => i.key));
-    contents = p.bundle.items.map((i) => {
+    // Nothing is listed while an item is unpublished: its name is not the public's yet (or any more).
+    const listed = p.bundle.items.every((i) => items.get(splitKey(i.key).slug)?.status === 'active');
+    contents = (listed ? p.bundle.items : []).map((i) => {
       const { slug, variantId } = splitKey(i.key);
       const item = items.get(slug);
       const v = variantId ? item?.variants.find((x) => x.id === variantId) : null;
       return {
         quantity: i.quantity,
         name: item ? `${item.name}${v ? ` — ${v.title}` : ''}` : i.name,
-        href: item?.status === 'active' ? `/shop/${slug}${v ? `?variant=${v.id}` : ''}` : null,
+        href: `/shop/${slug}${v ? `?variant=${v.id}` : ''}`,
       };
     });
   }

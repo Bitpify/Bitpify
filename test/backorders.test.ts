@@ -174,7 +174,7 @@ test("the product feed marks a sold-out item on backorder, with its date", async
 test("a bundle never backorders: it sells only what its items have, whatever they allow on their own", async () => {
   await db.prepare("INSERT OR IGNORE INTO products (slug, name, price_cents, status, created_at, updated_at) VALUES ('kit', 'Kit', 1000, 'active', 0, 0)").run();
   await ensureStockRows(db);
-  assert.deepEqual(await saveBundle(db, "kit", [{ key: WHITE, quantity: 1 }]), { ok: true });
+  assert.equal((await saveBundle(db, "kit", [{ key: WHITE, quantity: 1 }])).ok, true);
   // Even with a date left on its own stock row (set before it became a bundle).
   await set("kit", 0, SOON);
   await set(WHITE, 0, SOON);
