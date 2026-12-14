@@ -4,6 +4,8 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Deploy to Cloudflare template:** the form asks only for the six generated keys. The shop saves its address when the owner account is created; the sender is set in the admin and the Turnstile keys in the Cloudflare dashboard. Controlled by `SETUP_AFTER_DEPLOY=1`, which is off everywhere else.
+
 ## 1.5.0 — 2026-12-14
 
 A bigger shop: product bundles, backorders, price breaks and wholesale prices, discounts that combine, store credit and gift cards, exchanges, changes to a paid order, collection filters, custom fields, an admin API, a product feed, a contact form and header sub-links. Anything that handles money or opens access is off until you turn it on or set it up. The money features have not had an independent security audit.
