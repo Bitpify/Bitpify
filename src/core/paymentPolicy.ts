@@ -17,6 +17,11 @@ export type PaymentPolicy = typeof config.payment;
 export const FILE_PAYMENT: Readonly<PaymentPolicy> = { ...config.payment };
 export const paymentPolicy: PaymentPolicy = { ...config.payment };
 
+/** The counts the payment app's speed policies can wait for. Anything from 3 up waits for 6, and every page must say so. */
+export const CONFIRMATION_CHOICES = [0, 1, 2, 6] as const;
+export const supportedConfirmations = (n: number) => (n <= 0 ? 0 : n <= 2 ? n : 6);
+paymentPolicy.confirmationsBeforeShipment = supportedConfirmations(paymentPolicy.confirmationsBeforeShipment);
+
 /** Accepted ranges (also the form's min/max). A saved value outside one is ignored and the file value stays. */
 export const PAYMENT_RANGES = {
   confirmations: [0, 6],
@@ -35,7 +40,7 @@ const within = (v: number, [lo, hi]: readonly [number, number]) => Number.isInte
 /** Defaults for the admin form: the file's values with the documented defaults for what it leaves out. */
 export const paymentDefaults = (): SavedPayment => ({
   pay_signed_off: FILE_PAYMENT.signedOff ? 1 : 0,
-  pay_confirmations: FILE_PAYMENT.confirmationsBeforeShipment,
+  pay_confirmations: supportedConfirmations(FILE_PAYMENT.confirmationsBeforeShipment),
   pay_invoice_hours: FILE_PAYMENT.invoiceExpiryHours,
   pay_overpay_cents: FILE_PAYMENT.overpaymentReturnThresholdCents,
   pay_auto_invoice: FILE_PAYMENT.autoInvoice === false ? 0 : 1,
@@ -48,7 +53,7 @@ export function applyPaymentSettings(s: SavedPayment) {
   const R = PAYMENT_RANGES;
   const f = FILE_PAYMENT;
   paymentPolicy.signedOff = s.pay_signed_off === 1;
-  paymentPolicy.confirmationsBeforeShipment = within(s.pay_confirmations, R.confirmations) ? s.pay_confirmations : f.confirmationsBeforeShipment;
+  paymentPolicy.confirmationsBeforeShipment = supportedConfirmations(within(s.pay_confirmations, R.confirmations) ? s.pay_confirmations : f.confirmationsBeforeShipment);
   paymentPolicy.invoiceExpiryHours = within(s.pay_invoice_hours, R.invoiceHours) ? s.pay_invoice_hours : f.invoiceExpiryHours;
   paymentPolicy.overpaymentReturnThresholdCents = within(s.pay_overpay_cents, R.overpayCents) ? s.pay_overpay_cents : f.overpaymentReturnThresholdCents;
   paymentPolicy.autoInvoice = s.pay_auto_invoice !== 0;

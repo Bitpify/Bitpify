@@ -14,6 +14,7 @@ import { getOrder, invoiceTotal, ORDER_SELECT } from '../../lib/orders';
 import { isOwner } from '../../lib/permissions';
 import { acceptUnderpayment, issueActions, issueLabel, refundIssue, refundPlan, resolveIssue } from '../../lib/issues';
 import { mailConfigured } from '../../lib/mail';
+import { overpaymentThresholdLabel } from '../../lib/site';
 import { appOfShop, noRefundMessage } from '../../lib/paymentApp';
 import { Amount, Banner, EmptyState, PageHeader, PayBadge } from '../../views/ui';
 import { logActivity, render, who } from './common';
@@ -24,7 +25,7 @@ const PER_PAGE = 50;
 /** What each issue means and what usually fixes it, in plain words. */
 const EXPLAIN: Record<string, string> = {
   underpaid: 'The invoice expired after the buyer paid only part of it. The money is in your BTCPay wallet and the stock is still reserved. Accept it and ship, or refund what was paid and cancel the order.',
-  overpaid: 'The buyer paid more than the invoice. The order went ahead as paid. Refund only the extra, or keep it if you agreed that with the buyer.',
+  overpaid: 'The buyer paid more than the invoice. The order went ahead as paid. Nothing is sent back by itself: refund only the extra, or keep it if you agreed that with the buyer.',
   late: 'A payment arrived after the order, or a change to its items, was cancelled or had expired, and the stock may have gone back. Refund it, or ship by hand after checking stock.',
   double: 'An earlier invoice of this order was paid too, after the order was already paid. Refund that second payment.',
   unknown_invoice: 'Money arrived on a BTCPay invoice that names this order but that this shop did not create, so it does not count as payment. Check it in BTCPay.',
@@ -94,7 +95,7 @@ r.get('/:id', async (c) => {
       <PageHeader title={issueLabel(o.issue)} back="/admin/orders/issues" sub={<>Order <a class="mono" href={`/admin/orders/${o.id}`}>{o.id}</a> · since {fmtDate(o.issue_at ?? 0)}</>} />
       {o.issue_resolved_at
         ? <Banner tone="ok" title="Resolved.">{fmtDate(o.issue_resolved_at)} · {o.issue_resolution}{o.issue_payout_link ? <> · <a href={o.issue_payout_link} rel="noopener noreferrer" target="_blank">Refund claim link</a></> : null}</Banner>
-        : <Banner tone={o.issue === 'overpaid' ? 'warn' : 'err'} title="What happened.">{EXPLAIN[o.issue]}</Banner>}
+        : <Banner tone={o.issue === 'overpaid' ? 'warn' : 'err'} title="What happened.">{EXPLAIN[o.issue]}{o.issue === 'overpaid' ? ` Your Pay with Bitcoin page says you send back overpayments of ${overpaymentThresholdLabel()} or more.` : ''}</Banner>}
       <div class="card">
         <dl class="kv">
           <dt>Order status</dt><dd><PayBadge o={o} /></dd>

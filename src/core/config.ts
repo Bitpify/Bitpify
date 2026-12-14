@@ -119,7 +119,7 @@ export type StoreConfig = {
      * the admin payments page shows whether they are signed off.
      */
     signedOff: boolean;
-    /** On-chain confirmations before a paid order may ship. (The admin, Settings → Payments, can override every value in this block.) */
+    /** On-chain confirmations before a paid order may ship: 0, 1, 2 or 6 (3 to 5 count as 6). (The admin, Settings → Payments, can override every value in this block.) */
     confirmationsBeforeShipment: number;
     /** Invoice lifetime; the BTC amount is fixed for this long. */
     invoiceExpiryHours: number;

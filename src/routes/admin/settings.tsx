@@ -7,7 +7,7 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { Admin, AppEnv } from '../../types';
 import { accessConfigured } from '../../lib/access';
-import { CURRENCY, invoiceExpiryMinutes, overpaymentThresholdLabel, paymentPolicy, speedPolicy, storeConfig } from '../../lib/site';
+import { CONFIRMATION_CHOICES, CURRENCY, invoiceExpiryMinutes, overpaymentThresholdLabel, paymentPolicy, speedPolicy, storeConfig, supportedConfirmations } from '../../lib/site';
 import { browserLabel, clearFailures, confirmedRecently, flash, issueToken, markConfirmed, listSessions, revokeOtherSessions, revokeSession, recordFailure, revokeAllSessions, startSession, tooManyAttempts } from '../../lib/auth';
 import { hashPassword, newId, verifyPassword } from '../../lib/crypto';
 import { saveSettings } from '../../lib/settings';
@@ -315,7 +315,7 @@ r.get('/checkout', async (c) => {
         <form class="card" method="post" action="/admin/settings/checkout">
           <label class="check"><input type="checkbox" name="pay_signed_off" value="1" checked={!!s.pay_signed_off} /> I have reviewed these terms</label>
           <p class="hint">Shown below as "signed off". Leave it off while the numbers are still samples.</p>
-          <div class="field"><label for="pay-conf">Confirmations before shipping</label><input id="pay-conf" type="number" name="pay_confirmations" value={String(s.pay_confirmations)} min={R.confirmations[0]} max={R.confirmations[1]} required /><span class="hint">On-chain confirmations before a paid order may ship ({R.confirmations[0]}–{R.confirmations[1]}). Sets BTCPay's speed policy: now <span class="mono">{speedPolicy()}</span>.</span></div>
+          <div class="field"><label for="pay-conf">Confirmations before shipping</label><select id="pay-conf" name="pay_confirmations">{CONFIRMATION_CHOICES.map((n) => <option value={String(n)} selected={supportedConfirmations(s.pay_confirmations) === n}>{n}</option>)}</select><span class="hint">On-chain confirmations before a paid order may ship. These are the counts the payment app can wait for. Now: speed policy <span class="mono">{speedPolicy()}</span>.</span></div>
           <div class="field"><label for="pay-hours">Invoice window (hours)</label><input id="pay-hours" type="number" name="pay_invoice_hours" value={String(s.pay_invoice_hours)} min={R.invoiceHours[0]} max={R.invoiceHours[1]} required /><span class="hint">The BTC amount is fixed for this long. {R.invoiceHours[0]}–{R.invoiceHours[1]}.</span></div>
           <div class="field"><label for="pay-over">Return overpayments from</label><input id="pay-over" type="text" inputmode="decimal" name="pay_overpay" value={centsToInput(s.pay_overpay_cents)} required /><span class="hint">In {CURRENCY}. An overpayment at or above this is returned minus the network fee, by hand in BTCPay.</span></div>
           <label class="check"><input type="checkbox" name="pay_auto_invoice" value="1" checked={!!s.pay_auto_invoice} /> Create the invoice at checkout</label>
@@ -570,7 +570,7 @@ r.post('/checkout', async (c) => {
     pay_reminder_hours: int(f.pay_reminder_hours, NaN),
   };
   const out = (n: number, [lo, hi]: readonly [number, number]) => !Number.isInteger(n) || n < lo || n > hi;
-  const problem = out(v.pay_confirmations, R.confirmations) ? 'Confirmations are outside their range.'
+  const problem = !(CONFIRMATION_CHOICES as readonly number[]).includes(v.pay_confirmations) ? 'Choose 0, 1, 2 or 6 confirmations.'
     : out(v.pay_invoice_hours, R.invoiceHours) ? 'The invoice window is outside its range.'
     : out(v.pay_overpay_cents, R.overpayCents) ? 'Enter the overpayment threshold as an amount, such as 5.00.'
     : out(v.pay_grace_minutes, R.graceMinutes) ? 'The grace period is outside its range.'
