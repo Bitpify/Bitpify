@@ -32,7 +32,7 @@ import { ORDER_PREFIX } from "./store.ts";
 import { balanceOf, holdStatements, planTender, releaseStatement, type TenderPart } from "./ledger.ts";
 import { htmlCacheBump } from "./htmlCacheVersion.ts";
 import { countedReturnSql, overReturnedSql } from "./exchange.ts";
-import { BUNDLE_STOCK_SQL, bundleGuard, componentStatements, lineStock, orderComponents, type Component } from "./bundles.ts";
+import { BUNDLE_STOCK_SQL, bundleGuard, componentStatements, lineStock, orderComponents, type Component, sameItems } from "./bundles.ts";
 
 /** `<prefix>-` + UTC `YYYYMMDD` + `-` + 8 lowercase hex chars. */
 export const ORDER_ID_PATTERN = new RegExp(`^${ORDER_PREFIX}-\\d{8}-[a-f0-9]{8}$`);
@@ -310,8 +310,8 @@ function optionalField(value: string | null | undefined, label: string, max: num
 }
 
 /**
- * Prices these lines from the products table. `recorded` names lines already on an order: a bundle among them keeps
- * the items it recorded, so whether the bundle can be sold today is not asked.
+ * Prices these lines from the products table. `recorded` names lines on an order whose quantity does not go up: a bundle
+ * among them keeps the items it recorded, so whether the bundle can be sold today is not asked.
  */
 export async function pricedLines(db: D1Database, lines: readonly ReserveLineInput[], recorded?: ReadonlySet<string>): Promise<ReservedOrder["lines"]> {
   if (lines.length === 0) throw new StockError("invalid", "An order needs at least one line.");
@@ -330,7 +330,7 @@ export async function pricedLines(db: D1Database, lines: readonly ReserveLineInp
       throw new StockError("invalid", `Quantity for ${line.slug} must be a whole number from 1 to ${MAX_LINE_QTY}.`);
     }
     if (product.bundle && !product.bundle.sellable && !recorded?.has(item.key)) {
-      throw new StockError("unavailable", `${product.name} can’t be sold right now: one of its items is archived or no longer fits a bundle.`, item.key);
+      throw new StockError("unavailable", `${product.name} can’t be sold right now: one of its items is not active or no longer fits a bundle.`, item.key);
     }
     const components: Component[] = product.bundle?.items.map((i) => ({ slug: i.key, quantity: i.quantity, name: i.name })) ?? [];
     // The buyer's own price: only for a pay-what-you-want product, only inside its terms. Never trusted from the
@@ -690,14 +690,19 @@ export async function editReservedOrder(
   const oldLine = new Map((old ?? []).map((l) => [l.slug, l]));
   const recorded = await orderComponents(db, orderId);
   // Staff never send a chosen amount: a kept line keeps the buyer's price (and its record), a new one is priced as today.
-  const lines = (await pricedLines(db, next.map((l) => ({ slug: l.slug, quantity: l.quantity })), new Set(oldLine.keys()))).map((l) => {
+  const lines = (await pricedLines(db, next.map((l) => ({ slug: l.slug, quantity: l.quantity })), new Set(next.filter((l) => l.quantity <= (oldLine.get(l.slug)?.quantity ?? 0)).map((l) => l.slug)))).map((l) => {
     const keep = oldLine.get(l.slug);
     if (!keep) return l;
+    // More of a bundle line is only possible while the bundle still holds what the line recorded.
+    const had = recorded.get(l.slug) ?? [];
+    if (l.quantity > keep.quantity && !sameItems(had, l.components)) {
+      throw new StockError("unavailable", `${l.slug} has changed since this order was made, so more of it can’t be added.`, l.slug);
+    }
     const chosen: ChosenAmount | null = keep.chosen_amount != null && (keep.chosen_unit === "fiat" || keep.chosen_unit === "btc")
       ? { amount: keep.chosen_amount, unit: keep.chosen_unit, min: keep.chosen_min ?? 1, max: keep.chosen_max ?? PWYW_HARD_MAX[keep.chosen_unit] }
       : null;
     // A kept bundle line keeps the items it was ordered with, whatever the bundle holds today.
-    return { ...l, unitPriceCents: keep.unit_price_cents, lineCents: keep.unit_price_cents * l.quantity, chosen, components: recorded.get(l.slug) ?? [] };
+    return { ...l, unitPriceCents: keep.unit_price_cents, lineCents: keep.unit_price_cents * l.quantity, chosen, components: had };
   });
   const subtotalCents = lines.reduce((n, l) => n + l.lineCents, 0);
   // A gift card is never discounted and carries no VAT (core/placeOrder.ts pickDiscounts).
