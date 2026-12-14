@@ -2578,6 +2578,8 @@ console.log('Settings: store details and order limits');
   ok(!!one("SELECT 1 x FROM cms_activity WHERE what LIKE 'Store details changed:%time_zone%'"), 'the change is in the activity log');
   await admin.post('/admin/settings/general', gen({ store_description: '', time_zone: 'UTC' }));
   ok(!(await visitor.get('/')).text.includes('Hand-checked silver'), 'clearing the description restores the file default');
+  await admin.post('/admin/settings/general', gen({ low_stock_threshold: '' }));
+  ok(one("SELECT value v FROM cms_settings WHERE key = 'low_stock_threshold'").v === '5', 'an empty low-stock field keeps the default of 5');
   // Order limits
   r = await admin.get('/admin/settings/limits'); ok(r.status === 200 && r.text.includes('name="max_per_piece"'), 'Order limits opens');
   await admin.post('/admin/settings/limits', { max_per_piece: '0', max_open_orders: '2', orders_per_ip_hour: '10' });

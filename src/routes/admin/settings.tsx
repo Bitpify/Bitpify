@@ -122,7 +122,7 @@ r.post('/general', async (c) => {
   const patch = {
     store_name: str(f.store_name, 60) || storeConfig.store.name, contact_email: email,
     store_description: str(f.store_description, 320), time_zone: tz,
-    low_stock_threshold: Math.max(0, int(f.low_stock_threshold, 3)),
+    low_stock_threshold: Math.max(0, int(f.low_stock_threshold, 5)),
   };
   await saveSettings(c.env.DB, patch);
   const changed = (Object.keys(patch) as (keyof typeof patch)[]).filter((k) => String(patch[k]) !== String(before[k]));
