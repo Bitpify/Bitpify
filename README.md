@@ -69,6 +69,7 @@ Bitpify is an open source online shop for merchants who sell for Bitcoin only. O
 | If you want to… | Go to |
 |---|---|
 | See it running in two minutes | [Quick start](#quick-start) |
+| Try a shop on Cloudflare with no command line | [Deploy to Cloudflare](#deploy-with-one-click) |
 | Put a real shop on your own domain | [Self-hosting](#self-hosting-or-managed-hosting) and [`wrangler.example.toml`](wrangler.example.toml) |
 | Know what is in the box | [Features](#features), [Screenshots](#screenshots) and the [settings reference](docs/settings.md) |
 | Understand how it is built and how safe it is | [How it works](#how-it-works), [threat model](docs/threat-model.md) and [SECURITY.md](SECURITY.md) |
@@ -299,6 +300,14 @@ Replacing an invoice marks the previous one Invalid in BTCPay first, so the buye
 Bitpify has had internal reviews, a [threat model](docs/threat-model.md) and automated scans, but no independent human security audit yet. For key handling, what is not covered, and how to report a vulnerability, see **[SECURITY.md](SECURITY.md)**.
 
 ## Self-hosting or managed hosting
+
+### Deploy with one click
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Bitpify/Bitpify-deploy)
+
+The button makes your own copy of Bitpify on your Cloudflare account, on a `workers.dev` address, so you need no domain or command line to start. The form asks for six keys that you make with an offline generator. Read [the deploy guide](docs/deploy-button.md) before you click. This route is new and has not been fully tested on Cloudflare yet, so try it before you rely on it for a real shop.
+
+### From the command line
 
 **Self-hosting** is free and stays AGPL. You need a Cloudflare account with your domain (Workers, D1, R2 and Access; the free tiers are enough to start), an OpenTill or BTCPay Server store that pays to your own on-chain wallet, and a Resend account for email.
 
