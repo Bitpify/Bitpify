@@ -44,9 +44,9 @@ Other data: saved checkouts go after 30 days. Unconfirmed accounts and newslette
 Signed-in customers can do this in their account:
 
 - **Download (JSON)** gives them their account details, addresses, orders and newsletter status.
-- **Delete my account** removes their login and saved addresses, cancels subscriptions and gives up store credit. Orders still on their way keep details until delivery.
+- **Delete my account** removes their login and saved addresses, cancels subscriptions and gives up store credit. Delivered, cancelled and expired orders lose the buyer's details at once; orders still on their way keep them until delivery.
 
-For an order, the owner can open it and choose **Erase shipping details (privacy)**. This appears for delivered, cancelled and expired orders and cannot be undone. The owner can also use **Delete account** on the customer's page; orders stay.
+For an order, the owner can open it and choose **Erase shipping details (privacy)**. This appears for delivered, cancelled and expired orders and cannot be undone. The owner can also use **Delete account** on the customer's page. That does not erase any order's details; they follow the schedule above, or erase them on the order.
 
 ## Access and activity logs
 
