@@ -76,12 +76,14 @@ async function load(c: Context<AppEnv>): Promise<Loaded> {
 }
 
 const page = async (c: Context<AppEnv>, title: string, body: any, opts: { description?: string; image?: string; noindex?: boolean; canonicalQuery?: string; jsonLd?: object[]; ogType?: string; active?: 'home' | 'shop' | 'cart' | 'search'; status?: number; turnstile?: boolean; sections?: boolean } = {}) => {
-  const html = String(await (
+  const layout = (
     <StoreLayout policies={c.var.policies} title={title} settings={c.var.settings} customer={c.var.customer ?? null} flash={c.var.flash} theme={c.var.theme} editor={c.var.themeEditor}
       description={opts.description} image={opts.image} noindex={opts.noindex ?? false} canonical={`${SHOP_URL}${c.req.path === '/' ? '' : c.req.path}${opts.canonicalQuery ?? ''}`} ogType={opts.ogType} jsonLd={opts.jsonLd} active={opts.active} sections={opts.sections}>
       {body}
     </StoreLayout>
-  ));
+  );
+  // toString() returns a promise when a component in the tree is async, so await the call, not the node.
+  const html = await layout!.toString();
   // A page without the bot check also refuses HTML written from strings. Turnstile is not known to work under that rule.
   if (!c.var.themeEditor && !html.includes('turnstile/v0/api.js')) c.header('content-security-policy', CSP_STOREFRONT);
   return c.html(html, (opts.status ?? 200) as any);
