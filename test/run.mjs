@@ -29,6 +29,7 @@ const cspIssues = [];
 function strictCsp(x, p) {
   if (!(x.headers.get('content-type') || '').startsWith('text/html')) return;
   if (x.status < 300 && !/^<!doctype html>/i.test(x.text)) cspIssues.push(`${p}: no doctype`);
+  if (x.status < 300 && !/<\/html>\s*$/i.test(x.text)) cspIssues.push(`${p}: text after </html>`);
   const csp = x.headers.get('content-security-policy') || '';
   const scriptSrc = (csp.match(/(?:^|;\s*)script-src ([^;]*)/) || [])[1] || '';
   if (!scriptSrc || scriptSrc.includes("'unsafe-inline'")) cspIssues.push(`${p}: script-src ${scriptSrc || 'missing'}`);

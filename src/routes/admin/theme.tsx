@@ -487,7 +487,7 @@ r.get('/editor', async (c) => {
           <div id="te" class="te"><p class="te-loading">Loading the theme editor…</p></div>
           <noscript>The theme editor needs JavaScript.</noscript>
         </body>
-      </html>,
+      </html>
     </>,
   );
 });
