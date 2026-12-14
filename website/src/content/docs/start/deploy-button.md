@@ -14,7 +14,7 @@ This route has not been fully tested on Cloudflare yet. In particular, it is not
 ## Before you click
 
 1. Have a Cloudflare account with Workers, D1 and R2. R2 asks for a payment method, even inside the free allowance. Check Cloudflare's current limits.
-2. Open the [key generator](https://github.com/Bitpify/Bitpify/blob/main/docs/key-generator.html) on GitHub and choose **Download raw file**.
+2. Open the [key generator](https://github.com/Bitpify/Bitpify/blob/v1.5.0/docs/key-generator.html) on GitHub and choose **Download raw file**.
 3. Open the file in your browser and press **Generate keys**. It works in your browser and saves nothing.
 4. Save all six values in a password manager before you close the page.
 

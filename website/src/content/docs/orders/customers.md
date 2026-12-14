@@ -23,7 +23,7 @@ The customer page shows the amount spent, the paid orders, the average order and
 - **Sign out everywhere** to end all their sessions.
 - **Send opt-in email** for a newsletter sign-up, or **Unsubscribe** them.
 - Add or remove store credit, if store credit is on. Only the owner can add it.
-- **Delete account**. Their orders stay, but saved addresses and sessions are removed.
+- **Delete account**. Their login, saved addresses, sessions and reviews are removed. Their orders stay, with their shipping details, until you erase them or the retention period ends.
 
 ## Import customers from a CSV file
 
