@@ -17,7 +17,7 @@
       "ORDER_LINK_SECRET": { "description": "From the key generator." },
       "ADMIN_SETUP_TOKEN": { "description": "From the key generator. You type it once at `/admin/setup` to create the owner account; delete it afterwards." },
       "PUBLIC_URL": { "description": "The address of your shop, with `https://` and no trailing slash, for example `https://bitpify.your-account.workers.dev`." },
-      "MAIL_FROM": { "description": "Sender of shop e-mails, for example `My Shop <shop@example.com>`." },
+      "MAIL_FROM": { "description": "Sender of shop e-mails, for example `shop@example.com`. The domain must be verified with your mail provider." },
       "PUBLIC_TURNSTILE_SITE_KEY": { "description": "Cloudflare dashboard, Turnstile, add a widget for your shop address. The **site key**." },
       "TURNSTILE_SECRET_KEY": { "description": "The **secret key** of the same Turnstile widget." }
     }
