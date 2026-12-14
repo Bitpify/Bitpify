@@ -31,7 +31,7 @@ The demo creates the owner account through the setup route, adds a dozen example
 
 The `npm run dev` script runs `wrangler dev`. It needs a `wrangler.toml` file, which you make by copying `wrangler.example.toml`. The admin's first-run setup asks for the `ADMIN_SETUP_TOKEN` value from `.dev.vars`, and it works only while no admin account exists. Read that value from the file. Do not paste it into a ticket, a chat or a commit.
 
-I did not run `npm run dev` or the setup form while writing this page. The steps above follow the scripts and comments in the repository.
+These steps follow the scripts in the repository and have not been run end to end.
 
 ## What to watch for
 

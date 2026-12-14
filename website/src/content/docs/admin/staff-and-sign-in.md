@@ -57,7 +57,7 @@ A password reset by email removes passkeys and signs the person out everywhere. 
 No one can fix this inside the admin. Someone with access to your Cloudflare account must remove the factors in the database:
 
 ```bash
-npx wrangler d1 execute bitpify --remote --command "DELETE FROM cms_admin_totp WHERE owner_id = (SELECT id FROM cms_admins WHERE role = 'owner'); DELETE FROM cms_admin_passkeys WHERE admin_id = (SELECT id FROM cms_admins WHERE role = 'owner')"
+npx wrangler d1 execute bitpify --remote --command "DELETE FROM cms_admin_totp WHERE owner_id = (SELECT id FROM cms_admins WHERE role = 'owner'); DELETE FROM cms_admin_recovery WHERE owner_id = (SELECT id FROM cms_admins WHERE role = 'owner'); DELETE FROM cms_admin_passkeys WHERE admin_id = (SELECT id FROM cms_admins WHERE role = 'owner')"
 ```
 
 Then sign in with your password and add new factors at once.

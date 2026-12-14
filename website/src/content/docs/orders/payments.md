@@ -40,7 +40,7 @@ Set these under **Payment terms**, then choose **Save payment terms**. Defaults 
 | When an unpaid invoice expires | Give the stock back | Or keep it and flag the order |
 | Grace period (minutes) | 60 | 0–1440 |
 | Reminder after (hours) | 3 | 0 (off) or less than the window |
-| Return overpayments from | 5.00 | An amount in your currency |
+| Return overpayments from | 5.00 | An amount in your currency. Your Pay with Bitcoin page names it |
 
 Choosing 3, 4 or 5 confirmations currently asks the payment app for 6.
 
@@ -58,7 +58,7 @@ If the app cannot create an invoice at checkout, the order stays reserved. Bitpi
 
 **Orders → Payment issues** lists underpaid, overpaid, late, double and unrecognised payments. The owner can **Accept and mark paid** an underpayment or create a refund. Staff with access to orders can **Mark as resolved**.
 
-Overpayments are not sent back automatically, whatever amount you set. You handle each one. A late payment does not mark a closed order as paid.
+Overpayments are not sent back automatically. Your shop's Pay with Bitcoin page tells buyers you will return them from the amount you set, so send those back yourself. A late payment does not mark a closed order as paid.
 
 ## Refunds
 

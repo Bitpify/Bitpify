@@ -33,14 +33,17 @@ These go in `[vars]`. They are not secret.
 | `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` | The Cloudflare Access application that protects `/admin`. The admin refuses every request if these are missing, unless `ADMIN_WITHOUT_ACCESS` is `1`. |
 | `PUBLIC_TURNSTILE_SITE_KEY` | The public Turnstile key. |
 | `PII_SEAL_PUBLIC_KEY` | The public half of the customer-data key pair. |
-| `ADMIN_WITHOUT_ACCESS` | `1` runs the admin without Cloudflare Access. Only managed hosting uses this. |
+| `ADMIN_WITHOUT_ACCESS` | `1` runs the admin without Cloudflare Access, so the Bitpify sign-in is the only gate. The deploy button and managed hosting set it. |
+| `ADMIN_REQUIRE_2FA` | `1` makes every staff member add a passkey or authenticator app. The deploy button sets it. |
+| `SETUP_AFTER_DEPLOY` | `1` lets the shop start before its address, sender and Turnstile keys are set. The deploy button sets it. |
+| `CORE_VERSION` | Optional. The version the shop reports at `/health`. |
 | `STORE_SUSPENDED` | `1` closes the shop to visitors. The admin stays open. |
 
 Do not set `DEV` in `wrangler.toml`.
 
 ## Secrets
 
-Set them with `npx wrangler secret put NAME`. Never put them in a file in the repository.
+Set them with `npx wrangler secret put NAME`. Never put them in a file in the repository. `ADMIN_CLAIM_SECRET` is only for managed hosting: it signs the link that invites the first owner.
 
 | Secret | Needed |
 |---|---|
