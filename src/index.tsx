@@ -101,7 +101,7 @@ app.use('*', async (c, next) => {
     return c.text('Temporarily unavailable.', 503);
   }
   // Keys saved in Settings lay over the Worker's variables (lib/secrets.ts).
-  c.env = await withShopAddress(await withSecrets(c.env), c.req.url);
+  c.env = await withShopAddress(await withSecrets(c.env));
   c.set('settings', await loadSettings(c.env.DB));
   // Once per isolate: the first call copies store.config.ts into D1, later calls await that same promise (core/catalog.ts).
   await seedCatalog(c.env.DB);

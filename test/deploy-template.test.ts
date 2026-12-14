@@ -89,6 +89,9 @@ describe("deploy template", () => {
     const provided = new Set([...fields, ...Object.keys(wrangler.vars), ...AFTER_DEPLOY]);
     const missing = REQUIRED_PRODUCTION.filter((n) => !n.startsWith("CF_ACCESS_") && !provided.has(n));
     assert.deepEqual(missing, []);
+    // Only the template's flag makes these optional.
+    assert.equal(wrangler.vars.SETUP_AFTER_DEPLOY, "1");
+    for (const n of AFTER_DEPLOY) assert.ok((REQUIRED_PRODUCTION as readonly string[]).includes(n), n);
     assert.equal(wrangler.vars.ADMIN_WITHOUT_ACCESS, "1");
     assert.equal(wrangler.vars.ADMIN_REQUIRE_2FA, "1");
   });

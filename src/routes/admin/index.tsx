@@ -168,13 +168,13 @@ admin.post('/setup', async (c) => {
 async function createOwner(c: Context<AppEnv>, email: string, name: string, pw: string, back: string): Promise<Response> {
   if (!isEmail(email) || pw.length < 12) { flash(c, 'err', 'Valid email and a 12+ character password required.'); return c.redirect(back, 303); }
   if (await passwordBreached(c, pw)) { flash(c, 'err', BREACHED_MESSAGE); return c.redirect(back, 303); }
+  await rememberShopAddress(c.env, c.req.url);
   const id = newId();
   // INSERT … WHERE NOT EXISTS keeps this race-free.
   const r = await c.env.DB.prepare(
     "INSERT INTO cms_admins(id, email, name, password_hash, role, created_at) SELECT ?, ?, ?, ?, 'owner', ? WHERE NOT EXISTS (SELECT 1 FROM cms_admins)",
   ).bind(id, email, name, await hashPassword(pw, c.env.PASSWORD_PEPPER), now()).run();
   if (!r.meta.changes) return c.redirect('/admin/login', 303);
-  await rememberShopAddress(c.env, c.req.url);
   await startSession(c, 'admin', id);
   return c.redirect('/admin', 303);
 }
