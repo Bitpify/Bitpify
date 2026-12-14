@@ -12,7 +12,7 @@
 
 <p>
   Storefront, checkout, customer accounts and admin in one Cloudflare Worker.<br>
-  Paid on-chain to your own BTCPay Server. No card processor, no custodian.
+  Paid on-chain to your own BTCPay Server or OpenTill. No card processor, no custodian.
 </p>
 
 <p>
@@ -108,7 +108,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 
 | | |
 |---|---|
-| **Payments** | On-chain to your OpenTill or BTCPay Server. Underpaid, overpaid, paid twice or late each have a one-click fix. Refunds from the order page. |
+| **Payments** | On-chain to your OpenTill or BTCPay Server. Underpaid, overpaid, paid twice or late each have a one-click fix. Refunds from the order page (BTCPay), or from your own wallet (OpenTill). |
 | **Orders** | Tags, saved views, bulk actions, draft orders, partial shipments, packing slips and invoices. [Change a paid order](docs/selling.md#changing-a-paid-order) before it ships. |
 | **Returns** | Returns with restock and refund, and [exchanges](docs/selling.md#exchanges) that invoice the difference for a dearer item. |
 | **Shipping and taxes** | Zones with flat, free-over and weight-based rates, pickup and parcel lockers. Live tracking for Nova Poshta, DHL, InPost and Ukrposhta. VAT per country. |
