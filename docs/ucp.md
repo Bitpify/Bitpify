@@ -29,7 +29,7 @@ Exactly what any visitor sees on the shop, nothing more:
 - **Active products only.** Drafts and archived products are never listed and are "not found" by id.
 - **No pay-what-you-want products.** UCP has no way to say the buyer chooses the price, and the minimum would read as the price, so they are left out.
 - **Prices** in the store currency, in minor units (cents). A product priced in BTC is converted at the current rate, as the storefront shows it; while there is no usable rate it is left out.
-- **Stock** as available or not (`in_stock`, `out_of_stock`, or `preorder` when the product has a pre-order note). No counts.
+- **Stock** as available or not (`in_stock`, `out_of_stock`, `preorder` when the product has a pre-order note, or `backorder`, still available, when it is sold out and takes [backorders](../README.md#backorders)). No counts.
 - Product and variant ids are the product's handle and the variant's key (`handle:id`), the same ones the storefront and the cart use. SKUs are neither shown nor matched, since they can be internal codes.
 - Description as plain text, images as absolute URLs, the product type as its category, tags, and the review average when reviews are on.
 

@@ -924,4 +924,12 @@ export const de: Record<string, string> = {
   "On orders of {amount} or more": "Bei Bestellungen ab {amount}",
   "{qty} or more: {percent}% off each": "Ab {qty} Stück: {percent} % Rabatt je Artikel",
   "{qty} or more: {price} each": "Ab {qty} Stück: {price} je Artikel",
+  "Backorder": "Nachbestellbar",
+  "On backorder": "Auf Nachbestellung",
+  "Backorder.": "Auf Nachbestellung.",
+  "Orders beyond the stock shown ship by {date}.": "Bestellungen über den angezeigten Bestand hinaus versenden wir bis {date}.",
+  "You pay now; we ship by {date}.": "Sie zahlen jetzt; wir versenden bis {date}.",
+  "On backorder: {n}, ships by {date}": "Nachbestellt: {n}, Versand bis {date}",
+  "{n} on backorder, ships by {date}": "{n} nachbestellt, Versand bis {date}",
+  "Some items are now on backorder. Check the ship date in your order, then send again.": "Einige Artikel sind jetzt nur auf Nachbestellung erhältlich. Prüfen Sie das Versanddatum in Ihrer Bestellung und senden Sie erneut.",
 };

@@ -19,7 +19,7 @@ export const MAX_BUNDLE_ITEM_QTY = 100;
 export type BundleItem = { key: string; quantity: number; name: string };
 export type Bundle = {
   items: BundleItem[];
-  /** False while an item is archived, removed or no longer fit for a bundle: the bundle then can't be sold. */
+  /** False while an item is not active, removed or no longer fit for a bundle: the bundle then can't be sold. */
   sellable: boolean;
   /** The items' weights together, for a bundle with no weight of its own; null when none is weighed. */
   weightG: number | null;
@@ -30,7 +30,7 @@ export type Component = { slug: string; quantity: number; name: string };
 const productOf = (col: string) => `substr(${col}, 1, instr(${col} || ':', ':') - 1)`;
 
 /** SQL over bundle_items `b` left-joined to its item's products row `p`: the item can be sold in a bundle now. */
-const ITEM_OK_SQL = `(p.slug IS NOT NULL AND p.status <> 'archived' AND p.kind <> 'digital' AND p.pwyw = 0 AND p.preorder_note = ''
+const ITEM_OK_SQL = `(p.slug IS NOT NULL AND p.status = 'active' AND p.kind <> 'digital' AND p.pwyw = 0 AND p.preorder_note = ''
   AND CASE WHEN instr(b.slug, ':') > 0
     THEN EXISTS (SELECT 1 FROM product_variants x WHERE x.product_slug = p.slug AND x.id = substr(b.slug, instr(b.slug, ':') + 1))
     ELSE NOT EXISTS (SELECT 1 FROM product_variants x WHERE x.product_slug = p.slug) END)`;
@@ -81,7 +81,16 @@ export function componentStatements(db: D1Database, orderId: string, lineSlug: s
   ).bind(orderId, lineSlug, JSON.stringify(components))];
 }
 
-/** Aborts the batch (bundle_guard) unless the bundle still holds exactly these items. */
+/** Whether two lists hold the same items in the same quantities. */
+export function sameItems(a: readonly Component[], b: readonly Component[]): boolean {
+  const key = (list: readonly Component[]) => list.map((c) => `${c.slug}*${c.quantity}`).sort().join(',');
+  return key(a) === key(b);
+}
+
+/**
+ * Aborts the batch (bundle_guard) unless the bundle still holds exactly these items. Whether each item is still fit to
+ * be sold is asked when the lines are priced, not again here: stock is what the batch itself protects.
+ */
 export function bundleGuard(db: D1Database, bundleSlug: string, components: readonly Component[]): D1PreparedStatement {
   return db.prepare(
     `INSERT INTO bundle_guard (sentinel) SELECT 1 WHERE
@@ -117,13 +126,13 @@ type ItemRow = { slug: string; name: string; status: string; kind: string; pwyw:
  * Sets what a product contains (an empty list: it is an ordinary product again). A product that becomes a bundle
  * gives up its own stock count, so nothing can still be sold from it. Staff text on refusal.
  */
-export async function saveBundle(db: D1Database, slug: string, input: readonly { key: string; quantity: number }[]): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function saveBundle(db: D1Database, slug: string, input: readonly { key: string; quantity: number }[]): Promise<{ ok: true; droppedStock: number } | { ok: false; error: string }> {
   const fail = (error: string) => ({ ok: false as const, error });
   const clear = db.prepare('DELETE FROM bundle_items WHERE bundle_slug = ?1').bind(slug);
   const touch = db.prepare('UPDATE products SET updated_at = ?2 WHERE slug = ?1').bind(slug, Date.now());
   if (!input.length) {
     await db.batch([clear, touch, htmlCacheBump(db)]);
-    return { ok: true };
+    return { ok: true, droppedStock: 0 };
   }
   const p = await db.prepare(
     `SELECT kind, pwyw, options,
@@ -156,12 +165,14 @@ export async function saveBundle(db: D1Database, slug: string, input: readonly {
     ).bind(itemSlug, variantId ?? '').first<ItemRow>();
     if (!i || (variantId !== undefined ? !i.hasVariant : i.variants > 0)) return fail(`Unknown item: ${key}.`);
     if (i.bundle) return fail(`${i.name} is a bundle, and a bundle can’t contain a bundle.`);
-    if (i.status === 'archived') return fail(`${i.name} is archived, so it can’t be in a bundle.`);
+    // The bundle's public page names its items, so an unpublished product can't be one.
+    if (i.status !== 'active') return fail(`${i.name} is ${i.status === 'draft' ? 'a draft' : 'archived'}, so it can’t be in a bundle. Make it active first.`);
     if (i.kind === 'digital') return fail(`${i.name} is digital or a gift card, so it can’t be in a bundle.`);
     if (i.pwyw) return fail(`${i.name} is pay what you want, so it can’t be in a bundle.`);
     if (i.preorder_note) return fail(`${i.name} is a pre-order, so it can’t be in a bundle. Put the pre-order note on the bundle instead.`);
   }
 
+  const own = await db.prepare('SELECT qty FROM stock WHERE slug = ?1').bind(slug).first<{ qty: number }>();
   try {
     await db.batch([
       clear,
@@ -177,5 +188,5 @@ export async function saveBundle(db: D1Database, slug: string, input: readonly {
     if (m.includes('FOREIGN KEY')) return fail('One of the items changed meanwhile. Reload the page and try again.');
     throw e;
   }
-  return { ok: true };
+  return { ok: true, droppedStock: own?.qty ?? 0 };
 }

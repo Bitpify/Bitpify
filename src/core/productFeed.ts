@@ -18,7 +18,7 @@ const MAX_ID = 50;
 const MAX_TITLE = 150;
 const MAX_EXTRA_IMAGES = 10;
 
-export type FeedInput = { products: Product[]; stock: Record<string, number | null>; shopUrl: string; currency: string; storeName: string; storeDescription: string };
+export type FeedInput = { products: Product[]; stock: Record<string, number | null>; /** Ship dates of the keys on backorder. */ backorder?: Record<string, string>; shopUrl: string; currency: string; storeName: string; storeDescription: string };
 
 /** Text for XML: the five special characters escaped, and characters XML 1.0 does not allow at all removed. */
 export const xmlText = (s: string): string =>
@@ -74,6 +74,7 @@ function item(p: Product, v: Variant | null, f: FeedInput): string {
   const title = v ? `${p.name} - ${v.title}` : p.name;
   // No stock row means the shop could not sell one, so it is not "in stock".
   const stock = f.stock[key] ?? 0;
+  const backorder = f.backorder?.[key];
   const code = gtin((v?.barcode || (v ? '' : p.barcode)) ?? '');
   const extra = p.images.map((i) => absolute(f.shopUrl, i)).filter((u) => u && u !== image).slice(0, MAX_EXTRA_IMAGES);
   const fields = [
@@ -83,7 +84,8 @@ function item(p: Product, v: Variant | null, f: FeedInput): string {
     tag('link', `${f.shopUrl}/shop/${p.slug}${v ? `?variant=${v.id}` : ''}`),
     tag('g:image_link', image),
     ...extra.map((u) => tag('g:additional_image_link', u)),
-    tag('g:availability', stock <= 0 ? 'out_of_stock' : p.preorderNote ? 'preorder' : 'in_stock'),
+    tag('g:availability', stock <= 0 ? (backorder ? 'backorder' : 'out_of_stock') : p.preorderNote ? 'preorder' : 'in_stock'),
+    ...(stock <= 0 && backorder ? [tag('g:availability_date', `${backorder}T00:00:00Z`)] : []),
     // A struck-through price is the normal price; what is charged now is then the sale price.
     ...(was !== null && was > priceCents ? [tag('g:price', money(was)), tag('g:sale_price', money(priceCents))] : [tag('g:price', money(priceCents))]),
     ...(p.vendor ? [tag('g:brand', p.vendor.slice(0, 70))] : []),

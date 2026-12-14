@@ -9,6 +9,7 @@ import { loadCustomer, loadFlash, sameOrigin } from './lib/auth';
 import { sendCampaignBatch } from './lib/newsletter';
 import { refreshChanges } from './lib/orderEdits';
 import { retryAutoInvoices, releaseInvoicesPastGrace } from './lib/autoInvoice';
+import { fillBackorders } from './lib/backorders';
 import { ORDER_SELECT, refreshFromBtcpay } from './lib/orders';
 import { loadSettings } from './lib/settings';
 import { refreshTracking } from './lib/tracking';
@@ -333,6 +334,8 @@ async function scheduled(ev: ScheduledController, env: Env) {
     return 0;
   });
   if (released > 0) console.log('released stock for expired invoices', released);
+  // Stock freed by cancellations, returns or expiry goes to backorders that wait for it.
+  await fillBackorders(env.DB).catch((e) => console.error('backorders', e instanceof Error ? e.name : 'Error'));
   await issuePendingGiftCards(env, s).catch((e) => console.error('gift cards', e instanceof Error ? e.name : 'Error'));
   if (!suspended) await runSubscriptions(env, s, t).catch((e) => console.error('subscriptions', e instanceof Error ? e.name : 'Error'));
   await deliverDueWebhooks(env).catch((e) => console.error('webhooks', e instanceof Error ? e.name : 'Error'));

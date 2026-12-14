@@ -27,7 +27,7 @@ const MAX_QUERY = 100;
 
 type Money = { amount: number; currency: string };
 type Stock = Record<string, number | null>;
-export type Catalog = { products: Product[]; stock: Stock; shopUrl: string; currency: string };
+export type Catalog = { products: Product[]; stock: Stock; /** Ship dates of the keys on backorder. */ backorder?: Record<string, string>; shopUrl: string; currency: string };
 type Msg = { type: 'info' | 'warning'; code: string; content: string } | { type: 'error'; code: string; content: string; severity: 'recoverable' | 'unrecoverable' };
 
 const spec = (path: string) => `https://ucp.dev/${UCP_VERSION}/${path}`;
@@ -76,11 +76,11 @@ const abs = (shopUrl: string, image: string | null | undefined) => {
 
 const money = (cents: number, currency: string): Money => ({ amount: Math.max(0, Math.round(cents)), currency });
 
-function availability(p: Product, key: string, stock: Stock) {
-  const n = stock[key];
+function availability(p: Product, key: string, cat: Catalog) {
+  const n = cat.stock[key];
   if (n === null || n === undefined) return p.preorderNote ? { available: true, status: 'preorder' } : { available: true };
   if (n > 0) return { available: true, status: p.preorderNote ? 'preorder' : 'in_stock' };
-  return { available: false, status: 'out_of_stock' };
+  return cat.backorder?.[key] ? { available: true, status: 'backorder' } : { available: false, status: 'out_of_stock' };
 }
 
 /** One purchasable line: a variant, or the product itself when it has none (its id is then the product id). */
@@ -90,7 +90,7 @@ const lines = (p: Product): Line[] =>
     ? p.variants.map((v: Variant) => ({ id: v.key, title: v.title, options: v.options, priceCents: v.priceCents, compareAtCents: v.compareAtCents, image: v.image }))
     : [{ id: p.slug, title: p.name, options: [], priceCents: p.priceCents, compareAtCents: p.compareAtCents, image: null }];
 
-const isAvailable = (p: Product, l: Line, stock: Stock) => availability(p, l.id, stock).available;
+const isAvailable = (p: Product, l: Line, cat: Catalog) => availability(p, l.id, cat).available;
 
 function variantOut(p: Product, l: Line, cat: Catalog, inputs?: { id: string; match: string }[]) {
   const image = abs(cat.shopUrl, l.image);
@@ -101,7 +101,7 @@ function variantOut(p: Product, l: Line, cat: Catalog, inputs?: { id: string; ma
     url: `${cat.shopUrl}/shop/${p.slug}`,
     price: money(l.priceCents, cat.currency),
     ...(l.compareAtCents !== null && l.compareAtCents > l.priceCents ? { list_price: money(l.compareAtCents, cat.currency) } : {}),
-    availability: availability(p, l.id, cat.stock),
+    availability: availability(p, l.id, cat),
     ...(p.options.length ? { options: p.options.map((o, i) => ({ name: o.name, label: l.options[i] ?? '' })) } : {}),
     ...(image ? { media: [{ type: 'image', url: image }] } : {}),
     ...(inputs ? { inputs } : {}),
@@ -135,7 +135,7 @@ function productOut(p: Product, ls: Line[], cat: Catalog, inputs?: Map<string, {
 /** The variant shown first: the first one that can be bought, else the first. */
 const featured = (p: Product, cat: Catalog) => {
   const ls = lines(p);
-  return ls.find((l) => isAvailable(p, l, cat.stock)) ?? ls[0];
+  return ls.find((l) => isAvailable(p, l, cat)) ?? ls[0];
 };
 
 // ── Requests ────────────────────────────────────────────────────────────────
@@ -210,7 +210,7 @@ function resolve(id: string, pool: readonly Product[], cat: Catalog, ok: (l: Lin
   const p = pool.find((x) => x.slug === id);
   if (p) {
     const ls = lines(p).filter(ok);
-    const line = ls.find((l) => isAvailable(p, l, cat.stock)) ?? ls[0];
+    const line = ls.find((l) => isAvailable(p, l, cat)) ?? ls[0];
     return line ? [{ p, line, match: 'featured' }] : [];
   }
   const hits: Hit[] = [];
@@ -277,7 +277,7 @@ export function getProduct(body: unknown, cat: Catalog): object | Bad {
   // Selections: one per option name (the last one wins); unknown names are dropped. With none, the featured line's.
   let sel = [...new Map(selected.filter((s) => names.includes(s.name)).map((s) => [s.name, s])).values()];
   if (!selected.length) {
-    const base = hit.match === 'exact' ? hit.line : all.find((l) => isAvailable(p, l, cat.stock)) ?? all[0];
+    const base = hit.match === 'exact' ? hit.line : all.find((l) => isAvailable(p, l, cat)) ?? all[0];
     sel = names.map((name, i) => ({ name, label: base.options[i] ?? '' })).filter((s) => s.label);
   }
   // Relax: drop options from the end of the priority list (preferences first, then request order) until a line matches.
@@ -288,7 +288,7 @@ export function getProduct(body: unknown, cat: Catalog): object | Bad {
 
   const chosen = all.filter((l) => matches(l, sel));
   const exact = hit.match === 'exact' ? chosen.find((l) => l.id === hit.line.id) : undefined;
-  const first: Line = exact ?? chosen.find((l) => isAvailable(p, l, cat.stock)) ?? chosen[0];
+  const first: Line = exact ?? chosen.find((l) => isAvailable(p, l, cat)) ?? chosen[0];
   const ordered = [first, ...chosen.filter((l) => l !== first)];
   const out = productOut(p, ordered, cat);
   return {
@@ -303,7 +303,7 @@ export function getProduct(body: unknown, cat: Catalog): object | Bad {
             name: o.name,
             values: o.values.map((label) => {
               const ls = all.filter((l) => l.options[i] === label && matches(l, others));
-              return { label, exists: ls.length > 0, available: ls.some((l) => isAvailable(p, l, cat.stock)) };
+              return { label, exists: ls.length > 0, available: ls.some((l) => isAvailable(p, l, cat)) };
             }),
           };
         }),

@@ -155,6 +155,7 @@ Everything below ships in the box and is covered by the test suite. [CHANGELOG.m
 - Digital products: download limits and licence keys
 - [Product bundles](#bundles): fixed sets at their own price, sharing their items' stock
 - Pre-orders, pay what you want, compare-at price and cost per item
+- [Backorders](#backorders): keep selling at zero stock, with a ship date
 - Collections by hand or by rule (tag, type, price, stock)
 - Custom fields of your own on products and collections
 - Optional admin API for your own programs, with scoped, expiring tokens ([docs](docs/api.md))
@@ -415,7 +416,7 @@ Each discount says which others it may combine with: product discounts (amount o
 
 A bundle is a product with its own price, made of set quantities of other products or variants: open a product and use *Make this product a bundle*. It has no stock of its own (saving it sets that count to 0): it is available as many times as its items allow, and selling one reserves them in the same transaction as the order, so a bundle and one of its items bought at the same moment cannot oversell. The product page lists the contents, order pages and packing slips show them, and each order keeps the items it was placed with, whatever the bundle holds later. Give the bundle a weight, or leave it empty to use its items' weights together.
 
-Not supported, and refused with the reason: choosing your own items, a bundle inside a bundle, a digital, gift card or pay-what-you-want bundle or item, a bundle sold as a subscription, and pre-order items (put the pre-order note on the bundle). Returns and exchanges take whole bundles. An archived item makes its bundles unavailable.
+Not supported, and refused with the reason: choosing your own items, a bundle inside a bundle, a digital, gift card or pay-what-you-want bundle or item, a bundle sold as a subscription, and pre-order items (put the pre-order note on the bundle). Returns and exchanges take whole bundles. Items must be active products, so that a bundle's page never names an unpublished one. An item that is later unpublished or archived makes its bundles unavailable, and their contents are not listed. On an order made before a bundle changed, staff can lower that line or take it off, but not add more of it.
 
 ### Store credit and gift cards
 
@@ -430,6 +431,15 @@ Both are off by default. Each is a balance that pays part or all of an order; th
 ### Custom fields
 
 The owner adds fields under *Settings → Custom fields*: text, long text, number, yes/no, date or web address, for products or for collections (up to 30 of each). Staff fill them in on the product or collection page. A filled field marked *Show on the page* is listed on its storefront page; the theme editor's *Custom field* section places one field wherever you want it in the product or collection template. Product fields are also columns `field:<key>` in the product CSV export and import. A web address must be `https://`, `http://` or a path of your shop. Names and values are not translated, and everything in them is public once shown.
+
+### Backorders
+
+Give a product or variant a ship date under *Admin → Inventory*, or in the product CSV (`backorder_date`, `YYYY-MM-DD`), and it keeps selling when its stock reaches zero. An empty or past date turns it off, which is the default. Digital products and gift cards can't be backordered. Neither can a bundle: it sells only what its items have in stock, even when one of them takes backorders on its own.
+
+- **What buyers see:** an *On backorder* note with the date on the product page, in the cart, at checkout, on the order page and in the order emails. If an item went on backorder or its date changed while they were shopping, checkout asks them to look again before the order is placed. It checks the date, not the count: with the same date, more units may be backordered than the page showed.
+- **Stock:** it never goes below zero. The order records how many units it is waiting for. When stock comes in, it is set aside for waiting orders first (paid ones, then the oldest) before anyone else can buy it. The *Waiting* column on the Inventory page shows what is still owed.
+- **Orders:** staff see which units are waiting. The shop does not hold back shipping, so check the order before you mark it shipped. The items of a paid order with a backorder can't be changed. Staff orders, exchanges and subscription renewals may also backorder.
+- **Programs:** your own checkout must send the date it showed as `lines[].backorder`, otherwise a backorder is refused with `409 backorder_changed`.
 
 ### Admin API
 
@@ -589,6 +599,7 @@ Route only `/admin*`, `/account*` and `/api/cms/*` to the Worker. Your checkout 
 | `400 invalid` + `field` | A field failed validation. `lines.slug` means the product isn't for sale |
 | `403 turnstile_failed` | The bot check failed |
 | `409 out_of_stock` + `slug` | Not enough stock; nothing was reserved |
+| `409 backorder_changed` + `slug`, `stock`, `backorder` | Part of the order would be [backordered](#backorders) and `lines[].backorder` did not carry that date; show `backorder` to the buyer and send it again. Nothing was reserved |
 | `429 too_many_open_orders` | This email already has the maximum number of unpaid orders |
 | `429 rate_limited` | This IP placed the maximum number of orders in the last hour |
 | `503 not_configured` | The encryption keys, Turnstile or the database aren't set up |
@@ -652,7 +663,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0068_price_rules)
+migrations/          D1 schema (0001_shop … 0070_bundles)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules
@@ -672,12 +683,11 @@ Bitpify **1.0** is feature-complete for a small shop, reviewed internally (inclu
 - [ ] Accessibility: a screen-reader pass (NVDA, VoiceOver) on the storefront, checkout and admin. Contrast, focus rings and keyboard paths are checked by tests since 1.3.0.
 - [ ] Human security audit of payments, the BTCPay webhook, admin sign-in and customer-data encryption, then fixes
 
-**On `main`, for the next release:** collection filters, combining discounts, exchanges, store credit, gift cards, changes to a paid order, custom fields, the admin API, the product feed, price breaks and wholesale prices, product bundles, header sub-links and the contact form.
+**On `main`, for the next release:** collection filters, combining discounts, exchanges, store credit, gift cards, changes to a paid order, custom fields, the admin API, the product feed, price breaks and wholesale prices, product bundles, header sub-links, the contact form and backorders.
 
 **Planned**
 
 - [ ] More languages work (1.4.2): translated product options and variant names, and theme section text you wrote; then native-speaker reviews to take the six beta languages out of beta (the multi-language storefront itself shipped in 1.4.0)
-- [ ] Backorders
 - [ ] Product modifiers and pre-order deposits (pre-order notes, such as “Ships in March 2027”, already exist)
 - [ ] The rest of the Universal Commerce Protocol (UCP): cart, checkout and orders for AI shopping agents. Only the read-only catalog is built (1.3.0); agents send the buyer to the product page to pay.
 - [ ] **Bitpify.com managed hosting** for merchants who do not want to run their own Cloudflare account. Self-hosting stays free and AGPL.

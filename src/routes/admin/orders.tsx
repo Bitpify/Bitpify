@@ -3,6 +3,7 @@
 
 /** @jsxImportSource hono/jsx */
 import { quoteShipping } from '../../core/shipping';
+import { formatShipDate, readBackorderDates, today } from '../../core/backorders';
 import { formatRate, loadTaxRates, orderVatForCountry, stampOrderVat, taxMode } from '../../core/vat';
 import { shippingZones } from '../../lib/shipping';
 import { Hono } from 'hono';
@@ -203,6 +204,7 @@ r.get('/drafts', async (c) => {
 
 r.get('/new', async (c) => {
   const stock = await readAllStock(c.env.DB).catch(() => ({} as Record<string, number>));
+  const backorder = await readBackorderDates(c.env.DB);
   const products = (await loadProducts(c.env.DB)).filter((p) => p.status !== 'archived');
   const email = c.req.query('email') ?? '';
   return render(c, 'Create order', 'orders', (
@@ -220,7 +222,7 @@ r.get('/new', async (c) => {
                     <td style="width:56px"><img class="thumb" src={productImageUrl(image)} alt="" /></td>
                     <td>{p.name}{title ? <span class="muted"> — {title}</span> : null}{p.status === 'draft' ? <ProductBadge status="draft" class="ml-8" /> : null}</td>
                     <td class="num"><Amount cents={price} /></td>
-                    <td class="num">{stock[key] ?? '—'}</td>
+                    <td class="num">{stock[key] ?? '—'}{p.kind === 'physical' && backorder[key] >= today() ? <div class="subtle fs-12">Backorder: {formatShipDate(backorder[key], 'en-GB')}</div> : null}</td>
                     <td><input type="number" name={`qty_${key}`} min="0" max="200" placeholder="0" aria-label={`${p.name}${title ? ` ${title}` : ''} quantity`} /></td>
                   </tr>
                 )))}
@@ -338,7 +340,7 @@ r.get('/:id', async (c) => {
   const shipDefault = o.shipping_cents ?? (o.free_shipping ? 0 : o.shipping_quote_cents ?? (zoneQuote?.ok ? zoneQuote.rates[0]?.priceCents : undefined) ?? defaultShipping(s, o.buyer_country));
   return render(c, o.id, 'orders', (
     <div class="page">
-      <PageHeader back="/admin/orders" title={<span class="hstack"><span class="mono" style="font-size:20px">{o.id}</span> <PayBadge o={o} /> <FulBadge o={o} />{o.preorder_note ? <span class="badge b-info">Pre-order</span> : null}</span>}
+      <PageHeader back="/admin/orders" title={<span class="hstack"><span class="mono" style="font-size:20px">{o.id}</span> <PayBadge o={o} /> <FulBadge o={o} />{o.preorder_note ? <span class="badge b-info">Pre-order</span> : null}{o.backorder_units ? <span class="badge b-info">Backorder</span> : null}</span>}
         sub={`${fmtDate(o.created_ms)} · ${o.source === 'admin' ? 'Created by staff' : 'Shop checkout'}`}>
         <a class="btn" href={`/admin/orders/print?doc=slip&ids=${o.id}`} target="_blank" rel="noopener">Packing slip</a>
         <a class="btn" href={`/admin/orders/print?doc=invoice&ids=${o.id}`} target="_blank" rel="noopener">Invoice</a>
@@ -358,7 +360,7 @@ r.get('/:id', async (c) => {
               {lines.map((l) => (
                 <div class="line">
                   {l.image ? <img class="thumb" src={productImageUrl(l.image)} alt="" /> : <div class="thumb"><Icon name="tag" /></div>}
-                  <div class="flex-1"><div class="fw-6">{l.name}{l.digital ? <> <span class="badge b-info plain">Digital</span></> : null}</div><div class="muted mono">{l.slug}</div>{chosenAmountText(l) ? <div class="subtle">Pay what you want: the buyer chose {chosenAmountText(l)} each</div> : null}{l.components ? <div class="subtle">Each contains {l.components.map((x) => `${x.quantity} × ${x.name}`).join(', ')}</div> : null}</div>
+                  <div class="flex-1"><div class="fw-6">{l.name}{l.digital ? <> <span class="badge b-info plain">Digital</span></> : null}</div><div class="muted mono">{l.slug}</div>{chosenAmountText(l) ? <div class="subtle">Pay what you want: the buyer chose {chosenAmountText(l)} each</div> : null}{l.backorder_qty && l.backorder_date ? <div class="subtle" data-backorder>Backorder: {l.backorder_qty} not in stock when ordered, promised to ship by {formatShipDate(l.backorder_date, 'en-GB')}. {l.backorder_owed && o.status !== 'shipped' && o.status !== 'cancelled' && o.status !== 'expired' ? `${l.backorder_owed} not yet taken from stock.` : null}</div> : null}{l.components ? <div class="subtle">Each contains {l.components.map((x) => `${x.quantity} × ${x.name}`).join(', ')}</div> : null}</div>
                   <div class="muted"><Amount cents={l.unit_price_cents} /> × {l.quantity}</div>
                   <div style="min-width:80px;text-align:right"><Amount cents={l.line_cents} /></div>
                 </div>

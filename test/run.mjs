@@ -3597,6 +3597,61 @@ for (const p of ['/account', '/account/subscriptions', '/account/addresses', '/a
   ok(!plain.text.includes('data-buy-label="Pre-order"') && plain.text.includes('data-buy-label="Buy now"'), 'preorder: other products are unchanged');
 }
 
+// Backorders: a ship date lets an item sell past its stock, which stays at 0; new stock goes to waiting orders first.
+{
+  const soon = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
+  const year = soon.slice(0, 4);
+  await admin.post('/admin/products/new', { name: 'Back Coin', slug: 'back-coin', price: '10.00', status: 'active', sort: '98', description: 'Later.' });
+  sql("UPDATE stock SET qty = 1 WHERE slug = 'back-coin'");
+  const order3 = (qty_, backorder) => checkout(shopOrder({ lines: [{ slug: 'back-coin', qty: qty_, ...(backorder ? { backorder } : {}) }], buyer: { ...shopOrder().buyer, email: 'waiting@example.com' } }));
+  sql('DELETE FROM cms_login_attempts');
+  ok((await order3(3)).status === 409 && qty('back-coin') === 1, 'backorder: without a ship date an item can’t be oversold');
+  await admin.post('/admin/stock', { 'bo_back-coin': '2000-01-01', 'was_bo_back-coin': '' });
+  ok(one("SELECT backorder_date d FROM stock WHERE slug = 'back-coin'").d === null, 'backorder: a ship date in the past is not saved');
+  await admin.post('/admin/stock', { 'bo_back-coin': soon, 'was_bo_back-coin': '' });
+  ok(one("SELECT backorder_date d FROM stock WHERE slug = 'back-coin'").d === soon && (await admin.get('/admin/stock')).text.includes(`value="${soon}"`), 'backorder: the ship date is set on the Inventory page');
+  ok((await visitor.get('/shop/back-coin')).text.includes('id="backorder-note"'), 'backorder: the product page says orders beyond the stock ship later');
+  r = await order3(3);
+  ok(r.status === 409 && JSON.parse(r.text).error === 'backorder_changed' && JSON.parse(r.text).backorder === soon && qty('back-coin') === 1, 'backorder: a buyer who was not shown the date is asked first, nothing held', r.text);
+  ok((await order3(3, '2099-01-01')).status === 409 && qty('back-coin') === 1, 'backorder: and so is one who was shown another date');
+  const mark = fs.readFileSync(LOG, 'utf8').length;
+  r = await order3(3, soon);
+  const id = JSON.parse(r.text).orderId;
+  const line = () => one(`SELECT backorder_qty q, backorder_owed w, backorder_date d FROM order_lines WHERE order_id = '${id}'`);
+  ok(r.status === 201 && qty('back-coin') === 0 && line().q === 2 && line().w === 2 && line().d === soon, 'backorder: the order takes the last unit and records the two it waits for', r.text);
+  const soldOut = (await visitor.get('/shop/back-coin')).text;
+  ok(soldOut.includes('On backorder') && soldOut.includes('schema.org/BackOrder') && soldOut.includes(year), 'backorder: at zero stock the product page still sells it, with the date');
+  ok((await visitor.get('/shop')).text.includes('class="p-pre">Backorder'), 'backorder: the shop grid marks it');
+  const mine_ = (await new Browser().get(guestLinkFor(id))).text;
+  ok(mine_.includes('data-backorder') && mine_.includes(year), 'backorder: the buyer sees it on the order page');
+  await sleep(500);
+  ok(fs.readFileSync(LOG, 'utf8').slice(mark).includes('On backorder: 2'), 'backorder: the order email says so');
+  ok((await admin.get(`/admin/orders/${id}`)).text.includes('promised to ship by') && (await admin.get(`/admin/orders?q=${id}`)).text.includes('Backorder'), 'backorder: staff see it on the order and in the list');
+  r = await admin.follow(await admin.post('/admin/stock', { 'qty_back-coin': '5' }));
+  ok(qty('back-coin') === 3 && line().w === 0 && line().q === 2 && r.text.includes('2 units set aside'), 'backorder: new stock goes to the waiting order before anyone else');
+  sql("UPDATE stock SET qty = 0 WHERE slug = 'back-coin'");
+  const late = JSON.parse((await order3(1, soon)).text).orderId;
+  // A bundle holding the item never backorders: it sells from the item's stock only.
+  await admin.post('/admin/products/new', { name: 'Back Kit', slug: 'back-kit', price: '12.00', status: 'active', sort: '98', description: 'A set.' });
+  sql("INSERT INTO bundle_items (bundle_slug, slug, quantity) VALUES ('back-kit', 'back-coin', 1)");
+  sql('DELETE FROM cms_login_attempts');
+  r = await checkout(shopOrder({ lines: [{ slug: 'back-kit', qty: 1, backorder: soon }], buyer: { ...shopOrder().buyer, email: 'kit@example.com' } }));
+  ok(r.status === 409 && !(await visitor.get('/shop/back-kit')).text.includes('id="backorder-note"'), 'backorder: a bundle of a backorderable item is sold out with it', `${r.status} ${r.text}`);
+  sql("DELETE FROM bundle_items WHERE bundle_slug = 'back-kit'");
+  sql("UPDATE products SET status = 'draft' WHERE slug = 'back-kit'");
+  await admin.post('/admin/stock', { 'bo_back-coin': '', 'was_bo_back-coin': soon });
+  sql('DELETE FROM cms_login_attempts');
+  r = await checkout(shopOrder({ lines: [{ slug: 'back-coin', qty: 1, backorder: soon }], buyer: { ...shopOrder().buyer, email: 'third@example.com' } }));
+  const after_ = (await visitor.get('/shop/back-coin')).text;
+  ok(r.status === 409 && after_.includes('Sold out') && !after_.includes('id="backorder-note"'), 'backorder: without the date it is sold out again', `${r.status} ${r.text}`);
+  await admin.post(`/admin/orders/${late}/close`, { to: 'cancelled' });
+  ok(order(late).status === 'cancelled' && qty('back-coin') === 0, 'backorder: cancelling an order gives back no stock it never took', order(late).status);
+  await admin.post(`/admin/orders/${id}/close`, { to: 'cancelled' });
+  ok(qty('back-coin') === 3, 'backorder: and all of what it did take', String(qty('back-coin')));
+  sql("UPDATE products SET status = 'draft' WHERE slug = 'back-coin'");
+  sql('DELETE FROM cms_login_attempts');
+}
+
 // Webhooks: owner adds an endpoint, order events are queued, no personal data.
 {
   let pg = await admin.get('/admin/settings/webhooks');
@@ -4935,10 +4990,16 @@ console.log('Bundles');
   strictCsp(x, '/admin/products/gift-kit');
   x = await admin.post('/admin/products/gift-kit/bundle', { item_0: 'kit-coin', qty_0: '3', item_1: 'kit-case', qty_1: '1' });
   ok(x.status === 303 && sql("SELECT 1 FROM bundle_items WHERE bundle_slug = 'gift-kit'").length === 2 && qty('gift-kit') === 0, 'a bundle is saved and gives up its own stock count');
+  ok((await admin.follow(x)).text.includes('its own stock of 9 set to 0'), 'the count it gave up is said');
   cspCheck('bundle editor');
   x = await visitor.get('/shop/gift-kit');
   ok(x.text.includes('This bundle contains') && x.text.includes('href="/shop/kit-coin"') && x.text.includes('Kit Case') && x.text.includes('2 units available'), 'the product page lists the contents and what they allow');
   ok((await admin.get('/admin/stock')).text.includes('Bundle: from its items'), 'the Stock page shows a bundle as following its items');
+  await admin.post('/admin/products/kit-case', { ...product, name: 'Kit Case', price: '5.00', status: 'draft' });
+  x = await visitor.get('/shop/gift-kit');
+  ok(x.status === 200 && !x.text.includes('Kit Case') && !x.text.includes('This bundle contains') && x.text.includes('Sold out'), 'an item taken back to draft is not named on the bundle’s page, and the bundle is sold out');
+  ok((await admin.follow(await admin.post('/admin/products/gift-kit/bundle', { item_0: 'kit-case', qty_0: '1' }))).text.includes('is a draft'), 'a draft can’t be put in a bundle');
+  await admin.post('/admin/products/kit-case', { ...product, name: 'Kit Case', price: '5.00' });
   const refusedWith = async (res, words) => (await admin.follow(res)).text.includes(words);
   ok(await refusedWith(await admin.post('/admin/products/kit-coin/bundle', { item_0: 'kit-case', qty_0: '1' }), 'bundle can’t contain a bundle'), 'a bundle’s item can’t become a bundle');
   ok(await refusedWith(await admin.post('/admin/products/gift-kit', { ...product, name: 'Gift Kit', price: '22.00', kind: 'digital' }), 'can’t be digital'), 'a bundle can’t be made digital');

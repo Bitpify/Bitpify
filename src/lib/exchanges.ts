@@ -11,6 +11,7 @@
  *
  * The return record, the replacement order and its stock are written in one batch.
  */
+import { fillStatement } from '../core/backorders';
 import { getProducts, splitKey, CURRENCY } from '../core/catalog';
 import { exchangedSql, overReturnedSql, priceExchange, voidExchangeSql, type ExchangeMoney } from '../core/exchange';
 import { newPickupCode } from '../core/shipping';
@@ -286,6 +287,7 @@ export async function receiveExchange(db: D1Database, orderId: string, returnId:
               WHERE r.id = ?1 AND v.order_id = r.order_id AND v.line_slug = json_extract(j.value, '$.slug'))`,
       ).bind(returnId, iso),
       htmlCacheBump(db),
+      fillStatement(db),
     ] : []),
   ]);
   return claim.results.length === 1;

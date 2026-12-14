@@ -32,11 +32,13 @@ export function orderReservedNotice(notice: {
   id: string;
   totalCents: number;
   itemCount?: number;
+  backorder?: boolean;
 }): OwnerNotice {
   const lines = [notice.id];
   if (notice.itemCount != null && Number.isFinite(notice.itemCount)) {
     lines.push(`${notice.itemCount} item${notice.itemCount === 1 ? "" : "s"}`);
   }
+  if (notice.backorder) lines.push("Includes backordered items");
   lines.push(formatMoney(notice.totalCents), `${CMS_URL}/admin/orders/${notice.id}`);
   return { title: `${ORDER_PREFIX} order reserved`, body: lines.join("\n") };
 }

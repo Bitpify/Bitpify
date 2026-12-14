@@ -14,7 +14,8 @@
  * order's new worth is kept beside it (orderValue).
  */
 import { getProducts, splitKey, CURRENCY } from '../core/catalog';
-import { bundleGuard, lineStock, type Component } from '../core/bundles';
+import { fillStatement } from '../core/backorders';
+import { bundleGuard, lineStock, sameItems, type Component } from '../core/bundles';
 import { capDiscounts, parseOrderDiscounts } from '../core/discounts';
 import { htmlCacheBump } from '../core/htmlCacheVersion';
 import { notifyOwner } from '../core/notify';
@@ -89,6 +90,7 @@ export async function changeBlocked(db: D1Database, o: OrderView): Promise<strin
   // Orders don't record which line a discount came off, so a share of it can't be given back or kept correctly.
   if ((o.discount_cents ?? 0) > 0) return 'This order has a discount, so its items can’t be changed here. Cancel it and make a new order, or exchange items after it ships.';
   if (o.preorder_note) return 'Pre-orders can’t be changed here. Cancel and make a new order.';
+  if (o.backorder_units) return 'Orders with backordered items can’t be changed here. Cancel and make a new order, or exchange items after it ships.';
   const n = await db.prepare(
     `SELECT (SELECT COUNT(*) FROM order_edits WHERE order_id = ?1 AND status = 'pending') AS pending,
        (SELECT COUNT(*) FROM order_shipments WHERE order_id = ?1) AS shipments,
@@ -152,7 +154,7 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
   const products = await getProducts(db, extra.map((l) => l.slug));
   if (extra.length) {
     try {
-      priced = await pricedLines(db, extra, new Set(lines.map((l) => l.slug)));
+      priced = await pricedLines(db, extra);
     } catch (e) {
       if (e instanceof StockError) return fail(e.message);
       throw e;
@@ -163,6 +165,7 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
     if (p.kind !== 'physical' || p.giftCard) return fail(`${p.name} does not ship, so it can’t be added here.`);
     if (p.preorderNote) return fail(`${p.name} is a pre-order, so it can’t be added here.`);
     const line = lines.find((x) => x.slug === l.slug);
+    if (line && !sameItems(line.components ?? [], l.components)) return fail(`${p.name} has changed since this order was made, so more of it can’t be added here.`);
     if (line ? line.chosen_amount != null : p.pwyw) return fail(`The buyer names the price of ${p.name}, so more of it can’t be added here.`);
   }
 
@@ -272,6 +275,7 @@ function applyStatements(db: D1Database, e: EditRow, at: number): D1PreparedStat
     ...(discounts ?? []).filter((d) => d.id !== null).map((d) =>
       db.prepare('UPDATE discount_redemptions SET amount_cents = ?3 WHERE order_id = ?1 AND discount_id = ?2').bind(e.order_id, d.id, d.amountCents)),
     htmlCacheBump(db),
+    fillStatement(db, at),
   ];
 }
 
@@ -284,6 +288,7 @@ async function dropChange(db: D1Database, id: string, status: 'cancelled' | 'exp
         WHERE changes() = 1 AND slug IN (SELECT json_extract(j.value, '$.slug') FROM order_edits e, json_each(e.held) j WHERE e.id = ?1)`,
     ).bind(id, new Date().toISOString()),
     htmlCacheBump(db),
+    fillStatement(db),
   ]);
   return claim.results.length === 1;
 }
