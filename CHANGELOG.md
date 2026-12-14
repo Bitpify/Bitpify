@@ -4,8 +4,6 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
-- Every page now starts with `<!DOCTYPE html>`, so browsers lay it out in standards mode instead of quirks mode.
-- Storefront pages without the bot check now enforce Trusted Types: the browser refuses HTML written from strings there.
 - **Confirmations before shipping** is now a choice of 0, 1, 2 or 6, the counts the payment app can wait for. A saved or configured 3 to 5 already waited for 6; the shop's pages and emails now say 6 too.
 - The invoice form names the order's currency instead of euros.
 - The Pay with Bitcoin page says the shop will get in touch to return an overpayment, and the payment issue page reminds the owner that nothing is sent back by itself.
@@ -13,6 +11,8 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 - **Docs site** (`website/`): a help center and developer documentation for 1.5.0, built with Astro Starlight. Not published yet.
 
 - **Deploy to Cloudflare template:** the form asks only for the six generated keys. The shop saves its address when the owner account is created; the sender is set in the admin and the Turnstile keys in the Cloudflare dashboard. Controlled by `SETUP_AFTER_DEPLOY=1`, which is off everywhere else.
+- Every page now starts with `<!DOCTYPE html>`, so browsers lay it out in standards mode instead of quirks mode.
+- Storefront pages without the bot check now enforce Trusted Types: the browser refuses HTML written from strings there.
 
 ## 1.5.0 — 2026-12-14
 
