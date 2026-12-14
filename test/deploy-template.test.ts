@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import vm from "node:vm";
 import { isSealed, loadIndexer, loadOpener, loadSealer, open, rowAad, seal } from "../src/core/seal.ts";
 import { REQUIRED_PRODUCTION, runtimeConfigError } from "../src/lib/devmode.ts";
+import { AFTER_DEPLOY } from "../src/lib/setupAfterDeploy.ts";
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 /** wrangler.jsonc: drop // comments that are outside strings. */
@@ -64,9 +65,12 @@ describe("key generator page", () => {
     const { ADMIN_SETUP_TOKEN: _gone, ...withoutToken } = env;
     assert.equal(await runtimeConfigError(withoutToken, false), null);
     assert.match((await runtimeConfigError({ ...env, PII_INDEX_KEY: "" }, false)) ?? "", /PII_INDEX_KEY is not set/);
-    // The neutral config falls back to placeholder values when these are missing; the Worker must then refuse to serve.
-    assert.match((await runtimeConfigError({ ...env, PUBLIC_URL: "" }, false)) ?? "", /PUBLIC_URL is not set/);
-    assert.match((await runtimeConfigError({ ...env, MAIL_FROM: "" }, false)) ?? "", /MAIL_FROM is not set/);
+    // Without the template's flag the address and sender stay required.
+    const { SETUP_AFTER_DEPLOY: _flag, ...plain } = env;
+    assert.match((await runtimeConfigError({ ...plain, PUBLIC_URL: "" }, false)) ?? "", /PUBLIC_URL is not set/);
+    assert.match((await runtimeConfigError({ ...plain, MAIL_FROM: "" }, false)) ?? "", /MAIL_FROM is not set/);
+    // With it, the generated keys alone are enough to serve.
+    assert.equal(await runtimeConfigError({ ...jsonc(read("deploy/wrangler.jsonc")).vars, ...values }, false), null);
   });
 
   it("cannot reach the network", () => {
@@ -82,7 +86,7 @@ describe("deploy template", () => {
   const patch = JSON.parse(read("deploy/package-patch.json"));
 
   it("covers every value a production Worker requires", () => {
-    const provided = new Set([...fields, ...Object.keys(wrangler.vars)]);
+    const provided = new Set([...fields, ...Object.keys(wrangler.vars), ...AFTER_DEPLOY]);
     const missing = REQUIRED_PRODUCTION.filter((n) => !n.startsWith("CF_ACCESS_") && !provided.has(n));
     assert.deepEqual(missing, []);
     assert.equal(wrangler.vars.ADMIN_WITHOUT_ACCESS, "1");

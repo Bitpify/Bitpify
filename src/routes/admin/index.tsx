@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { rememberShopAddress } from '../../lib/setupAfterDeploy';
 import { Hono } from 'hono';
 import subscriptionsAdmin from './subscriptions';
 import type { Context } from 'hono';
@@ -173,6 +174,7 @@ async function createOwner(c: Context<AppEnv>, email: string, name: string, pw: 
     "INSERT INTO cms_admins(id, email, name, password_hash, role, created_at) SELECT ?, ?, ?, ?, 'owner', ? WHERE NOT EXISTS (SELECT 1 FROM cms_admins)",
   ).bind(id, email, name, await hashPassword(pw, c.env.PASSWORD_PEPPER), now()).run();
   if (!r.meta.changes) return c.redirect('/admin/login', 303);
+  await rememberShopAddress(c.env, c.req.url);
   await startSession(c, 'admin', id);
   return c.redirect('/admin', 303);
 }

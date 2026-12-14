@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
+import { AFTER_DEPLOY, setupAfterDeploy } from './setupAfterDeploy.ts';
 import { sha256Hex, timingSafeEqual } from './crypto.ts';
 
 /**
@@ -210,6 +211,7 @@ export async function runtimeConfigError(env: object, devMode: boolean): Promise
   for (const name of REQUIRED_PRODUCTION) {
     if (placeholder.has(name)) continue;
     if (managed && name.startsWith('CF_ACCESS_')) continue;
+    if (setupAfterDeploy(env) && AFTER_DEPLOY.includes(name)) continue;
     if (configured(env, name) === undefined) problems.push(`${name} is not set`);
   }
   if (problems.length === 0) return null;

@@ -34,13 +34,13 @@ const FILE_TZ: string = (() => {
 })();
 
 export const STORE_NAME = config.store.name;
-export const SHOP_URL = trim(config.store.shopUrl);
-export const CMS_URL = trim(config.store.cmsUrl || config.store.shopUrl);
+export let SHOP_URL = trim(config.store.shopUrl);
+export let CMS_URL = trim(config.store.cmsUrl || config.store.shopUrl);
 export const ORDER_PREFIX = config.identity.orderIdPrefix;
 export const SEAL_DOMAIN = config.identity.sealDomain;
 /** Target of the storefront's "Powered by Bitpify" link: the source code (AGPL). store.sourceUrl, else the official repository. */
 export const SOURCE_URL = config.store.sourceUrl || 'https://github.com/Bitpify/Bitpify';
-export const PAYMENT_INFO_URL = config.store.paymentInfoUrl || `${trim(config.store.shopUrl)}/pay-with-bitcoin`;
+export let PAYMENT_INFO_URL = config.store.paymentInfoUrl || `${trim(config.store.shopUrl)}/pay-with-bitcoin`;
 /** Fixed input whose blind-index prefix lets shop and CMS compare PII_INDEX_KEY without revealing it. */
 export const INDEX_CHECK = `${SEAL_DOMAIN}-index-check`;
 export const DEFAULT_COUNTRY = config.shipping.defaultCountry ?? '';
@@ -101,7 +101,15 @@ export function parseReassurance(json: string): ReassuranceItem[] | null {
     return null;
   }
 }
-export const TURNSTILE_HOSTS: readonly string[] = config.store.turnstileHosts ?? [new URL(SHOP_URL).hostname];
+export let TURNSTILE_HOSTS: readonly string[] = config.store.turnstileHosts ?? [new URL(SHOP_URL).hostname];
+
+/** Replaces the address from store.config.ts with one learned at runtime (lib/setupAfterDeploy.ts). */
+export function setShopAddress(url: string) {
+  SHOP_URL = trim(url);
+  CMS_URL = trim(config.store.cmsUrl || SHOP_URL);
+  PAYMENT_INFO_URL = config.store.paymentInfoUrl || `${SHOP_URL}/pay-with-bitcoin`;
+  TURNSTILE_HOSTS = config.store.turnstileHosts ?? [new URL(SHOP_URL).hostname];
+}
 
 /** Absolute URL for a path on the storefront. */
 export const shopLink = (path = '/') => `${SHOP_URL}${path.startsWith('/') ? '' : '/'}${path}`;

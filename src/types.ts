@@ -56,6 +56,8 @@ export interface Env {
   /** Local end-to-end tests only (wrangler.test.toml): where the BTC rate is read from. Ignored unless the request is local dev. */
   BTC_RATE_URL?: string;
   PUBLIC_TURNSTILE_SITE_KEY?: string;
+  /** '1': serve before PUBLIC_URL, MAIL_FROM and the Turnstile keys are set (lib/setupAfterDeploy.ts). */
+  SETUP_AFTER_DEPLOY?: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
   /**

@@ -25,6 +25,8 @@
     // No Cloudflare Access in front of the admin: the Bitpify sign-in is the only gate, so every
     // staff member must add a passkey or authenticator app before anything else opens.
     "ADMIN_WITHOUT_ACCESS": "1",
-    "ADMIN_REQUIRE_2FA": "1"
+    "ADMIN_REQUIRE_2FA": "1",
+    // The shop serves before its address, sender and Turnstile keys are set: see docs/deploy-button.md.
+    "SETUP_AFTER_DEPLOY": "1"
   }
 }

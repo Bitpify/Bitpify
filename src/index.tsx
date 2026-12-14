@@ -33,6 +33,7 @@ import { previewOf, setPreviewApp } from './theme/preview';
 
 import { CSP } from './lib/csp';
 import { withSecrets } from './lib/secrets';
+import { withShopAddress } from './lib/setupAfterDeploy';
 import { STORE_CSS_URL, stylesheet } from './views/assets';
 import { sendOrderEmails } from './lib/orderEmails';
 import { runSubscriptions } from './lib/subscriptions';
@@ -100,7 +101,7 @@ app.use('*', async (c, next) => {
     return c.text('Temporarily unavailable.', 503);
   }
   // Keys saved in Settings lay over the Worker's variables (lib/secrets.ts).
-  c.env = await withSecrets(c.env);
+  c.env = await withShopAddress(await withSecrets(c.env), c.req.url);
   c.set('settings', await loadSettings(c.env.DB));
   // Once per isolate: the first call copies store.config.ts into D1, later calls await that same promise (core/catalog.ts).
   await seedCatalog(c.env.DB);
@@ -291,7 +292,7 @@ async function scheduled(ev: ScheduledController, env: Env) {
   }
   if (blocked) { console.error('cron skipped:', blocked); return; }
   if (!(await initPii(env))) { console.error('cron skipped, customer-data keys:', piiFailure()); return; }
-  env = await withSecrets(env);
+  env = await withShopAddress(await withSecrets(env));
   const s = await loadSettings(env.DB);
   // Hourly retention has its own trigger (wrangler.toml), so it never shares
   // a run with the every-minute payment and newsletter work.
