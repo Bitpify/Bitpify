@@ -4,6 +4,9 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Confirmations before shipping** is now a choice of 0, 1, 2 or 6, the counts the payment app can wait for. A saved or configured 3 to 5 already waited for 6; the shop's pages and emails now say 6 too.
+- The invoice form names the order's currency instead of euros.
+- The Pay with Bitcoin page says the shop will get in touch to return an overpayment, and the payment issue page reminds the owner that nothing is sent back by itself.
 - Docs: the owner-lockout recovery command named a wrong column in the 1.5.0 notes. Use the corrected one, which also removes old recovery codes (see *Staff and sign-in* in the docs).
 - **Docs site** (`website/`): a help center and developer documentation for 1.5.0, built with Astro Starlight. Not published yet.
 

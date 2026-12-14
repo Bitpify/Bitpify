@@ -9,7 +9,7 @@
 export { CURRENCY, formatMoney, getProduct, getProducts, loadProducts, productImageUrl, seedCatalog } from '../core/catalog.ts';
 export type { CatalogProduct, Product } from '../core/catalog.ts';
 export { createOrderId, ensureStockRows, isOrderId, readAllStock, reserveOrder, restoreOrder, StockError } from '../core/stock.ts';
-export { invoiceExpiryMs, invoiceRateHoldSentence, overpaymentThresholdLabel, paymentPolicy, requireSignedPaymentPolicy } from '../core/paymentPolicy.ts';
+export { CONFIRMATION_CHOICES, supportedConfirmations, invoiceExpiryMs, invoiceRateHoldSentence, overpaymentThresholdLabel, paymentPolicy, requireSignedPaymentPolicy } from '../core/paymentPolicy.ts';
 export { default as storeConfig } from '../../store.config.ts';
 
 import { paymentPolicy } from '../core/paymentPolicy.ts';

@@ -758,7 +758,7 @@ export const PayInfoPage: FC<{ contact: string }> = ({ contact }) => {
       <p>{t('Add items to your cart and send your details at checkout. Nothing is charged. Your items are set aside for you while you wait for the invoice.')}</p>
       <h2>{t('2. Pay the invoice we email you')}</h2>
       <p>{t('We email you an invoice from our own BTCPay Server, with shipping included. The BTC amount on it is fixed for {hours}. Prices on the site show an estimate only.', { hours: hoursText(p.invoiceExpiryHours) })}</p>
-      <p>{t('Pay the exact amount, in one transaction if you can. If you pay too much by {amount} or more, we send the difference back, less the network fee. If you pay too little, we will get in touch about the rest.', { amount: overpaymentThresholdLabel() })}</p>
+      <p>{t('Pay the exact amount, in one transaction if you can. If you pay too much by {amount} or more, we will get in touch to send the difference back, less the network fee. If you pay too little, we will get in touch about the rest.', { amount: overpaymentThresholdLabel() })}</p>
       <h2>{t('3. We ship')}</h2>
       <p>{t('Once your payment has {confirmations}, your order ships and we email you the tracking number.', { confirmations: confirmationsShort(p.confirmationsBeforeShipment) })}</p>
       <h2>{t('Your details')}</h2>

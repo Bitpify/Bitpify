@@ -352,7 +352,7 @@ export const uk: Record<string, string> = {
   "Pay invoice": "Сплатити рахунок",
   "Pay renewal": "Сплатити продовження",
   "Pay the exact amount in that email. The estimate on the site is not the invoice.": "Сплатіть точну суму, зазначену в цьому листі. Оцінка на сайті не є рахунком.",
-  "Pay the exact amount, in one transaction if you can. If you pay too much by {amount} or more, we send the difference back, less the network fee. If you pay too little, we will get in touch about the rest.": "Сплатіть точну суму, бажано однією транзакцією. Якщо ви переплатите на {amount} або більше, ми повернемо різницю без комісії мережі. Якщо сплатите замало, ми зв’яжемося з вами щодо решти.",
+  "Pay the exact amount, in one transaction if you can. If you pay too much by {amount} or more, we will get in touch to send the difference back, less the network fee. If you pay too little, we will get in touch about the rest.": "Сплатіть точну суму, бажано однією транзакцією. Якщо ви переплатите {amount} або більше, ми зв’яжемося з вами, щоб повернути різницю за вирахуванням комісії мережі. Якщо сплатите менше, ми зв’яжемося з вами щодо залишку.",
   "Pay what you want: at least {min} for each item.": "Платіть скільки хочете: щонайменше {min} за кожен товар.",
   "Pay what you want: at least {min}, up to {max} for each item.": "Платіть скільки хочете: щонайменше {min}, але не більше {max} за кожен товар.",
   "Pay with Bitcoin": "Сплатити біткоїнами",

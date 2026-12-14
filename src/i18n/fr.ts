@@ -352,7 +352,7 @@ export const fr: Record<string, string> = {
   "Pay invoice": "Payer la facture",
   "Pay renewal": "Payer le renouvellement",
   "Pay the exact amount in that email. The estimate on the site is not the invoice.": "Payez le montant exact indiqué dans cet e-mail. L’estimation du site n’est pas la facture.",
-  "Pay the exact amount, in one transaction if you can. If you pay too much by {amount} or more, we send the difference back, less the network fee. If you pay too little, we will get in touch about the rest.": "Payez le montant exact, si possible en une seule transaction. Si vous payez {amount} ou plus en trop, nous vous renvoyons la différence, moins les frais de réseau. Si vous payez trop peu, nous vous contactons pour le solde.",
+  "Pay the exact amount, in one transaction if you can. If you pay too much by {amount} or more, we will get in touch to send the difference back, less the network fee. If you pay too little, we will get in touch about the rest.": "Payez le montant exact, si possible en une seule transaction. Si vous payez {amount} ou plus en trop, nous vous contacterons pour vous renvoyer la différence, moins les frais de réseau. Si vous payez trop peu, nous vous contacterons pour le solde.",
   "Pay what you want: at least {min} for each item.": "Prix libre : au moins {min} par article.",
   "Pay what you want: at least {min}, up to {max} for each item.": "Prix libre : au moins {min}, jusqu’à {max} par article.",
   "Pay with Bitcoin": "Payer en bitcoin",

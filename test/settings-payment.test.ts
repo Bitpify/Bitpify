@@ -10,6 +10,9 @@ import { parseReassurance } from '../src/core/store.ts';
 test('saved payment terms become the live policy', () => {
   applyPaymentSettings({ ...paymentDefaults(), pay_confirmations: 2, pay_invoice_hours: 24, pay_auto_invoice: 0, pay_expiry_stock: 'hold', pay_grace_minutes: 5, pay_reminder_hours: 6, pay_overpay_cents: 700, pay_signed_off: 1 });
   assert.equal(paymentPolicy.confirmationsBeforeShipment, 2);
+  // 3 to 5 cannot be asked of the payment app, which waits for 6: the shop must say 6.
+  for (const n of [3, 5]) { applyPaymentSettings({ ...paymentDefaults(), pay_confirmations: n }); assert.equal(paymentPolicy.confirmationsBeforeShipment, 6); }
+  applyPaymentSettings({ ...paymentDefaults(), pay_confirmations: 2, pay_invoice_hours: 24, pay_auto_invoice: 0, pay_expiry_stock: 'hold', pay_grace_minutes: 5, pay_reminder_hours: 6, pay_overpay_cents: 700, pay_signed_off: 1 });
   assert.equal(paymentPolicy.invoiceExpiryHours, 24);
   assert.equal(autoInvoiceEnabled(), false);
   assert.equal(expiryReleasePolicy().release, false);
