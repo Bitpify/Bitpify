@@ -40,7 +40,7 @@
  * - Nothing is written unless the whole file is valid: the plan lists every
  *   problem by line first.
  */
-import { fillStatement, isShipDate } from './backorders.ts';
+import { canBackorder, fillStatement, isShipDate } from './backorders.ts';
 import { IMAGE_REF_RE, isValidSlug, MAX_OPTIONS, MAX_VARIANTS, PRODUCT_STATUSES, type Product, type ProductOption, type ProductStatus } from './catalog.ts';
 import { newVariantId, parseSpecs, parseTags } from './productFields.ts';
 import { fieldInputValue, fieldStatements, parseFieldValue, type FieldDef } from './customFields.ts';
@@ -395,8 +395,8 @@ export function planImport(text: string, existing: ReadonlyMap<string, Product>,
       if (has('sku') && (cellOf(first, 'sku') ?? '') !== '') plan.warnings.push(`Line ${first.line}: “sku” is only used on variants, so it was ignored for ${slug}.`);
     }
 
-    // Digital products and gift cards are never backordered.
-    if ((p.kind ?? old?.kind) === 'digital') {
+    // Digital products and gift cards are never backordered (bundles: below).
+    if (!canBackorder({ kind: p.kind ?? old?.kind ?? 'physical' })) {
       if (p.backorder || p.variants?.some((v) => v.backorder)) plan.warnings.push(`Line ${first.line}: “${slug}” is digital, which can’t be backordered, so its ship date was ignored.`);
       p.backorder = undefined;
       for (const v of p.variants ?? []) v.backorder = undefined;

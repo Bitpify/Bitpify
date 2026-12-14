@@ -36,7 +36,7 @@ import { ORDER_PREFIX } from "./store.ts";
 import { balanceOf, holdStatements, planTender, releaseStatement, type TenderPart } from "./ledger.ts";
 import { htmlCacheBump } from "./htmlCacheVersion.ts";
 import { countedReturnSql, overReturnedSql } from "./exchange.ts";
-import { fillStatement, returnedSql, shippedSql, today, waitingOf } from "./backorders.ts";
+import { canBackorder, fillStatement, returnedSql, shippedSql, today, waitingOf } from "./backorders.ts";
 import { BUNDLE_STOCK_SQL, bundleGuard, componentStatements, lineStock, orderComponents, type Component, sameItems } from "./bundles.ts";
 
 /** `<prefix>-` + UTC `YYYYMMDD` + `-` + 8 lowercase hex chars. */
@@ -288,7 +288,7 @@ export async function readStock(db: D1Database, slug: string): Promise<number | 
  * also gets an entry under its slug: the sum of its variants (null if any
  * variant's stock is unknown). A failed read shows every key as unknown.
  */
-export async function readShopStock(db: D1Database | null, products: readonly (Pick<Product, "slug" | "variants"> & { kind?: Product["kind"]; bundle?: Product["bundle"] })[]): Promise<ShopStock> {
+export async function readShopStock(db: D1Database | null, products: readonly Pick<Product, "slug" | "variants" | "kind" | "bundle">[]): Promise<ShopStock> {
   const keys = (p: Pick<Product, "slug" | "variants">) => (p.variants?.length ? [p.slug, ...purchaseKeys(p)] : [p.slug]);
   const unknown = (): ShopStock => ({ known: false, bySlug: Object.fromEntries(products.flatMap(keys).map((k) => [k, null])), backorder: {} });
   if (!db) return unknown();
@@ -300,7 +300,7 @@ export async function readShopStock(db: D1Database | null, products: readonly (P
     for (const r of results ?? []) if (r.backorder_date >= day) dates[r.slug] = r.backorder_date;
     const backorder: Record<string, string> = {};
     for (const p of products) {
-      if (p.kind === "digital" || p.bundle) continue;
+      if (!canBackorder(p)) continue;
       for (const key of purchaseKeys(p)) {
         if (!dates[key]) continue;
         backorder[key] = dates[key];

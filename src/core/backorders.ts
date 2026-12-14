@@ -9,6 +9,9 @@
  */
 import { countedReturnSql } from './exchange.ts';
 
+/** Which products can be backordered: shipped ones with stock of their own. Never a digital product, gift card or bundle. */
+export const canBackorder = (p: { kind?: string; bundle?: unknown }) => p.kind === 'physical' && !p.bundle;
+
 /** Today (UTC) as the ship date is written. A date before this is over: the item sells from stock only again. */
 export const today = (now = Date.now()) => new Date(now).toISOString().slice(0, 10);
 
@@ -46,7 +49,7 @@ export const returnedSql = (l: string) => `COALESCE((SELECT SUM(json_extract(j.v
 export async function readBackorderDates(db: D1Database): Promise<Record<string, string>> {
   const { results } = await db.prepare(`SELECT slug, backorder_date AS d FROM stock WHERE backorder_date IS NOT NULL
     AND slug NOT IN (SELECT bundle_slug FROM bundle_items)
-    AND NOT EXISTS (SELECT 1 FROM products p WHERE p.slug = substr(stock.slug, 1, instr(stock.slug || ':', ':') - 1) AND p.kind = 'digital')`).all<{ slug: string; d: string }>();
+    AND EXISTS (SELECT 1 FROM products p WHERE p.slug = substr(stock.slug, 1, instr(stock.slug || ':', ':') - 1) AND p.kind = 'physical')`).all<{ slug: string; d: string }>();
   return Object.fromEntries((results ?? []).map((r) => [r.slug, r.d]));
 }
 

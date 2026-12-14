@@ -1266,7 +1266,7 @@ function safeUrl(u) {
           var item = DATA.products[r.body.slug];
           if (item) { item.stock = r.body.stock; item.backorder = r.body.backorder || ''; }
           renderLines(false); refreshTotals();
-          show(formError, tr('Some items are now on backorder. Check the ship date in your order, then send again.'));
+          show(formError, r.body.backorder ? tr('Some items are now on backorder. Check the ship date in your order, then send again.') : tr('That quantity is no longer available.'));
           return;
         }
         if (r.status === 409) { lineError(r.body.slug || '', tr('That quantity is no longer available.')); return; }

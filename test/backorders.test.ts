@@ -7,6 +7,7 @@ import { Miniflare } from "miniflare";
 import { getProduct, loadProducts, seedCatalog } from "../src/core/catalog.ts";
 import { isShipDate, readBackorderDates, today } from "../src/core/backorders.ts";
 import { saveBundle } from "../src/core/bundles.ts";
+import { applyPlan, exportCsv, planImport } from "../src/core/productCsv.ts";
 import { productFeed } from "../src/core/productFeed.ts";
 import { createOrderId, editReservedOrder, ensureStockRows, readShopStock, readStock, recordReturn, reserveOrder, restoreOrder, StockError, type ReserveOrderInput } from "../src/core/stock.ts";
 import { fillBackorders } from "../src/lib/backorders.ts";
@@ -217,4 +218,26 @@ test("stock that is freed or added goes to waiting orders in the same batch: a c
   assert.equal(await qty(WHITE), 0);
   const events = await db.prepare("SELECT message FROM cms_order_events WHERE order_id = ?1").bind(paid.id).all<{ message: string }>();
   assert.match(events.results[0].message, /^2 backordered unit/);
+});
+
+test("the catch-up job writes nothing for closed orders that still record units as owed", async () => {
+  await set(WHITE, 0, SOON);
+  const a = await order([{ slug: WHITE, quantity: 2 }]);
+  await restoreOrder(db, a.id, "cancelled");
+  await set(WHITE, 3, SOON);
+  let batches = 0;
+  const counting = { prepare: (q: string) => db.prepare(q), batch: (x: Parameters<typeof db.batch>[0]) => { batches++; return db.batch(x); } };
+  assert.equal(await fillBackorders(counting as never), 0);
+  assert.equal(batches, 0);
+});
+
+test("a CSV import sets and clears the ship date without reporting a stock conflict", async () => {
+  await set(WHITE, 4);
+  const existing = new Map((await loadProducts(db)).map((p) => [p.slug, p]));
+  const plan = planImport(`handle,backorder_date\n${WHITE},${SOON}\n`, existing, () => true);
+  assert.deepEqual(plan.errors, []);
+  const done = await applyPlan(db, plan, existing, { [WHITE]: 4 });
+  assert.deepEqual([done.failed, done.stockConflicts], [[], []]);
+  assert.equal((await readBackorderDates(db))[WHITE], SOON);
+  assert.ok(exportCsv(await loadProducts(db), { [WHITE]: 4 }, { backorder: await readBackorderDates(db) }).includes(SOON));
 });

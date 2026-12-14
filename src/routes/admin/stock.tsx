@@ -7,7 +7,7 @@ import type { AppEnv } from '../../types';
 import { flash } from '../../lib/auth';
 import { loadProducts, productImageUrl, readAllStock, seedCatalog } from '../../lib/site';
 import { ensureStockRows } from '../../core/stock';
-import { fillStatement, isShipDate, readBackorderDates, today, waitingSql } from '../../core/backorders';
+import { canBackorder, fillStatement, isShipDate, readBackorderDates, today, waitingSql } from '../../core/backorders';
 import { purchaseKeys } from '../../core/catalog';
 import { money, str } from '../../lib/util';
 import { PageHeader, ProductBadge } from '../../views/ui';
@@ -73,7 +73,7 @@ r.get('/', async (c) => {
                           style={qty <= s.low_stock_threshold ? 'border-color:var(--warn)' : ''} aria-label={`${p.name}${title ? ` ${title}` : ''} available`} />}
                   </td>
                   <td>
-                    {qty === undefined || p.kind !== 'physical' || p.bundle ? <span class="subtle">—</span> : (
+                    {qty === undefined || !canBackorder(p) ? <span class="subtle">—</span> : (
                       <>
                         <input type="hidden" name={`was_bo_${key}`} value={backorder[key] ?? ''} />
                         <input type="date" name={`bo_${key}`} value={backorder[key] ?? ''} aria-label={`${p.name}${title ? ` ${title}` : ''} backorder ship date`} />
@@ -100,7 +100,7 @@ r.post('/', async (c) => {
   // A bundle has no count of its own to set, and is never backordered.
   const known = new Set(products.flatMap((p) => (p.bundle ? [] : purchaseKeys(p))));
   // Ship dates: only fields changed on this page are written, so a change made meanwhile elsewhere stays.
-  const shipped = new Set(products.filter((p) => p.kind === 'physical' && !p.bundle).flatMap(purchaseKeys));
+  const shipped = new Set(products.filter(canBackorder).flatMap(purchaseKeys));
   const dates: D1PreparedStatement[] = [];
   const dated: string[] = [];
   const badDates: string[] = [];
