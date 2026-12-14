@@ -7,6 +7,14 @@ Your storefront's look is set in **Online store**, under **Themes**. You edit a 
 
 ## Edit and publish the look
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/theme-editor-still.webp" />
+<img src="/media/theme-editor.webp" alt="In the theme editor a heading is retyped, the color scheme is changed, the phone preview is shown and the theme is published." width="1120" height="700" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Editing the look in the theme editor. The pictures use example data.</figcaption>
+</figure>
+
 1. Open **Online store**, then **Themes**.
 2. Select **Customize** to open the theme editor. Logo, colors, fonts, header, footer and home page are set there.
 3. The editor saves your work to the draft. Select **Preview draft** in a new tab to see it.

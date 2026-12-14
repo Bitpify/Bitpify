@@ -7,6 +7,14 @@ Your shop can run in more than one language. The default language keeps your cur
 
 ## Turn on more languages
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/languages-still.webp" />
+<img src="/media/languages.webp" alt="A product page is switched to French, German and Ukrainian with the language links at the bottom." width="1120" height="700" loading="lazy" decoding="async" />
+</picture>
+<figcaption>What buyers see once more languages are on. The pictures use example data.</figcaption>
+</figure>
+
 1. Open **Online store**, then **Preferences**.
 2. In the **Languages** section, choose the **Default language**.
 3. Tick the languages under **Also sell in**.

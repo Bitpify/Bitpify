@@ -18,6 +18,7 @@ export default defineConfig({
       favicon: '/favicon.svg',
       components: { Hero: './src/components/Hero.astro' },
       head: [
+        { tag: 'script', attrs: { src: '/walkthrough.js', defer: true } },
         { tag: 'meta', attrs: { name: 'theme-color', content: '#FBF5E9', media: '(prefers-color-scheme: light)' } },
         { tag: 'meta', attrs: { name: 'theme-color', content: '#111111', media: '(prefers-color-scheme: dark)' } },
       ],

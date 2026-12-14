@@ -17,6 +17,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 - Every page now starts with `<!DOCTYPE html>`, so browsers lay it out in standards mode instead of quirks mode.
 - Storefront pages without the bot check now enforce Trusted Types: the browser refuses HTML written from strings there.
 - Docs site: `css-what` is pinned to 8.1.0 or later, which closes three advisories in a build-time dependency. The shop does not use it.
+- Docs site: animated walkthroughs of invoicing, shipping, price rules, languages, the theme editor and analytics, with a still picture for visitors who reduce motion.
 
 ## 1.5.0 — 2026-12-14
 
