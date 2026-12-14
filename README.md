@@ -52,11 +52,11 @@
 
 ## Deploy to Cloudflare
 
-Clone this repository into your own GitHub account and deploy it to Cloudflare Workers, with its database and photo storage:
+Get your own copy of Bitpify in your GitHub account, deployed to Cloudflare Workers with its database and photo storage:
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Bitpify/Bitpify-deploy)
 
-The copy is made from [Bitpify-deploy](https://github.com/Bitpify/Bitpify-deploy), the ready-to-deploy build of this repository. The form asks for six keys that you make with an offline generator, so read [the deploy guide](docs/deploy-button.md) first. This route is new and has not been fully tested on Cloudflare yet.
+The copy is made from [Bitpify-deploy](https://github.com/Bitpify/Bitpify-deploy), the ready-to-deploy build of this repository. The form asks for six keys that you make with an offline generator, so read [the deploy guide](docs/deploy-button.md) first. This route is new and has not been fully tested on Cloudflare yet, so try it before you rely on it for a real shop.
 
 ---
 
@@ -330,7 +330,7 @@ npx wrangler secret put PII_INDEX_KEY
 npx wrangler secret put PASSWORD_PEPPER         # openssl rand -hex 32
 npx wrangler secret put ORDER_LINK_SECRET       # openssl rand -hex 32
 npx wrangler secret put TURNSTILE_SECRET_KEY
-npx wrangler secret put BTCPAY_API_KEY          # cancreateinvoice + canviewinvoices + canmanageinvoicestatus
+npx wrangler secret put BTCPAY_API_KEY          # cancreateinvoice + canviewinvoices + canmodifyinvoices
 npx wrangler secret put BTCPAY_WEBHOOK_SECRET
 # Resend, ntfy, Telegram and Nova Poshta keys are pasted in Admin → Settings → Notifications & integrations
 # (stored encrypted); `wrangler secret put RESEND_API_KEY` etc. still works and is the fallback.
