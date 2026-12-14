@@ -203,3 +203,18 @@ test("a bundle never backorders: it sells only what its items have, whatever the
   await restoreOrder(db, b.id, "cancelled");
   assert.equal(await qty(WHITE), 2);
 });
+
+test("stock that is freed or added goes to waiting orders in the same batch: a checkout can't get in between", async () => {
+  await set(WHITE, 2, SOON);
+  const holder = await order([{ slug: WHITE, quantity: 2 }]);
+  const older = await order([{ slug: WHITE, quantity: 1 }]);
+  const paid = await order([{ slug: WHITE, quantity: 2 }]);
+  await db.prepare("UPDATE orders SET status = 'paid' WHERE id = ?1").bind(paid.id).run();
+  // Cancelling frees 2 units: both go to the paid order before the older unpaid one, and none is left to buy.
+  await restoreOrder(db, holder.id, "cancelled");
+  assert.equal((await line(paid.id))!.backorder_owed, 0);
+  assert.equal((await line(older.id))!.backorder_owed, 1);
+  assert.equal(await qty(WHITE), 0);
+  const events = await db.prepare("SELECT message FROM cms_order_events WHERE order_id = ?1").bind(paid.id).all<{ message: string }>();
+  assert.match(events.results[0].message, /^2 backordered unit/);
+});

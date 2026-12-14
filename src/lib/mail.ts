@@ -133,7 +133,8 @@ const rateHoldSentence = () => {
 };
 
 /** The backordered lines in words, for the plain-text part of an order email. */
-function backorderText(lines: OrderLine[]): string {
+function backorderText(status: string, lines: OrderLine[]): string {
+  if (status === 'shipped') return '';
   return lines.filter((l) => l.backorder_qty && l.backorder_date)
     .map((l) => `\n${l.name}: ${t('On backorder: {n}, ships by {date}', { n: l.backorder_qty!, date: formatShipDate(l.backorder_date!, dateLocale()) })}`).join('');
 }
@@ -238,7 +239,7 @@ export const invoiceEmail = inOrderLang(function invoiceEmail(s: Settings, o: Or
       `${itemsTable(o, lines)}
 <div style="margin-top:16px">${tp.html}</div>${btn(checkout, t('Pay with Bitcoin'))}
 <p style="color:#71717a;font-size:13px">${th('We ship after {n} on-chain confirmations.', { n: String(n) })} ${PAYMENT_INFO_URL ? `${th('Read {link}.', { link: link(PAYMENT_INFO_URL, t('how paying with Bitcoin works')) })} ` : ''}${th('Order status: {link}', { link: link(statusLink, o.id) })}</p>`),
-    text: `${tp.custom ? `${tp.text}\n\n` : ''}${t('Order {order}: {total} incl. shipping.', { order: o.id, total: total(o) })}\n${t('Pay (on-chain Bitcoin): {link}', { link: checkout })}\n${tp.custom ? '' : `${hold}\n`}${t('We ship after {n} confirmations.', { n })}\n${t('Status: {link}', { link: statusLink })}${backorderText(lines)}`,
+    text: `${tp.custom ? `${tp.text}\n\n` : ''}${t('Order {order}: {total} incl. shipping.', { order: o.id, total: total(o) })}\n${t('Pay (on-chain Bitcoin): {link}', { link: checkout })}\n${tp.custom ? '' : `${hold}\n`}${t('We ship after {n} confirmations.', { n })}\n${t('Status: {link}', { link: statusLink })}${backorderText(o.status, lines)}`,
   };
 });
 
@@ -248,7 +249,7 @@ export const orderReceivedEmail = inOrderLang(function orderReceivedEmail(s: Set
   return {
     subject: tp.subject,
     html: shell(s, t('We received your order'), `${tp.html}${itemsTable(o, lines)}${btn(href, t('View order status'))}`),
-    text: `${tp.custom ? `${tp.text}\n\n` : ''}${t('We received order {order} and reserved your items. We’ll email the Bitcoin invoice shortly.', { order: o.id })}\n${t('Status: {link}', { link: href })}${backorderText(lines)}`,
+    text: `${tp.custom ? `${tp.text}\n\n` : ''}${t('We received order {order} and reserved your items. We’ll email the Bitcoin invoice shortly.', { order: o.id })}\n${t('Status: {link}', { link: href })}${backorderText(o.status, lines)}`,
   };
 });
 
@@ -423,7 +424,7 @@ export const orderPaidEmail = inOrderLang(function orderPaidEmail(s: Settings, o
   return {
     subject: tp.subject,
     html: shell(s, t('Thank you — your payment is confirmed'), `${tp.html}${pk ? pk.html : ''}${d ? d.html : ''}${itemsTable(o, lines)}${txHtml}${btn(href, t('View order status'))}`),
-    text: `${tp.custom ? `${tp.text}\n\n` : ''}${t('Order {order} is paid.', { order: o.id })} ${next}${pk ? `\n\n${pk.text}` : ''}${d ? `\n\n${d.text}` : ''}${txText}\n${t('Status: {link}', { link: href })}${backorderText(lines)}`,
+    text: `${tp.custom ? `${tp.text}\n\n` : ''}${t('Order {order} is paid.', { order: o.id })} ${next}${pk ? `\n\n${pk.text}` : ''}${d ? `\n\n${d.text}` : ''}${txText}\n${t('Status: {link}', { link: href })}${backorderText(o.status, lines)}`,
   };
 });
 

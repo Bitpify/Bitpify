@@ -40,7 +40,7 @@
  * - Nothing is written unless the whole file is valid: the plan lists every
  *   problem by line first.
  */
-import { isShipDate } from './backorders.ts';
+import { fillStatement, isShipDate } from './backorders.ts';
 import { IMAGE_REF_RE, isValidSlug, MAX_OPTIONS, MAX_VARIANTS, PRODUCT_STATUSES, type Product, type ProductOption, type ProductStatus } from './catalog.ts';
 import { newVariantId, parseSpecs, parseTags } from './productFields.ts';
 import { fieldInputValue, fieldStatements, parseFieldValue, type FieldDef } from './customFields.ts';
@@ -395,6 +395,13 @@ export function planImport(text: string, existing: ReadonlyMap<string, Product>,
       if (has('sku') && (cellOf(first, 'sku') ?? '') !== '') plan.warnings.push(`Line ${first.line}: “sku” is only used on variants, so it was ignored for ${slug}.`);
     }
 
+    // Digital products and gift cards are never backordered.
+    if ((p.kind ?? old?.kind) === 'digital') {
+      if (p.backorder || p.variants?.some((v) => v.backorder)) plan.warnings.push(`Line ${first.line}: “${slug}” is digital, which can’t be backordered, so its ship date was ignored.`);
+      p.backorder = undefined;
+      for (const v of p.variants ?? []) v.backorder = undefined;
+    }
+
     // ── Bundles ──
     if (old?.bundle) {
       if (p.variants?.length) err(first.line, `“${slug}” is a bundle, so it can’t have options.`);
@@ -515,6 +522,9 @@ export async function applyPlan(db: D1Database, plan: Plan, existing: ReadonlyMa
     setBackorder(p.slug, p.backorder);
 
     if (p.fields) stmts.push(...fieldStatements(db, 'product', p.slug, p.fields, now));
+
+    // Last: imported stock goes to waiting backorders first.
+    stmts.push(fillStatement(db, now));
 
     try {
       const res = await db.batch(stmts);

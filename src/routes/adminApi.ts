@@ -18,8 +18,7 @@ import { readCapped } from '../core/http';
 import { claimIpSlot } from '../core/placeOrder';
 import { cleanBarcode } from '../core/pricing';
 import { ensureStockRows, isOrderId, readAllStock } from '../core/stock';
-import { readBackorderDates, today } from '../core/backorders';
-import { fillBackorders } from '../lib/backorders';
+import { fillStatement, readBackorderDates, today } from '../core/backorders';
 import { API_BASE, findToken, hasScope, logPath, logStatement, TOKEN_RE, type ApiScope, type ApiToken } from '../lib/apiTokens';
 import { ipKey } from '../lib/auth';
 
@@ -402,19 +401,20 @@ api.patch('/inventory/:key', need('inventory:write'), async (c) => {
       .bind(Date.now(), t.id, `API token “${t.name}”`, key, delta),
     touched(db, t.id),
     htmlCacheBump(db),
+    // Last: new units go to waiting backorders before anyone can buy them.
+    fillStatement(db),
   ];
   let available: number;
   try {
-    const res = await db.batch<{ qty: number }>(stmts);
-    available = res[0].results[0].qty;
+    const res = await db.batch<{ qty: number; slug?: string; quantity?: number }>(stmts);
+    // Answer with what is left to sell.
+    available = res[0].results[0].qty - (res[res.length - 1].results ?? []).reduce((n, r) => n + (r.slug === key ? r.quantity! : 0), 0);
   } catch (e) {
     if (!conflict(e)) throw e;
     const now = (await readAllStock(db))[key] ?? 0;
     return c.json({ error: 'conflict', message: set ? 'The count is no longer the expected one (an order may have taken units).' : `The count would go below 0 or above ${MAX_STOCK}.`, available: now }, 409);
   }
   c.set('apiLogged', true);
-  // New units go to waiting backorders first: answer with what is left to sell.
-  if (await fillBackorders(db)) available = (await readAllStock(db))[key] ?? 0;
   return c.json({ key, available });
 });
 

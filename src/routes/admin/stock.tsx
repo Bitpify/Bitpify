@@ -7,8 +7,7 @@ import type { AppEnv } from '../../types';
 import { flash } from '../../lib/auth';
 import { loadProducts, productImageUrl, readAllStock, seedCatalog } from '../../lib/site';
 import { ensureStockRows } from '../../core/stock';
-import { isShipDate, readBackorderDates, today, waitingSql } from '../../core/backorders';
-import { fillBackorders } from '../../lib/backorders';
+import { fillStatement, isShipDate, readBackorderDates, today, waitingSql } from '../../core/backorders';
 import { purchaseKeys } from '../../core/catalog';
 import { money, str } from '../../lib/util';
 import { PageHeader, ProductBadge } from '../../views/ui';
@@ -130,10 +129,11 @@ r.post('/', async (c) => {
   }
   const refused = badDates.length ? ` Ship date not saved for ${badDates.join(', ')}: pick today or a later day.` : '';
   if (!stmts.length && !dates.length) { flash(c, refused ? 'err' : 'ok', refused.trim() || 'No changes.'); return c.redirect('/admin/stock', 303); }
-  const res = await c.env.DB.batch([...stmts, ...dates]);
+  // Last in the batch: new units go to waiting backorders before anyone can buy them.
+  const res = await c.env.DB.batch<{ quantity: number }>([...stmts, ...dates, fillStatement(c.env.DB)]);
   const missed = res.slice(0, stmts.length).filter((x) => !x.meta.changes).length;
   await logActivity(c, `stock edit: ${[...changes, ...dated].join(', ')}`);
-  const filled = stmts.length ? await fillBackorders(c.env.DB) : 0;
+  const filled = (res[res.length - 1].results ?? []).reduce((n, r) => n + r.quantity, 0);
   const note = filled ? ` ${filled} unit${filled === 1 ? '' : 's'} set aside for waiting backorders.` : '';
   flash(c, missed || refused ? 'err' : 'ok', (missed ? `${missed} row(s) changed by a checkout while you edited — reload and try again.` : `Stock saved (${[...changes, ...dated].join(', ')}).`) + note + refused);
   return c.redirect('/admin/stock', 303);

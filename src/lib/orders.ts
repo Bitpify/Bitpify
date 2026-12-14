@@ -24,6 +24,7 @@ import { notifyOwner } from '../core/notify';
 import { emitWebhook } from './webhooks';
 import { expiryReleasePolicy, type ExpiryRelease } from '../core/paymentPolicy.ts';
 import { restoreOrder } from './site';
+import { fillStatement } from '../core/backorders';
 import { restockOrder } from '../core/stock';
 import { orderComponents } from '../core/bundles';
 import { appOfShop } from './paymentApp';
@@ -552,7 +553,7 @@ export async function closeOrder(env: Env, o: OrderView, to: 'cancelled' | 'expi
     const iso = new Date().toISOString();
     const stmts = [env.DB.prepare("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'paid'").bind(iso, o.id)];
     if (restockPaid) {
-      stmts.push(restockOrder(env.DB, o.id, iso, true), htmlCacheBump(env.DB));
+      stmts.push(restockOrder(env.DB, o.id, iso, true), htmlCacheBump(env.DB), fillStatement(env.DB));
     }
     await env.DB.batch(stmts);
     const revoked = await revokeAccess(env.DB, o.id);

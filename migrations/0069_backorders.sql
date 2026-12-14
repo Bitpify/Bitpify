@@ -47,4 +47,6 @@ BEGIN
   -- The CHECK constraints (stock >= 0, owed >= 0) abort a fill that is too large.
   UPDATE stock SET qty = qty - NEW.quantity, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE slug = NEW.slug;
   UPDATE order_lines SET backorder_owed = backorder_owed - NEW.quantity WHERE order_id = NEW.order_id AND slug = NEW.slug;
+  INSERT INTO cms_order_events (order_id, at, kind, author, message)
+    VALUES (NEW.order_id, NEW.created_at, 'system', '', NEW.quantity || ' backordered unit(s) of ' || NEW.slug || ' now set aside from stock');
 END;

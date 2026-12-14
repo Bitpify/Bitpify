@@ -36,7 +36,7 @@ import { ORDER_PREFIX } from "./store.ts";
 import { balanceOf, holdStatements, planTender, releaseStatement, type TenderPart } from "./ledger.ts";
 import { htmlCacheBump } from "./htmlCacheVersion.ts";
 import { countedReturnSql, overReturnedSql } from "./exchange.ts";
-import { returnedSql, shippedSql, today, waitingOf } from "./backorders.ts";
+import { fillStatement, returnedSql, shippedSql, today, waitingOf } from "./backorders.ts";
 import { BUNDLE_STOCK_SQL, bundleGuard, componentStatements, lineStock, orderComponents, type Component } from "./bundles.ts";
 
 /** `<prefix>-` + UTC `YYYYMMDD` + `-` + 8 lowercase hex chars. */
@@ -733,6 +733,7 @@ export async function restoreOrder(
       .bind(nextStatus, now, orderId),
     restockOrder(db, orderId, now, true),
     htmlCacheBump(db),
+    fillStatement(db),
   ]);
 
   const restored = (results[1]?.results?.length ?? 0) === 1;
@@ -825,6 +826,8 @@ export async function editReservedOrder(
         .bind(orderId, d.id, discountRows.find((x) => x.id === d.id)?.amountCents ?? 0));
     }
   }
+  // Last: units the edit freed go to the orders waiting for them.
+  statements.push(fillStatement(db));
   try {
     await db.batch(statements);
   } catch (error) {
@@ -901,7 +904,7 @@ export async function recordReturn(
       ).bind(l.quantity, new Date(now).toISOString(), orderId, l.slug));
     }
   }
-  stmts.push(htmlCacheBump(db));
+  stmts.push(htmlCacheBump(db), fillStatement(db));
   let ins: { results: { id: number }[] };
   try {
     [ins] = await db.batch<{ id: number }>(stmts);

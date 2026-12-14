@@ -14,7 +14,6 @@ import {
 import { getBtcRate, isRateExpired, parseBtc, satsToInput } from '../../lib/btcRate';
 import { readAllStock } from '../../core/stock';
 import { readBackorderDates } from '../../core/backorders';
-import { fillBackorders } from '../../lib/backorders';
 import { newVariantId, parseSpecs, parseTags } from '../../core/productFields';
 import { can } from '../../lib/permissions';
 import { allFieldValues, fieldStatements, fieldValuesOf, loadFieldDefs, parseFieldForm, type FieldDef } from '../../core/customFields';
@@ -581,7 +580,6 @@ r.post('/import/apply', async (c) => {
   const { plan, existing } = await planFrom(c, csv);
   if (plan.errors.length || !plan.products.length) { flash(c, 'err', 'The file no longer passes the checks. Upload it again.'); return c.redirect('/admin/products/import', 303); }
   const res = await applyPlan(c.env.DB, plan, existing, await readAllStock(c.env.DB));
-  await fillBackorders(c.env.DB);
   await logActivity(c, `products imported: ${res.created} created, ${res.updated} updated, ${res.failed.length} failed`);
   const bits = [`${res.created} added`, `${res.updated} updated`];
   if (res.failed.length) bits.push(`${res.failed.length} failed (${res.failed.slice(0, 5).map((x) => `${x.slug}: ${x.message}`).join('; ')})`);

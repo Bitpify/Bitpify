@@ -14,6 +14,7 @@
  * order's new worth is kept beside it (orderValue).
  */
 import { getProducts, splitKey, CURRENCY } from '../core/catalog';
+import { fillStatement } from '../core/backorders';
 import { bundleGuard, lineStock, type Component } from '../core/bundles';
 import { capDiscounts, parseOrderDiscounts } from '../core/discounts';
 import { htmlCacheBump } from '../core/htmlCacheVersion';
@@ -273,6 +274,7 @@ function applyStatements(db: D1Database, e: EditRow, at: number): D1PreparedStat
     ...(discounts ?? []).filter((d) => d.id !== null).map((d) =>
       db.prepare('UPDATE discount_redemptions SET amount_cents = ?3 WHERE order_id = ?1 AND discount_id = ?2').bind(e.order_id, d.id, d.amountCents)),
     htmlCacheBump(db),
+    fillStatement(db, at),
   ];
 }
 
@@ -285,6 +287,7 @@ async function dropChange(db: D1Database, id: string, status: 'cancelled' | 'exp
         WHERE changes() = 1 AND slug IN (SELECT json_extract(j.value, '$.slug') FROM order_edits e, json_each(e.held) j WHERE e.id = ?1)`,
     ).bind(id, new Date().toISOString()),
     htmlCacheBump(db),
+    fillStatement(db),
   ]);
   return claim.results.length === 1;
 }
