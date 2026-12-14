@@ -220,15 +220,15 @@ flowchart TB
     w["Bitpify Worker<br/>Hono + JSX"] --> d1[("D1<br/>products · orders<br/>sealed customer data")]
     w --> r2[("R2<br/>product photos")]
   end
-  w -->|"invoices · webhook back"| btc[BTCPay Server]
+  w -->|"invoices · webhook back"| btc[OpenTill or BTCPay Server]
   btc --> chain{{Bitcoin on-chain}}
   w --> mail[Resend email]
   w --> ping[ntfy / Telegram]
 ```
 
-Prices always come from the products table, never from the browser. BTCPay only gets the order id and a list of items, nothing that identifies the buyer.
+Prices always come from the products table, never from the browser. The payment app only gets the order id and a list of items, nothing that identifies the buyer. The BTC price beside your currency comes from [mempool.space](https://mempool.space/).
 
-**Built with:** Cloudflare Workers, [Hono](https://hono.dev/), TypeScript, D1 (SQLite), R2, BTCPay Server, passkeys (WebAuthn), Resend and Cloudflare Turnstile.
+**Built with:** Cloudflare Workers, [Hono](https://hono.dev/), TypeScript, D1 (SQLite), R2, OpenTill or BTCPay Server, passkeys (WebAuthn), Resend and Cloudflare Turnstile.
 
 <details>
 <summary><b>Routes</b></summary>
@@ -260,8 +260,8 @@ Prices always come from the products table, never from the browser. BTCPay only 
 stateDiagram-v2
   direction LR
   [*] --> reserved: checkout (stock held)
-  reserved --> awaiting_payment: BTCPay invoice (checkout, or staff)
-  awaiting_payment --> paid: BTCPay settled
+  reserved --> awaiting_payment: invoice (checkout, or staff)
+  awaiting_payment --> paid: payment settled
   paid --> shipped: tracking number
   shipped --> delivered: carrier scan or manual
   reserved --> cancelled
@@ -271,7 +271,7 @@ stateDiagram-v2
   delivered --> [*]: customer data erased after 30 days
 ```
 
-Refunds are issued from the order page: Bitpify creates a BTCPay pull payment for the amount (up to what was paid, minus earlier refunds), and the buyer collects it with their own wallet. Orders can ship in several parcels; the order is “Partly shipped” until the last one goes.
+Refunds are issued from the order page: Bitpify creates a BTCPay pull payment for the amount (up to what was paid, minus earlier refunds), and the buyer collects it with their own wallet. With OpenTill, which never holds your funds, you send the refund from your own wallet. The rest of this section says BTCPay where either app behaves the same way. Orders can ship in several parcels; the order is “Partly shipped” until the last one goes.
 
 **Checkout invoices.** `payment.autoInvoice` defaults to **on**. As soon as checkout reserves the stock, Bitpify creates one BTCPay invoice and sends the buyer to it. Set it to `false` to approve each order by hand: checkout then takes the order request even before BTCPay is connected, the buyer gets a "We received your order" email at once (nothing is charged), and the order stays reserved until a staff member approves it (quotes shipping and creates the invoice) or declines it (the order is cancelled, the stock goes back on sale and the buyer is emailed). Approving needs BTCPay to be connected. A request nobody decides on expires like any other (48 hours by default). Payment terms can also be changed by the owner in Settings → Payments.
 
@@ -300,7 +300,7 @@ Bitpify has had internal reviews, a [threat model](docs/threat-model.md) and aut
 
 ## Self-hosting or managed hosting
 
-**Self-hosting** is free and stays AGPL. You need a Cloudflare account with your domain (Workers, D1, R2 and Access; the free tiers are enough to start), a BTCPay Server store with an on-chain wallet, and a Resend account for email.
+**Self-hosting** is free and stays AGPL. You need a Cloudflare account with your domain (Workers, D1, R2 and Access; the free tiers are enough to start), an OpenTill or BTCPay Server store that pays to your own on-chain wallet, and a Resend account for email.
 
 ```bash
 cp wrangler.example.toml wrangler.toml          # your domain + vars; git-ignored
