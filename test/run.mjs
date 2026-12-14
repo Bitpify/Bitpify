@@ -28,7 +28,10 @@ const ok = (cond, name, extra = '') => { cond ? pass++ : fail++; out.push(`  ${c
 const cspIssues = [];
 function strictCsp(x, p) {
   if (!(x.headers.get('content-type') || '').startsWith('text/html')) return;
+  if (x.status < 300 && !/^<!doctype html>/i.test(x.text)) cspIssues.push(`${p}: no doctype`);
+  if (x.status < 300 && !/<\/html>\s*$/i.test(x.text)) cspIssues.push(`${p}: text after </html>`);
   const csp = x.headers.get('content-security-policy') || '';
+  if (x.text.includes('turnstile/v0/api.js') && csp.includes('require-trusted-types-for')) cspIssues.push(`${p}: Trusted Types on a page with the bot check`);
   const scriptSrc = (csp.match(/(?:^|;\s*)script-src ([^;]*)/) || [])[1] || '';
   if (!scriptSrc || scriptSrc.includes("'unsafe-inline'")) cspIssues.push(`${p}: script-src ${scriptSrc || 'missing'}`);
   if (!/script-src-attr 'none'/.test(csp)) cspIssues.push(`${p}: no script-src-attr 'none'`);
@@ -1718,6 +1721,10 @@ ok((await visitor.get('/policies/terms-of-service')).status === 404 && (await vi
 r = await visitor.get('/shop/checkout');
 ok(r.text.includes('class="policy-links"') && r.text.includes('href="/policies/refund-policy"') && r.text.includes('href="/policies/privacy-policy"') && !r.text.includes('/policies/terms-of-service'), 'the checkout links the policies that have text');
 ok((await visitor.get('/')).text.includes('class="t-policies"'), 'so does the store footer');
+for (const [p, want] of [['/', true], ['/shop', true], ['/account/login', false], ['/admin/login', false]]) {
+  const csp = (await new Browser().get(p)).headers.get('content-security-policy') || '';
+  ok(csp.includes("require-trusted-types-for 'script'") === want, `${p}: Trusted Types ${want ? 'enforced' : 'not set'}`);
+}
 r = await visitor.get('/sitemap.xml');
 ok(r.text.includes('/pages/about-us') && r.text.includes('/blogs/news/first-release') && r.text.includes('/policies/refund-policy') && !r.text.includes('coming-soon'), 'pages, posts and policies are in the sitemap');
 const ced2 = JSON.parse((await admin.get('/admin/theme/editor')).text.match(/id="editor-data">([\s\S]*?)<\/script>/)[1]);
