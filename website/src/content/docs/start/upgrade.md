@@ -1,0 +1,98 @@
+---
+title: Upgrade your shop
+description: Move a shop to a newer Bitpify release, check it first and roll back if needed.
+---
+
+An upgrade brings new code and sometimes new database migrations. Migrations run before the new code is deployed.
+
+## Before you start
+
+- Read the [changelog](https://github.com/Bitpify/Bitpify/blob/main/CHANGELOG.md) for every version you skip.
+- From version 1.0, a migration that needs more than the normal apply command only comes with a new major version.
+- Make a backup:
+
+```bash
+npx wrangler d1 export bitpify --remote --output=backup.sql
+```
+
+Customer details stay sealed in the export, but store the file as sensitive data. Product photos live in R2 and are not in it.
+
+## Upgrade a self-hosted shop
+
+1. Get the new code:
+
+```bash
+git pull && npm ci
+```
+
+2. Check what will change:
+
+```bash
+npm run upgrade:check
+```
+
+3. Note the restore point shown by this command:
+
+```bash
+npx wrangler d1 time-travel info bitpify
+```
+
+4. Apply the migrations, then deploy:
+
+```bash
+npx wrangler d1 migrations apply bitpify --remote
+npx wrangler deploy
+```
+
+5. Open your shop and admin, and place a test order.
+
+## What the check tells you
+
+`upgrade:check` only reads. It lists the pending migrations. It shows the deployed version and the release notes you cross only if your Worker sets the `CORE_VERSION` variable.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Ready |
+| 1 | A migration needs a manual step, or the database or deployed version is newer than your code |
+| 2 | It could not check |
+
+It reads `wrangler.toml` or `wrangler.jsonc`. Add `--url https://shop.example.com` if your configuration has no `PUBLIC_URL`, or `--config <file>` to use another file.
+
+## Upgrade a shop made with the button
+
+1. Read the changelog.
+2. Run:
+
+```bash
+git remote add upstream https://github.com/Bitpify/Bitpify-deploy.git   # once
+git pull upstream main
+git push
+```
+
+The push builds, applies migrations and deploys. This has not been fully tested in a copy made by the button. If git says "refusing to merge unrelated histories", copy the changed files across by hand. See [Deploy button](/start/deploy-button/).
+
+## Coming from 1.4.1 or earlier
+
+- 1.5.0 adds migrations `0058` to `0061` and `0065` to `0070`. Numbers `0062` to `0064` are unused.
+- If you have the rate-limit rule and use the contact form, add `/contact` to it.
+- From 1.4.0 on, your configuration needs `compatibility_flags = ["nodejs_compat"]`.
+
+The changelog lists the other steps for each version.
+
+## Roll back
+
+To return to the previous Worker version:
+
+```bash
+npx wrangler rollback
+```
+
+If you also need the old data, restore the database to your restore point:
+
+```bash
+npx wrangler d1 time-travel restore bitpify --bookmark=<restore point>
+```
+
+:::danger
+A restore overwrites the database. Orders placed after the restore point are lost. Time Travel only reaches back a limited number of days, which depends on your Cloudflare plan.
+:::

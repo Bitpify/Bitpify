@@ -1,0 +1,70 @@
+---
+title: Privacy and data
+description: See what customer data Bitpify keeps, when it erases it and how to handle requests.
+---
+
+Bitpify encrypts buyer details before storing them and erases them on a schedule. You still need your own privacy policy and must meet the law where you sell.
+
+## What is encrypted
+
+Names, email addresses, street addresses, city, postal code, phone numbers and order notes are sealed in the database. So are locker IDs and pickup codes.
+
+Country, amounts, products, dates, statuses and tracking numbers stay readable.
+
+Your Worker holds the key that opens sealed data, so anyone who controls your Cloudflare account must be trusted.
+
+## When order data is erased
+
+An hourly job removes the buyer's details:
+
+| Situation | Erased |
+|---|---|
+| Delivered | 30 days after delivery |
+| Shipped, no delivery recorded | 60 days after shipping |
+| Cancelled or expired | About an hour later |
+| Invoice expired unpaid and left alone | After 7 days |
+| Order request never invoiced | After 48 hours by default |
+
+The order number, date, items, amounts and country remain as a sales record. The job works in batches, so a large backlog takes several hours. A paid order that is never shipped keeps its details.
+
+If your invoices or accounting need names and addresses, save what you must before they are erased.
+
+Other data: saved checkouts go after 30 days. Unconfirmed accounts and newsletter sign-ups go after 7 days, once email is set up. Active and paused subscriptions keep their delivery address until cancelled.
+
+## Change the order-request expiry
+
+1. Open **Settings → Privacy & data**.
+2. Set **Expire order requests not invoiced within (hours)**, from 0 to 720.
+3. Choose **Save**.
+
+`0` turns it off. Requests then hold stock and data until you cancel them.
+
+## Handle a customer's request
+
+Signed-in customers can do this in their account:
+
+- **Download (JSON)** gives them their account details, addresses, orders and newsletter status.
+- **Delete my account** removes their login and saved addresses, cancels subscriptions and gives up store credit. Orders still on their way keep details until delivery.
+
+For an order, the owner can open it and choose **Erase shipping details (privacy)**. This appears for delivered, cancelled and expired orders and cannot be undone. The owner can also use **Delete account** on the customer's page; orders stay.
+
+## Access and activity logs
+
+The **Data access log** under **Settings → Privacy & data** records staff views, edits, exports and erasures of customer data. It also records sign-ins. The **Activity log** lists changes such as products, discounts, shipping and the theme, and only the owner sees it. Both are kept for 12 months.
+
+## Services that may receive data
+
+- **Payment app:** order ID, amount and item names, not the buyer's details.
+- **Resend:** the emails you send, with their addresses and content.
+- **Cloudflare:** hosts the shop and runs the bot check.
+- **Webhooks:** no names or addresses. The buyer's email is sent only if you tick it.
+- **Carriers:** tracking numbers, if you set up live tracking.
+
+## Watch out
+
+- Erased data can still be recovered from Cloudflare's database Time Travel until that window passes.
+- Your own exports, backups, emails and payment app records are not erased by Bitpify.
+- Give **Export customer data** only to people who need it.
+- Never put customer data in a public issue or a chat.
+
+See [Staff and sign-in](/admin/staff-and-sign-in/) to limit who can see data.

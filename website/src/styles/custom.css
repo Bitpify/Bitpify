@@ -1,0 +1,118 @@
+/*
+ * Bitpify identity for Starlight. Orange #F7931A decorates; text in light mode uses a darker
+ * shade (#8f4e00) because orange on white does not meet WCAG AA.
+ */
+:root {
+	--bp-orange: #f7931a;
+	--sl-color-white: #fff;
+	--sl-color-gray-1: #f1ede6;
+	--sl-color-gray-2: #cbc5bb;
+	--sl-color-gray-3: #a09990;
+	--sl-color-gray-4: #5f5951;
+	--sl-color-gray-5: #37332d;
+	--sl-color-gray-6: #1c1a17;
+	--sl-color-black: #111111;
+	--sl-color-accent-low: #3a2508;
+	--sl-color-accent: #f7931a;
+	--sl-color-accent-high: #ffc47a;
+	--sl-color-text-accent: #ffae47;
+	--sl-color-bg-nav: #111111;
+	--sl-color-bg-sidebar: #111111;
+	--sl-color-hairline-light: #37332d;
+	--sl-color-hairline: #2a2723;
+	--sl-color-hairline-shade: #2a2723;
+	--bp-band: #1c1a17;
+	--bp-surface: #171512;
+	--sl-content-width: 46rem;
+}
+
+:root[data-theme='light'] {
+	--sl-color-white: #111111;
+	--sl-color-gray-1: #25221e;
+	--sl-color-gray-2: #3d3933;
+	--sl-color-gray-3: #625c54;
+	--sl-color-gray-4: #8a847b;
+	--sl-color-gray-5: #cdc7bd;
+	--sl-color-gray-6: #f1ede6;
+	--sl-color-gray-7: #f9f7f3;
+	--sl-color-black: #ffffff;
+	--sl-color-accent-low: #fdecd2;
+	--sl-color-accent: #8f4e00;
+	--sl-color-accent-high: #6b3a00;
+	--sl-color-text-accent: #8f4e00;
+	--sl-color-bg-nav: #ffffff;
+	--sl-color-bg-sidebar: #ffffff;
+	--sl-color-hairline-light: #e6e1d8;
+	--sl-color-hairline: #e6e1d8;
+	--sl-color-hairline-shade: #e6e1d8;
+	--bp-band: #fbf5e9;
+	--bp-surface: #ffffff;
+}
+
+:focus-visible {
+	outline: 2px solid var(--sl-color-accent);
+	outline-offset: 2px;
+}
+
+#starlight__search input:focus-visible {
+	outline-offset: 0;
+}
+
+/* Header: logo, then "Docs" after a rule. */
+.site-title {
+	gap: 0.625rem;
+}
+.site-title::after {
+	content: 'Docs' / '';
+	padding-inline-start: 0.625rem;
+	border-inline-start: 1px solid var(--sl-color-gray-5);
+	color: var(--sl-color-gray-2);
+	font-size: var(--sl-text-base);
+	font-weight: 500;
+	line-height: 1.5;
+}
+
+/* Sidebar: a soft tint and an orange bar for the current page. */
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover,
+.sidebar-content a[aria-current='page']:focus {
+	background: var(--sl-color-accent-low);
+	color: var(--sl-color-accent-high);
+	box-shadow: inset 3px 0 0 var(--bp-orange);
+}
+.sidebar-content summary .large {
+	font-size: var(--sl-text-base);
+}
+
+/* Articles */
+.sl-markdown-content :is(h2, h3) {
+	letter-spacing: -0.01em;
+	scroll-margin-top: 1rem;
+}
+.sl-markdown-content a:not(:where(.not-content *)) {
+	text-underline-offset: 0.2em;
+}
+.pagination-links a {
+	border-color: var(--sl-color-hairline-light);
+	box-shadow: none;
+}
+.pagination-links .link-title {
+	font-size: var(--sl-text-lg);
+	line-height: 1.35;
+}
+.pagination-links a:hover {
+	border-color: var(--sl-color-accent);
+}
+
+/* Home and 404: the hero band runs the full width; what follows it stays in a readable column. */
+.content-panel:has(.bp-hero) {
+	padding: 0 0 1.5rem;
+}
+.content-panel:has(.bp-hero) > .sl-container {
+	max-width: none;
+}
+.content-panel:has(.bp-hero) > .sl-container > :not(.bp-hero) {
+	max-width: calc(67.5rem + 2 * var(--sl-content-pad-x));
+	margin-inline: auto;
+	padding-inline: var(--sl-content-pad-x);
+}

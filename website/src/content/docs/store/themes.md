@@ -1,0 +1,53 @@
+---
+title: Themes
+description: How to change how your storefront looks, preview a draft, publish it, load a theme from the library and go back to an earlier version.
+---
+
+Your storefront's look is set in **Online store**, under **Themes**. You edit a draft, check it, and publish it. Nothing changes on the live store until you publish, except pages you choose to load from the library.
+
+## Edit and publish the look
+
+1. Open **Online store**, then **Themes**.
+2. Select **Customize** to open the theme editor. Logo, colors, fonts, header, footer and home page are set there.
+3. The editor saves your work to the draft. Select **Preview draft** in a new tab to see it.
+4. Select **Publish draft**. Your live store changes right away.
+
+If you change your mind, select **Discard draft**. This removes every unpublished change.
+
+The banner **Unpublished changes** on the Themes page means the draft differs from the live store.
+
+## Upload images and fonts
+
+In the editor you can upload pictures and fonts. Each picture or font upload is one file of up to 8 MB.
+
+## Load a theme from the library
+
+The **Theme library** offers complete starting points. Select **Load into draft** on one. It replaces your draft, not the live store.
+
+Two checkboxes appear for themes that come with pages:
+
+- **Also create its pages** adds pages that do not exist yet.
+- **Replace the text of those pages if they already exist** rewrites pages with the same address. This change goes live at once, because pages have no draft.
+
+Your other pages are not touched.
+
+## Go back to an earlier version
+
+Every publish is kept in **Version history**. Select **Restore to draft** on an older version, then publish it to make it live. The Live label marks the current version.
+
+## Preferences that affect the storefront
+
+Under **Online store**, **Preferences** holds settings for the whole store:
+
+- **Password protection** hides the store behind a password page while you build it. Staff can still open the store from the admin. It is off by default.
+- **Languages** and the language switcher are covered in [Languages](/store/languages/).
+- **Page caching**, the **Product feed** and **AI shopping agents** are covered in [Search engines and speed](/store/search-engines-and-speed/).
+
+## Watch out for
+
+- Only the owner can change custom CSS. Other staff saves keep the stored CSS as it was.
+- Publishing changes the live store at once. Check the preview first.
+- Restoring a version only changes the draft. Publish it to go live.
+- A theme that loads pages can overwrite the text of existing pages if you tick **Replace the text**.
+
+For pages and blog posts that the theme links to, see [Pages and content](/store/pages-and-content/).

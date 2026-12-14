@@ -4,7 +4,7 @@
 //   node scripts/build-deploy-template.mjs <new empty output directory>
 //
 // The template is this repository's tracked files, minus what a deployer must not inherit
-// (CI, CLA and review workflows, agent and review rules, the tests and their config, the local-test .dev.vars.example, wrangler.example.toml),
+// (the docs site, CI, CLA and review workflows, agent and review rules, the tests and their config, the local-test .dev.vars.example, wrangler.example.toml),
 // plus the files in deploy/: a wrangler.jsonc, a production .dev.vars.example (the form fields),
 // a patch for package.json (deploy script and field help) and a short README. See docs/deploy-button.md.
 import { execFileSync } from 'node:child_process';
@@ -19,7 +19,7 @@ const out = resolve(outArg);
 if (existsSync(out) && readdirSync(out).length > 0) { console.error(`${out} is not empty`); process.exit(2); }
 
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
-const EXCLUDED = [/^\.github\//, /^deploy\//, /^CLAUDE\.md$/, /^CLA\.md$/, /^test\//, /^wrangler\.test\.toml$/, /^tsconfig\.test\.json$/, /^scripts\/build-deploy-template\.mjs$/, /^REVIEW\.md$/, /^scripts\/claude-review/, /^\.dev\.vars\.example$/, /^wrangler\.example\.toml$/, /^README\.md$/];
+const EXCLUDED = [/^\.github\//, /^deploy\//, /^CLAUDE\.md$/, /^CLA\.md$/, /^test\//, /^wrangler\.test\.toml$/, /^tsconfig\.test\.json$/, /^scripts\/build-deploy-template\.mjs$/, /^REVIEW\.md$/, /^scripts\/claude-review/, /^\.dev\.vars\.example$/, /^wrangler\.example\.toml$/, /^README\.md$/, /^website\//];
 const files = git('ls-files', '-z').split('\0').filter((f) => f && !EXCLUDED.some((re) => re.test(f)));
 
 for (const f of files) {

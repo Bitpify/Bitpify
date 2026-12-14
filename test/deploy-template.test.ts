@@ -136,7 +136,7 @@ describe("deploy template", () => {
     try {
       execFileSync("node", ["scripts/build-deploy-template.mjs", out], { cwd: new URL("..", import.meta.url), stdio: "pipe" });
       for (const f of ["wrangler.jsonc", ".dev.vars.example", "README.md", "TEMPLATE_SOURCE", "package.json", "src/index.tsx", "migrations/0001_shop.sql"]) assert.ok(existsSync(join(out, f)), f);
-      for (const f of [".github", "CLAUDE.md", "CLA.md", "REVIEW.md", "scripts/claude-review.mjs", "scripts/build-deploy-template.mjs", "test", "tsconfig.test.json", "wrangler.test.toml", "wrangler.example.toml", "deploy"]) assert.ok(!existsSync(join(out, f)), `${f} must not be in the template`);
+      for (const f of [".github", "CLAUDE.md", "CLA.md", "REVIEW.md", "scripts/claude-review.mjs", "scripts/build-deploy-template.mjs", "test", "tsconfig.test.json", "wrangler.test.toml", "wrangler.example.toml", "deploy", "website"]) assert.ok(!existsSync(join(out, f)), `${f} must not be in the template`);
       assert.ok(!/test_|dev-pepper|testkey/.test(readFileSync(join(out, ".dev.vars.example"), "utf8")));
       assert.equal(readFileSync(join(out, "store.config.ts"), "utf8"), read("deploy/store.config.ts"));
       const pkg = JSON.parse(readFileSync(join(out, "package.json"), "utf8"));

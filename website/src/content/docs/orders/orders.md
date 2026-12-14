@@ -1,0 +1,58 @@
+---
+title: Orders
+description: How to find, work through, ship and close orders in the Bitpify admin, from the order list to the order page.
+---
+
+Every sale becomes an order. A buyer at the shop checkout sends an order request. You quote shipping, send a Bitcoin invoice, and ship once the payment is in. You can also create an order yourself for a sale agreed by email or message.
+
+## Find an order
+
+1. Open **Orders** in the admin.
+2. Pick a tab:
+   - **All** shows every order.
+   - **Requests** holds order requests you have not invoiced yet.
+   - **Invoiced** holds orders with an invoice that is not paid yet.
+   - **Needs attention** holds flagged orders and invoices that expired.
+   - **Unfulfilled** holds paid orders that have not shipped.
+   - **Fulfilled** holds shipped orders.
+   - **Closed** holds cancelled and expired orders.
+3. Or type in the search box. It matches an order id, a tracking number, an exact email address or a pickup code. Buyer details are sealed, so partial names do not match.
+
+To keep a filter you use often, type a name next to **Save view**. The team can open a saved view from the tabs, up to 12 of them.
+
+## Work through a request
+
+1. Open the order and check the items, the buyer note and the shipping address.
+2. Under **Payment**, enter the shipping cost and select the button that starts with **Quote shipping & send the invoice**. If your store approves orders by hand, the button reads **Approve and create ... invoice** instead.
+3. Wait for payment. Select **Re-check payment** to ask your payment app for the latest status. Select **Email invoice again** if the buyer lost the link.
+4. Select **Mark as paid** only when the money has arrived. For a request paid some other way, use **Mark as paid (outside BTCPay)**.
+
+If your payment app holds the invoice for approval, the order page says so. Approve or decline it in that app. It cannot be done from the admin.
+
+## Ship an order
+
+1. Under **Ship this order**, choose the **Carrier** and type the **Tracking number (TTN)**.
+2. Leave **Email the buyer the tracking number** ticked to send it, or untick it.
+3. Select **Mark as shipped**.
+
+To send part of an order now, lower the quantity under **Items in this parcel**. The rest stays **to ship** and gets its own tracking number later.
+
+Pickup orders use **Ready for pickup** instead. Then select **Mark as picked up** when the buyer collects the order.
+
+## Cancel, edit and change
+
+- **Cancel order** and **Expire (unpaid)** apply to unpaid orders and put the stock back.
+- **Cancel paid order** puts the stock back if you tick **Put the items back in stock**. It does not refund anything. Refund the buyer yourself, as described in [Returns and refunds](/orders/returns-and-refunds/).
+- **Edit** is shown on order requests that are not invoiced yet. You can change quantities and add products.
+- **Change items** is shown on paid orders, to the owner only. The change waits for its own payment. While it waits, the order cannot ship, be refunded or take a return.
+
+## Watch out for
+
+- Reserved stock goes back at the time shown under the payment total, unless a payment arrives or you send a new invoice.
+- **Erase shipping details** removes the name, phone and address for good. It is offered only on delivered, cancelled or expired orders.
+- Every time staff open or print an order, the access log records it. See [Privacy and data](/admin/privacy-and-data/).
+- Only the owner can create an order marked **Already paid**. Staff save it as an order request instead.
+- **Cancel unpaid** in the bulk bar skips paid and shipped orders. Open those one by one.
+- Packing slips and invoices print from the **Packing slip** and **Invoice** buttons, or from the bulk bar.
+
+For payment settings, see [Payments](/orders/payments/). For delivery rates, see [Shipping](/orders/shipping/).

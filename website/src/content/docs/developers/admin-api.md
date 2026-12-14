@@ -1,0 +1,117 @@
+---
+title: Admin API
+description: Read and change products, stock and orders from your own programs, with a scoped bearer token. Off until the owner turns it on.
+---
+
+The admin API lets your own programs read products, read and change stock, and read orders. It is for servers you run. It does not serve the storefront, and it does not read cookies, so an admin sign-in means nothing to it.
+
+It is off by default. The owner turns it on under Settings → API access.
+
+## Turn it on and make a token
+
+1. Open Settings → API access and select **Turn the API on**. This asks for the owner's password, and for a code from the authenticator app if one is set up.
+2. Select **New token**. Give it a name of up to 60 characters. Choose **No access**, **Read** or **Read and write** for each area. Orders can only be read.
+3. Choose how long the token lasts: 7, 30, 90, 180 or 365 days. Every token expires.
+4. Copy the token. It is shown once. Bitpify keeps only a hash of it.
+
+Creating a token asks for the same password and code. Bitpify emails every owner when a token is created. Each owner can keep at most 20 live tokens, and two live tokens cannot share a name.
+
+**Revoke** ends a token at once and does not ask for the password. **Turn the API off** stops every token until the API is turned on again.
+
+## Scopes
+
+| Scope | Allows |
+|---|---|
+| `products:read` | List and read products |
+| `products:write` | Change a product's name, description, status, prices, variants and custom fields |
+| `inventory:read` | List and read stock |
+| `inventory:write` | Add or remove units, or set a count |
+| `orders:read` | List and read orders |
+
+A write scope includes the read scope for the same area.
+
+## Endpoints
+
+Send the token as `Authorization: Bearer <token>`. Send `Content-Type: application/json` with every `PATCH`.
+
+| Method and path | Scope | Purpose |
+|---|---|---|
+| `GET /api/admin/v1` | any token | Name, scopes and expiry of the token, and the store currency |
+| `GET /products` | `products:read` | List products. Query: `status`, `limit`, `after` |
+| `GET /products/:slug` | `products:read` | One product |
+| `PATCH /products/:slug` | `products:write` | Change one product |
+| `GET /inventory` | `inventory:read` | List stock. Query: `limit`, `after` |
+| `GET /inventory/:key` | `inventory:read` | Stock of one key |
+| `PATCH /inventory/:key` | `inventory:write` | Change stock |
+| `GET /orders` | `orders:read` | List orders, newest first. Query: `status`, `before`, `limit` |
+| `GET /orders/:id` | `orders:read` | One order |
+
+A stock key is a product slug, or a slug and a variant id joined by a colon.
+
+### Changing a product
+
+`PATCH /products/:slug` accepts `name`, `description`, `status` (`active`, `draft` or `archived`), `price_cents`, `compare_at_price_cents`, `variants`, `custom_fields` and `if_updated_at`. Any other field is refused. A variant entry takes `id` and any of `price_cents`, `compare_at_price_cents`, `sku` and `barcode`.
+
+Some products cannot be changed through the API. Gift cards, bitcoin-priced products and pay-what-you-want products get `403 not_allowed`, and their prices are changed in the admin. A product with variants takes its prices under `variants`. A compare-at price must be higher than the price, or `null`.
+
+Send `if_updated_at` with the value you read. If the product changed since, the answer is `409`.
+
+### Changing stock
+
+`PATCH /inventory/:key` takes one of two bodies:
+
+- `{"adjust": -2}` adds or removes units. The value is a whole number from -100000 to 100000, not zero. The count may not go below 0.
+- `{"available": 15, "expected": 18}` sets the count, but only while it is still 18. Otherwise the answer is `409`.
+
+Gift cards and bundles get `403`. A bundle has no stock of its own, so change the stock of its items.
+
+## Errors
+
+Every error body is `{"error": "code", "message": "what happened"}`.
+
+| Status | `error` | Meaning |
+|---|---|---|
+| 400 | `invalid_request`, `request_too_large` | The request is wrong. Nothing was changed. |
+| 401 | `missing_token`, `invalid_token`, `token_expired`, `token_revoked` | The token was not accepted. |
+| 403 | `insufficient_scope`, `not_allowed` | The token may not do this, or the change must be made in the admin. |
+| 404 | `not_found` | No such thing, or the API is off. |
+| 409 | `conflict` | The data changed meanwhile. Read it again. |
+| 415 | `unsupported_media_type` | Send `application/json`. |
+| 429 | `rate_limited` | Wait for the `retry-after` seconds. |
+| 500 | `unavailable` | Try again. A change that could not be logged is not made. |
+
+## Limits
+
+- 120 requests a minute per token, and 60 of them may be changes.
+- After 30 refused sign-ins from one address in 15 minutes, that address gets `429` instead of `401`.
+- Request bodies are at most 64 KB.
+- `limit` is 1 to 100, default 50. Products and stock return `next_after`. Pass it as `after`. Orders return `next_before`. Pass it as `before`. `null` means there is nothing more.
+
+## What orders contain
+
+Order answers give ids, status, amounts in minor units, country, dates, and items with their keys, SKUs, titles and quantities. Status is one of `reserved`, `awaiting_payment`, `paid`, `shipped`, `cancelled` or `expired`.
+
+They never include buyer names, emails, addresses, phone numbers, notes, tracking data or receipts.
+
+## Watch out for
+
+- Every change is written to the API log and to the activity log in the same step. The owner can see the last 100 requests in Settings → API access. Requests that only read are kept for 30 days. Changes are kept for a year.
+- Cloudflare Access protects `/admin`, not `/api/admin/`. The token is what protects the API. The owner can add a Cloudflare rule to limit `/api/admin/*` to known addresses.
+- The API sends no CORS headers, so a web page on another site cannot call it.
+
+## Example: remove two units from stock
+
+```bash
+curl -X PATCH https://shop.example.com/api/admin/v1/inventory/silver-bar-1oz \
+  -H "Authorization: Bearer $BITPIFY_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"adjust": -2}'
+```
+
+The answer shows the key and what is left to sell:
+
+```json
+{ "key": "silver-bar-1oz", "available": 18 }
+```
+
+If the count would go below zero, the answer is `409` with the count that is there now.
