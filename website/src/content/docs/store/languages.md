@@ -1,0 +1,33 @@
+---
+title: Languages
+description: How to sell in more than one language on Bitpify, choose a default language, switch languages for shoppers and translate your own text.
+---
+
+Your shop can run in more than one language. The default language keeps your current addresses. Every other language gets its own addresses, such as `/fr/shop`, with links between the versions for search engines and a switcher for shoppers.
+
+## Turn on more languages
+
+1. Open **Online store**, then **Preferences**.
+2. In the **Languages** section, choose the **Default language**.
+3. Tick the languages under **Also sell in**.
+4. Tick **Show a language switcher at the bottom of every page** if you want shoppers to switch. It is on by default.
+5. Select **Save**.
+
+The shop's own text, such as buttons, cart and checkout, is translated by Bitpify. Your products, collections, pages, blog posts and policies are translated on each item's own page, with the **Translate** button.
+
+Some languages are marked **beta**. Their text was drafted by Claude and has not yet been checked by a native speaker.
+
+## Machine drafts
+
+**Translate missing text** creates machine drafts of everything not yet translated from the default language. The owner sees this link. It needs a Google Cloud Translation API key, as the admin page says.
+
+Each draft is marked as a machine translation on its Translate page until someone checks it. If you tick **Show machine translations only after someone approves them**, shoppers do not see a draft until it is approved.
+
+## Watch out for
+
+- The default language is never listed twice.
+- Turning a language off makes its addresses answer **Not found**.
+- Your own text is not translated for you until you use a Translate button or the machine drafts. Check each one before it goes live.
+- Each language adds its own addresses to the sitemap. See [Search engines and speed](/store/search-engines-and-speed/).
+
+Themes and the rest of the storefront look are covered in [Themes](/store/themes/).

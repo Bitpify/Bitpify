@@ -1,0 +1,69 @@
+---
+title: Payments
+description: Connect OpenTill or BTCPay Server, set payment terms and handle payment problems.
+---
+
+Bitpify takes on-chain Bitcoin only. Your payment app creates the invoices, and buyers pay to your own wallet. Choose [BTCPay Server](https://btcpayserver.org/) or OpenTill.
+
+| | BTCPay Server | OpenTill |
+|---|---|---|
+| Refunds from the admin | Yes, through BTCPay | No. Send them from your own wallet |
+| Holding an invoice for your approval | No | Yes, if your OpenTill store is set up that way |
+
+The Bitpify project describes OpenTill as pre-alpha, with a default cap of 0.01 BTC per invoice. Read its own status notice. Test either app with a small real payment before you rely on it.
+
+## Connect the app
+
+Only the owner can do this.
+
+1. In your payment app, create an API key for this store only, with permission to view, create and modify invoices.
+2. Add a webhook for all invoice events that points to `https://shop.example.com/api/cms/btcpay/webhook`. The exact address is shown as **Webhook URL** in the admin.
+3. In Bitpify, open **Settings → Payments**.
+4. Choose the app. Enter **Server address**, **Store ID**, **API key** and **Webhook secret**.
+5. Enter your password, then choose **Test only** or **Test and save**.
+
+The server must have a public `https://` host name on the standard port. Keys are stored encrypted and never shown again, and every owner is emailed about a change, if email is set up.
+
+Moving an existing connection to another server, store or app also needs a code from your authenticator app. Check unpaid invoices first: their status will no longer update in Bitpify.
+
+With OpenTill, also add your shop's address under **Settings → Return addresses** in OpenTill, so buyers come back after paying. With BTCPay Server, turn Lightning off. Keep the server updated: the test warns about versions older than 2.4.2.
+
+## Payment terms
+
+Set these under **Payment terms**, then choose **Save payment terms**. Defaults may differ if your `store.config.ts` differs.
+
+| Field | Default | Range |
+|---|---|---|
+| Confirmations before shipping | 2 | 0–6 |
+| Invoice window (hours) | 6 | 1–168 |
+| Create the invoice at checkout | On | On or off |
+| When an unpaid invoice expires | Give the stock back | Or keep it and flag the order |
+| Grace period (minutes) | 60 | 0–1440 |
+| Reminder after (hours) | 3 | 0 (off) or less than the window |
+| Return overpayments from | 5.00 | An amount in your currency |
+
+Choosing 3, 4 or 5 confirmations currently asks the payment app for 6.
+
+With **Create the invoice at checkout** off, you approve each order in **Orders**, or choose **Decline order**.
+
+## How an order gets paid
+
+- **Invoice sent:** waiting for the buyer.
+- **Confirming:** the payment is seen but needs more confirmations. Do not ship yet.
+- **Paid:** confirmed. You can ship.
+
+If the app cannot create an invoice at checkout, the order stays reserved. Bitpify tries up to five times in total and then you send the invoice by hand. The shop also re-checks open invoices in case a webhook is missed.
+
+## Payment issues
+
+**Orders → Payment issues** lists underpaid, overpaid, late, double and unrecognised payments. The owner can **Accept and mark paid** an underpayment or create a refund. Staff with access to orders can **Mark as resolved**.
+
+Overpayments are not sent back automatically, whatever amount you set. You handle each one. A late payment does not mark a closed order as paid.
+
+## Refunds
+
+With BTCPay, the owner uses **Refund through BTCPay** on the order. The buyer enters an address on a claim link, and you approve the payout in BTCPay. See [Returns and refunds](/orders/returns-and-refunds/).
+
+:::caution
+**Mark as paid** skips the payment check. Use it only when you have seen the money arrive.
+:::

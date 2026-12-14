@@ -1,0 +1,193 @@
+---
+import { getEntry } from 'astro:content';
+
+// Link labels come from each page's own title; a slug that does not exist stops the build.
+async function links(slugs: string[]) {
+	return Promise.all(
+		slugs.map(async (slug) => {
+			const entry = await getEntry('docs', slug);
+			if (!entry) throw new Error(`Home page links to a missing page: ${slug}`);
+			const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+			return { href: `${base}/${slug}/`, label: entry.data.sidebar?.label ?? entry.data.title };
+		})
+	);
+}
+
+const topics = [
+	{
+		title: 'Get started',
+		text: 'Learn what Bitpify is and put a shop online.',
+		icon: 'M5 21V4m0 1h11l-2 4 2 4H5',
+		slugs: ['start/what-is-bitpify', 'start/try-locally', 'start/deploy-button'],
+	},
+	{
+		title: 'Products',
+		text: 'Add what you sell, track stock and set discounts.',
+		icon: 'M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9-9-9Zm5-4h.01',
+		slugs: ['sell/products', 'sell/inventory', 'sell/discounts-and-gift-cards'],
+	},
+	{
+		title: 'Payments, orders and shipping',
+		text: 'Get paid in Bitcoin and send orders out.',
+		icon: 'M6 3h12v18l-3-2-3 2-3-2-3 2V3Zm3 5h6m-6 4h6',
+		slugs: ['orders/payments', 'orders/orders', 'orders/shipping'],
+	},
+	{
+		title: 'Online store and marketing',
+		text: 'Change how your shop looks and what it says.',
+		icon: 'M4 10v10h16V10M3 10l2-6h14l2 6H3Zm7 10v-5h4v5',
+		slugs: ['store/themes', 'store/pages-and-content', 'store/marketing'],
+	},
+	{
+		title: 'Run your shop safely',
+		text: 'Manage sign-in, settings and customer data.',
+		icon: 'M12 3 4 6v5c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V6l-8-3Zm-3.5 9 2.5 2.5 4.5-5',
+		slugs: ['admin/staff-and-sign-in', 'admin/settings', 'admin/privacy-and-data'],
+	},
+];
+
+const cards = await Promise.all(topics.map(async (t) => ({ ...t, links: await links(t.slugs) })));
+const developers = await links(['developers/overview', 'developers/admin-api', 'developers/webhooks', 'developers/ai-agents']);
+---
+
+<div class="bp-home not-content">
+	<section aria-labelledby="browse-by-topic">
+		<h2 id="browse-by-topic">Browse by topic</h2>
+		<ul class="bp-grid">
+			{cards.map((card) => (
+				<li class="bp-card">
+					<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<path d={card.icon} />
+					</svg>
+					<h3>{card.title}</h3>
+					<p>{card.text}</p>
+					<ul>
+						{card.links.map((link) => (
+							<li><a href={link.href}>{link.label}</a></li>
+						))}
+					</ul>
+				</li>
+			))}
+		</ul>
+	</section>
+
+	<section class="bp-dev" aria-labelledby="for-developers">
+		<div>
+			<h2 id="for-developers">For developers</h2>
+			<p>Build on your shop or change how it works.</p>
+		</div>
+		<ul>
+			{developers.map((link) => (
+				<li><a href={link.href}>{link.label}</a></li>
+			))}
+		</ul>
+	</section>
+</div>
+
+<style>
+	.bp-home {
+		padding-block: 1.5rem 1rem;
+	}
+	ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	h2 {
+		color: var(--sl-color-white);
+		font-size: var(--sl-text-2xl);
+		font-weight: 600;
+		line-height: 1.25;
+	}
+	.bp-grid {
+		display: grid;
+		gap: 1rem;
+		margin-top: 1.25rem;
+	}
+	.bp-card {
+		display: flex;
+		flex-direction: column;
+		padding: 1.5rem 1.5rem 1rem;
+		border: 1px solid var(--sl-color-hairline-light);
+		border-radius: 0.75rem;
+		background: var(--bp-surface);
+	}
+	.bp-card > svg {
+		color: var(--sl-color-text-accent);
+	}
+	h3 {
+		margin-top: 0.75rem;
+		color: var(--sl-color-white);
+		font-size: var(--sl-text-lg);
+		font-weight: 600;
+		line-height: 1.35;
+	}
+	.bp-card p {
+		flex-grow: 1;
+		margin-top: 0.25rem;
+		padding-bottom: 1rem;
+		border-bottom: 2px dashed var(--sl-color-hairline-light);
+		color: var(--sl-color-gray-2);
+		font-size: var(--sl-text-sm);
+		line-height: 1.6;
+	}
+	.bp-card ul {
+		margin-top: 0.5rem;
+	}
+	a {
+		display: flex;
+		align-items: center;
+		min-height: 2.75rem;
+		color: var(--sl-color-text-accent);
+		line-height: 1.35;
+		text-decoration: none;
+		text-underline-offset: 0.2em;
+	}
+	a:hover {
+		text-decoration: underline;
+	}
+	.bp-dev {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem 2rem;
+		margin-top: 2.5rem;
+		padding: 1.5rem;
+		border-radius: 0.75rem;
+		background: var(--bp-band);
+	}
+	.bp-dev h2 {
+		font-size: var(--sl-text-xl);
+	}
+	.bp-dev p {
+		color: var(--sl-color-gray-2);
+		font-size: var(--sl-text-sm);
+	}
+	.bp-dev ul {
+		display: flex;
+		flex-wrap: wrap;
+		column-gap: 1.5rem;
+	}
+	@media (min-width: 40rem) {
+		.bp-grid {
+			grid-template-columns: repeat(2, 1fr);
+		}
+		.bp-card:last-child {
+			grid-column: 1 / -1;
+		}
+	}
+	/* Two wide cards above three narrower ones, so five fill the grid. */
+	@media (min-width: 62rem) {
+		.bp-grid {
+			grid-template-columns: repeat(6, 1fr);
+		}
+		.bp-card,
+		.bp-card:last-child {
+			grid-column: span 2;
+		}
+		.bp-card:nth-child(-n + 2) {
+			grid-column: span 3;
+		}
+	}
+</style>

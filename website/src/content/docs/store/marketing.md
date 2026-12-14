@@ -1,0 +1,43 @@
+---
+title: Marketing and email
+description: How to send email campaigns, run automatic emails, manage newsletter subscribers and target segments with Bitpify Email.
+---
+
+Email to your customers is sent from **Email** in the admin, titled **Bitpify Email**. It has three tabs: **Campaigns**, **Automations** and **Subscribers**. Campaigns are sent through your own Resend account.
+
+## Send a campaign
+
+1. Open **Email** and select **Create campaign**.
+2. Pick a starting point from the templates. You can change every block afterwards.
+3. Add your text and products, and choose the audience. **All confirmed subscribers** is the default. Or pick a segment you saved under **Customers**.
+4. Send it now or schedule it. The campaign shows its status and how many people it reached.
+
+Only confirmed subscribers receive campaigns.
+
+## Run automatic emails
+
+The **Automations** tab holds three emails. Each one shows **Off** until you turn it on.
+
+- **Welcome new subscribers** is sent once, right after someone confirms their subscription.
+- **Win back past customers** is sent once to a subscribed customer whose last order was a while ago. You set how many days.
+- **Abandoned checkout** is sent once, a few hours after a shopper leaves checkout without sending the order. It carries their cart and a link back. You choose whether it goes to everyone who left an email or only to subscribers.
+
+Turning an automation on asks you to confirm. From then on it applies to new people only.
+
+## Subscribers
+
+The **Subscribers** tab lists people by status: **subscribed**, **pending** or **unsubscribed**. To add someone, type their email. They receive an opt-in email and are subscribed once they confirm.
+
+Sign-ups made on the password page are tagged `password-page`, so you can find them.
+
+## Segments
+
+**Segments** are saved groups of customers, such as repeat buyers. You make them under **Customers**. See [Customers](/orders/customers/).
+
+## Watch out for
+
+- A draft campaign that uses a segment blocks the segment's deletion.
+- If a segment is deleted, the campaigns that used it go to **All confirmed subscribers**.
+- Send email only to people who asked to hear from you. Check that before you import or add anyone.
+
+For search and link previews, see [Search engines and speed](/store/search-engines-and-speed/).
