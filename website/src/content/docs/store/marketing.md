@@ -1,6 +1,6 @@
 ---
 title: Marketing and email
-description: How to send email campaigns, run automatic emails, manage newsletter subscribers and target segments with Bitpify Email.
+description: How to send email campaigns, run automatic emails, manage newsletter subscribers and target segments with Bitpify Email, and read your analytics.
 ---
 
 Email to your customers is sent from **Email** in the admin, titled **Bitpify Email**. It has three tabs: **Campaigns**, **Automations** and **Subscribers**. Campaigns are sent through your own Resend account.
