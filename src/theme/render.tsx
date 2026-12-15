@@ -868,14 +868,32 @@ const Comparison: SectionFC = ({ n, ctx }) => {
 
 const Code: SectionFC = ({ n, ctx }) => {
   const s = n.settings;
+  // Tabs are optional: a block counts only if it has a name and some code.
+  const tabs = visible(n.blocks, ctx).filter((b) => b.settings.label && b.settings.code);
   return wrap(n, ctx, 't-code', (
     <div class="t-wrap">
       {s.heading ? <h2 class="t-heading">{s.heading}</h2> : null}
       {paragraphs(s.text).map((p) => <p class="t-sub">{p}</p>)}
-      <div class="t-code-box">
-        <button type="button" class="t-copy" data-copy-code>{t('Copy')}</button>
-        <pre><code>{s.code}</code></pre>
-      </div>
+      {tabs.length ? (
+        <div class="t-code-tabs" data-code-tabs>
+          <div class="t-code-tablist" role="tablist">
+            {tabs.map((b, i) => (
+              <button type="button" role="tab" class="t-code-tab" aria-selected={i === 0 ? 'true' : 'false'} data-code-tab={String(i)} {...ed(ctx, 'block', b)}>{b.settings.label}</button>
+            ))}
+          </div>
+          {tabs.map((b, i) => (
+            <div class="t-code-box" role="tabpanel" data-code-panel={String(i)} hidden={i === 0 ? undefined : true}>
+              <button type="button" class="t-copy" data-copy-code>{t('Copy')}</button>
+              <pre><code>{b.settings.code}</code></pre>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div class="t-code-box">
+          <button type="button" class="t-copy" data-copy-code>{t('Copy')}</button>
+          <pre><code>{s.code}</code></pre>
+        </div>
+      )}
       {s.caption ? <p class="t-code-cap">{s.caption}</p> : null}
     </div>
   ));
