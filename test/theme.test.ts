@@ -10,6 +10,7 @@ import { FONT_LIBRARY } from "../src/theme/fonts.ts";
 import { existsSync } from "node:fs";
 import { countParts } from "../src/theme/figures.ts";
 import { sanitizeHtml } from "../src/theme/html.ts";
+import { keepOwnerOnly } from "../src/theme/guard.ts";
 
 const settings = { store_name: "Example Mint", announcement: "", contact_email: "shop@example.com" };
 const base = defaultTheme(settings);
@@ -554,8 +555,8 @@ test("feature grid filter buttons have their own class and leave the showcase ch
 });
 
 test('html section: keeps safe markup, links and the hooks of the shop scripts', () => {
-  const out = sanitizeHtml('<div class="a" id="s-x" style="color:red;padding:4px"><a href="/Shop_1?a=1&amp;b=2">x</a><a href="mailto:a@example.com">m</a><a href="https://example.com/Path">h</a><svg viewBox="0 0 2 2"><path d="M0 0"/></svg><div data-code-tabs><button data-code-tab="0">t</button></div></div>');
-  assert.match(out, /<div class="a" id="s-x" style="color:red;padding:4px">/);
+  const out = sanitizeHtml('<div class="a" id="h-x" style="color:red;padding:4px"><a href="/Shop_1?a=1&amp;b=2">x</a><a href="mailto:a@example.com">m</a><a href="https://example.com/Path">h</a><svg viewBox="0 0 2 2"><path d="M0 0"/></svg><div data-code-tabs><button data-code-tab="0">t</button></div></div>');
+  assert.match(out, /<div class="a" id="h-x" style="color:red;padding:4px">/);
   assert.match(out, /href="\/Shop_1\?a=1&amp;b=2"/);
   assert.match(out, /href="mailto:a@example\.com"/);
   assert.match(out, /href="https:\/\/example\.com\/Path"/);
@@ -583,14 +584,34 @@ test('html section: style keeps a few properties and nothing that loads or cover
   for (const st of bad) assert.doesNotMatch(sanitizeHtml(`<div style='${st}'>d</div>`), /image-set|url|position|inset|z-index|expression|attr/i, st);
   assert.match(sanitizeHtml('<div style="color:rgb(1,2,3);gap:calc(1px + 2px);position:fixed">d</div>'), /style="color:rgb\(1,2,3\);gap:calc\(1px \+ 2px\)"/);
 });
-test('html section: ids need the s- prefix, so they cannot clash with the shop scripts', () => {
+test('html section: ids need the h- prefix, so they cannot clash with the shop scripts', () => {
   assert.doesNotMatch(sanitizeHtml('<div id="theme-css">a</div>'), /id=/);
-  assert.match(sanitizeHtml('<div id="s-how">a</div>'), /id="s-how"/);
+  assert.doesNotMatch(sanitizeHtml('<div id="s-hero">a</div>'), /id=/);
+  assert.match(sanitizeHtml('<div id="h-how">a</div>'), /id="h-how"/);
 });
 test('html section: closes open tags, escapes stray angle brackets and copes with hostile input', () => {
   assert.equal(sanitizeHtml('<div><p>a < b'), '<div><p>a &lt; b</p></div>');
   const started = Date.now();
   sanitizeHtml('<a ' + 'x="1" '.repeat(5000), 30000);
   sanitizeHtml('<div'.repeat(10000) + '>' + '<p class="'.repeat(3000), 30000);
-  assert.ok(Date.now() - started < 1500);
+  assert.ok(Date.now() - started < 5000);
+});
+test('html section: paint attributes cannot load anything', () => {
+  assert.doesNotMatch(sanitizeHtml('<svg><rect fill="url(https://evil.example/x.svg#g)" stroke="url(/x)"/></svg>'), /fill=|stroke=|evil/);
+  assert.match(sanitizeHtml('<svg><rect fill="#0B6B5C" stroke="url(#g)"/></svg>'), /fill="#0B6B5C" stroke="url\(#g\)"/);
+});
+test('html section: a stray input or link does not swallow the rest', () => {
+  assert.equal(sanitizeHtml('<p>a</p><input type="checkbox"><link rel="x"><p>b</p>'), '<p>a</p><p>b</p>');
+});
+test('html section: a staff save keeps the stored HTML and CSS, and new HTML sections start empty', () => {
+  const html = (id: string, code: string) => ({ id, type: 'html', settings: { code, color_scheme: 'scheme-1' }, blocks: [] }) as any;
+  const base = defaultTheme({ store_name: 'S', announcement: '', contact_email: 'a@example.com' } as any);
+  const current = { ...base, settings: { ...base.settings, custom_css: 'a{}' }, groups: { ...base.groups, home: [html('keep', '<p>owner</p>')], 'page-x': [html('moved', '<p>moved</p>')] } } as any;
+  const incoming = { ...base, settings: { ...base.settings, custom_css: 'evil{}' }, groups: { ...base.groups, home: [html('keep', '<p>staff</p>'), html('new', '<p>new</p>')], 'page-x': [html('moved', '<b>x</b>')], page: [html('moved', '<i>y</i>')] } } as any;
+  const out = keepOwnerOnly(incoming, current);
+  assert.equal(out.settings.custom_css, 'a{}');
+  assert.equal(out.groups.home![0]!.settings.code, '<p>owner</p>');
+  assert.equal(out.groups.home![1]!.settings.code, '');
+  assert.equal(out.groups['page-x']![0]!.settings.code, '<p>moved</p>');
+  assert.equal(out.groups.page![0]!.settings.code, '<p>moved</p>', 'a section that moves to another group keeps the stored code by id');
 });

@@ -20,8 +20,8 @@ const TAGS = new Set([
 const VOID = new Set(['br', 'hr', 'img', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'stop']);
 const ATTRS = new Set([
   'class', 'role', 'title', 'lang', 'dir', 'tabindex', 'hidden', 'open', 'colspan', 'rowspan', 'scope', 'alt', 'width', 'height', 'loading', 'decoding',
-  'viewbox', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-opacity', 'fill-opacity', 'opacity', 'fill-rule', 'clip-rule',
-  'd', 'x', 'y', 'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2', 'points', 'transform', 'offset', 'stop-color', 'stop-opacity', 'gradientunits', 'gradienttransform', 'preserveaspectratio', 'xmlns',
+  'viewbox', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-opacity', 'fill-opacity', 'opacity', 'fill-rule', 'clip-rule',
+  'd', 'x', 'y', 'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2', 'points', 'transform', 'offset', 'stop-opacity', 'gradientunits', 'gradienttransform', 'preserveaspectratio', 'xmlns',
   // Hooks of Bitpify's own scripts (tabs, scrolling row, copy button)
   'data-code-tabs', 'data-code-tab', 'data-code-panel', 'data-copy-code', 'data-fgrid', 'data-fgrid-tag', 'data-fgrid-prev', 'data-fgrid-next', 'data-tag',
 ]);
@@ -33,6 +33,8 @@ const STYLE_PROPS = new Set([
   'grid-template-columns', 'grid-column', 'width', 'max-width', 'min-width', 'height', 'max-height', 'min-height', 'white-space', 'overflow-wrap',
   'fill', 'stroke', 'stroke-width', 'animation-delay', 'transition-delay',
 ]);
+const PAINT_ATTRS = new Set(['fill', 'stroke', 'stop-color']);
+const PAINT = /^(none|currentcolor|transparent|#[0-9a-f]{3,8}|(rgb|rgba|hsl|hsla)\([0-9 ,.%\/-]{1,40}\)|var\(--[a-z0-9-]{1,30}\)|url\(#[A-Za-z][\w-]{0,30}\)|[a-z]{3,20})$/i;
 const STYLE_FN = /^(rgb|rgba|hsl|hsla|calc|clamp|min|max|var|repeat|minmax)$/i;
 /** A style attribute keeps only listed properties with plain values: no url(), image-set(), position, z-index or inset. */
 function safeStyle(v: string): string {
@@ -63,7 +65,7 @@ function safeSrc(v: string): string | null {
   return /^\/(?!\/)[A-Za-z0-9._~\/%@+-]*$/.test(t) ? t : null;
 }
 function safeId(v: string): string | null {
-  return /^s-[a-z0-9-]{1,40}$/.test(v) ? v : null;
+  return /^h-[a-z0-9-]{1,40}$/.test(v) ? v : null;
 }
 
 const TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s+[^\s"'<>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>=`]+))?)*)\s*(\/?)>/g;
@@ -74,7 +76,9 @@ export function sanitizeHtml(input: unknown, max = 30_000): string {
   // Comments, doctype and CDATA go first, so nothing hides inside them.
   src = src.replace(/<!--[\s\S]*?(-->|$)/g, '').replace(/<![^>]*>/g, '').replace(/<\?[^>]*>/g, '');
   // The text and markup of script, style and similar elements are removed whole.
-  src = src.replace(/<(script|style|iframe|object|embed|template|noscript|textarea|select|form|input|link|meta|base|math|foreignobject)\b[\s\S]*?(<\/\1\s*>|$)/gi, '');
+  src = src.replace(/<(script|style|iframe|object|template|noscript|textarea|select|form|math|foreignobject)(?![\w-])[\s\S]*?(<\/\1\s*>|$)/gi, '');
+  // Elements with no closing tag are dropped alone, so the rest of the section stays.
+  src = src.replace(/<(embed|input|link|meta|base)(?![\w-])[^>]*>/gi, '');
   const stack: string[] = [];
   let out = '', last = 0, m: RegExpExecArray | null;
   TAG_RE.lastIndex = 0;
@@ -115,6 +119,8 @@ export function sanitizeHtml(input: unknown, max = 30_000): string {
         if (name === 'button') attrs += ' type="button"';
       } else if (k.startsWith('aria-') && /^aria-[a-z-]+$/.test(k)) {
         attrs += ` ${k}="${esc(raw)}"`;
+      } else if (PAINT_ATTRS.has(k)) {
+        if (PAINT.test(raw)) attrs += ` ${k}="${esc(raw)}"`;
       } else if (ATTRS.has(k)) {
         attrs += k === 'viewbox' ? ` viewBox="${esc(raw)}"` : ` ${k}="${esc(raw)}"`;
       }

@@ -18,6 +18,7 @@ import { FEED_PATH } from '../../core/productFeed';
 import { listThemeImages, mediaConfigured, storeFont, storeImage, MAX_UPLOAD_BYTES } from '../../lib/media';
 import { fmtDate, relTime } from '../../lib/util';
 import { Icon, PageHeader } from '../../views/ui';
+import { keepOwnerOnly } from '../../theme/guard';
 import { editorSchema, LIMITS, normalizeTheme, type Theme } from '../../theme/schema';
 import { loadFieldDefs } from '../../core/customFields';
 import { baseTheme, discardDraft, listHistory, loadDraft, loadLiveTheme, publishDraft, restoreToDraft, saveDraft } from '../../theme/store';
@@ -66,17 +67,10 @@ async function previewPath(c: Context<AppEnv>, page: string, item = ''): Promise
   return PREVIEW_PAGES[page] ?? '/';
 }
 
-/** Custom CSS and the code of Custom HTML sections are owner-only: a staff save keeps what is stored (new HTML sections start empty). */
+/** Custom CSS and the code of Custom HTML sections are owner-only: a staff save keeps what is stored (see keepOwnerOnly). */
 async function guardCss(c: Context<AppEnv>, theme: Theme): Promise<Theme> {
   if (isOwner(c)) return theme;
-  const current = (await loadDraft(c.env.DB, c.var.settings)).theme;
-  const stored = new Map<string, string>();
-  for (const nodes of Object.values(current.groups)) for (const n of nodes) if (n.type === 'html') stored.set(n.id, String(n.settings.code ?? ''));
-  const groups: Theme['groups'] = {};
-  for (const [g, nodes] of Object.entries(theme.groups)) {
-    groups[g] = nodes.map((n) => (n.type === 'html' ? { ...n, settings: { ...n.settings, code: stored.get(n.id) ?? '' } } : n));
-  }
-  return { ...theme, groups, settings: { ...theme.settings, custom_css: current.settings.custom_css } };
+  return keepOwnerOnly(theme, (await loadDraft(c.env.DB, c.var.settings)).theme);
 }
 
 async function readJson(c: Context<AppEnv>): Promise<unknown | null> {

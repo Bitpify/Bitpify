@@ -24,7 +24,7 @@ import { FONT_LIBRARY, SYSTEM_FONT } from './fonts.ts';
 export type Opt = { value: string; label: string };
 export type Setting =
   | { id: string; type: 'text'; label: string; default?: string; max?: number; placeholder?: string; info?: string }
-  | { id: string; type: 'textarea'; label: string; default?: string; max?: number; info?: string }
+  | { id: string; type: 'textarea'; label: string; default?: string; max?: number; info?: string; /** Only the store owner may change it (the editor disables it for staff). */ ownerOnly?: boolean }
   | { id: string; type: 'url'; label: string; default?: string; info?: string }
   | { id: string; type: 'image'; label: string; info?: string }
   | { id: string; type: 'checkbox'; label: string; default: boolean; info?: string }
@@ -620,7 +620,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
   html: {
     type: 'html', name: 'Custom HTML', groups: ['home', 'page'], maxBlocks: 0,
     settings: [
-      { id: 'code', type: 'textarea', label: 'HTML', default: '', max: 30000, info: 'For a hand-built section. Only the owner can change it. Only known tags are kept: no scripts, forms, iframes or event handlers, images only from paths on this site, and only a few style properties. Style it with the Custom CSS setting. Not in the default theme.' },
+      { id: 'code', type: 'textarea', label: 'HTML', default: '', max: 30000, ownerOnly: true, info: 'For a hand-built section. Only the owner can change it. Only known tags are kept: no scripts, forms, iframes or event handlers, images only from paths on this site, and only a few style properties. Style it with the Custom CSS setting; the section has no container of its own. Not in the default theme.' },
       scheme('scheme-1'),
     ],
   },
