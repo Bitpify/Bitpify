@@ -549,7 +549,7 @@ function safeUrl(u) {
   function setupCodeTabs() {
     document.querySelectorAll('[data-code-tabs]:not(.live)').forEach(function (box) {
       box.classList.add('live');
-      var first = box.querySelector('[data-code-tab]');
+      var first = Array.prototype.find.call(box.querySelectorAll('[data-code-tab]'), function (t) { return t.style.display !== 'none'; });
       if (first) showCodeTab(first);
     });
   }
@@ -561,7 +561,7 @@ function safeUrl(u) {
   });
   document.addEventListener('keydown', function (e) {
     var tab = e.target.closest && e.target.closest('[data-code-tab]');
-    if (!tab) return;
+    if (!tab || e.altKey || e.ctrlKey || e.metaKey) return;
     var all = Array.prototype.slice.call(tab.closest('[data-code-tabs]').querySelectorAll('[data-code-tab]'));
     var at = all.indexOf(tab), to = -1;
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') to = (at + 1) % all.length;
