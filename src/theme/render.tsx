@@ -882,7 +882,7 @@ const Code: SectionFC = ({ n, ctx }) => {
             ))}
           </div>
           {tabs.map((b, i) => (
-            <div class="t-code-box" role="tabpanel" id={`ct-p-${b.id}`} aria-labelledby={`ct-t-${b.id}`} data-code-panel={String(i)} hidden={i === 0 ? undefined : true}>
+            <div class="t-code-box" role="tabpanel" id={`ct-p-${b.id}`} aria-labelledby={`ct-t-${b.id}`} data-code-panel={String(i)}>
               <button type="button" class="t-copy" data-copy-code>{t('Copy')}</button>
               <pre><code>{b.settings.code}</code></pre>
             </div>

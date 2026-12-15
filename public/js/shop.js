@@ -545,6 +545,16 @@ function safeUrl(u) {
     });
     box.querySelectorAll('[data-code-panel]').forEach(function (p) { p.hidden = p.getAttribute('data-code-panel') !== i; });
   }
+  // Without script every panel is shown one under the other; with it, only the chosen one.
+  function setupCodeTabs() {
+    document.querySelectorAll('[data-code-tabs]:not(.live)').forEach(function (box) {
+      box.classList.add('live');
+      var first = box.querySelector('[data-code-tab]');
+      if (first) showCodeTab(first);
+    });
+  }
+  setupCodeTabs();
+  window.addEventListener('bitpify:rerender', setupCodeTabs);
   document.addEventListener('click', function (e) {
     var tab = e.target.closest && e.target.closest('[data-code-tab]');
     if (tab) showCodeTab(tab);
