@@ -412,6 +412,7 @@ export const uk: Record<string, string> = {
   "Related products appear once your catalog has similar items.": "Схожі товари з’являться, коли в каталозі будуть подібні позиції.",
   "Remove": "Видалити",
   "Remove the discount code": "Видалити промокод",
+  "Switch color mode": "Змінити колірний режим",
   "You can use up to {n} discount codes on one order.": "Для одного замовлення можна використати не більше {n} промокодів.",
   "Removes your login, saved addresses and newsletter subscription. Order records we must keep for accounting stay.": "Видаляє ваш логін, збережені адреси та підписку на розсилку. Записи про замовлення, які ми маємо зберігати для обліку, залишаються.",
   "Renewal {order} is waiting for payment.": "Продовження {order} очікує на оплату.",

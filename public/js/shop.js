@@ -574,6 +574,23 @@ function safeUrl(u) {
     showCodeTab(all[to]);
   });
 
+  // ── Light/dark switch: the choice is kept in this browser only ───────────
+  (function () {
+    var btn = document.querySelector('[data-mode-toggle]');
+    if (!btn) return;
+    var root = document.documentElement;
+    function apply(alt) {
+      if (alt) root.setAttribute('data-mode', 'alt'); else root.removeAttribute('data-mode');
+      btn.setAttribute('aria-pressed', alt ? 'true' : 'false');
+    }
+    try { apply(localStorage.getItem('bitpifyMode') === 'alt'); } catch (e) { apply(false); }
+    btn.addEventListener('click', function () {
+      var alt = root.getAttribute('data-mode') !== 'alt';
+      apply(alt);
+      try { if (alt) localStorage.setItem('bitpifyMode', 'alt'); else localStorage.removeItem('bitpifyMode'); } catch (e) { /* storage off: the choice lasts for this page only */ }
+    });
+  })();
+
   // ── Video sections: YouTube and Vimeo load only after the visitor presses play ──
   document.addEventListener('click', function (e) {
     var btn = e.target.closest && e.target.closest('[data-video-play]');

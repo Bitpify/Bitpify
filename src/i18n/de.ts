@@ -412,6 +412,7 @@ export const de: Record<string, string> = {
   "Related products appear once your catalog has similar items.": "Ähnliche Produkte erscheinen, sobald Ihr Katalog ähnliche Artikel enthält.",
   "Remove": "Entfernen",
   "Remove the discount code": "Rabattcode entfernen",
+  "Switch color mode": "Farbmodus wechseln",
   "You can use up to {n} discount codes on one order.": "Sie können bis zu {n} Rabattcodes pro Bestellung verwenden.",
   "Removes your login, saved addresses and newsletter subscription. Order records we must keep for accounting stay.": "Entfernt Ihre Anmeldedaten, gespeicherten Adressen und Newsletter-Anmeldung. Bestelldaten, die wir aus buchhalterischen Gründen aufbewahren müssen, bleiben erhalten.",
   "Renewal {order} is waiting for payment.": "Die Verlängerung {order} wartet auf Zahlung.",
