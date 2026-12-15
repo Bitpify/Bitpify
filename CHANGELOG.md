@@ -6,7 +6,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 - **Code block tabs:** a code block section can now have up to six tabs (for example curl, Node and Python), each with its own Copy button, with arrow-key navigation. With no tabs it works as before.
 - **Hero command:** the hero can show one line of code, such as an install command, under its buttons with a Copy button. Empty by default.
-- **Light/dark switch:** a theme can show a round switch at the bottom right that swaps every section to one chosen color scheme and back. The visitor's choice is kept in their browser. Off by default (Theme → Colors).
+- **Light/dark switch:** a theme can show a round switch at the bottom right that swaps the sections to one chosen color scheme and back (a separately styled cart and checkout keeps its own colors). The visitor's choice is kept in their browser. Off by default (Theme → Colors).
 - An empty low-stock field now saves 5, the default, instead of 3.
 - The barcode hint no longer says digits only, which the shop never required.
 - The 1.5.0 notes are corrected: the UCP catalog does not carry backorder ship dates.

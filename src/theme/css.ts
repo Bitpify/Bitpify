@@ -53,8 +53,8 @@ const RATIO: Record<string, string> = { square: '1/1', portrait: '3/4', landscap
 const CO = '[data-page=checkout],[data-page=cart]';
 const THUMB: Record<string, string> = { rounded: '10px', square: '0', circle: '50%' };
 
-/** Light/dark switch (off by default): in the switched mode every other scheme takes the chosen scheme's colors. */
-/** True when the switch is on and there is another scheme to switch to (the button is shown only then). */
+/** Light/dark switch (off by default): in the switched mode every other scheme takes the chosen scheme's colors.
+ * True when the switch is on and there is another scheme to switch to (the button is shown only then). */
 export const modeAvailable = (theme: Theme): boolean => !!theme.settings.mode_switch && theme.schemes.some((x) => x.id === theme.settings.alt_scheme) && theme.schemes.length > 1;
 
 function modeCss(theme: Theme): string {
