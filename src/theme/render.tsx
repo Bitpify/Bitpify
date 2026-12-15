@@ -725,8 +725,8 @@ const FeatureGrid: SectionFC = ({ n, ctx }) => {
       {s.text ? <p class="t-fgrid-text">{s.text}</p> : null}
       {tags.length ? (
         <div class="t-fgrid-chips" role="group" aria-label={t('Filter')}>
-          <button type="button" class="t-chip" aria-pressed="true" data-fgrid-tag="">{t('All')}</button>
-          {tags.map((tag) => <button type="button" class="t-chip" aria-pressed="false" data-fgrid-tag={tag}>{tag}</button>)}
+          <button type="button" class="t-fchip" aria-pressed="true" data-fgrid-tag="">{t('All')}</button>
+          {tags.map((tag) => <button type="button" class="t-fchip" aria-pressed="false" data-fgrid-tag={tag}>{tag}</button>)}
         </div>
       ) : null}
       {carousel ? (
@@ -735,7 +735,8 @@ const FeatureGrid: SectionFC = ({ n, ctx }) => {
           <button type="button" class="t-fgrid-arrow" data-fgrid-next aria-label={t('Next')}>→</button>
         </div>
       ) : null}
-      <ul class="t-fgrid-list" data-stagger={ctx.editor ? undefined : ''} tabindex={carousel ? 0 : undefined} role={carousel ? 'group' : undefined} aria-label={carousel ? (s.heading || t('Features')) : undefined}>
+      <div class="t-fgrid-scroll" tabindex={carousel ? 0 : undefined} role={carousel ? 'group' : undefined} aria-label={carousel ? (s.heading || t('Features')) : undefined}>
+      <ul class="t-fgrid-list" data-stagger={ctx.editor ? undefined : ''}>
         {cards.map((b, i) => {
           const o = b.settings;
           const src = o.image ? imgUrl(o.image) : '';
@@ -749,6 +750,7 @@ const FeatureGrid: SectionFC = ({ n, ctx }) => {
           );
         })}
       </ul>
+      </div>
     </div>
   ));
 };

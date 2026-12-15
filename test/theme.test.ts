@@ -545,3 +545,9 @@ test("feature grid: scrolling row layout, optional filter buttons and a tag per 
   old.groups.home.push({ id: "fo", type: "feature-grid", settings: { heading: "H" }, blocks: [{ id: "a", type: "card", settings: { title: "A" } }] } as any);
   assert.equal(normalizeTheme(old, base).groups.home.find((x) => x.id === "fo")!.blocks![0].settings.tag, "");
 });
+
+test("feature grid filter buttons have their own class and leave the showcase chips alone", () => {
+  assert.match(THEME_CSS, /\.t-fchip\{height:34px/);
+  assert.doesNotMatch(THEME_CSS, /\.t-chip\{height:34px/);
+  assert.doesNotMatch(THEME_CSS, /\.t-chip\[aria-pressed/);
+});

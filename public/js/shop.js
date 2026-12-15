@@ -595,13 +595,14 @@ function safeUrl(u) {
   function setupFeatureGrids() {
     document.querySelectorAll('[data-fgrid]:not(.live)').forEach(function (box) {
       box.classList.add('live');
-      var list = box.querySelector('.t-fgrid-list');
-      if (!list) return;
+      var items = box.querySelector('.t-fgrid-list');
+      var list = box.querySelector('.t-fgrid-scroll') || items;
+      if (!items) return;
       box.querySelectorAll('[data-fgrid-tag]').forEach(function (chip) {
         chip.addEventListener('click', function () {
           var tag = chip.getAttribute('data-fgrid-tag');
           box.querySelectorAll('[data-fgrid-tag]').forEach(function (c) { c.setAttribute('aria-pressed', c === chip ? 'true' : 'false'); });
-          list.querySelectorAll('.t-fcard').forEach(function (card) { card.hidden = tag !== '' && card.getAttribute('data-tag') !== tag; });
+          items.querySelectorAll('.t-fcard').forEach(function (card) { card.hidden = tag !== '' && card.getAttribute('data-tag') !== tag; });
           list.scrollLeft = 0;
         });
       });
