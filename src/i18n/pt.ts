@@ -280,6 +280,8 @@ export const pt: Record<string, string> = {
   "No collections yet": "Ainda não há coleções",
   "No email? Check spam, or {link}.": "Não recebeu o e-mail? Verifique o lixo eletrónico ou {link}.",
   "No features": "Sem destaques",
+  "No HTML": "Sem HTML",
+  "Add the markup in the editor.": "Adicione o código no editor.",
   "No items": "Sem artigos",
   "No orders here": "Não há encomendas aqui",
   "No orders yet": "Ainda não há encomendas",

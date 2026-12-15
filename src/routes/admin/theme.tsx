@@ -18,6 +18,7 @@ import { FEED_PATH } from '../../core/productFeed';
 import { listThemeImages, mediaConfigured, storeFont, storeImage, MAX_UPLOAD_BYTES } from '../../lib/media';
 import { fmtDate, relTime } from '../../lib/util';
 import { Icon, PageHeader } from '../../views/ui';
+import { keepOwnerOnly } from '../../theme/guard';
 import { editorSchema, LIMITS, normalizeTheme, type Theme } from '../../theme/schema';
 import { loadFieldDefs } from '../../core/customFields';
 import { baseTheme, discardDraft, listHistory, loadDraft, loadLiveTheme, publishDraft, restoreToDraft, saveDraft } from '../../theme/store';
@@ -66,11 +67,10 @@ async function previewPath(c: Context<AppEnv>, page: string, item = ''): Promise
   return PREVIEW_PAGES[page] ?? '/';
 }
 
-/** Keeps the stored custom CSS when someone other than the owner saves. */
+/** Custom CSS and the code of Custom HTML sections are owner-only: a staff save keeps what is stored (see keepOwnerOnly). */
 async function guardCss(c: Context<AppEnv>, theme: Theme): Promise<Theme> {
   if (isOwner(c)) return theme;
-  const current = (await loadDraft(c.env.DB, c.var.settings)).theme;
-  return { ...theme, settings: { ...theme.settings, custom_css: current.settings.custom_css } };
+  return keepOwnerOnly(theme, (await loadDraft(c.env.DB, c.var.settings)).theme);
 }
 
 async function readJson(c: Context<AppEnv>): Promise<unknown | null> {

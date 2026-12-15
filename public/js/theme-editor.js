@@ -639,7 +639,7 @@
         return h('div', { class: 'f' }, h('label', { for: id, text: def.label }),
           h('input', { id: id, type: 'text', value: v || '', list: def.type === 'url' ? 'te-links' : null, maxlength: def.max || (def.type === 'url' ? 300 : 200), placeholder: def.placeholder || (def.type === 'url' ? '/shop or https://…' : ''), oninput: function (e) { set(e.target.value); } }), info);
       case 'textarea':
-        return h('div', { class: 'f' }, h('label', { for: id, text: def.label }), h('textarea', { id: id, maxlength: def.max || 2000, rows: '4', oninput: function (e) { set(e.target.value); } }, v || ''), info);
+        return h('div', { class: 'f' }, h('label', { for: id, text: def.label }), h('textarea', { id: id, maxlength: def.max || 2000, rows: '4', disabled: !!def.ownerOnly && !DATA.owner, oninput: function (e) { set(e.target.value); } }, v || ''), def.ownerOnly && !DATA.owner ? h('span', { class: 'info', text: 'Only the store owner can change this.' }) : info);
       case 'css':
         return h('div', { class: 'f' }, h('label', { for: id, text: def.label }),
           h('textarea', { id: id, class: 'code', spellcheck: 'false', maxlength: S.limits.css, disabled: !DATA.owner, oninput: function (e) { set(e.target.value); } }, v || ''),

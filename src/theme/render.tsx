@@ -10,6 +10,7 @@
  */
 import type { Child, FC } from 'hono/jsx';
 import { raw } from 'hono/html';
+import { sanitizeHtml } from './html';
 import type { Customer, Settings } from '../types';
 import type { Product } from '../core/catalog';
 import { productImageUrl } from '../core/catalog';
@@ -883,6 +884,12 @@ const Comparison: SectionFC = ({ n, ctx }) => {
   ));
 };
 
+const HtmlSection: SectionFC = ({ n, ctx }) => {
+  const html = sanitizeHtml(n.settings.code);
+  if (!html) return ctx.editor ? wrap(n, ctx, 't-html', <div class="t-wrap"><div class="card empty"><b>{t('No HTML')}</b>{t('Add the markup in the editor.')}</div></div>) : null;
+  return wrap(n, ctx, 't-html', <div class="t-html-body">{raw(html)}</div>);
+};
+
 const Code: SectionFC = ({ n, ctx }) => {
   const s = n.settings;
   // Tabs are optional. A tab needs a name and code to show on the shop; the editor also shows one with only a name, so it can be clicked.
@@ -1065,7 +1072,7 @@ const RENDERERS: Record<string, SectionFC> = {
   'announcement-bar': AnnouncementBar, header: Header, footer: Footer,
   'image-banner': ImageBanner, slideshow: Slideshow, video: Video, 'rich-text': RichText, 'featured-products': FeaturedProducts,
   'image-with-text': ImageWithText, 'collection-list': CollectionList, 'blog-posts': BlogPosts, multicolumn: Multicolumn, 'collapsible-content': Collapsible, newsletter: Newsletter, 'contact-form': Contact,
-  hero: Hero, gallery: Gallery, panels: Panels, slogans: Slogans, globe: Globe, showcase: Showcase, 'feature-grid': FeatureGrid, timeline: Timeline, 'logo-list': LogoList, stats: Stats, pricing: Pricing, comparison: Comparison, code: Code,
+  hero: Hero, gallery: Gallery, panels: Panels, slogans: Slogans, globe: Globe, showcase: Showcase, 'feature-grid': FeatureGrid, timeline: Timeline, 'logo-list': LogoList, stats: Stats, pricing: Pricing, comparison: Comparison, code: Code, html: HtmlSection,
 };
 
 /** All sections of one group, in order. Hidden ones render only in the editor (as display:none). */
