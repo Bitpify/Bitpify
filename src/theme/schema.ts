@@ -509,7 +509,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
       { id: 'heading', type: 'text', label: 'Heading', default: 'Always included', max: 120 },
       { id: 'text', type: 'textarea', label: 'Text', default: '', max: 300 },
       { id: 'layout', type: 'select', label: 'Layout', options: opts(['bento', 'Two large, then three across'], ['three', 'Three across'], ['two', 'Two across'], ['carousel', 'One scrolling row']), default: 'bento' },
-      { id: 'filters', type: 'checkbox', label: 'Show filter buttons', default: false, info: 'One button per Tag used by the features below, plus All. Pressing one shows only the features with that tag. Needs script; without it every feature is shown.' },
+      { id: 'filters', type: 'checkbox', label: 'Show filter buttons', default: false, info: 'One button per Tag used by the features below, plus All. Pressing one shows only the features with that tag. Works best with Three across, Two across or the scrolling row (in the first layout the large cards keep their positions). Needs script; without it every feature is shown.' },
       { id: 'card_style', type: 'select', label: 'Picture background', options: opts(['light', 'Light panel'], ['surface', 'Color scheme']), default: 'light', info: 'A light panel makes screenshots and drawings stand out on a dark page.' },
       scheme('scheme-1'),
     ],
