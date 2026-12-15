@@ -591,6 +591,18 @@ html:not(.js) .t-announce-items > :first-child{display:block}
 .t-fcard-text{margin:0;color:var(--text-2);font-size:15.5px;line-height:1.55}
 .t-fcard{transition:opacity .8s cubic-bezier(.16,1,.3,1),transform .9s cubic-bezier(.16,1,.3,1);transition-delay:calc(var(--i) * .08s)}
 .js [data-stagger]:not(.on) .t-fcard{opacity:0;transform:translateY(28px)}
+.t-fgrid-chips{display:none;flex-wrap:wrap;gap:8px;margin:24px 0 0}
+.t-fgrid [data-fgrid].live .t-fgrid-chips{display:flex}
+.t-fchip{height:34px;padding:0 14px;border:1px solid var(--border-2);border-radius:999px;background:transparent;color:var(--text-2);font:600 13px var(--font);cursor:pointer}
+.t-fchip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.t-fgrid-nav{display:none;justify-content:flex-end;gap:8px;margin:12px 0 0}
+.t-fgrid [data-fgrid].live .t-fgrid-nav{display:flex}
+.t-fgrid-arrow{width:38px;height:38px;border:1px solid var(--border-2);border-radius:50%;background:var(--surface);color:var(--text);font-size:16px;cursor:pointer}
+.t-fgrid-arrow:hover{background:var(--surface-2)}
+.t-fgrid.lay-carousel .t-fgrid-scroll{overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:12px;scrollbar-width:thin}
+.t-fgrid.lay-carousel .t-fgrid-list{display:flex;gap:24px;width:max-content;min-width:100%}
+.t-fgrid.lay-carousel .t-fcard{flex:0 0 min(340px,82vw);scroll-snap-align:start}
+.t-fcard[hidden]{display:none}
 @media (max-width:860px){.t-fgrid-list{grid-template-columns:repeat(2,minmax(0,1fr))}.t-fcard,.t-fgrid.lay-two .t-fcard{grid-column:span 1}.t-fgrid.lay-bento .t-fcard:nth-child(-n+2){grid-column:span 2}}
 @media (max-width:560px){.t-fgrid-list{grid-template-columns:1fr}.t-fcard,.t-fgrid.lay-bento .t-fcard:nth-child(-n+2),.t-fgrid.lay-two .t-fcard{grid-column:1/-1}}
 
