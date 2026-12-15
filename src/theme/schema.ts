@@ -599,7 +599,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
     ] }],
   },
   code: {
-    type: 'code', name: 'Code block', groups: ['home', 'page'],
+    type: 'code', name: 'Code block', groups: ['home', 'page'], maxBlocks: 6,
     settings: [
       { id: 'heading', type: 'text', label: 'Heading', default: 'Try it', max: 120 },
       { id: 'text', type: 'textarea', label: 'Text', default: '', max: 400 },
@@ -607,6 +607,10 @@ export const SECTIONS: Record<string, SectionSchema> = {
       { id: 'caption', type: 'text', label: 'Caption under the code', default: '', max: 160 },
       scheme('scheme-2'),
     ],
+    blocks: [{ type: 'tab', name: 'Tab', settings: [
+      { id: 'label', type: 'text', label: 'Tab name', default: 'Tab', max: 30 },
+      { id: 'code', type: 'textarea', label: 'Code', default: '', max: 2000, info: 'Add tabs to show several versions of the code (for example one per language). With no tabs, the Code field above is shown.' },
+    ] }],
   },
   'product-recommendations': {
     type: 'product-recommendations', name: 'Product recommendations', groups: ['product'], limit: 1,

@@ -391,6 +391,10 @@ html:not(.js) .t-announce-items > :first-child{display:block}
 .t-code-box pre{margin:0;padding:22px 24px;overflow-x:auto;font:14px/1.7 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .t-copy{position:absolute;top:10px;right:10px;height:30px;padding:0 12px;border:1px solid #3f3f46;border-radius:8px;background:#18181b;color:#e4e4e7;font:600 12px var(--font);cursor:pointer}
 .t-copy:hover{background:#27272a}
+.t-code-tablist{display:flex;gap:4px;margin:0 0 -1px;padding:0 10px;overflow-x:auto}
+.t-code-tab{height:36px;padding:0 14px;border:1px solid var(--border);border-bottom:0;border-radius:8px 8px 0 0;background:transparent;color:var(--text-3);font:600 13px var(--font);cursor:pointer;white-space:nowrap}
+.t-code-tab[aria-selected=true]{background:#09090b;color:#e4e4e7}
+.t-code-tabs .t-code-box pre{padding-top:50px}
 .t-code-cap{text-align:center;color:var(--text-3);font-size:13px;margin:12px 0 0}
 
 /* Header button */

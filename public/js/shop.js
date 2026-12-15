@@ -533,6 +533,17 @@ function safeUrl(u) {
     }, function () { /* clipboard refused: the code stays selectable */ });
   });
 
+  // ── Code block tabs: show the panel of the tab that was pressed ──────────
+  document.addEventListener('click', function (e) {
+    var tab = e.target.closest && e.target.closest('[data-code-tab]');
+    if (!tab) return;
+    var box = tab.closest('[data-code-tabs]');
+    if (!box) return;
+    var i = tab.getAttribute('data-code-tab');
+    box.querySelectorAll('[data-code-tab]').forEach(function (t) { t.setAttribute('aria-selected', t === tab ? 'true' : 'false'); });
+    box.querySelectorAll('[data-code-panel]').forEach(function (p) { p.hidden = p.getAttribute('data-code-panel') !== i; });
+  });
+
   // ── Video sections: YouTube and Vimeo load only after the visitor presses play ──
   document.addEventListener('click', function (e) {
     var btn = e.target.closest && e.target.closest('[data-video-play]');

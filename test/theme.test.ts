@@ -476,3 +476,17 @@ test("theme editor gaps: the showcase clips with overflow:clip and the signup in
   assert.match(css, /\.t-show-back,\.t-show-front\{[^}]*overflow:clip/);
   assert.match(css, /\.t-signup\{flex-direction:column\}\.t-signup input\{flex:none;width:100%\}/);
 });
+
+test("code block tabs are optional: up to six, each with a name and code", () => {
+  const t = clone(base);
+  t.groups.home.push({ id: "ct", type: "code", settings: { heading: "Try it", code: "npm install" }, blocks: Array.from({ length: 8 }, (_, i) => ({ id: `t${i}`, type: "tab", settings: { label: `L${i}`, code: "x".repeat(3000) } })) } as any);
+  const n = normalizeTheme(t, base).groups.home.find((x) => x.id === "ct")!;
+  assert.equal(n.blocks!.length, 6, "at most six tabs");
+  assert.equal(n.blocks![0].settings.code.length, 2000, "tab code is capped");
+  // A code block saved before tabs existed still validates with no tabs.
+  const old = clone(base);
+  old.groups.home.push({ id: "cs", type: "code", settings: { heading: "Try it", code: "npm install" } } as any);
+  const o = normalizeTheme(old, base).groups.home.find((x) => x.id === "cs")!;
+  assert.equal(o.settings.code, "npm install");
+  assert.equal(o.blocks?.length ?? 0, 0);
+});
