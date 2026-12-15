@@ -717,16 +717,30 @@ const FeatureGrid: SectionFC = ({ n, ctx }) => {
   const s = n.settings;
   const cards = visible(n.blocks, ctx);
   if (!cards.length) return ctx.editor ? wrap(n, ctx, 't-fgrid', <div class="t-wrap"><div class="card empty"><b>{t('No features')}</b>{t('Add a feature in the editor.')}</div></div>) : null;
+  const tags = s.filters ? [...new Set(cards.map((b) => b.settings.tag).filter(Boolean))] : [];
+  const carousel = s.layout === 'carousel';
   return wrap(n, ctx, `t-fgrid lay-${s.layout} card-${s.card_style}`, (
-    <div class="t-wrap">
+    <div class="t-wrap" data-fgrid>
       {s.heading ? <h2 class="t-fgrid-h">{s.heading}</h2> : null}
       {s.text ? <p class="t-fgrid-text">{s.text}</p> : null}
-      <ul class="t-fgrid-list" data-stagger={ctx.editor ? undefined : ''}>
+      {tags.length ? (
+        <div class="t-fgrid-chips" role="group" aria-label={t('Filter')}>
+          <button type="button" class="t-chip" aria-pressed="true" data-fgrid-tag="">{t('All')}</button>
+          {tags.map((tag) => <button type="button" class="t-chip" aria-pressed="false" data-fgrid-tag={tag}>{tag}</button>)}
+        </div>
+      ) : null}
+      {carousel ? (
+        <div class="t-fgrid-nav">
+          <button type="button" class="t-fgrid-arrow" data-fgrid-prev aria-label={t('Previous')}>←</button>
+          <button type="button" class="t-fgrid-arrow" data-fgrid-next aria-label={t('Next')}>→</button>
+        </div>
+      ) : null}
+      <ul class="t-fgrid-list" data-stagger={ctx.editor ? undefined : ''} tabindex={carousel ? 0 : undefined} role={carousel ? 'group' : undefined} aria-label={carousel ? (s.heading || t('Features')) : undefined}>
         {cards.map((b, i) => {
           const o = b.settings;
           const src = o.image ? imgUrl(o.image) : '';
           return (
-            <li class="t-fcard" style={[`--i:${i}`, hiddenStyle(b)].filter(Boolean).join(';')} {...ed(ctx, 'block', b)}>
+            <li class="t-fcard" data-tag={o.tag || undefined} style={[`--i:${i}`, hiddenStyle(b)].filter(Boolean).join(';')} {...ed(ctx, 'block', b)}>
               {src ? <div class="t-fcard-pic"><Img src={src} alt={o.alt || ''} sizes={i < 2 && s.layout === 'bento' ? SIZES.half : SIZES.column} /></div> : null}
               <h3 class="t-fcard-title">{o.title}</h3>
               {o.text ? <p class="t-fcard-text">{o.text}</p> : null}

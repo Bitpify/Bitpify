@@ -527,3 +527,21 @@ test("light/dark switch: off by default, and when on every other scheme takes th
   t.settings.alt_scheme = "nope";
   assert.ok(base.schemes.some((x) => x.id === normalizeTheme(t, base).settings.alt_scheme));
 });
+
+test("feature grid: scrolling row layout, optional filter buttons and a tag per feature, up to twelve features", () => {
+  const sec = SECTIONS["feature-grid"];
+  assert.equal(sec.maxBlocks, 12);
+  assert.equal((sec.settings.find((x) => x.id === "filters") as any).default, false);
+  const layout = sec.settings.find((x) => x.id === "layout") as any;
+  assert.ok(layout.options.some((o: any) => o.value === "carousel" || o[0] === "carousel"));
+  const t = clone(base);
+  t.groups.home.push({ id: "fg", type: "feature-grid", settings: { heading: "H", layout: "carousel", filters: true }, blocks: Array.from({ length: 14 }, (_, i) => ({ id: `c${i}`, type: "card", settings: { title: `T${i}`, tag: "x".repeat(50) } })) } as any);
+  const n = normalizeTheme(t, base).groups.home.find((x) => x.id === "fg")!;
+  assert.equal(n.settings.layout, "carousel");
+  assert.equal(n.blocks!.length, 12);
+  assert.equal(n.blocks![0].settings.tag.length, 30, "tag is capped");
+  // A feature saved before tags existed has an empty tag.
+  const old = clone(base);
+  old.groups.home.push({ id: "fo", type: "feature-grid", settings: { heading: "H" }, blocks: [{ id: "a", type: "card", settings: { title: "A" } }] } as any);
+  assert.equal(normalizeTheme(old, base).groups.home.find((x) => x.id === "fo")!.blocks![0].settings.tag, "");
+});

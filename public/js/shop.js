@@ -591,6 +591,29 @@ function safeUrl(u) {
     });
   })();
 
+  // ── Feature grid: filter buttons by tag, and arrows for the scrolling row ──
+  function setupFeatureGrids() {
+    document.querySelectorAll('[data-fgrid]:not(.live)').forEach(function (box) {
+      box.classList.add('live');
+      var list = box.querySelector('.t-fgrid-list');
+      if (!list) return;
+      box.querySelectorAll('[data-fgrid-tag]').forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          var tag = chip.getAttribute('data-fgrid-tag');
+          box.querySelectorAll('[data-fgrid-tag]').forEach(function (c) { c.setAttribute('aria-pressed', c === chip ? 'true' : 'false'); });
+          list.querySelectorAll('.t-fcard').forEach(function (card) { card.hidden = tag !== '' && card.getAttribute('data-tag') !== tag; });
+          list.scrollLeft = 0;
+        });
+      });
+      var step = function (dir) { list.scrollBy({ left: dir * Math.max(240, list.clientWidth * 0.8), behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
+      var prev = box.querySelector('[data-fgrid-prev]'), next = box.querySelector('[data-fgrid-next]');
+      if (prev) prev.addEventListener('click', function () { step(-1); });
+      if (next) next.addEventListener('click', function () { step(1); });
+    });
+  }
+  setupFeatureGrids();
+  window.addEventListener('bitpify:rerender', setupFeatureGrids);
+
   // ── Video sections: YouTube and Vimeo load only after the visitor presses play ──
   document.addEventListener('click', function (e) {
     var btn = e.target.closest && e.target.closest('[data-video-play]');

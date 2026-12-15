@@ -504,11 +504,12 @@ export const SECTIONS: Record<string, SectionSchema> = {
     ] }],
   },
   'feature-grid': {
-    type: 'feature-grid', name: 'Feature grid', groups: ['home', 'page'], maxBlocks: 9,
+    type: 'feature-grid', name: 'Feature grid', groups: ['home', 'page'], maxBlocks: 12,
     settings: [
       { id: 'heading', type: 'text', label: 'Heading', default: 'Always included', max: 120 },
       { id: 'text', type: 'textarea', label: 'Text', default: '', max: 300 },
-      { id: 'layout', type: 'select', label: 'Layout', options: opts(['bento', 'Two large, then three across'], ['three', 'Three across'], ['two', 'Two across']), default: 'bento' },
+      { id: 'layout', type: 'select', label: 'Layout', options: opts(['bento', 'Two large, then three across'], ['three', 'Three across'], ['two', 'Two across'], ['carousel', 'One scrolling row']), default: 'bento' },
+      { id: 'filters', type: 'checkbox', label: 'Show filter buttons', default: false, info: 'One button per Tag used by the features below, plus All. Pressing one shows only the features with that tag. Needs script; without it every feature is shown.' },
       { id: 'card_style', type: 'select', label: 'Picture background', options: opts(['light', 'Light panel'], ['surface', 'Color scheme']), default: 'light', info: 'A light panel makes screenshots and drawings stand out on a dark page.' },
       scheme('scheme-1'),
     ],
@@ -517,6 +518,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
       { id: 'alt', type: 'text', label: 'Picture description (alt text)', default: '', max: 160 },
       { id: 'title', type: 'text', label: 'Title', default: 'Feature', max: 80 },
       { id: 'text', type: 'textarea', label: 'Text', default: '', max: 240 },
+      { id: 'tag', type: 'text', label: 'Tag', default: '', max: 30, info: 'Used by the filter buttons. Features with the same tag (written the same way) go together.' },
       { id: 'link_label', type: 'text', label: 'Link label', default: '', max: 40 },
       { id: 'link', type: 'url', label: 'Link', default: '' },
     ] }],
