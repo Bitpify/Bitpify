@@ -868,8 +868,8 @@ const Comparison: SectionFC = ({ n, ctx }) => {
 
 const Code: SectionFC = ({ n, ctx }) => {
   const s = n.settings;
-  // Tabs are optional: a block counts only if it has a name and some code.
-  const tabs = visible(n.blocks, ctx).filter((b) => b.settings.label && b.settings.code);
+  // Tabs are optional. A tab needs a name and code to show on the shop; the editor also shows one with only a name, so it can be clicked.
+  const tabs = visible(n.blocks, ctx).filter((b) => b.settings.label && (b.settings.code || ctx.editor));
   return wrap(n, ctx, 't-code', (
     <div class="t-wrap">
       {s.heading ? <h2 class="t-heading">{s.heading}</h2> : null}
@@ -878,11 +878,11 @@ const Code: SectionFC = ({ n, ctx }) => {
         <div class="t-code-tabs" data-code-tabs>
           <div class="t-code-tablist" role="tablist">
             {tabs.map((b, i) => (
-              <button type="button" role="tab" class="t-code-tab" aria-selected={i === 0 ? 'true' : 'false'} data-code-tab={String(i)} {...ed(ctx, 'block', b)}>{b.settings.label}</button>
+              <button type="button" role="tab" class="t-code-tab" id={`ct-t-${b.id}`} aria-controls={`ct-p-${b.id}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1} data-code-tab={String(i)} {...ed(ctx, 'block', b)} style={hiddenStyle(b)}>{b.settings.label}</button>
             ))}
           </div>
           {tabs.map((b, i) => (
-            <div class="t-code-box" role="tabpanel" data-code-panel={String(i)} hidden={i === 0 ? undefined : true}>
+            <div class="t-code-box" role="tabpanel" id={`ct-p-${b.id}`} aria-labelledby={`ct-t-${b.id}`} data-code-panel={String(i)} hidden={i === 0 ? undefined : true}>
               <button type="button" class="t-copy" data-copy-code>{t('Copy')}</button>
               <pre><code>{b.settings.code}</code></pre>
             </div>

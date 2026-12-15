@@ -609,7 +609,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
     ],
     blocks: [{ type: 'tab', name: 'Tab', settings: [
       { id: 'label', type: 'text', label: 'Tab name', default: 'Tab', max: 30 },
-      { id: 'code', type: 'textarea', label: 'Code', default: '', max: 2000, info: 'Add tabs to show several versions of the code (for example one per language). With no tabs, the Code field above is shown.' },
+      { id: 'code', type: 'textarea', label: 'Code', default: '', max: 2000, info: 'Add tabs to show several versions of the code (for example one per language). A tab needs a name and code to appear. With no tabs that appear, the Code field above is shown.' },
     ] }],
   },
   'product-recommendations': {
