@@ -13,7 +13,7 @@ import { FAVICON_URL, FOOTER_NOTE, LOGO_URL, NAV_LINKS, PAY_INFO_PATH, shopLink 
 import { BITPIFY_FAVICON, BITPIFY_LOGO_DARK_SVG, BITPIFY_MARK_SVG } from './brand';
 import type { Theme } from '../theme/schema';
 import { faviconUrl, GroupSections } from '../theme/render';
-import { fontPreloads, themeCss } from '../theme/css';
+import { fontPreloads, modeAvailable, themeCss } from '../theme/css';
 import { ADMIN_CSS_URL, STORE_CSS_URL } from './assets';
 import { money } from '../lib/util';
 import { centsToSats, formatBtc, getDisplayRate } from '../lib/btcRate';
@@ -421,7 +421,7 @@ export const StoreLayout: FC<{
             {children}
           </main>
           <GroupSections group="footer" ctx={ctx} />
-          {theme.settings.mode_switch && !editor ? (
+          {modeAvailable(theme) && !editor ? (
             <button type="button" class="t-mode" data-mode-toggle aria-pressed="false" aria-label={t('Switch color mode')}>
               {raw('<svg class="t-mode-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="t-mode-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>')}
             </button>
