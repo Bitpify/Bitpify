@@ -66,11 +66,17 @@ async function previewPath(c: Context<AppEnv>, page: string, item = ''): Promise
   return PREVIEW_PAGES[page] ?? '/';
 }
 
-/** Keeps the stored custom CSS when someone other than the owner saves. */
+/** Custom CSS and the code of Custom HTML sections are owner-only: a staff save keeps what is stored (new HTML sections start empty). */
 async function guardCss(c: Context<AppEnv>, theme: Theme): Promise<Theme> {
   if (isOwner(c)) return theme;
   const current = (await loadDraft(c.env.DB, c.var.settings)).theme;
-  return { ...theme, settings: { ...theme.settings, custom_css: current.settings.custom_css } };
+  const stored = new Map<string, string>();
+  for (const nodes of Object.values(current.groups)) for (const n of nodes) if (n.type === 'html') stored.set(n.id, String(n.settings.code ?? ''));
+  const groups: Theme['groups'] = {};
+  for (const [g, nodes] of Object.entries(theme.groups)) {
+    groups[g] = nodes.map((n) => (n.type === 'html' ? { ...n, settings: { ...n.settings, code: stored.get(n.id) ?? '' } } : n));
+  }
+  return { ...theme, groups, settings: { ...theme.settings, custom_css: current.settings.custom_css } };
 }
 
 async function readJson(c: Context<AppEnv>): Promise<unknown | null> {

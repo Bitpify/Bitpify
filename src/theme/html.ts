@@ -3,11 +3,13 @@
 
 /**
  * Allow-list sanitizer for the "Custom HTML" section. Only the store owner can
- * write this markup, and the page's Content-Security-Policy already blocks
- * inline scripts, but the markup is still cleaned on every render: only known
- * tags and attributes survive, links are limited to safe schemes, and nothing
- * can load or run code. Anything not on the list is dropped (the tag, not its
- * text). Forms are not allowed.
+ * save this markup (staff saves keep the stored one, see guardCss in
+ * routes/admin/theme.tsx), and the page's Content-Security-Policy already
+ * blocks inline scripts, but the markup is still cleaned on every render:
+ * only known tags and attributes survive, links are limited to safe schemes,
+ * images to this site's own paths, style attributes to a short list of
+ * properties, and nothing can load or run code. Anything not on the list is
+ * dropped (the tag, not its text). Forms are not allowed.
  */
 const SVG_TAGS = 'svg g path rect circle ellipse line polyline polygon defs lineargradient radialgradient stop clippath mask title desc'.split(' ');
 const TAGS = new Set([
@@ -17,23 +19,51 @@ const TAGS = new Set([
 ]);
 const VOID = new Set(['br', 'hr', 'img', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'stop']);
 const ATTRS = new Set([
-  'class', 'id', 'role', 'title', 'lang', 'dir', 'tabindex', 'hidden', 'open', 'colspan', 'rowspan', 'scope', 'alt', 'width', 'height', 'loading', 'decoding',
+  'class', 'role', 'title', 'lang', 'dir', 'tabindex', 'hidden', 'open', 'colspan', 'rowspan', 'scope', 'alt', 'width', 'height', 'loading', 'decoding',
   'viewbox', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-opacity', 'fill-opacity', 'opacity', 'fill-rule', 'clip-rule',
   'd', 'x', 'y', 'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2', 'points', 'transform', 'offset', 'stop-color', 'stop-opacity', 'gradientunits', 'gradienttransform', 'preserveaspectratio', 'xmlns',
   // Hooks of Bitpify's own scripts (tabs, scrolling row, copy button)
   'data-code-tabs', 'data-code-tab', 'data-code-panel', 'data-copy-code', 'data-fgrid', 'data-fgrid-tag', 'data-fgrid-prev', 'data-fgrid-next', 'data-tag',
 ]);
-const BAD_STYLE = /url\s*\(|expression|@import|behavior|-moz-binding|javascript:|[<>\\]/i;
+const STYLE_PROPS = new Set([
+  'color', 'background-color', 'background', 'opacity', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-align', 'text-transform', 'text-decoration',
+  'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+  'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-color', 'border-width', 'border-style', 'border-radius', 'box-shadow',
+  'display', 'flex', 'flex-direction', 'flex-wrap', 'flex-grow', 'flex-shrink', 'flex-basis', 'gap', 'row-gap', 'column-gap', 'align-items', 'justify-content', 'align-self',
+  'grid-template-columns', 'grid-column', 'width', 'max-width', 'min-width', 'height', 'max-height', 'min-height', 'white-space', 'overflow-wrap',
+  'fill', 'stroke', 'stroke-width', 'animation-delay', 'transition-delay',
+]);
+const STYLE_FN = /^(rgb|rgba|hsl|hsla|calc|clamp|min|max|var|repeat|minmax)$/i;
+/** A style attribute keeps only listed properties with plain values: no url(), image-set(), position, z-index or inset. */
+function safeStyle(v: string): string {
+  const out: string[] = [];
+  for (const decl of v.split(';')) {
+    const i = decl.indexOf(':');
+    if (i < 1) continue;
+    const name = decl.slice(0, i).trim().toLowerCase(), val = decl.slice(i + 1).trim();
+    if (!(STYLE_PROPS.has(name) || /^--[a-z0-9-]{1,30}$/.test(name)) || !val || val.length > 120) continue;
+    if (/[\\<>@{}"'`]|\/\*|\bimportant\b/i.test(val)) continue;
+    let ok = true;
+    for (const m of val.matchAll(/([a-z-]*)\(/gi)) if (!STYLE_FN.test(m[1]!)) ok = false;
+    if (ok && !/(^|[^a-z-])(url|image-set|src|expression|attr|env)\b/i.test(val)) out.push(`${name}:${val}`);
+  }
+  return out.join(';');
+}
 const esc = (s: string) => s.replace(/&(?!#?\w+;)/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+/** Characters that make a browser read a path as another host: a backslash, or an entity that decodes to a slash or colon. */
+const SNEAKY = /\\|&(#|sol;|bsol;|colon;|tab;|newline;)/i;
 function safeHref(v: string): string | null {
   const t = v.trim();
-  if (/^(\/(?!\/)|#|mailto:|https:\/\/)/i.test(t) && !/[\u0000-\u001f\s]/.test(t.replace(/ /g, ''))) return t;
-  return null;
+  if (/[\u0000-\u001f\u007f\s]/.test(t) || SNEAKY.test(t)) return null;
+  return /^(\/(?!\/)|#|mailto:[^\s@]+@[^\s@]+$|https:\/\/[^\s/])/i.test(t) ? t : null;
 }
 function safeSrc(v: string): string | null {
   const t = v.trim();
-  return /^\/(?!\/)[^\s"'<>]*$/.test(t) ? t : null;
+  return /^\/(?!\/)[A-Za-z0-9._~\/%@+-]*$/.test(t) ? t : null;
+}
+function safeId(v: string): string | null {
+  return /^s-[a-z0-9-]{1,40}$/.test(v) ? v : null;
 }
 
 const TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s+[^\s"'<>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>=`]+))?)*)\s*(\/?)>/g;
@@ -76,7 +106,11 @@ export function sanitizeHtml(input: unknown, max = 30_000): string {
         const s = safeSrc(raw);
         if (s) attrs += ` src="${esc(s)}"`;
       } else if (k === 'style') {
-        if (raw && !BAD_STYLE.test(raw) && raw.length <= 500) attrs += ` style="${esc(raw)}"`;
+        const st = raw.length <= 500 ? safeStyle(raw) : '';
+        if (st) attrs += ` style="${esc(st)}"`;
+      } else if (k === 'id') {
+        const id = safeId(raw);
+        if (id) attrs += ` id="${id}"`;
       } else if (k === 'type') {
         if (name === 'button') attrs += ' type="button"';
       } else if (k.startsWith('aria-') && /^aria-[a-z-]+$/.test(k)) {

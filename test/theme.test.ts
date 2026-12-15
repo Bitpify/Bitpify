@@ -553,20 +553,44 @@ test("feature grid filter buttons have their own class and leave the showcase ch
   assert.doesNotMatch(THEME_CSS, /\.t-chip\[aria-pressed/);
 });
 
-test('html section: keeps safe markup and the hooks of the shop scripts', () => {
-    const out = sanitizeHtml('<div class="a" style="color:red"><a href="/x">x</a><svg viewBox="0 0 2 2"><path d="M0 0"/></svg><div data-code-tabs><button data-code-tab="0">t</button></div></div>');
-    assert.match(out, /<div class="a" style="color:red">/);
-    assert.match(out, /<a href="\/x">x<\/a>/);
-    assert.match(out, /viewBox="0 0 2 2"/);
-    assert.match(out, /data-code-tab="0"/);
+test('html section: keeps safe markup, links and the hooks of the shop scripts', () => {
+  const out = sanitizeHtml('<div class="a" id="s-x" style="color:red;padding:4px"><a href="/Shop_1?a=1&amp;b=2">x</a><a href="mailto:a@example.com">m</a><a href="https://example.com/Path">h</a><svg viewBox="0 0 2 2"><path d="M0 0"/></svg><div data-code-tabs><button data-code-tab="0">t</button></div></div>');
+  assert.match(out, /<div class="a" id="s-x" style="color:red;padding:4px">/);
+  assert.match(out, /href="\/Shop_1\?a=1&amp;b=2"/);
+  assert.match(out, /href="mailto:a@example\.com"/);
+  assert.match(out, /href="https:\/\/example\.com\/Path"/);
+  assert.match(out, /viewBox="0 0 2 2"/);
+  assert.match(out, /data-code-tab="0"/);
 });
-test('html section: drops scripts, handlers, forms, bad links and style tricks', () => {
-    const out = sanitizeHtml('<script>alert(1)</script><img src="https://evil.example/x.png" onerror="alert(1)"><a href="javascript:alert(1)" onclick="x()">a</a><form action="/x"><input name="a"></form><div style="background:url(https://evil.example/x)">d</div><iframe src="/x"></iframe><!-- c --><style>*{}</style>');
-    assert.doesNotMatch(out, /script|alert|onerror|onclick|javascript|<form|<input|iframe|evil\.example|<style|--/i);
-    assert.match(out, /<a>a<\/a>/);
-    assert.match(out, /<div>d<\/div>/);
+test('html section: drops scripts, handlers, forms and bad links', () => {
+  const out = sanitizeHtml('<script>alert(1)</script><img src="https://evil.example/x.png" onerror="alert(1)"><a href="javascript:alert(1)" onclick="x()">a</a><form action="/x"><input name="a"></form><iframe src="/x"></iframe><!-- c --><style>*{}</style>');
+  assert.doesNotMatch(out, /script|alert|onerror|onclick|javascript|<form|<input|iframe|evil\.example|<style|--/i);
+  assert.match(out, /<a>a<\/a>/);
 });
-test('html section: closes open tags and escapes stray angle brackets', () => {
-    assert.equal(sanitizeHtml('<div><p>a < b'), '<div><p>a &lt; b</p></div>');
+test('html section: images stay on this site, whatever the spelling', () => {
+  for (const src of ['https://evil.example/p.png', '//evil.example/p.png', '/\\evil.example/p.png', '/&#47;evil.example/p.png', '/a?x=1&y=2', 'data:image/png;base64,AA']) {
+    assert.doesNotMatch(sanitizeHtml(`<img src="${src}">`), /src=/, src);
+  }
+  assert.match(sanitizeHtml('<img src="/site/a-b_1.svg">'), /src="\/site\/a-b_1\.svg"/);
 });
-
+test('html section: links cannot point at another host by a trick', () => {
+  for (const h of ['//evil.example', '/\\evil.example', '/&#47;evil.example', '/&sol;evil.example', 'http://example.com', 'data:text/html,x', 'java\tscript:x']) {
+    assert.doesNotMatch(sanitizeHtml(`<a href="${h}">a</a>`), /href=/, h);
+  }
+});
+test('html section: style keeps a few properties and nothing that loads or covers the page', () => {
+  const bad = ['background:image-set("https://x.example/a" 1x)', 'background:url(/a)', 'position:fixed;inset:0;z-index:9', 'width:expression(alert(1))', 'color:red;background:-webkit-image-set(x)', 'padding:attr(x)'];
+  for (const st of bad) assert.doesNotMatch(sanitizeHtml(`<div style='${st}'>d</div>`), /image-set|url|position|inset|z-index|expression|attr/i, st);
+  assert.match(sanitizeHtml('<div style="color:rgb(1,2,3);gap:calc(1px + 2px);position:fixed">d</div>'), /style="color:rgb\(1,2,3\);gap:calc\(1px \+ 2px\)"/);
+});
+test('html section: ids need the s- prefix, so they cannot clash with the shop scripts', () => {
+  assert.doesNotMatch(sanitizeHtml('<div id="theme-css">a</div>'), /id=/);
+  assert.match(sanitizeHtml('<div id="s-how">a</div>'), /id="s-how"/);
+});
+test('html section: closes open tags, escapes stray angle brackets and copes with hostile input', () => {
+  assert.equal(sanitizeHtml('<div><p>a < b'), '<div><p>a &lt; b</p></div>');
+  const started = Date.now();
+  sanitizeHtml('<a ' + 'x="1" '.repeat(5000), 30000);
+  sanitizeHtml('<div'.repeat(10000) + '>' + '<p class="'.repeat(3000), 30000);
+  assert.ok(Date.now() - started < 1500);
+});

@@ -620,7 +620,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
   html: {
     type: 'html', name: 'Custom HTML', groups: ['home', 'page'], maxBlocks: 0,
     settings: [
-      { id: 'code', type: 'textarea', label: 'HTML', default: '', max: 30000, info: 'For a hand-built section. Only known tags are kept: no scripts, forms, iframes or event handlers, and images only from this site. Style it with the Custom CSS setting. Not in the default theme.' },
+      { id: 'code', type: 'textarea', label: 'HTML', default: '', max: 30000, info: 'For a hand-built section. Only the owner can change it. Only known tags are kept: no scripts, forms, iframes or event handlers, images only from paths on this site, and only a few style properties. Style it with the Custom CSS setting. Not in the default theme.' },
       scheme('scheme-1'),
     ],
   },
