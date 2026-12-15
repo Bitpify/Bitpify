@@ -533,15 +533,45 @@ function safeUrl(u) {
     }, function () { /* clipboard refused: the code stays selectable */ });
   });
 
-  // ── Code block tabs: show the panel of the tab that was pressed ──────────
-  document.addEventListener('click', function (e) {
-    var tab = e.target.closest && e.target.closest('[data-code-tab]');
-    if (!tab) return;
+  // ── Code block tabs: show the panel of the tab that was pressed (arrow keys, Home and End move between tabs) ──
+  function showCodeTab(tab) {
     var box = tab.closest('[data-code-tabs]');
     if (!box) return;
     var i = tab.getAttribute('data-code-tab');
-    box.querySelectorAll('[data-code-tab]').forEach(function (t) { t.setAttribute('aria-selected', t === tab ? 'true' : 'false'); });
+    box.querySelectorAll('[data-code-tab]').forEach(function (t) {
+      var on = t === tab;
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.tabIndex = on ? 0 : -1;
+    });
     box.querySelectorAll('[data-code-panel]').forEach(function (p) { p.hidden = p.getAttribute('data-code-panel') !== i; });
+  }
+  // Without script every panel is shown one under the other; with it, only the chosen one.
+  function setupCodeTabs() {
+    document.querySelectorAll('[data-code-tabs]:not(.live)').forEach(function (box) {
+      box.classList.add('live');
+      var first = Array.prototype.find.call(box.querySelectorAll('[data-code-tab]'), function (t) { return t.style.display !== 'none'; });
+      if (first) showCodeTab(first);
+    });
+  }
+  setupCodeTabs();
+  window.addEventListener('bitpify:rerender', setupCodeTabs);
+  document.addEventListener('click', function (e) {
+    var tab = e.target.closest && e.target.closest('[data-code-tab]');
+    if (tab) showCodeTab(tab);
+  });
+  document.addEventListener('keydown', function (e) {
+    var tab = e.target.closest && e.target.closest('[data-code-tab]');
+    if (!tab || e.altKey || e.ctrlKey || e.metaKey) return;
+    var all = Array.prototype.slice.call(tab.closest('[data-code-tabs]').querySelectorAll('[data-code-tab]'));
+    var at = all.indexOf(tab), to = -1;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') to = (at + 1) % all.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') to = (at - 1 + all.length) % all.length;
+    else if (e.key === 'Home') to = 0;
+    else if (e.key === 'End') to = all.length - 1;
+    if (to < 0) return;
+    e.preventDefault();
+    all[to].focus();
+    showCodeTab(all[to]);
   });
 
   // ── Video sections: YouTube and Vimeo load only after the visitor presses play ──
