@@ -53,6 +53,19 @@ const RATIO: Record<string, string> = { square: '1/1', portrait: '3/4', landscap
 const CO = '[data-page=checkout],[data-page=cart]';
 const THUMB: Record<string, string> = { rounded: '10px', square: '0', circle: '50%' };
 
+/** Light/dark switch (off by default): in the switched mode every other scheme takes the chosen scheme's colors.
+ * True when the switch is on and there is another scheme to switch to (the button is shown only then). */
+export const modeAvailable = (theme: Theme): boolean => !!theme.settings.mode_switch && theme.schemes.some((x) => x.id === theme.settings.alt_scheme) && theme.schemes.length > 1;
+
+function modeCss(theme: Theme): string {
+  if (!modeAvailable(theme)) return '';
+  const s = theme.settings;
+  const alt = theme.schemes.find((x) => x.id === s.alt_scheme)!;
+  const others = theme.schemes.filter((x) => x.id !== alt.id).map((x) => `html[data-mode=alt] .scheme-${x.id}`);
+  const body = schemeCss(alt).replace(`.scheme-${alt.id}{`, `${others.join(',')}{`);
+  return `${body}\n.t-mode{position:fixed;right:20px;bottom:20px;z-index:40;display:grid;place-items:center;width:44px;height:44px;padding:0;border:1px solid var(--border-2);border-radius:50%;background:var(--surface-2);color:var(--text);box-shadow:0 6px 20px rgba(0,0,0,.18);cursor:pointer}\n.t-mode:hover{background:var(--surface-3)}\n.t-mode svg{width:20px;height:20px}\n.t-mode .t-mode-sun{display:none}\nhtml[data-mode=alt] .t-mode .t-mode-sun{display:block}\nhtml[data-mode=alt] .t-mode .t-mode-moon{display:none}`;
+}
+
 /** Cart and checkout styling (theme setting group "Checkout"): only when the merchant turns it on. */
 function checkoutCss(theme: Theme): string {
   const s = theme.settings;
@@ -94,6 +107,7 @@ export function themeCss(theme: Theme): string {
   return [
     heading.faces, body.faces,
     theme.schemes.map(schemeCss).join(''),
+    modeCss(theme),
     `body.shop{${vars}}`,
     `.p-sold{${badge}}`,
     hover, cards,

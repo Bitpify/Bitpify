@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { defaultTheme } from "../src/theme/defaults.ts";
 import { normalizeTheme, safeUrl, sanitizeCss, SECTIONS, THEME_SETTINGS, LIMITS } from "../src/theme/schema.ts";
-import { themeCss, luminance, THEME_CSS } from "../src/theme/css.ts";
+import { themeCss, luminance, THEME_CSS, modeAvailable } from "../src/theme/css.ts";
 import { FONT_LIBRARY } from "../src/theme/fonts.ts";
 import { existsSync } from "node:fs";
 import { countParts } from "../src/theme/figures.ts";
@@ -502,4 +502,28 @@ test("hero command is optional, one line, capped, and empty by default", () => {
   const t2 = clone(base);
   t2.groups.home.unshift({ id: "h0", type: "hero", settings: { heading: "H" } } as any);
   assert.equal(normalizeTheme(t2, base).groups.home.find((x) => x.id === "h0")!.settings.command, "");
+});
+
+test("light/dark switch: off by default, and when on every other scheme takes the chosen scheme's colors", () => {
+  assert.doesNotMatch(themeCss(base), /data-mode=alt/);
+  assert.equal(base.settings.mode_switch, false);
+  const t = clone(base);
+  t.settings.mode_switch = true;
+  t.settings.alt_scheme = "scheme-1";
+  const css = themeCss(normalizeTheme(t, base));
+  const others = base.schemes.filter((x) => x.id !== "scheme-1");
+  assert.ok(others.length > 0);
+  for (const x of others) assert.match(css, new RegExp(`html\\[data-mode=alt\\] \\.scheme-${x.id}[,{]`));
+  assert.doesNotMatch(css, /html\[data-mode=alt\] \.scheme-scheme-1[,{]/);
+  assert.match(css, /\.t-mode\{position:fixed;right:20px;bottom:20px/);
+  assert.equal(modeAvailable(normalizeTheme(t, base)), true);
+  // With a single scheme there is nothing to switch to: no button, no CSS.
+  const one = clone(normalizeTheme(t, base));
+  one.schemes = one.schemes.slice(0, 1);
+  one.settings.alt_scheme = one.schemes[0].id;
+  assert.equal(modeAvailable(one), false);
+  assert.doesNotMatch(themeCss(one), /data-mode=alt/);
+  // A scheme that does not exist falls back to a real one.
+  t.settings.alt_scheme = "nope";
+  assert.ok(base.schemes.some((x) => x.id === normalizeTheme(t, base).settings.alt_scheme));
 });

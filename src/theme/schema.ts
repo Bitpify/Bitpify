@@ -124,6 +124,8 @@ export const THEME_SETTINGS: { id: string; name: string; settings: Setting[] }[]
   ] },
   { id: 'colors', name: 'Colors', settings: [
     { id: 'page_scheme', type: 'color_scheme', label: 'Page color scheme', default: 'scheme-1' },
+    { id: 'mode_switch', type: 'checkbox', label: 'Show a light/dark switch', default: false, info: 'A round button at the bottom right. Pressing it swaps the sections to the color scheme chosen below, and back (a separately styled cart and checkout keeps its own colors). Sections already on that scheme do not change, so pick one that differs from your page scheme. The visitor\'s choice is remembered in their browser. Off by default.' },
+    { id: 'alt_scheme', type: 'color_scheme', label: 'Color scheme of the switched mode', default: 'scheme-1' },
   ] },
   { id: 'typography', name: 'Typography', settings: [
     { id: 'h_headings', type: 'header', label: 'Headings' },
