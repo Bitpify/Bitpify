@@ -615,3 +615,11 @@ test('html section: a staff save keeps the stored HTML and CSS, and new HTML sec
   assert.equal(out.groups['page-x']![0]!.settings.code, '<p>moved</p>');
   assert.equal(out.groups.page![0]!.settings.code, '<p>moved</p>', 'a section that moves to another group keeps the stored code by id');
 });
+test('html section: it is only accepted in the home and page groups', () => {
+  const base = defaultTheme({ store_name: 'S', announcement: '', contact_email: 'a@example.com' } as any);
+  const node = { id: 'h1', type: 'html', settings: { code: '<p>x</p>', color_scheme: 'scheme-1' }, blocks: [] };
+  const t = normalizeTheme({ ...base, groups: { ...base.groups, header: [node], footer: [node], home: [node] } } as any, base);
+  assert.ok(!t.groups.header!.some((n) => n.type === 'html'), 'not in the header');
+  assert.ok(!t.groups.footer!.some((n) => n.type === 'html'), 'not in the footer');
+  assert.ok(t.groups.home!.some((n) => n.type === 'html' && n.settings.code === '<p>x</p>'));
+});
