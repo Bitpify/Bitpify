@@ -5,6 +5,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 ## Unreleased
 
 - **Code block tabs:** a code block section can now have up to six tabs (for example curl, Node and Python), each with its own Copy button, with arrow-key navigation. With no tabs it works as before.
+- **Hero command:** the hero can show one line of code, such as an install command, under its buttons with a Copy button. Empty by default.
 - An empty low-stock field now saves 5, the default, instead of 3.
 - The barcode hint no longer says digits only, which the shop never required.
 - The 1.5.0 notes are corrected: the UCP catalog does not carry backorder ship dates.

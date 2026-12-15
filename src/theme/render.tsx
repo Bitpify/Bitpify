@@ -485,6 +485,7 @@ const Hero: SectionFC = ({ n, ctx, index }) => {
               {s.label_2 ? <a class="btn btn-outline btn-lg" href={s.link_2 || '/'}>{s.label_2}</a> : null}
             </div>
           ) : null}
+          {s.command ? <div class="t-hero-cmd"><code>{s.command}</code><button type="button" class="t-copy" data-copy-code>{t('Copy')}</button></div> : null}
           {s.note ? <p class="t-hero-note">{s.note}</p> : null}
         </div>
         {media}

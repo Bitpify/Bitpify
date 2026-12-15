@@ -389,6 +389,10 @@ html:not(.js) .t-announce-items > :first-child{display:block}
 .t-code .t-wrap{max-width:min(var(--page-width),820px)}
 .t-code-box{position:relative;border:1px solid var(--border);border-radius:var(--container-radius);background:#09090b;color:#e4e4e7}
 .t-code-box pre{margin:0;padding:22px 24px;overflow-x:auto;font:14px/1.7 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.t-hero-cmd{position:relative;display:flex;align-items:center;gap:12px;max-width:100%;margin:18px 0 0;padding:6px 6px 6px 16px;border:1px solid var(--border);border-radius:var(--container-radius);background:#09090b;color:#e4e4e7;text-align:left}
+.t-hero-cmd code{min-width:0;overflow-x:auto;white-space:nowrap;font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.t-hero-cmd .t-copy{position:static;flex:none}
+.l-stacked .t-hero-cmd{margin-left:auto;margin-right:auto;width:fit-content}
 .t-copy{position:absolute;top:10px;right:10px;height:30px;padding:0 12px;border:1px solid #3f3f46;border-radius:8px;background:#18181b;color:#e4e4e7;font:600 12px var(--font);cursor:pointer}
 .t-copy:hover{background:#27272a}
 .t-code-tabs:not(.live) .t-code-tablist{display:none}
