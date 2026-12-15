@@ -396,6 +396,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
       { id: 'link_1', type: 'url', label: 'First button link', default: '/' },
       { id: 'label_2', type: 'text', label: 'Second button label', default: '', max: 40 },
       { id: 'link_2', type: 'url', label: 'Second button link', default: '' },
+      { id: 'command', type: 'text', label: 'Command with a Copy button', default: '', max: 160, info: 'One line of code, such as an install command, shown under the buttons with a Copy button. Leave empty to hide it.' },
       { id: 'note', type: 'text', label: 'Small print under the buttons', default: '', max: 120 },
       { id: 'image', type: 'image', label: 'Screenshot or image' },
       { id: 'image_alt', type: 'text', label: 'Image description (alt text)', max: 140 },

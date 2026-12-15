@@ -490,3 +490,16 @@ test("code block tabs are optional: up to six, each with a name and code", () =>
   assert.equal(o.settings.code, "npm install");
   assert.equal(o.blocks?.length ?? 0, 0);
 });
+
+test("hero command is optional, one line, capped, and empty by default", () => {
+  const def = SECTIONS.hero.settings.find((x) => x.id === "command")!;
+  assert.equal((def as any).default, "");
+  const t = clone(base);
+  t.groups.home.unshift({ id: "hc", type: "hero", settings: { heading: "H", command: `npm install\nmore ${"x".repeat(300)}` } } as any);
+  const h = normalizeTheme(t, base).groups.home.find((x) => x.id === "hc")!;
+  assert.ok(h.settings.command.length <= 160, "capped at 160");
+  assert.doesNotMatch(h.settings.command, /\n/, "one line");
+  const t2 = clone(base);
+  t2.groups.home.unshift({ id: "h0", type: "hero", settings: { heading: "H" } } as any);
+  assert.equal(normalizeTheme(t2, base).groups.home.find((x) => x.id === "h0")!.settings.command, "");
+});
