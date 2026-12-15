@@ -502,6 +502,8 @@ test("hero command is optional, one line, capped, and empty by default", () => {
   const t2 = clone(base);
   t2.groups.home.unshift({ id: "h0", type: "hero", settings: { heading: "H" } } as any);
   assert.equal(normalizeTheme(t2, base).groups.home.find((x) => x.id === "h0")!.settings.command, "");
+});
+
 test("light/dark switch: off by default, and when on every other scheme takes the chosen scheme's colors", () => {
   assert.doesNotMatch(themeCss(base), /data-mode=alt/);
   assert.equal(base.settings.mode_switch, false);
