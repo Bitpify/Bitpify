@@ -280,6 +280,8 @@ export const uk: Record<string, string> = {
   "No collections yet": "Колекцій ще немає",
   "No email? Check spam, or {link}.": "Немає листа? Перевірте спам або {link}.",
   "No features": "Немає переваг",
+  "No HTML": "Немає HTML",
+  "Add the markup in the editor.": "Додайте код у редакторі.",
   "No items": "Немає товарів",
   "No orders here": "Тут немає замовлень",
   "No orders yet": "Замовлень ще немає",

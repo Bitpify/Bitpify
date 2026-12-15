@@ -4,6 +4,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Custom HTML section:** a theme can include a section of hand-written HTML, cleaned on every render by an allow-list (known tags and attributes only; no scripts, forms, iframes, event handlers or outside images). It can carry the hooks of the shop's own tabs and scrolling row. Styled with the theme's Custom CSS. Not in the default theme.
 - **Feature grid: scrolling row and filter buttons:** the feature grid has a new layout, one scrolling row with arrows, and an optional row of filter buttons built from a new *Tag* on each feature. It holds up to 12 features (was 9). Off by default; without script every feature is shown.
 - **Code block tabs:** a code block section can now have up to six tabs (for example curl, Node and Python), each with its own Copy button, with arrow-key navigation. With no tabs it works as before.
 - **Hero command:** the hero can show one line of code, such as an install command, under its buttons with a Copy button. Empty by default.

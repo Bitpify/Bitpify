@@ -617,6 +617,13 @@ export const SECTIONS: Record<string, SectionSchema> = {
       { id: 'code', type: 'textarea', label: 'Code', default: '', max: 2000, info: 'Add tabs to show several versions of the code (for example one per language). A tab needs a name and code to appear. With no tabs that appear, the Code field above is shown.' },
     ] }],
   },
+  html: {
+    type: 'html', name: 'Custom HTML', groups: ['home', 'page'], maxBlocks: 0,
+    settings: [
+      { id: 'code', type: 'textarea', label: 'HTML', default: '', max: 30000, info: 'For a hand-built section. Only known tags are kept: no scripts, forms, iframes or event handlers, and images only from this site. Style it with the Custom CSS setting. Not in the default theme.' },
+      scheme('scheme-1'),
+    ],
+  },
   'product-recommendations': {
     type: 'product-recommendations', name: 'Product recommendations', groups: ['product'], limit: 1,
     settings: [

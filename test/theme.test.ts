@@ -9,6 +9,7 @@ import { themeCss, luminance, THEME_CSS, modeAvailable } from "../src/theme/css.
 import { FONT_LIBRARY } from "../src/theme/fonts.ts";
 import { existsSync } from "node:fs";
 import { countParts } from "../src/theme/figures.ts";
+import { sanitizeHtml } from "../src/theme/html.ts";
 
 const settings = { store_name: "Example Mint", announcement: "", contact_email: "shop@example.com" };
 const base = defaultTheme(settings);
@@ -551,3 +552,21 @@ test("feature grid filter buttons have their own class and leave the showcase ch
   assert.doesNotMatch(THEME_CSS, /\.t-chip\{height:34px/);
   assert.doesNotMatch(THEME_CSS, /\.t-chip\[aria-pressed/);
 });
+
+test('html section: keeps safe markup and the hooks of the shop scripts', () => {
+    const out = sanitizeHtml('<div class="a" style="color:red"><a href="/x">x</a><svg viewBox="0 0 2 2"><path d="M0 0"/></svg><div data-code-tabs><button data-code-tab="0">t</button></div></div>');
+    assert.match(out, /<div class="a" style="color:red">/);
+    assert.match(out, /<a href="\/x">x<\/a>/);
+    assert.match(out, /viewBox="0 0 2 2"/);
+    assert.match(out, /data-code-tab="0"/);
+});
+test('html section: drops scripts, handlers, forms, bad links and style tricks', () => {
+    const out = sanitizeHtml('<script>alert(1)</script><img src="https://evil.example/x.png" onerror="alert(1)"><a href="javascript:alert(1)" onclick="x()">a</a><form action="/x"><input name="a"></form><div style="background:url(https://evil.example/x)">d</div><iframe src="/x"></iframe><!-- c --><style>*{}</style>');
+    assert.doesNotMatch(out, /script|alert|onerror|onclick|javascript|<form|<input|iframe|evil\.example|<style|--/i);
+    assert.match(out, /<a>a<\/a>/);
+    assert.match(out, /<div>d<\/div>/);
+});
+test('html section: closes open tags and escapes stray angle brackets', () => {
+    assert.equal(sanitizeHtml('<div><p>a < b'), '<div><p>a &lt; b</p></div>');
+});
+
