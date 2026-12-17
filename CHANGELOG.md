@@ -23,6 +23,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 - Storefront pages without the bot check now enforce Trusted Types: the browser refuses HTML written from strings there.
 - Docs site: `css-what` is pinned to 8.1.0 or later, which closes three advisories in a build-time dependency. The shop does not use it.
 - Docs site: animated walkthroughs of invoicing, shipping, price rules, languages, the theme editor and analytics, with a still picture for visitors who reduce motion.
+- CI: `github/codeql-action` `init` and `analyze` moved to 4.39.6 together, and Dependabot now proposes them in one pull request. Separate bumps failed, because both steps must run the same version.
 
 ## 1.5.0 — 2026-12-14
 
