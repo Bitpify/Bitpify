@@ -240,17 +240,17 @@ export const AdminLayout: FC<{
 
 /**
  * Every settings page sits in this: a list of the sections the person can open on the left (a collapsible list
- * above the page on phones), the page itself on the right. The index shows the list with descriptions instead.
+ * above the page on phones), the page itself on the right. The index also shows each section with its description.
  */
 export const SettingsShell: FC<{ items: readonly (readonly [string, string, string])[]; current: string; children?: Child }> = ({ items, current, children }) => {
   const here = items.find(([k]) => k === current);
   const links = items.map(([k, t]) => (
-    <li><a href={`/admin/settings/${k}`} class={k === current ? 'on' : ''} aria-current={k === current ? 'page' : undefined}>{t}</a></li>
+    <li><a href={`/admin/settings/${k}`} class={k === current ? 'on' : undefined} aria-current={k === current ? 'page' : undefined}>{t}</a></li>
   ));
   return (
     <div class="set-shell">
       <nav class="set-list" aria-label="Settings sections"><ul>{links}</ul></nav>
-      {here ? <details class="set-pick"><summary>{here[1]}</summary><ul>{links}</ul></details> : null}
+      {here ? <details class="set-pick"><summary aria-label={`Settings sections, current: ${here[1]}`}>{here[1]}</summary><ul>{links}</ul></details> : null}
       <div class="set-content">{children}</div>
     </div>
   );

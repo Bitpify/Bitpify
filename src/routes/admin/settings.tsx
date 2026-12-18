@@ -49,7 +49,7 @@ const r = new Hono<AppEnv>();
 
 r.get('/', (c) =>
   render(c, 'Settings', 'settings', (
-    <div class="page-narrow set-index">
+    <div class="page-narrow">
       <PageHeader title="Settings" />
       <div class="card card-flush">
         {visibleSettings(c.var.admin!).map(([k, t, d], i) => (

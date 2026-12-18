@@ -5088,6 +5088,7 @@ console.log('Setup cards');
   await admin.post(`/admin/settings/staff/${samId2}`, { perm: ['settings'] });
   x = await staff.get('/admin/settings/general');
   ok(x.text.includes('href="/admin/settings/limits"') && !x.text.includes('href="/admin/settings/shipping"') && !x.text.includes('href="/admin/settings/webhooks"'), 'settings: staff see only the sections they can open');
+  ok((await staff.get('/admin/settings/webhooks')).status === 403 && (await staff.get('/admin/settings/shipping')).status === 403, 'settings: staff cannot open a section they have no permission for');
   await admin.post(`/admin/settings/staff/${samId2}`, { perm: ['orders'] });
 }
 
