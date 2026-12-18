@@ -31,6 +31,9 @@ import { bumpHtmlCache } from '../../core/htmlCacheVersion';
 import type { Child } from 'hono/jsx';
 import { BREACHED_MESSAGE, passwordBreached } from '../../lib/pwned';
 import { mailConfigured, resetEmail, securityNoticeEmail, sendMail } from '../../lib/mail';
+import { pendingSetupCards } from '../../lib/setupCards';
+import { SetupCards } from '../../views/setupCards';
+import { saveSettings } from '../../lib/settings';
 import { btcpayReady } from '../../lib/autoInvoice';
 import { getCookie, setCookie } from 'hono/cookie';
 import { randomToken, sha256Hex } from '../../lib/crypto';
@@ -549,6 +552,13 @@ function AreaChart({ points, fmt, label }: { points: { day: string; v: number }[
   );
 }
 
+// Turns the home-page setup cards off. Not listed in lib/permissions.ts on purpose: unknown paths are owner-only.
+// The cross-origin check that every admin POST passes (sameOrigin) is the CSRF defence.
+admin.post('/setup-cards/hide', async (c) => {
+  await saveSettings(c.env.DB, { setup_cards: 0 });
+  return c.redirect('/admin', 303);
+});
+
 admin.get('/', async (c) => {
   const s = c.var.settings;
   const db = c.env.DB;
@@ -603,6 +613,7 @@ admin.get('/', async (c) => {
     [seeStock, '/admin/stock', low.length, out ? `low on stock (${out} sold out)` : 'low on stock', 'tag'],
   ];
   const open = tasks.filter(([ok, , n]) => ok && n > 0);
+  const setup = await pendingSetupCards(db, c.env, s, me); // [] without a query unless setup_cards is on
   return render(c, 'Home', 'home', (
     <div class="page dash">
       <PageHeader title={`Good ${h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'}, ${me.name || 'boss'}`}>
@@ -617,6 +628,7 @@ admin.get('/', async (c) => {
       {!mailConfigured(c.env) ? (
         <Banner tone="warn" title="Email is not set up.">Invoices, confirmations and password resets are not being sent. <a href="/admin/settings/notifications">Set up email</a></Banner>
       ) : null}
+      {setup.length ? <SetupCards storeName={s.store_name} cards={setup} canHide={me.role === 'owner'} /> : null}
       {rep ? (
         <section class="card dash-card" aria-label="Store performance">
           <div class="dash-metrics" role="tablist">
