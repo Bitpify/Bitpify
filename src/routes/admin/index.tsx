@@ -31,10 +31,13 @@ import { bumpHtmlCache } from '../../core/htmlCacheVersion';
 import type { Child } from 'hono/jsx';
 import { BREACHED_MESSAGE, passwordBreached } from '../../lib/pwned';
 import { mailConfigured, resetEmail, securityNoticeEmail, sendMail } from '../../lib/mail';
+import { pendingSetupCards } from '../../lib/setupCards';
+import { SetupCards } from '../../views/setupCards';
+import { saveSettings } from '../../lib/settings';
 import { btcpayReady } from '../../lib/autoInvoice';
 import { getCookie, setCookie } from 'hono/cookie';
 import { randomToken, sha256Hex } from '../../lib/crypto';
-import { like, logAccess, OrderTable, render } from './common';
+import { like, logActivity, logAccess, OrderTable, render } from './common';
 import { analyticsReport, RANGES, type RangeId } from '../../lib/analytics';
 import orders from './orders';
 import checkoutsAdmin from './checkouts';
@@ -99,7 +102,7 @@ admin.use('*', async (c, next) => {
   await next();
   // A request refused by the permission check (401, 403) ran nothing, so it keeps the cache. Any other status still
   // bumps: a handler that failed part-way may have written something.
-  if (c.req.method === 'GET' || c.req.method === 'HEAD' || !c.var.admin || c.res.status === 401 || c.res.status === 403 || c.req.path.startsWith('/admin/theme/frame') || c.req.path === '/admin/theme/draft') return;
+  if (c.req.method === 'GET' || c.req.method === 'HEAD' || !c.var.admin || c.res.status === 401 || c.res.status === 403 || c.req.path.startsWith('/admin/theme/frame') || c.req.path === '/admin/theme/draft' || c.req.path === '/admin/setup-cards/hide') return;
   await bumpHtmlCache(c.env.DB).catch(() => console.error('storefront cache version not bumped'));
 });
 // Admin amounts show in BTC at the shop's current rate (views/ui.tsx <Amount>).
@@ -549,6 +552,15 @@ function AreaChart({ points, fmt, label }: { points: { day: string; v: number }[
   );
 }
 
+// Turns the home-page setup cards off. Not listed in lib/permissions.ts on purpose: unknown paths are owner-only.
+// A private admin setting: it changes nothing public, so the storefront cache keeps its version (see the skip list above).
+// The cross-origin check that every admin POST passes (sameOrigin) is the CSRF defence.
+admin.post('/setup-cards/hide', async (c) => {
+  await saveSettings(c.env.DB, { setup_cards: 0 });
+  await logActivity(c, 'Setup cards hidden');
+  return c.redirect('/admin', 303);
+});
+
 admin.get('/', async (c) => {
   const s = c.var.settings;
   const db = c.env.DB;
@@ -603,6 +615,7 @@ admin.get('/', async (c) => {
     [seeStock, '/admin/stock', low.length, out ? `low on stock (${out} sold out)` : 'low on stock', 'tag'],
   ];
   const open = tasks.filter(([ok, , n]) => ok && n > 0);
+  const setup = await pendingSetupCards(db, c.env, s, me); // [] without a query unless setup_cards is on
   return render(c, 'Home', 'home', (
     <div class="page dash">
       <PageHeader title={`Good ${h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'}, ${me.name || 'boss'}`}>
@@ -614,9 +627,10 @@ admin.get('/', async (c) => {
       {c.var.settings.storefront_lock ? (
         <Banner tone="info" title="Your online store is password protected.">Only people with the password can see it. <a href="/admin/theme/preferences">Change in Preferences</a></Banner>
       ) : null}
-      {!mailConfigured(c.env) ? (
+      {!mailConfigured(c.env) && !setup.some((x) => x.id === 'email') ? (
         <Banner tone="warn" title="Email is not set up.">Invoices, confirmations and password resets are not being sent. <a href="/admin/settings/notifications">Set up email</a></Banner>
       ) : null}
+      {setup.length ? <SetupCards storeName={s.store_name} cards={setup} canHide={me.role === 'owner'} /> : null}
       {rep ? (
         <section class="card dash-card" aria-label="Store performance">
           <div class="dash-metrics" role="tablist">
