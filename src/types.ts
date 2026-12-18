@@ -32,6 +32,12 @@ export interface Env {
   STORE_SUSPENDED?: string;
   /** Set by whoever deploys the store; reported by /health. Free text such as a release number or commit. */
   CORE_VERSION?: string;
+  /** Managed hosting plan limits (lib/limits.ts, docs/managed-hosting.md). Off unless set. */
+  MEDIA_QUOTA_MB?: string;
+  IMAGE_MAX_MB?: string;
+  IMAGE_UPLOAD_MAX_PX?: string;
+  IMAGE_RESIZE_ON_SERVE?: string;
+  MAX_STAFF?: string;
   /** "1" = no Cloudflare Access in front of /admin (managed hosting): the Bitpify sign-in is the only gate. Ignored while CF_ACCESS_* are set. */
   ADMIN_WITHOUT_ACCESS?: string;
   MAIL_FROM: string;

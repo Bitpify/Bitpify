@@ -67,11 +67,6 @@ export async function verifyClaimToken(secret: string | undefined, token: string
 }
 
 /**
- * Two-step sign-in for every staff member. The owner can switch it on in
- * Settings; a managed host switches it on with ADMIN_REQUIRE_2FA=1, and then
- * the owner cannot switch it off.
- */
-/**
  * Shown while two-step sign-in is required and the staff member has neither a passkey nor an authenticator app.
  * The link jumps to the passkey section of Settings → Users and permissions; the authenticator app is right under it.
  */
@@ -80,6 +75,11 @@ export const TWO_STEP_NOTICE = {
   cta: { label: 'Set it up', href: '/admin/settings/staff#st-passkeys' },
 } as const;
 
+/**
+ * Two-step sign-in for every staff member. The owner can switch it on in
+ * Settings; a managed host switches it on with ADMIN_REQUIRE_2FA=1, and then
+ * the owner cannot switch it off.
+ */
 export function twoStepRequired(env: { ADMIN_REQUIRE_2FA?: string }, settings: { require_staff_2fa?: number | boolean }): boolean {
   return env.ADMIN_REQUIRE_2FA === '1' || !!settings.require_staff_2fa;
 }

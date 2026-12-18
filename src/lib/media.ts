@@ -10,6 +10,7 @@
 import type { Context } from 'hono';
 import type { AppEnv } from '../types';
 import { pickFormat, snapWidth } from '../core/images';
+import { formatMb, imageMaxBytes, quotaRefusal, resizeOnServe, uploadMaxPx } from './limits';
 
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_IMAGES_PER_PRODUCT = 12;
@@ -46,13 +47,46 @@ export const mediaConfigured = (env: AppEnv['Bindings']) => !!env.MEDIA;
  */
 export async function storeImage(env: AppEnv['Bindings'], prefix: string, file: File): Promise<{ ref: string } | { error: string }> {
   if (!env.MEDIA) return { error: 'Photo uploads need an R2 bucket bound as MEDIA (see wrangler.example.toml).' };
-  if (file.size > MAX_IMAGE_BYTES) return { error: `${file.name || 'A file'} is over 8 MB.` };
+  const maxBytes = imageMaxBytes(env, MAX_IMAGE_BYTES);
+  if (file.size > maxBytes) return { error: `${file.name || 'A file'} is over ${formatMb(maxBytes)}.` };
   const bytes = new Uint8Array(await file.arrayBuffer());
   const ext = sniffImage(bytes);
   if (!ext) return { error: `${file.name || 'A file'} is not a PNG, JPEG, WebP, GIF or AVIF image.` };
-  const key = `${prefix}/${randomHex()}.${ext}`;
-  await env.MEDIA.put(key, bytes, { httpMetadata: { contentType: TYPES[ext], cacheControl: 'public, max-age=31536000, immutable' } });
+  const shrunk = await shrinkOnUpload(env, bytes, ext);
+  const out = shrunk ?? { bytes, ext };
+  const full = await quotaRefusal(env, out.bytes.byteLength);
+  if (full) return { error: full };
+  const key = `${prefix}/${randomHex()}.${out.ext}`;
+  await env.MEDIA.put(key, out.bytes, { httpMetadata: { contentType: TYPES[out.ext], cacheControl: 'public, max-age=31536000, immutable' } });
   return { ref: `media:${key}` };
+}
+
+/** An animated GIF, WebP (an ANIM chunk) or AVIF sequence (brand avis): resizing would keep only its first frame. */
+function animated(bytes: Uint8Array, ext: ImageExt): boolean {
+  if (ext === 'gif') return true;
+  const head = String.fromCharCode(...bytes.subarray(0, Math.min(bytes.length, 4096)));
+  if (ext === 'webp') return head.includes('ANIM');
+  if (ext === 'avif') return head.slice(8, 12) === 'avis';
+  return false;
+}
+
+/**
+ * With IMAGE_UPLOAD_MAX_PX set and an IMAGES binding, a photo is resized once, here, to that longest side and kept
+ * as WebP: one transformation per upload instead of one per size and format each month at view time. Animated
+ * images keep their animation and are stored as sent. Null when nothing was done (off, no binding, failed, or no smaller).
+ */
+async function shrinkOnUpload(env: AppEnv['Bindings'], bytes: Uint8Array, ext: ImageExt): Promise<{ bytes: Uint8Array; ext: ImageExt } | null> {
+  const px = uploadMaxPx(env);
+  if (!px || !env.IMAGES || animated(bytes, ext)) return null;
+  try {
+    const result = await env.IMAGES.input(new Blob([bytes]).stream()).transform({ width: px, height: px, fit: 'scale-down' }).output({ format: 'image/webp', quality: 82 });
+    const out = new Uint8Array(await new Response(result.image()).arrayBuffer());
+    return out.byteLength > 0 && out.byteLength < bytes.byteLength ? { bytes: out, ext: 'webp' } : null;
+  } catch (e) {
+    // Odd file or Images allowance used up: keep the original, within the size cap.
+    console.warn('photo resize at upload failed; the original is kept', e instanceof Error ? e.message.slice(0, 120) : 'error');
+    return null;
+  }
 }
 
 export const storeProductImage = (env: AppEnv['Bindings'], slug: string, file: File) => storeImage(env, `products/${slug}`, file);
@@ -63,6 +97,8 @@ export async function storeFont(env: AppEnv['Bindings'], file: File): Promise<{ 
   if (file.size > MAX_FONT_BYTES) return { error: `${file.name || 'The font'} is over 2 MB.` };
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (bytes.length < 48 || String.fromCharCode(...bytes.slice(0, 4)) !== 'wOF2') return { error: `${file.name || 'The file'} is not a WOFF2 font.` };
+  const full = await quotaRefusal(env, bytes.byteLength);
+  if (full) return { error: full };
   const key = `fonts/${randomHex()}.woff2`;
   await env.MEDIA.put(key, bytes, { httpMetadata: { contentType: TYPES.woff2, cacheControl: 'public, max-age=31536000, immutable' } });
   return { ref: `media:${key}` };
@@ -95,7 +131,7 @@ export async function serveMedia(c: Context<AppEnv>): Promise<Response> {
     'x-content-type-options': 'nosniff',
   };
   const width = ext === 'woff2' ? null : snapWidth(c.req.query('w'));
-  if (width && c.env.IMAGES) {
+  if (width && c.env.IMAGES && resizeOnServe(c.env)) {
     const format = pickFormat(c.req.header('accept'), ext);
     const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
     const cacheKey = new Request(`${new URL(c.req.url).origin}/media/${key}?w=${width}&f=${format === 'original' ? ext : format.slice(6)}`);

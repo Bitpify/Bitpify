@@ -4,6 +4,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Plan limits for hosts** (managed hosting, all off unless set): total storage for photos, theme images, fonts and files (`MEDIA_QUOTA_MB`), a lower photo size cap (`IMAGE_MAX_MB`), resizing each photo once at upload to WebP (`IMAGE_UPLOAD_MAX_PX`) instead of per request (`IMAGE_RESIZE_ON_SERVE=off`), and the number of staff accounts (`MAX_STAFF`). A refused upload says how much is used and how much it needs. Self-hosted shops are unchanged.
 - When two-step sign-in is required and you have not set it up yet, the red notice now has a **Set it up** link that jumps to the passkey section (the authenticator app is right under it), instead of leaving you to scroll down Settings → Users and permissions.
 - **Custom HTML section:** a theme can include a section of hand-written HTML, cleaned on every render by an allow-list (known tags and attributes only; no scripts, forms, iframes or event handlers; images only from the site's own paths; a short list of style properties). Only the owner can save it, like Custom CSS. It can carry the hooks of the shop's own tabs and scrolling row. Not in the default theme.
 - **Feature grid: scrolling row and filter buttons:** the feature grid has a new layout, one scrolling row with arrows, and an optional row of filter buttons built from a new *Tag* on each feature. It holds up to 12 features (was 9). Off by default; without script every feature is shown.
