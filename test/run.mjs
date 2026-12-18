@@ -3767,7 +3767,15 @@ console.log('Orders menu, drafts and abandoned checkouts');
   ok(ox.text.includes('href="/admin/orders/drafts" class="nav-sub"') && ox.text.includes('href="/admin/orders/abandoned" class="nav-sub"'), 'Orders has Drafts and Abandoned checkouts under it, shown once Orders is open');
   const dx = await admin.get('/admin/orders/drafts');
   ok(dx.text.includes('href="/admin/orders/drafts" class="nav-sub on"') && dx.text.includes('href="/admin/orders/abandoned" class="nav-sub"'), 'the Orders sub-items stay shown on Drafts');
-  ok(/href="\/admin\/subscriptions" class=""><svg/.test(x.text) && x.text.indexOf('href="/admin/subscriptions"') > x.text.indexOf('href="/admin/products"'), 'Subscriptions is its own menu item, below Products');
+  const navHas = (html, href, cls) => html.includes(`href="${href}" class="${cls}"`);
+  ok(!['/admin/subscriptions', '/admin/collections', '/admin/gift-cards', '/admin/redirects', '/admin/theme/preferences']
+    .some((h) => (x.text.split('<aside class="adm-side">')[1] ?? '').split('</aside>')[0].includes(`href="${h}"`)), 'Home: closed sections hide their sub-items');
+  ok(navHas(ox.text, '/admin/subscriptions', 'nav-sub') && x.text.indexOf('>Marketing<') > x.text.indexOf('>Customers<') && x.text.indexOf('>Content<') > x.text.indexOf('>Discounts<') && x.text.indexOf('>Sales channels<') > x.text.indexOf('>Analytics<'), 'menu groups: Subscriptions under Orders; Marketing, Discounts, Content, Analytics, then Sales channels');
+  for (const [path, parent, child] of [['/admin/subscriptions', '/admin/orders/drafts', '/admin/subscriptions'], ['/admin/collections', '/admin/stock', '/admin/collections'], ['/admin/stock', '/admin/products/reviews', '/admin/stock'], ['/admin/pages', '/admin/blog', '/admin/pages'], ['/admin/blog', '/admin/redirects', '/admin/blog'], ['/admin/theme', '/admin/theme/preferences', '/admin/theme']]) {
+    const pg = await admin.get(path);
+    ok(pg.status === 200 && navHas(pg.text, child, 'nav-sub on') && pg.text.includes(`href="${parent}" class="nav-sub"`), `${path} opens its section and highlights its own item`);
+  }
+  ok(navHas((await admin.get('/admin/newsletter')).text, '/admin/newsletter', 'on'), 'Marketing is highlighted on the email page');
   // Drafts: orders staff created, not invoiced yet.
   await admin.post('/admin/orders/new', { [`qty_${WHITE}`]: '1', name: 'Draft Buyer', email: 'draft-buyer@example.com', country: 'Germany', next: 'request' });
   const draftId = one("SELECT o.id FROM orders o JOIN cms_order_meta m ON m.order_id = o.id WHERE m.source = 'admin' AND o.status = 'reserved' ORDER BY o.created_at DESC LIMIT 1")?.id;

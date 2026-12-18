@@ -9,6 +9,7 @@ import type { Admin, Customer, OrderView, Settings } from '../types';
 import { CSS, SHOP_CSS } from './css';
 import { fulfillmentBadge, paymentBadge } from '../lib/orders';
 import { canOpen } from '../lib/permissions';
+import { visibleNav } from '../lib/adminNav';
 import { FAVICON_URL, FOOTER_NOTE, LOGO_URL, NAV_LINKS, PAY_INFO_PATH, shopLink } from '../core/store';
 import { BITPIFY_FAVICON, BITPIFY_LOGO_DARK_SVG, BITPIFY_MARK_SVG } from './brand';
 import type { Theme } from '../theme/schema';
@@ -162,33 +163,6 @@ const Head: FC<{ title: string }> = ({ title }) => (
 
 // Tiny progressive-enhancement script: clickable rows, mobile nav, confirm prompts, variant rows.
 
-export const navItems = [
-  { href: '/admin', icon: 'home', label: 'Home', key: 'home' },
-  { href: '/admin/orders', icon: 'orders', label: 'Orders', key: 'orders' },
-  { href: '/admin/orders/drafts', icon: 'orders', label: 'Drafts', key: 'drafts', sub: 'orders' },
-  { href: '/admin/orders/abandoned', icon: 'orders', label: 'Abandoned checkouts', key: 'abandoned', sub: 'orders' },
-  { href: '/admin/orders/issues', icon: 'orders', label: 'Payment issues', key: 'issues', sub: 'orders' },
-  { href: '/admin/products', icon: 'bag', label: 'Products', key: 'products' },
-  { href: '/admin/products/reviews', icon: 'bag', label: 'Reviews', key: 'reviews', sub: 'products' },
-  { href: '/admin/collections', icon: 'grid', label: 'Collections', key: 'collections' },
-  { href: '/admin/stock', icon: 'tag', label: 'Inventory', key: 'stock' },
-  { href: '/admin/subscriptions', icon: 'repeat', label: 'Subscriptions', key: 'subscriptions' },
-  { href: '/admin/discounts', icon: 'percent', label: 'Discounts', key: 'discounts' },
-  { href: '/admin/analytics', icon: 'chart', label: 'Analytics', key: 'analytics' },
-  { href: '/admin/customers', icon: 'users', label: 'Customers', key: 'customers' },
-  { href: '/admin/newsletter', icon: 'mail', label: 'Email', key: 'newsletter' },
-];
-
-
-/**
- * Sub-items show only inside their section: Drafts and Abandoned checkouts
- * when Orders (or one of them) is open.
- */
-const navOpen = (n: (typeof navItems)[number], active: string) =>
-  !('sub' in n) || active === n.sub || navItems.some((x) => 'sub' in x && x.sub === n.sub && x.key === active);
-/** Online store's sub-items: shown while one of its pages is open. */
-const STORE_KEYS = new Set(['theme', 'blog', 'pages', 'redirects', 'preferences']);
-
 /** Name of the open-source CMS this admin will ship as. */
 export const PoweredBy: FC = () => (
   <p class="powered-by"><span class="powered-mark" aria-hidden="true">{raw(BITPIFY_MARK_SVG)}</span>{t('Powered by')} <strong>Bitpify</strong></p>
@@ -203,8 +177,6 @@ export const AdminLayout: FC<{
   counts?: { toFulfill: number };
   children?: Child;
 }> = ({ title, active, admin, settings, flash, counts, children }) => {
-  // Without Online store itself, its sub-items are the only way in: keep them shown.
-  const storeOpen = STORE_KEYS.has(active) || !canOpen(admin, '/admin/theme');
   return (
   <>
     {raw('<!DOCTYPE html>')}
@@ -235,21 +207,16 @@ export const AdminLayout: FC<{
           </header>
           <aside class="adm-side">
             <nav class="nav">
-              {navItems.filter((n) => canOpen(admin, n.href) && navOpen(n, active)).map((n) => (
-                <a href={n.href} class={`${'sub' in n ? 'nav-sub' : ''}${active === n.key ? ' on' : ''}`.trim()}>
-                  {'sub' in n ? null : <Icon name={n.icon} />}
-                  {n.label}
-                  {n.key === 'orders' && counts?.toFulfill ? <span class="count">{counts.toFulfill}</span> : null}
-                </a>
+              {visibleNav(admin, active, settings).map((n) => (
+                <>
+                  {n.sep ? <div class="nav-sep">{n.sep}</div> : null}
+                  <a href={n.href} class={`${n.sub ? 'nav-sub' : ''}${active === n.key ? ' on' : ''}`.trim()}>
+                    {n.sub ? null : <Icon name={n.icon} />}
+                    {n.label}
+                    {n.key === 'orders' && counts?.toFulfill ? <span class="count">{counts.toFulfill}</span> : null}
+                  </a>
+                </>
               ))}
-              {canOpen(admin, '/admin/theme') || canOpen(admin, '/admin/pages') ? <div class="nav-sep">Sales channels</div> : null}
-              {canOpen(admin, '/admin/theme') ? <a href="/admin/theme" class={active === 'theme' ? 'on' : ''}><Icon name="store" />Online store</a> : null}
-              {storeOpen ? <>
-                {canOpen(admin, '/admin/blog') ? <a href="/admin/blog" class={`nav-sub${active === 'blog' ? ' on' : ''}`}>Blog posts</a> : null}
-                {canOpen(admin, '/admin/pages') ? <a href="/admin/pages" class={`nav-sub${active === 'pages' ? ' on' : ''}`}>Pages</a> : null}
-                {canOpen(admin, '/admin/redirects') ? <a href="/admin/redirects" class={`nav-sub${active === 'redirects' ? ' on' : ''}`}>Redirects</a> : null}
-                {canOpen(admin, '/admin/theme/preferences') ? <a href="/admin/theme/preferences" class={`nav-sub${active === 'preferences' ? ' on' : ''}`}>Preferences</a> : null}
-              </> : null}
             </nav>
             <nav class="nav" style="margin-top:auto">
               <a href="/admin/settings" class={active === 'settings' ? 'on' : ''}><Icon name="gear" />Settings</a>

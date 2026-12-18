@@ -44,7 +44,7 @@ export const GiftCardRow = ({ g, back }: { g: GiftCard; back: string }) => {
 r.get('/', async (c) => {
   const q = str(c.req.query('q'), 30).replace(/[\s-]/g, '').toUpperCase().slice(-4);
   const [cards, owed] = await Promise.all([listCards(c.env.DB, q), outstandingGiftCards(c.env.DB)]);
-  return render(c, 'Gift cards', 'customers', (
+  return render(c, 'Gift cards', 'giftcards', (
     <div class="page-narrow">
       <PageHeader title="Gift cards" sub={`Outstanding: ${money(owed)}`} />
       <form class="toolbar" method="get" action="/admin/gift-cards"><input type="search" name="q" value={q} placeholder="Last 4 characters of a code" aria-label="Last 4 characters of a code" /></form>

@@ -222,7 +222,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
 .adm-search input{height:34px;padding-left:34px;background:var(--surface);border-color:var(--border)}
 .adm-search svg{position:absolute;left:10px;top:9px;width:16px;height:16px;color:var(--text-3)}
 .avatar{width:30px;height:30px;border-radius:8px;background:var(--surface-3);display:grid;place-items:center;font-weight:700;font-size:12px;color:var(--accent)}
-.adm-side{grid-area:side;background:var(--bg-2);border-right:1px solid var(--border);align-self:start;padding:12px 10px;position:sticky;top:56px;height:calc(100vh - 56px);display:flex;flex-direction:column}
+.adm-side{grid-area:side;background:var(--bg-2);border-right:1px solid var(--border);align-self:start;padding:12px 10px;position:sticky;top:56px;height:calc(100vh - 56px);display:flex;flex-direction:column;overflow-y:auto}
 .nav a{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;color:var(--text-2);font-weight:550;font-size:13.5px;margin-bottom:1px}
 .nav a svg{width:18px;height:18px;flex:none}
 .nav a:hover{background:var(--surface-2);color:var(--text)}
