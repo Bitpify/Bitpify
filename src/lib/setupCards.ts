@@ -2,7 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 import type { Admin, AppEnv, Settings } from '../types';
-import { DEFAULT_SETTINGS } from './settings';
+import { STORE_NAME } from '../core/store';
 import { canOpen } from './permissions';
 import { mailConfigured } from './mail';
 import { btcpayReady } from './autoInvoice';
@@ -59,7 +59,7 @@ export async function pendingSetupCards(
     product, design, shipping,
     payments: btcpayReady(env),
     email: mailConfigured(env),
-    details: s.store_name.trim() !== '' && s.store_name !== DEFAULT_SETTINGS.store_name && s.contact_email.trim() !== '',
+    details: s.store_name.trim() !== '' && s.store_name.trim().toLowerCase() !== STORE_NAME.trim().toLowerCase() && s.contact_email.trim() !== '',
   };
   return cards.filter((x) => !done[x.id]);
 }

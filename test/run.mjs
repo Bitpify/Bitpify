@@ -5055,12 +5055,19 @@ console.log('Setup cards');
   ok(!(await admin.get('/admin')).text.includes('Set shipping rates'), 'setup cards: no shipping card when the shop sells only digital goods');
   setting('sells', 'physical,digital');
   ok((await admin.get('/admin')).text.includes('Set shipping rates'), 'setup cards: …but shipping stays when it sells physical goods too');
+  x = await staff.get('/admin');
+  ok(x.status === 200 && !x.text.includes('Add a product') && !x.text.includes('Hide setup'), 'setup cards: staff without access to a page do not see its card, and see no Hide link');
+  ok((await staff.post('/admin/setup-cards/hide', {})).status === 403 && one("SELECT value FROM cms_settings WHERE key = 'setup_cards'").value === '1', 'setup cards: a non-owner cannot hide the section');
+  ok((await admin.get('/admin')).text.includes('Hide setup'), 'setup cards: the owner sees Hide setup');
+  const cacheBefore = one("SELECT value FROM cms_settings WHERE key = 'html_cache_version'")?.value;
   x = await new Browser().post('/admin/setup-cards/hide', {});
   ok(x.loc === '/admin/login' && one("SELECT value FROM cms_settings WHERE key = 'setup_cards'").value === '1', 'setup cards: hide needs a signed-in admin');
   x = await admin.post('/admin/setup-cards/hide', {}, { origin: 'https://evil.example' });
   ok(x.status === 403 && one("SELECT value FROM cms_settings WHERE key = 'setup_cards'").value === '1', 'setup cards: hide refuses a cross-origin request');
   x = await admin.post('/admin/setup-cards/hide', {});
   ok(x.loc === '/admin' && one("SELECT value FROM cms_settings WHERE key = 'setup_cards'").value === '0' && !(await admin.get('/admin')).text.includes('class="setup"'), 'setup cards: Hide setup turns the section off');
+  ok(one("SELECT COUNT(*) n FROM cms_activity WHERE what = 'Setup cards hidden'").n === 1, 'setup cards: Hide writes an activity entry');
+  ok(one("SELECT value FROM cms_settings WHERE key = 'html_cache_version'")?.value === cacheBefore, 'setup cards: Hide leaves the storefront cache alone');
   unset('setup_cards'); unset('sells');
 }
 

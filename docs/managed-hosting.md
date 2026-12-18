@@ -74,7 +74,7 @@ Two rows in `cms_settings` (no migration; both off or empty by default) let a ho
 
 | Key | Value | What it does |
 |---|---|---|
-| `setup_cards` | `1` | Shows "Let's set up <store name>" above the admin home page: up to six cards, each linking to the page that does the job. A card is hidden once done (a product exists, the theme was published once, payments connected, a shipping rate exists, email sending set up, a store name other than the default plus a contact email). The section disappears when every card is done, or when the owner presses **Hide setup**, which sets the value to `0`. Staff only see cards for pages they can open. |
+| `setup_cards` | `1` | Shows "Let's set up <store name>" above the admin home page: up to six cards, each linking to the page that does the job. A card is hidden once done (a product exists, the theme was published once, payments connected, a shipping rate exists, email sending set up, a store name other than the default plus a contact email). The section disappears when every card is done, or when the owner presses **Hide setup**, which sets the value to `0`. After that only the host can bring the cards back, by setting `setup_cards` to `1` again; the owner has no switch for it. Staff only see cards for pages they can open. |
 | `sells` | comma list of `physical`, `digital`, `subscriptions` | Empty means `physical`. Without `physical` the shipping card is left out, and `subscriptions` changes the product card's wording. |
 
 With `setup_cards` off the home page runs no extra query.

@@ -163,6 +163,8 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
 .dash-tasks{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
 .dash-task{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);font-size:13.5px}
 .dash-task:hover{border-color:var(--border-2);background:var(--surface-2)}
+.dash-task svg{width:16px;height:16px;color:var(--text-2)}
+.dash-task.done svg{color:var(--ok)}
 .setup{margin:0 0 20px}
 .setup-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px}
 .setup-head h2{margin:0;font-size:17px}
@@ -173,8 +175,6 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
 .setup-ico{color:var(--accent)}
 @media(max-width:1000px){.setup-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:640px){.setup-grid{grid-template-columns:1fr}}
-.dash-task svg{width:16px;height:16px;color:var(--text-2)}
-.dash-task.done svg{color:var(--ok)}
 .tabs .tab-n{display:inline-block;min-width:18px;padding:0 6px;margin-left:4px;border-radius:9px;background:var(--surface-2);color:var(--text-2);font-size:11.5px;text-align:center}
 .tabs a:hover{color:var(--text);background:var(--surface-2)}
 .tabs a.on{color:var(--text);border-bottom-color:var(--accent)}
