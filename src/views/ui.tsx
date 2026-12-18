@@ -9,6 +9,7 @@ import type { Admin, Customer, OrderView, Settings } from '../types';
 import { CSS, SHOP_CSS } from './css';
 import { fulfillmentBadge, paymentBadge } from '../lib/orders';
 import { canOpen } from '../lib/permissions';
+import { visibleNav } from '../lib/adminNav';
 import { FAVICON_URL, FOOTER_NOTE, LOGO_URL, NAV_LINKS, PAY_INFO_PATH, shopLink } from '../core/store';
 import { BITPIFY_FAVICON, BITPIFY_LOGO_DARK_SVG, BITPIFY_MARK_SVG } from './brand';
 import type { Theme } from '../theme/schema';
@@ -162,61 +163,6 @@ const Head: FC<{ title: string }> = ({ title }) => (
 
 // Tiny progressive-enhancement script: clickable rows, mobile nav, confirm prompts, variant rows.
 
-type NavItem = { href: string; icon: string; label: string; key: string; sub?: string; sep?: string };
-
-/**
- * The side menu. Items with `sub` sit under the parent whose key they name and
- * show only while that section is open. "Content" has no page of its own: it
- * opens the first of its pages the signed-in person may open. `sep` puts a small
- * label above an item.
- */
-export const navItems: NavItem[] = [
-  { href: '/admin', icon: 'home', label: 'Home', key: 'home' },
-  { href: '/admin/orders', icon: 'orders', label: 'Orders', key: 'orders' },
-  { href: '/admin/orders/drafts', icon: 'orders', label: 'Drafts', key: 'drafts', sub: 'orders' },
-  { href: '/admin/orders/abandoned', icon: 'orders', label: 'Abandoned checkouts', key: 'abandoned', sub: 'orders' },
-  { href: '/admin/orders/issues', icon: 'orders', label: 'Payment issues', key: 'issues', sub: 'orders' },
-  { href: '/admin/subscriptions', icon: 'repeat', label: 'Subscriptions', key: 'subscriptions', sub: 'orders' },
-  { href: '/admin/products', icon: 'bag', label: 'Products', key: 'products' },
-  { href: '/admin/collections', icon: 'grid', label: 'Collections', key: 'collections', sub: 'products' },
-  { href: '/admin/stock', icon: 'tag', label: 'Inventory', key: 'stock', sub: 'products' },
-  { href: '/admin/products/reviews', icon: 'bag', label: 'Reviews', key: 'reviews', sub: 'products' },
-  { href: '/admin/gift-cards', icon: 'tag', label: 'Gift cards', key: 'giftcards', sub: 'products' },
-  { href: '/admin/customers', icon: 'users', label: 'Customers', key: 'customers' },
-  { href: '/admin/newsletter', icon: 'mail', label: 'Marketing', key: 'newsletter' },
-  { href: '/admin/discounts', icon: 'percent', label: 'Discounts', key: 'discounts' },
-  { href: '/admin/pages', icon: 'grid', label: 'Content', key: 'content' },
-  { href: '/admin/pages', icon: 'grid', label: 'Pages', key: 'pages', sub: 'content' },
-  { href: '/admin/blog', icon: 'grid', label: 'Blog posts', key: 'blog', sub: 'content' },
-  { href: '/admin/redirects', icon: 'grid', label: 'Redirects', key: 'redirects', sub: 'content' },
-  { href: '/admin/analytics', icon: 'chart', label: 'Analytics', key: 'analytics' },
-  { href: '/admin/theme', icon: 'store', label: 'Online store', key: 'store', sep: 'Sales channels' },
-  { href: '/admin/theme', icon: 'store', label: 'Themes', key: 'theme', sub: 'store' },
-  { href: '/admin/theme/preferences', icon: 'store', label: 'Preferences', key: 'preferences', sub: 'store' },
-];
-
-const subsOf = (parent: string) => navItems.filter((x) => x.sub === parent);
-
-/** The links to show for this person on this page. */
-export const visibleNav = (admin: Pick<Admin, 'role' | 'permissions'>, active: string): NavItem[] => {
-  const parentOf = (n: NavItem) => navItems.find((x) => x.key === n.sub)!;
-  // A parent they cannot open still lets them reach the children they can open.
-  const parentOpens = (p: NavItem) => (p.key === 'content' ? subsOf(p.key).some((x) => canOpen(admin, x.href)) : canOpen(admin, p.href));
-  // Parents with no page of their own point at the first child that opens.
-  const href = (n: NavItem) => (n.key === 'content' ? subsOf('content').find((x) => canOpen(admin, x.href))?.href ?? n.href : n.href);
-  const list = navItems
-    .filter((n) => {
-      if (!n.sub) return parentOpens(n);
-      if (!canOpen(admin, n.href)) return false;
-      const open = active === n.sub || subsOf(n.sub).some((x) => x.key === active);
-      return open || !parentOpens(parentOf(n));
-    })
-    .map((n) => ({ ...n, href: href(n) }));
-  // If the parent that carries a label is hidden, its first visible child carries it.
-  const labelled = navItems.filter((n) => n.sep);
-  for (const l of labelled) if (!list.some((n) => n.key === l.key)) { const first = list.find((n) => n.sub === l.key); if (first) first.sep = l.sep; }
-  return list;
-};
 /** Name of the open-source CMS this admin will ship as. */
 export const PoweredBy: FC = () => (
   <p class="powered-by"><span class="powered-mark" aria-hidden="true">{raw(BITPIFY_MARK_SVG)}</span>{t('Powered by')} <strong>Bitpify</strong></p>
@@ -261,7 +207,7 @@ export const AdminLayout: FC<{
           </header>
           <aside class="adm-side">
             <nav class="nav">
-              {visibleNav(admin, active).map((n) => (
+              {visibleNav(admin, active, settings).map((n) => (
                 <>
                   {n.sep ? <div class="nav-sep">{n.sep}</div> : null}
                   <a href={n.href} class={`${n.sub ? 'nav-sub' : ''}${active === n.key ? ' on' : ''}`.trim()}>
