@@ -84,6 +84,12 @@ test("photos are resized once at upload and kept as WebP, or kept as sent when t
   assert.equal([...media.objects.values()][0].byteLength, 500);
   const kept = await storeImage({ MEDIA: media, IMAGES: images(true), IMAGE_UPLOAD_MAX_PX: "1600" } as never, "products/x", file(png(5000)));
   assert.match((kept as { ref: string }).ref, /\.png$/);
+  const webp = (anim: boolean) => { const b = new Uint8Array(5000); const t = new TextEncoder(); b.set(t.encode("RIFF"), 0); b.set(t.encode("WEBPVP8X"), 8); if (anim) b.set(t.encode("ANIM"), 30); return new File([b], "a.webp", { type: "image/webp" }); };
+  const animatedKept = await storeImage({ MEDIA: media, IMAGES: images(false), IMAGE_UPLOAD_MAX_PX: "1600" } as never, "products/x", webp(true));
+  assert.equal((animatedKept as { ref: string }).ref.endsWith(".webp") && [...media.objects.values()].pop()!.byteLength, 5000, "an animated WebP is stored as sent");
+  const still = await storeImage({ MEDIA: media, IMAGES: images(false), IMAGE_UPLOAD_MAX_PX: "1600" } as never, "products/x", webp(false));
+  assert.equal([...media.objects.values()].pop()!.byteLength, 500, "a still WebP is resized");
+  assert.ok((still as { ref: string }).ref);
   const off = await storeImage({ MEDIA: media, IMAGES: images(false) } as never, "products/x", file(png(5000)));
   assert.match((off as { ref: string }).ref, /\.png$/, "off unless IMAGE_UPLOAD_MAX_PX is set");
 });

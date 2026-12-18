@@ -61,20 +61,31 @@ export async function storeImage(env: AppEnv['Bindings'], prefix: string, file: 
   return { ref: `media:${key}` };
 }
 
+/** An animated GIF, WebP (an ANIM chunk) or AVIF sequence (brand avis): resizing would keep only its first frame. */
+function animated(bytes: Uint8Array, ext: ImageExt): boolean {
+  if (ext === 'gif') return true;
+  const head = String.fromCharCode(...bytes.subarray(0, Math.min(bytes.length, 4096)));
+  if (ext === 'webp') return head.includes('ANIM');
+  if (ext === 'avif') return head.slice(8, 12) === 'avis';
+  return false;
+}
+
 /**
  * With IMAGE_UPLOAD_MAX_PX set and an IMAGES binding, a photo is resized once, here, to that longest side and kept
- * as WebP: one transformation per upload instead of one per size and format each month at view time. GIFs keep
- * their animation and are stored as sent. Null when nothing was done (off, no binding, failed, or no smaller).
+ * as WebP: one transformation per upload instead of one per size and format each month at view time. Animated
+ * images keep their animation and are stored as sent. Null when nothing was done (off, no binding, failed, or no smaller).
  */
 async function shrinkOnUpload(env: AppEnv['Bindings'], bytes: Uint8Array, ext: ImageExt): Promise<{ bytes: Uint8Array; ext: ImageExt } | null> {
   const px = uploadMaxPx(env);
-  if (!px || !env.IMAGES || ext === 'gif') return null;
+  if (!px || !env.IMAGES || animated(bytes, ext)) return null;
   try {
     const result = await env.IMAGES.input(new Blob([bytes]).stream()).transform({ width: px, height: px, fit: 'scale-down' }).output({ format: 'image/webp', quality: 82 });
     const out = new Uint8Array(await new Response(result.image()).arrayBuffer());
     return out.byteLength > 0 && out.byteLength < bytes.byteLength ? { bytes: out, ext: 'webp' } : null;
-  } catch {
-    return null; // Odd file or Images allowance used up: keep the original, within the size cap.
+  } catch (e) {
+    // Odd file or Images allowance used up: keep the original, within the size cap.
+    console.warn('photo resize at upload failed; the original is kept', e instanceof Error ? e.message.slice(0, 120) : 'error');
+    return null;
   }
 }
 

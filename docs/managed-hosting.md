@@ -8,9 +8,9 @@ For a host that runs one store per merchant without giving them a Cloudflare acc
 | `ADMIN_REQUIRE_2FA=1` | var | Every staff member, the owner included, needs a passkey or an authenticator app before anything else opens. The owner cannot switch it off in Settings → Staff. |
 | `STORE_SUSPENDED=1` | var | Suspends the store: see "Suspending a store" below. |
 | `CORE_VERSION` | var | Free text the host sets at deploy time (a release or commit); `/health` reports it. |
-| `MEDIA_QUOTA_MB` | var | Plan limit: total storage for photos, theme images, fonts and downloadable files, in MB. An upload that would pass it is refused with the numbers. |
+| `MEDIA_QUOTA_MB` | var | Plan limit: total storage for photos, theme images, fonts and downloadable files, in MB. An upload that would pass it is refused with the numbers. Approximate: uploads that arrive at the same moment are each checked against the same total, so the limit can be passed by a few uploads at most. Each upload lists the bucket (one R2 list call per 1,000 objects). |
 | `IMAGE_MAX_MB` | var | Plan limit: largest photo upload, 1 to 8 MB (core's own cap is 8). |
-| `IMAGE_UPLOAD_MAX_PX` | var | With an `IMAGES` binding: each photo is resized once at upload to this longest side (320 to 4096) and stored as WebP. GIFs are kept as sent. |
+| `IMAGE_UPLOAD_MAX_PX` | var | With an `IMAGES` binding: each photo is resized once at upload to this longest side (320 to 4096) and stored as WebP. Animated images (GIF, animated WebP, AVIF sequences) are kept as sent. |
 | `IMAGE_RESIZE_ON_SERVE=off` | var | Photos are served as stored, never resized per request. Each per-request size and format is a separate Images transformation every month, shared by every store in the account; with resizing at upload, this keeps the count to one per upload. |
 | `MAX_STAFF` | var | Plan limit: staff accounts the owner may add besides themselves (`0` = owner only). |
 | `ADMIN_CLAIM_SECRET` | secret, 32+ characters | Turns on the owner claim link below. Different for every store. Without it, `/admin/claim` accepts nothing. |
