@@ -7,16 +7,18 @@ import type { AppEnv, OrderView } from '../../types';
 import { invoiceTotal } from '../../lib/orders';
 import { fmtDate, money, relTime } from '../../lib/util';
 import { splitTagList } from '../../core/orderTags';
-import { AdminLayout, EmptyState, FulBadge, PayBadge, Amount } from '../../views/ui';
+import { AdminLayout, SettingsShell, EmptyState, FulBadge, PayBadge, Amount } from '../../views/ui';
 import { confirmedRecently } from '../../lib/auth';
+import { settingsKeyOf, visibleSettings } from '../../lib/settingsNav';
 
 export async function render(c: Context<AppEnv>, title: string, active: string, body: any) {
   const r = await c.env.DB.prepare(
     "SELECT COUNT(*) AS n FROM orders WHERE status IN ('reserved','paid')",
   ).first<{ n: number }>();
+  const admin = c.var.admin!;
   return c.html(
-    <AdminLayout title={title} active={active} admin={c.var.admin!} settings={c.var.settings} flash={c.var.flash} counts={{ toFulfill: r?.n ?? 0 }}>
-      {body}
+    <AdminLayout title={title} active={active} admin={admin} settings={c.var.settings} flash={c.var.flash} counts={{ toFulfill: r?.n ?? 0 }}>
+      {active === 'settings' ? <SettingsShell items={visibleSettings(admin)} current={settingsKeyOf(c.req.path)}>{body}</SettingsShell> : body}
     </AdminLayout>,
   );
 }

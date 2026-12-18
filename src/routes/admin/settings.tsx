@@ -3,6 +3,7 @@
 
 /** @jsxImportSource hono/jsx */
 import { maxStaff } from '../../lib/limits';
+import { visibleSettings } from '../../lib/settingsNav';
 import { MAX_TIP_PERCENTS, parseTipPercents, TIP_PERCENT_RANGE, tipSettings } from '../../core/pwyw';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
@@ -46,33 +47,12 @@ import { INDEX_CHECK, shopLink } from '../../core/store';
 
 const r = new Hono<AppEnv>();
 
-const SECTIONS = [
-  ['general', 'Store details', 'Name, contact email, search description, time zone, low-stock alerts'],
-  ['limits', 'Order limits', 'How much one buyer can hold before paying'],
-  ['shipping', 'Shipping and delivery', 'Shipping zones, rates and carriers'],
-  ['taxes', 'Taxes and duties', 'VAT rates by country, and whether prices include it'],
-  ['checkout', 'Payments', 'Payment terms: confirmations, invoice window, reminders; BTCPay connection'],
-  ['checkout-text', 'Checkout', 'Optional checkbox and the "Why shop with us" points'],
-  ['reviews', 'Product reviews', 'Reviews with verified buyers, and the review request email'],
-  ['store-credit', 'Store credit', 'Balances customers can pay with, and what is outstanding'],
-  ['gift-cards', 'Gift cards', 'Sell codes that pay at checkout, and what is outstanding'],
-  ['notifications', 'Notifications', 'Email, Telegram, live tracking'],
-  ['emails', 'Email templates', 'Reword the order emails buyers receive'],
-  ['webhooks', 'Webhooks', 'Send order events to your own systems'],
-  ['api', 'API access', 'Tokens for your own programs: products, stock and orders'],
-  ['custom-fields', 'Custom fields', 'Extra fields of your own on products and collections'],
-  ['policies', 'Policies', 'Refund, privacy, terms, shipping and contact pages'],
-  ['privacy', 'Privacy & data', 'What is deleted when, order-request expiry, data access log'],
-  ['activity', 'Activity log', 'Who changed products, discounts, shipping and the theme'],
-  ['staff', 'Users and permissions', 'Staff accounts, what they can open, your sign-in and password'],
-];
-
 r.get('/', (c) =>
   render(c, 'Settings', 'settings', (
     <div class="page-narrow">
       <PageHeader title="Settings" />
       <div class="card card-flush">
-        {SECTIONS.filter(([k]) => canOpen(c.var.admin!, `/admin/settings/${k}`)).map(([k, t, d], i) => (
+        {visibleSettings(c.var.admin!).map(([k, t, d], i) => (
           <a href={`/admin/settings/${k}`} class="spread" style={`padding:14px 16px;color:var(--text);${i ? 'border-top:1px solid var(--border)' : ''}`}>
             <div><div class="fw-6">{t}</div><div class="muted">{d}</div></div>
             <span class="muted">›</span>

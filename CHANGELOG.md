@@ -4,6 +4,8 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Settings: a list of sections on the left.** Every settings page now shows all the sections you can open in a column on the left, with the current one highlighted (on phones, a collapsible list above the page). Users and permissions moved up the list, and no address or permission changed.
+
 - **Setup cards on the admin home** (off unless the `setup_cards` setting is `1`): a "Set up your store" section with up to six cards (add a product, choose the design, connect payments, set shipping rates, set up email, store details). A card disappears once its job is done, the section hides itself when all are done, and the owner can turn it off with **Hide setup**. The `sells` setting (`physical`, `digital`, `subscriptions`, comma-separated; empty = physical) orders the cards and drops the shipping card for a digital-only shop. No migration; see docs/managed-hosting.md.
 - **Side menu regrouped:** Subscriptions now sit under Orders; Collections, Inventory, Reviews and Gift cards under Products; Pages, Blog posts and Redirects under a new Content entry; and Themes and Preferences under Online store. Email is now called Marketing. No page or address changed.
 - **Plan limits for hosts** (managed hosting, all off unless set): total storage for photos, theme images, fonts and files (`MEDIA_QUOTA_MB`), a lower photo size cap (`IMAGE_MAX_MB`), resizing each photo once at upload to WebP (`IMAGE_UPLOAD_MAX_PX`) instead of per request (`IMAGE_RESIZE_ON_SERVE=off`), and the number of staff accounts (`MAX_STAFF`). A refused upload says how much is used and how much it needs. Self-hosted shops are unchanged.

@@ -5079,6 +5079,19 @@ console.log('Setup cards');
   unset('setup_cards'); unset('sells');
 }
 
+// Settings: a list of sections beside every settings page.
+{
+  const samId2 = one("SELECT id FROM cms_admins WHERE email = 'staff@example.com'").id;
+  let x = await admin.get('/admin/settings/limits');
+  ok(x.text.includes('class="set-list"') && /<a href="\/admin\/settings\/limits" class="on" aria-current="page">Order limits<\/a>/.test(x.text) && x.text.includes('href="/admin/settings/staff"'), 'settings: a page lists the sections, the current one highlighted');
+  ok((await admin.get('/admin/settings')).text.includes('set-list'), 'settings: the index has the list too');
+  await admin.post(`/admin/settings/staff/${samId2}`, { perm: ['settings'] });
+  x = await staff.get('/admin/settings/general');
+  ok(x.text.includes('href="/admin/settings/limits"') && !x.text.includes('href="/admin/settings/shipping"') && !x.text.includes('href="/admin/settings/webhooks"'), 'settings: staff see only the sections they can open');
+  ok((await staff.get('/admin/settings/webhooks')).status === 403 && (await staff.get('/admin/settings/shipping')).status === 403, 'settings: staff cannot open a section they have no permission for');
+  await admin.post(`/admin/settings/staff/${samId2}`, { perm: ['orders'] });
+}
+
 // Exit only once stdout has drained: in CI stdout is a pipe, and process.exit() right after a large
 // console.log cut the report at the pipe buffer (64 KiB), hiding the summary and every later ✘ line.
 process.stdout.write(`${out.join('\n')}\n\n${pass} passed, ${fail} failed\n`, () => process.exit(fail ? 1 : 0));
