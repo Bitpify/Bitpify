@@ -4,6 +4,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- When two-step sign-in is required and you have not set it up yet, the red notice now has a **Set it up** link that jumps to the passkey section (the authenticator app is right under it), instead of leaving you to scroll down Settings → Users and permissions.
 - **Custom HTML section:** a theme can include a section of hand-written HTML, cleaned on every render by an allow-list (known tags and attributes only; no scripts, forms, iframes or event handlers; images only from the site's own paths; a short list of style properties). Only the owner can save it, like Custom CSS. It can carry the hooks of the shop's own tabs and scrolling row. Not in the default theme.
 - **Feature grid: scrolling row and filter buttons:** the feature grid has a new layout, one scrolling row with arrows, and an optional row of filter buttons built from a new *Tag* on each feature. It holds up to 12 features (was 9). Off by default; without script every feature is shown.
 - **Code block tabs:** a code block section can now have up to six tabs (for example curl, Node and Python), each with its own Copy button, with arrow-key navigation. With no tabs it works as before.

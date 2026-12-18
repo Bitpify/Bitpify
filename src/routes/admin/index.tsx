@@ -23,7 +23,7 @@ import { hasTotp, recoveryLeft, useRecoveryCode, verifyTotpLogin } from '../../l
 import { raw } from 'hono/html';
 import { DUMMY_HASH, hashPassword, needsRehash, newId, timingSafeEqual, verifyPassword } from '../../lib/crypto';
 import { isLocalDev } from '../../lib/devmode';
-import { claimEnabled, twoStepRequired, verifyClaimToken } from '../../lib/managed';
+import { claimEnabled, TWO_STEP_NOTICE, twoStepRequired, verifyClaimToken } from '../../lib/managed';
 import { isEmail, money, now, publicUrl, SHOP_TZ, str } from '../../lib/util';
 import { Amount, amountText, AuthLayout, Banner, Flash, Icon, PageHeader, ProductBadge } from '../../views/ui';
 import { getBtcRate, setDisplayRate } from '../../lib/btcRate';
@@ -502,7 +502,7 @@ admin.use('*', async (c, next) => {
   if (p === '/admin/settings/staff' || p === '/admin/logout' || p.startsWith('/admin/settings/passkeys') || p.startsWith('/admin/settings/totp') || p === '/admin/settings/staff/password' || p === '/admin/settings/staff/policy') return next();
   const me = c.var.admin!;
   if ((await countPasskeys(c.env.DB, me.id)) || (await hasTotp(c.env.DB, me.id))) return next();
-  flash(c, 'err', 'The owner requires two-step sign-in. Add a passkey or an authenticator app to continue.');
+  flash(c, 'err', TWO_STEP_NOTICE.msg, { cta: TWO_STEP_NOTICE.cta });
   return c.redirect('/admin/settings/staff', 303);
 });
 

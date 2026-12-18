@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { claimEnabled, mintClaimToken, twoStepRequired, verifyClaimToken } from "../src/lib/managed.ts";
+import { readFileSync } from "node:fs";
+import { claimEnabled, mintClaimToken, TWO_STEP_NOTICE, twoStepRequired, verifyClaimToken } from "../src/lib/managed.ts";
 
 const SECRET = "unit-claim-secret-0123456789-abcdefghij";
 const NOW = 1_800_000_000_000;
@@ -106,4 +107,12 @@ test("the admin, health, images and paid downloads stay open while suspended", a
 test("robots.txt tells crawlers to stay away while suspended", async () => {
   const r = await ask({ STORE_SUSPENDED: "1" }, "/robots.txt");
   assert.deepEqual([r.status, await r.text()], [200, "User-agent: *\nDisallow: /\n"]);
+});
+
+test("the two-step notice links to the passkey section, which exists", () => {
+  const [path, anchor] = TWO_STEP_NOTICE.cta.href.split("#");
+  assert.equal(path, "/admin/settings/staff");
+  const settings = readFileSync(new URL("../src/routes/admin/settings.tsx", import.meta.url), "utf8");
+  assert.match(settings, new RegExp(`id="${anchor}"`));
+  assert.match(settings, /id="st-totp"/);
 });
