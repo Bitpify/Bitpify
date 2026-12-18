@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { maxStaff } from '../../lib/limits';
 import { MAX_TIP_PERCENTS, parseTipPercents, TIP_PERCENT_RANGE, tipSettings } from '../../core/pwyw';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
@@ -1263,6 +1264,14 @@ r.post('/staff/add', async (c) => {
   const email = str(f.email, 254).toLowerCase();
   const pw = String(f.password || '');
   if (!isEmail(email) || pw.length < 12) { flash(c, 'err', 'Valid email and 12+ character password required.'); return c.redirect('/admin/settings/staff', 303); }
+  const cap = maxStaff(c.env);
+  if (cap !== null) {
+    const n = (await c.env.DB.prepare("SELECT COUNT(*) AS n FROM cms_admins WHERE role != 'owner'").first<{ n: number }>())?.n ?? 0;
+    if (n >= cap) {
+      flash(c, 'err', cap === 0 ? 'Your plan does not include staff accounts. Move to a larger plan to add staff.' : `Your plan includes ${cap} staff account${cap === 1 ? '' : 's'}, and all are in use. Remove one, or move to a larger plan.`);
+      return c.redirect('/admin/settings/staff', 303);
+    }
+  }
   const perms = serializePermissions(formPermissions(f));
   try {
     const id = newId();

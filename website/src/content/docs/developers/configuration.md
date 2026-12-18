@@ -38,6 +38,7 @@ These go in `[vars]`. They are not secret.
 | `SETUP_AFTER_DEPLOY` | `1` lets the shop start before its address, sender and Turnstile keys are set. The deploy button sets it. |
 | `CORE_VERSION` | Optional. The version the shop reports at `/health`. |
 | `STORE_SUSPENDED` | `1` closes the shop to visitors. The admin stays open. |
+| `MEDIA_QUOTA_MB`, `IMAGE_MAX_MB`, `IMAGE_UPLOAD_MAX_PX`, `IMAGE_RESIZE_ON_SERVE`, `MAX_STAFF` | Optional plan limits for hosts: storage, photo size, resizing once at upload, and staff accounts. See `docs/managed-hosting.md`. |
 
 Do not set `DEV` in `wrangler.toml`.
 

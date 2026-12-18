@@ -17,6 +17,7 @@
  * GET /download/<order>/<file>?t=<signed token>, which checks the order's
  * access on every request.
  */
+import { quotaRefusal } from './limits';
 import type { Context } from 'hono';
 import type { AppEnv, Env, OrderLine, OrderView, Settings } from '../types';
 import {
@@ -48,6 +49,8 @@ export async function storeFile(
   if (!env.MEDIA) return { error: 'File uploads need an R2 bucket bound as MEDIA (see wrangler.example.toml).' };
   if (!Number.isFinite(size) || size <= 0) return { error: 'The file is empty.' };
   if (size > MAX_FILE_BYTES) return { error: `A file can be up to ${MAX_FILE_BYTES / 1024 / 1024} MB.` };
+  const full = await quotaRefusal(env, size);
+  if (full) return { error: full };
   const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM product_files WHERE product_slug = ?1').bind(slug).first<{ n: number }>();
   if ((count?.n ?? 0) >= MAX_FILES_PER_PRODUCT) return { error: `A product can have ${MAX_FILES_PER_PRODUCT} files.` };
   const id = randomId();

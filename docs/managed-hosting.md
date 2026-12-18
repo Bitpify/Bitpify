@@ -1,6 +1,6 @@
 # Running Bitpify for other merchants (managed hosting)
 
-For a host that runs one store per merchant without giving them a Cloudflare account. A store set up this way has no Cloudflare Access in front of `/admin`, so the Bitpify sign-in is the only gate. These switches make that safe and make the first sign-in easy. All are off unless the host sets them.
+For a host that runs one store per merchant without giving them a Cloudflare account. A store set up this way has no Cloudflare Access in front of `/admin`, so the Bitpify sign-in is the only gate. These switches make that safe and make the first sign-in easy. All are off unless the host sets them. A plan limit that is set but not a valid number counts as the strictest value, so a typo never lifts a limit.
 
 | Name | Kind | What it does |
 |---|---|---|
@@ -8,6 +8,11 @@ For a host that runs one store per merchant without giving them a Cloudflare acc
 | `ADMIN_REQUIRE_2FA=1` | var | Every staff member, the owner included, needs a passkey or an authenticator app before anything else opens. The owner cannot switch it off in Settings → Staff. |
 | `STORE_SUSPENDED=1` | var | Suspends the store: see "Suspending a store" below. |
 | `CORE_VERSION` | var | Free text the host sets at deploy time (a release or commit); `/health` reports it. |
+| `MEDIA_QUOTA_MB` | var | Plan limit: total storage for photos, theme images, fonts and downloadable files, in MB. An upload that would pass it is refused with the numbers. |
+| `IMAGE_MAX_MB` | var | Plan limit: largest photo upload, 1 to 8 MB (core's own cap is 8). |
+| `IMAGE_UPLOAD_MAX_PX` | var | With an `IMAGES` binding: each photo is resized once at upload to this longest side (320 to 4096) and stored as WebP. GIFs are kept as sent. |
+| `IMAGE_RESIZE_ON_SERVE=off` | var | Photos are served as stored, never resized per request. Each per-request size and format is a separate Images transformation every month, shared by every store in the account; with resizing at upload, this keeps the count to one per upload. |
+| `MAX_STAFF` | var | Plan limit: staff accounts the owner may add besides themselves (`0` = owner only). |
 | `ADMIN_CLAIM_SECRET` | secret, 32+ characters | Turns on the owner claim link below. Different for every store. Without it, `/admin/claim` accepts nothing. |
 
 ## The owner claim link
