@@ -18,6 +18,11 @@ updates:
       default-days: 7
   - package-ecosystem: github-actions
     directory: /
+    # CodeQL fails when init and analyze run different versions, so they move together.
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
     schedule:
       interval: weekly
     cooldown:
