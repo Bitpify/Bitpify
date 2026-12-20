@@ -4,6 +4,8 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Docs:** the README screenshots, the README hero and four docs-site walkthroughs (sending an invoice, shipping an order, analytics, price breaks) show the new admin look. Same file names, so no page changes. The theme editor, storefront and languages pictures are unchanged, as those screens did not change.
+
 - **New admin look.** The admin now sits on a white panel with rounded corners inside a dark frame. The side menu holds the logo, search, the sections, Settings and the store; the top bar keeps View store and your account. Buttons are near-black and white, tables and cards are lighter, and the setup cards on Home show their pictures in a tile under a centered heading. Bitcoin orange marks the open section, counts, charts and keyboard focus. The sign-in pages show a white card on the dark frame. Only the admin stylesheet changes (`src/views/adminSkin.ts`, loaded after the shared base): storefronts and the theme editor look the same as before. No setting to change, no migration.
 
 - **Fixed: storefront pages could fail with "Something went wrong" on Cloudflare.** The one-time sample-catalog check kept a promise from one request and waited on it in the next, which the Workers runtime refuses. It now remembers only that the check finished. The admin, `/health` and the API were not affected. No migration.
