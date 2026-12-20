@@ -8,7 +8,7 @@ import { canOpen } from './permissions';
 export const SETTINGS_SECTIONS: readonly (readonly [string, string, string])[] = [
   ['general', 'Store details', 'Name, contact email, search description, time zone, low-stock alerts'],
   ['staff', 'Users and permissions', 'Staff accounts, what they can open, your sign-in and password'],
-  ['checkout', 'Payments', 'Payment terms: confirmations, invoice window, reminders; BTCPay connection'],
+  ['checkout', 'Payments', 'Payment terms: confirmations, invoice window, reminders; payment app connection (OpenTill or BTCPay Server)'],
   ['checkout-text', 'Checkout', 'Optional checkbox and the "Why shop with us" points'],
   ['limits', 'Order limits', 'How much one buyer can hold before paying'],
   ['shipping', 'Shipping and delivery', 'Shipping zones, rates and carriers'],

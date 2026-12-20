@@ -298,22 +298,22 @@ r.get('/checkout', async (c) => {
           <p class="hint">Shown below as "signed off". Leave it off while the numbers are still samples.</p>
           <div class="field"><label for="pay-conf">Confirmations before shipping</label><select id="pay-conf" name="pay_confirmations">{CONFIRMATION_CHOICES.map((n) => <option value={String(n)} selected={supportedConfirmations(s.pay_confirmations) === n}>{n}</option>)}</select><span class="hint">On-chain confirmations before a paid order may ship. These are the counts the payment app can wait for. Now: speed policy <span class="mono">{speedPolicy()}</span>.</span></div>
           <div class="field"><label for="pay-hours">Invoice window (hours)</label><input id="pay-hours" type="number" name="pay_invoice_hours" value={String(s.pay_invoice_hours)} min={R.invoiceHours[0]} max={R.invoiceHours[1]} required /><span class="hint">The BTC amount is fixed for this long. {R.invoiceHours[0]}–{R.invoiceHours[1]}.</span></div>
-          <div class="field"><label for="pay-over">Return overpayments from</label><input id="pay-over" type="text" inputmode="decimal" name="pay_overpay" value={centsToInput(s.pay_overpay_cents)} required /><span class="hint">In {CURRENCY}. An overpayment at or above this is returned minus the network fee, by hand in BTCPay.</span></div>
+          <div class="field"><label for="pay-over">Return overpayments from</label><input id="pay-over" type="text" inputmode="decimal" name="pay_overpay" value={centsToInput(s.pay_overpay_cents)} required /><span class="hint">In {CURRENCY}. An overpayment at or above this is returned minus the network fee, by hand (in BTCPay, or from your wallet with OpenTill).</span></div>
           <label class="check"><input type="checkbox" name="pay_auto_invoice" value="1" checked={!!s.pay_auto_invoice} /> Create the invoice at checkout</label>
-          <p class="hint">Off means you approve each order by hand: checkout takes order requests even before BTCPay is connected, the buyer is emailed at once that the request arrived (nothing is charged), and in Orders you approve it (quote shipping, create the invoice) or decline it (the buyer is emailed). Requests nobody approves release their stock after the expiry set in Settings → Privacy &amp; data.</p>
+          <p class="hint">Off means you approve each order by hand: checkout takes order requests even before a payment app (OpenTill or BTCPay Server) is connected, the buyer is emailed at once that the request arrived (nothing is charged), and in Orders you approve it (quote shipping, create the invoice) or decline it (the buyer is emailed). Requests nobody approves release their stock after the expiry set in Settings → Privacy &amp; data.</p>
           <div class="field"><label for="pay-exp">When an unpaid invoice expires</label><select id="pay-exp" name="pay_expiry_stock"><option value="release" selected={s.pay_expiry_stock !== 'hold'}>Give the stock back after the grace period</option><option value="hold" selected={s.pay_expiry_stock === 'hold'}>Keep the stock reserved and flag the order</option></select><span class="hint">A partial payment is never released automatically.</span></div>
           <div class="field"><label for="pay-grace">Grace period (minutes)</label><input id="pay-grace" type="number" name="pay_grace_minutes" value={String(s.pay_grace_minutes)} min={R.graceMinutes[0]} max={R.graceMinutes[1]} required /><span class="hint">Wait this long after expiry before releasing stock, so a payment that lands as the invoice expires still completes. 0 releases at once.</span></div>
           <div class="field"><label for="pay-rem">Reminder after (hours)</label><input id="pay-rem" type="number" name="pay_reminder_hours" value={String(s.pay_reminder_hours)} min={R.reminderHours[0]} max={R.reminderHours[1]} required /><span class="hint">One reminder email to an unpaid buyer. 0 turns it off; it must be shorter than the invoice window.</span></div>
           <button class="btn btn-primary" type="submit">Save payment terms</button>
-          <p class="hint mt-8">Status: {p.signedOff ? <span class="badge b-ok">Signed off</span> : <span class="badge b-bad">Not signed off</span>} · invoice expiry in BTCPay: {invoiceExpiryMinutes()} min · overpayments returned from {overpaymentThresholdLabel()}. Underpayments are flagged "Needs attention"; cancelling restores stock.</p>
+          <p class="hint mt-8">Status: {p.signedOff ? <span class="badge b-ok">Signed off</span> : <span class="badge b-bad">Not signed off</span>} · invoice expiry in the payment app: {invoiceExpiryMinutes()} min · overpayments returned from {overpaymentThresholdLabel()}. Underpayments are flagged "Needs attention"; cancelling restores stock.</p>
         </form>
       ) : (
         <div class="card">
           <p class="muted mt-0">Only the owner can change them.</p>
           <dl class="kv">
             <dt>Signed off</dt><dd>{p.signedOff ? <span class="badge b-ok">Yes</span> : <span class="badge b-bad">No</span>}</dd>
-            <dt>Invoice window</dt><dd>{p.invoiceExpiryHours} h → BTCPay expiration {invoiceExpiryMinutes()} min</dd>
-            <dt>Confirmations</dt><dd>{p.confirmationsBeforeShipment} → BTCPay speed policy <span class="mono">{speedPolicy()}</span></dd>
+            <dt>Invoice window</dt><dd>{p.invoiceExpiryHours} h → payment app expiration {invoiceExpiryMinutes()} min</dd>
+            <dt>Confirmations</dt><dd>{p.confirmationsBeforeShipment} → payment app speed policy <span class="mono">{speedPolicy()}</span></dd>
             <dt>Overpayment</dt><dd>returned from {overpaymentThresholdLabel()} (minus network fee)</dd>
           </dl>
         </div>
@@ -351,7 +351,7 @@ r.get('/checkout', async (c) => {
             <div class="field"><label for="bp-store">Store ID</label><input id="bp-store" type="text" name="BTCPAY_STORE_ID" maxlength={64} /><span class="hint">{PAYMENT_APPS.map((a) => `${a.short}: ${a.where.store}`).join(' ')}</span></div>
             <div class="field"><label for="bp-key">API key</label><input id="bp-key" type="password" name="BTCPAY_API_KEY" maxlength={130} /><span class="hint">{PAYMENT_APPS.map((a) => `${a.short}: ${a.where.key}`).join(' ')}</span></div>
             <div class="field"><label for="bp-wh">Webhook secret</label><input id="bp-wh" type="password" name="BTCPAY_WEBHOOK_SECRET" maxlength={200} /><span class="hint">The secret of the webhook in your payment app that points at the Webhook URL above, for all invoice events. The app cannot confirm it for us: if it is wrong, webhooks are refused and payments are picked up by the periodic check instead.</span></div>
-            {unpaid ? <label class="check"><input type="checkbox" name="ack" value="1" /> {unpaid} unpaid {unpaid === 1 ? 'invoice was' : 'invoices were'} created on the current store. If I change the server or the store id, their payments will not update here and I will handle them in BTCPay.</label> : null}
+            {unpaid ? <label class="check"><input type="checkbox" name="ack" value="1" /> {unpaid} unpaid {unpaid === 1 ? 'invoice was' : 'invoices were'} created on the current store. If I change the server or the store id, their payments will not update here and I will handle them in the payment app.</label> : null}
             <ConfirmPassword c={c} id="bp-pw" about="This decides where buyers pay. Every owner is emailed when it changes, and the change is logged without the values."
               actions={<div class="row" style="gap:8px"><button class="btn btn-primary" type="submit" name="action" value="save">Test and save</button><button class="btn" type="submit" name="action" value="test">Test only</button></div>}>
               {needsCode ? <div class="field"><label for="bp-code">Authenticator code</label><input id="bp-code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength={12} /><span class="hint">Needed to save. Not needed for "Test only".</span></div> : null}
@@ -361,7 +361,7 @@ r.get('/checkout', async (c) => {
         {c.var.admin!.role === 'owner' && fromAdmin ? (
           <form method="post" action="/admin/settings/checkout/btcpay/reset" class="mt-16">
             <p class="hint mt-0">Go back to the values in the Worker configuration (the saved ones are deleted).</p>
-            {unpaid ? <label class="check"><input type="checkbox" name="ack" value="1" /> {unpaid} unpaid {unpaid === 1 ? 'invoice was' : 'invoices were'} created on the current store; I will handle {unpaid === 1 ? 'it' : 'them'} in BTCPay.</label> : null}
+            {unpaid ? <label class="check"><input type="checkbox" name="ack" value="1" /> {unpaid} unpaid {unpaid === 1 ? 'invoice was' : 'invoices were'} created on the current store; I will handle {unpaid === 1 ? 'it' : 'them'} in the payment app.</label> : null}
             <ConfirmPassword c={c} id="bp-pw2" about="Buyers will pay through the payment app set in the Worker configuration again."
               actions={<button class="btn btn-danger" type="submit" data-confirm="Delete the saved connection and use the Worker configuration again?">Use the Worker configuration</button>}>
               {needsCode ? <div class="field"><label for="bp-code2">Authenticator code</label><input id="bp-code2" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength={12} /></div> : null}
@@ -484,7 +484,7 @@ r.post('/checkout/btcpay', async (c) => {
   }
   if (action === 'save' && identityChanged && f.ack !== '1') {
     const n = await unpaidInvoices(c);
-    if (n) return fail(`${n} unpaid ${n === 1 ? 'invoice was' : 'invoices were'} created on the current store: tick the box to confirm you will handle ${n === 1 ? 'it' : 'them'} in BTCPay.`);
+    if (n) return fail(`${n} unpaid ${n === 1 ? 'invoice was' : 'invoices were'} created on the current store: tick the box to confirm you will handle ${n === 1 ? 'it' : 'them'} in the payment app.`);
   }
 
   // Every outbound test counts (6 per 15 minutes); check and record sit together, right before the request leaves.
@@ -524,7 +524,7 @@ r.post('/checkout/btcpay/reset', async (c) => {
   const e2 = await stepUp(c, f.code);
   if (e2) { flash(c, 'err', e2); return c.redirect('/admin/settings/checkout', 303); }
   const open = await unpaidInvoices(c);
-  if (open && f.ack !== '1') { flash(c, 'err', `${open} unpaid ${open === 1 ? 'invoice was' : 'invoices were'} created on the current store: tick the box to confirm you will handle ${open === 1 ? 'it' : 'them'} in BTCPay.`); return c.redirect('/admin/settings/checkout', 303); }
+  if (open && f.ack !== '1') { flash(c, 'err', `${open} unpaid ${open === 1 ? 'invoice was' : 'invoices were'} created on the current store: tick the box to confirm you will handle ${open === 1 ? 'it' : 'them'} in the payment app.`); return c.redirect('/admin/settings/checkout', 303); }
   await c.env.DB.prepare(`DELETE FROM integration_secrets WHERE name IN (${BTCPAY_NAMES.map(() => '?').join(',')})`).bind(...BTCPAY_NAMES).run();
   forgetSecrets();
   await saveSettings(c.env.DB, { payment_app: '' });

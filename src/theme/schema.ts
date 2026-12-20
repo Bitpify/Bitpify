@@ -466,7 +466,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
       { id: 'heading', type: 'text', label: 'Heading', default: 'Sell anywhere, settle directly', max: 140 },
       { id: 'text', type: 'textarea', label: 'Text', default: '', max: 600 },
       { id: 'label_store', type: 'text', label: 'Store label', default: 'Your store', max: 30, info: 'The first stop on the drawn route.' },
-      { id: 'label_server', type: 'text', label: 'Payment server label', default: 'Your BTCPay Server', max: 30, info: 'Drawn apart from the store, so it is clear who runs what.' },
+      { id: 'label_server', type: 'text', label: 'Payment server label', default: 'Your payment server', max: 30, info: 'Drawn apart from the store, so it is clear who runs what.' },
       { id: 'label_wallet', type: 'text', label: 'Wallet label', default: 'Your wallet', max: 30 },
       { id: 'status_title', type: 'text', label: 'Status card title', default: '', max: 40, info: 'A small card over the picture, e.g. "Payment received". Leave empty for no card. It illustrates a product state; do not use it for live figures.' },
       { id: 'status_text', type: 'text', label: 'Status card text', default: '', max: 60 },

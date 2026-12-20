@@ -249,8 +249,8 @@ r.get('/new', async (c) => {
         </div>
         <div class="card">
           <h2 class="mb-12">Next step</h2>
-          <label class="radio-card"><input type="radio" name="next" value="request" checked /><div><b>Save as order request</b><div class="muted">Then quote shipping and send the BTCPay invoice from the order page.</div></div></label>
-          {isOwner(c.var.admin) ? <label class="radio-card"><input type="radio" name="next" value="paid" /><div><b>Already paid</b><div class="muted">Paid outside BTCPay — marks it paid right away.</div></div></label> : null}
+          <label class="radio-card"><input type="radio" name="next" value="request" checked /><div><b>Save as order request</b><div class="muted">Then quote shipping and send the invoice from the order page.</div></div></label>
+          {isOwner(c.var.admin) ? <label class="radio-card"><input type="radio" name="next" value="paid" /><div><b>Already paid</b><div class="muted">Paid outside the payment app — marks it paid right away.</div></div></label> : null}
           <button class="btn btn-primary btn-block mt-8" type="submit">Create order</button>
         </div>
       </div>
@@ -293,7 +293,7 @@ r.post('/new', async (c) => {
   ), dmMode);
   await updateMeta(c.env.DB, id, {}, 'admin');
   await addEvent(c.env.DB, id, 'system', `Order created by ${who(c)} — stock reserved`, who(c));
-  if (f.next === 'paid') await markPaid(c.env, c.var.settings, (await getOrder(c.env.DB, id))!, 'paid outside BTCPay', who(c));
+  if (f.next === 'paid') await markPaid(c.env, c.var.settings, (await getOrder(c.env.DB, id))!, 'paid outside the payment app', who(c));
   flash(c, 'ok', `Order ${id} created.`);
   return c.redirect(`/admin/orders/${id}`, 303);
 });
@@ -349,7 +349,7 @@ r.get('/:id', async (c) => {
 
       {links.replaces ? <div class="notice"><b>Exchange:</b><span> this order replaces items returned from <a class="mono" href={`/admin/orders/${links.replaces}`}>{links.replaces}</a>. It ships free of charge{o.status === 'awaiting_payment' || o.status === 'reserved' ? ', once the difference is paid' : ''}.</span></div> : null}
       {o.preorder_note ? <div class="notice"><b>Pre-order:</b> {o.preorder_note}. Ship when ready; a part shipment keeps the order open.</div> : null}
-      {o.flag === 'needs_attention' ? <Banner tone="err" title="Needs attention.">{o.flag_note || 'Check this order in BTCPay.'}</Banner> : null}
+      {o.flag === 'needs_attention' ? <Banner tone="err" title="Needs attention.">{o.flag_note || 'Check this order in your payment app.'}</Banner> : null}
 
       <div class="cols">
         <div>
@@ -537,15 +537,15 @@ r.get('/:id', async (c) => {
               <div class="card-section hstack">
                 <form class="inline" method="post" action={`/admin/orders/${o.id}/recheck`}><button class="btn" type="submit">Re-check payment</button></form>
                 {o.flag !== 'invoice_expired' && !awaitingApproval(o) ? <form class="inline" method="post" action={`/admin/orders/${o.id}/resend`}><button class="btn" type="submit">Email invoice again</button></form> : null}
-                <form class="inline right" method="post" action={`/admin/orders/${o.id}/mark-paid`} data-confirm="Mark as paid? Only if the money arrived (checked in BTCPay or paid outside it). The buyer gets a confirmation email.">
+                <form class="inline right" method="post" action={`/admin/orders/${o.id}/mark-paid`} data-confirm="Mark as paid? Only if the money arrived (checked in your payment app or paid outside it). The buyer gets a confirmation email.">
                   <button class="btn btn-primary" type="submit">Mark as paid</button>
                 </form>
               </div>
             ) : null}
             {o.status === 'reserved' ? (
               <div class="card-section">
-                <form class="inline" method="post" action={`/admin/orders/${o.id}/mark-paid`} data-confirm="Mark as paid without a BTCPay invoice? Only if the money already arrived another way.">
-                  <button class="btn btn-plain" type="submit">Mark as paid (outside BTCPay)</button>
+                <form class="inline" method="post" action={`/admin/orders/${o.id}/mark-paid`} data-confirm="Mark as paid without an invoice? Only if the money already arrived another way.">
+                  <button class="btn btn-plain" type="submit">Mark as paid (outside the payment app)</button>
                 </form>
               </div>
             ) : null}
@@ -621,7 +621,7 @@ r.get('/:id', async (c) => {
                 </div>
               ) : null}
               {o.status === 'paid' ? (
-                <form method="post" action={`/admin/orders/${o.id}/close`} data-confirm="Cancel a PAID order? Refund it in BTCPay yourself (Invoice → Issue refund).">
+                <form method="post" action={`/admin/orders/${o.id}/close`} data-confirm="Cancel a PAID order? Refund it yourself: in BTCPay (Invoice → Issue refund), or from your own wallet if you use OpenTill.">
                   <label class="check mb-8"><input type="checkbox" name="restock" value="1" checked /> Put the items back in stock</label>
                   <button class="btn btn-critical" type="submit" name="to" value="cancelled">Cancel paid order</button>
                 </form>
@@ -709,7 +709,7 @@ r.post('/:id/invoice', async (c) => {
     if (fresh.status === 'paid' && !fresh.btcpay_invoice_id) flash(c, 'ok', 'The balance covers this order: it is marked as paid and needs no invoice.');
     else flash(c, 'ok', `Invoice for ${money(bitcoinDue(fresh))} created${f.email ? ` and emailed to ${o.buyer_email}` : ''}.`);
   } catch (e: any) {
-    flash(c, 'err', `BTCPay: ${String(e?.message || e).slice(0, 200)}`);
+    flash(c, 'err', `Payment app: ${String(e?.message || e).slice(0, 200)}`);
   }
   return back(c, o.id);
 });
@@ -733,7 +733,7 @@ r.post('/:id/resend', async (c) => {
 r.post('/:id/recheck', async (c) => {
   const o = await load(c); if (!o) return c.notFound();
   const after = await refreshFromBtcpay(c.env, c.var.settings, o, 0);
-  flash(c, 'ok', `BTCPay says: ${after.invoice_status ?? 'unknown'}.`);
+  flash(c, 'ok', `Payment app says: ${after.invoice_status ?? 'unknown'}.`);
   return back(c, o.id);
 });
 
@@ -866,7 +866,7 @@ r.post('/:id/close', async (c) => {
   const to = f.to === 'expired' ? 'expired' : 'cancelled';
   if (o.status === 'paid' && await pendingChange(c.env.DB, o.id)) { flash(c, 'err', CHANGE_WAITS); return back(c, o.id); }
   const ok = await closeOrder(c.env, o, to, !!f.restock, who(c));
-  flash(c, ok ? 'ok' : 'err', ok ? (o.status === 'paid' ? (o.tender_cents ? 'Cancelled. Part of it was paid from a balance: refund it from this page.' : 'Cancelled. Refund it in BTCPay (Invoice → Issue refund).') : `Order ${to}; stock restored.`) : 'Nothing changed — the order moved on meanwhile.');
+  flash(c, ok ? 'ok' : 'err', ok ? (o.status === 'paid' ? (o.tender_cents ? 'Cancelled. Part of it was paid from a balance: refund it from this page.' : 'Cancelled. Refund it yourself: in BTCPay (Invoice → Issue refund), or from your own wallet if you use OpenTill.') : `Order ${to}; stock restored.`) : 'Nothing changed — the order moved on meanwhile.');
   return back(c, o.id);
 });
 

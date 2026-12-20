@@ -120,18 +120,18 @@ type AlertKind = 'create' | 'void' | 'blocked';
 
 async function alertStaff(env: Env, orderId: string, totalCents: number, attempt: number, last: boolean, kind: AlertKind = 'create'): Promise<void> {
   const problem = kind === 'void'
-    ? 'BTCPay did not invalidate the invoice being replaced'
+    ? 'The payment app did not invalidate the invoice being replaced'
     : kind === 'blocked'
       ? 'The previous invoice is paid or is not from this store, so it was not replaced'
-      : 'BTCPay did not create an invoice';
+      : 'The payment app did not create an invoice';
   const next = kind === 'blocked'
-    ? 'Nothing will be retried. Check the order in BTCPay.'
+    ? 'Nothing will be retried. Check the order in your payment app.'
     : last
-      ? 'Automatic retries have stopped. Check the order in the admin and in BTCPay.'
+      ? 'Automatic retries have stopped. Check the order in the admin and in your payment app.'
       : kind === 'void'
         ? 'Another attempt is scheduled. The previous invoice stays in place so a second one is not opened beside it.'
         : 'Another attempt is scheduled. The buyer was shown the manual invoice page.';
-  const title = kind === 'create' ? `BTCPay invoice failed ${orderId}` : `BTCPay invoice not voided ${orderId}`;
+  const title = kind === 'create' ? `Invoice failed ${orderId}` : `Invoice not voided ${orderId}`;
   await notifyOwner(env, {
     title,
     body: `${orderId} (${money(totalCents)}). ${problem} (attempt ${attempt} of ${AUTO_INVOICE_MAX_ATTEMPTS}). ${next}\n${CMS_URL}/admin/orders/${orderId}`,
@@ -208,7 +208,7 @@ async function retireReplacedInvoice(env: Env, invoiceId: string, fetchImpl?: ty
 }
 
 async function finishExisting(env: Env, o: OrderView): Promise<EnsureResult> {
-  if (!o.btcpay_invoice_id) return { ok: false, error: 'BTCPay invoice was not created' };
+  if (!o.btcpay_invoice_id) return { ok: false, error: 'Invoice was not created' };
   if (o.status === 'reserved') {
     const iso = new Date().toISOString();
     await env.DB.prepare(
@@ -276,7 +276,7 @@ async function attachInvoice(
   ).bind(iso, o.id, held ? null : iso).run();
   await addEvent(
     env.DB, o.id, 'payment',
-    `${replacingId ? `New BTCPay invoice ${inv.id} (replaces ${replacingId})` : created ? `BTCPay invoice ${inv.id} created` : `BTCPay invoice ${inv.id} matched on retry`} — ${money(total)} incl. ${money(shippingCents)} shipping`,
+    `${replacingId ? `New invoice ${inv.id} (replaces ${replacingId})` : created ? `Invoice ${inv.id} created` : `Invoice ${inv.id} matched on retry`} — ${money(total)} incl. ${money(shippingCents)} shipping`,
     author,
   );
   if (held) await addEvent(env.DB, o.id, 'payment', `Held in ${appOfShop(await loadSettings(env.DB), env).short} until you approve it there. The buyer cannot pay yet and has not been sent the invoice.`, author);
@@ -368,12 +368,12 @@ export async function ensureInvoice(
   if (!claimed) {
     const fresh = await getOrder(env.DB, o.id);
     if (fresh?.btcpay_invoice_id && fresh.btcpay_invoice_id !== replacingId) return finishExisting(env, fresh);
-    return { ok: false, pending: true, error: 'BTCPay is already creating an invoice for this order. Refresh in a moment.' };
+    return { ok: false, pending: true, error: 'The payment app is already creating an invoice for this order. Refresh in a moment.' };
   }
 
   const fail = async (error: unknown): Promise<EnsureResult> => {
-    const message = error instanceof Error ? error.message.slice(0, 300) : 'BTCPay invoice was not created';
-    const detail = error instanceof Error && error.message.startsWith('BTCPay') ? error.message.slice(0, 120) : (error instanceof Error ? error.name : 'Error');
+    const message = error instanceof Error ? error.message.slice(0, 300) : 'Invoice was not created';
+    const detail = error instanceof Error && error.message.startsWith('Payment app') ? error.message.slice(0, 120) : (error instanceof Error ? error.name : 'Error');
     console.error('BTCPay invoice failed', o.id, detail);
     const { attempt, last } = await noteFailure(env.DB, o.id, token, nowMs, replacingId);
     if (attempt === 1 || last) await alertStaff(env, o.id, total, attempt, last, replacingId ? 'void' : 'create');
@@ -383,7 +383,7 @@ export async function ensureInvoice(
   try {
     if (replacingId) {
       const retired = await retireReplacedInvoice(env, replacingId, opts.fetchImpl);
-      if (retired === 'retry') return fail(new Error('BTCPay did not invalidate the previous invoice'));
+      if (retired === 'retry') return fail(new Error('The payment app did not invalidate the previous invoice'));
       if (retired === 'stop') {
         await env.DB.prepare(
           `UPDATE cms_order_meta SET invoice_claim = NULL, invoice_claim_at = NULL, invoice_next_at = NULL,
@@ -417,7 +417,7 @@ export async function ensureInvoice(
     if (!attached) {
       const fresh = await getOrder(env.DB, o.id);
       if (fresh?.btcpay_invoice_id && fresh.btcpay_invoice_id !== replacingId) return finishExisting(env, fresh);
-      return fail(new Error('BTCPay invoice was not saved on the order'));
+      return fail(new Error('Invoice was not saved on the order'));
     }
     // Stamp what this invoice was priced with — the rate, the VAT and the mode —
     // so the receipt always renders the way it was sold, even if rates or the
@@ -450,7 +450,7 @@ export async function issueStaffInvoice(
   const result = await ensureInvoice(env, settings, o, {
     shippingCents, email: opts.email, author: opts.author, fetchImpl: opts.fetchImpl, replace,
   });
-  if (!result.ok) throw new Error(result.error || 'BTCPay invoice was not created');
+  if (!result.ok) throw new Error(result.error || 'Invoice was not created');
   return result.order;
 }
 

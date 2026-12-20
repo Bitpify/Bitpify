@@ -448,7 +448,7 @@ const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller }: { o: O
       ) : <p><b>{pieces}</b> item{pieces === 1 ? '' : 's'} in this parcel.</p>}
       {doc === 'slip' && o.buyer_note ? <><h2>Buyer note</h2><div class="note">{o.buyer_note}</div></> : null}
       <div class="foot">{doc === 'invoice'
-        ? <>{used && !inBitcoin ? `Paid in full by ${used}` : <>Paid {used ? `by ${used} and ` : ''}in bitcoin, on-chain{o.btcpay_invoice_id ? <> · BTCPay invoice <span class="mono">{o.btcpay_invoice_id}</span></> : null}</>}. {paid ? '' : 'Not paid yet. '}Questions: {contact}</>
+        ? <>{used && !inBitcoin ? `Paid in full by ${used}` : <>Paid {used ? `by ${used} and ` : ''}in bitcoin, on-chain{o.btcpay_invoice_id ? <> · Invoice <span class="mono">{o.btcpay_invoice_id}</span></> : null}</>}. {paid ? '' : 'Not paid yet. '}Questions: {contact}</>
         : <>Thank you for your order. Questions: {contact}</>}</div>
     </section>
   );

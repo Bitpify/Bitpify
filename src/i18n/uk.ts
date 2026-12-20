@@ -619,7 +619,7 @@ export const uk: Record<string, string> = {
   "We are preparing your order for pickup": "Ми готуємо ваше замовлення до самовивозу",
   "We couldn’t send the email right now. Please try again later.": "Зараз не вдалося надіслати лист. Спробуйте пізніше.",
   "We email a link to the new address; nothing changes until you open it. Your orders and addresses stay with the account.": "Ми надсилаємо посилання на нову адресу; нічого не зміниться, доки ви його не відкриєте. Ваші замовлення та адреси залишаються в обліковому записі.",
-  "We email you an invoice from our own BTCPay Server, with shipping included. The BTC amount on it is fixed for {hours}. Prices on the site show an estimate only.": "Ми надсилаємо на е-пошту рахунок із нашого власного BTCPay Server, доставку включено. Сума в BTC у ньому фіксується на {hours}. Ціни на сайті є лише орієнтовними.",
+  "We email you an invoice from our own payment server, with shipping included. The BTC amount on it is fixed for {hours}. Prices on the site show an estimate only.": "Ми надсилаємо на е-пошту рахунок із нашого власного платіжного сервера, доставку включено. Сума в BTC у ньому фіксується на {hours}. Ціни на сайті є лише орієнтовними.",
   "We email you an on-chain Bitcoin invoice, with shipping included.": "Ми надсилаємо на е-пошту рахунок у Bitcoin on-chain, доставку включено.",
   "We got your order. Check your email for the invoice.": "Ми отримали ваше замовлення. Перевірте е-пошту, там буде рахунок.",
   "We only accept bitcoin, paid on-chain. Lightning, cards and bank transfers are not accepted.": "Ми приймаємо лише біткоїни, оплачені on-chain. Lightning, картки та банківські перекази не приймаються.",

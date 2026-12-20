@@ -61,7 +61,7 @@ function timed(fetchImpl: typeof fetch, ms: number): typeof fetch {
 }
 
 export function btcpayClient(env: BtcpayAuth, fetchImpl: typeof fetch = fetch): BtcpayClient {
-  if (!env.BTCPAY_URL?.trim() || !env.BTCPAY_STORE_ID?.trim() || !env.BTCPAY_API_KEY?.trim()) throw new Error('BTCPay is not connected: add it in Admin → Settings → Payments');
+  if (!env.BTCPAY_URL?.trim() || !env.BTCPAY_STORE_ID?.trim() || !env.BTCPAY_API_KEY?.trim()) throw new Error('No payment app is connected: add OpenTill or BTCPay Server in Admin → Settings → Payments');
   return {
     baseUrl: env.BTCPAY_URL.replace(/\/$/, ''),
     storeId: env.BTCPAY_STORE_ID,
@@ -128,12 +128,12 @@ export async function createInvoice(
     // OpenTill refuses a return address that its owner has not listed. A missing return link must not stop a sale:
     // the invoice is created without it, and the order timeline says what to fix. Anything else is a real error.
     const text = await r.text();
-    if (!text.includes('redirect-url-not-allowed')) throw new Error(`BTCPay create invoice 422: ${text.slice(0, 300)}`);
+    if (!text.includes('redirect-url-not-allowed')) throw new Error(`Payment app create invoice 422: ${text.slice(0, 300)}`);
     const { redirectURL: _u, redirectAutomatically: _a, ...checkout } = body.checkout;
     r = await post({ ...body, checkout });
     noReturnAddress = true;
   }
-  if (!r.ok) throw new Error(`BTCPay create invoice ${r.status}: ${(await r.text()).slice(0, 300)}`);
+  if (!r.ok) throw new Error(`Payment app create invoice ${r.status}: ${(await r.text()).slice(0, 300)}`);
   const inv = (await r.json()) as Invoice;
   return noReturnAddress ? { ...inv, noReturnAddress: true } : inv;
 }
@@ -152,9 +152,9 @@ export async function listInvoices(
   const url = `${c.baseUrl}/api/v1/stores/${encodeURIComponent(c.storeId)}/invoices?orderId=${encodeURIComponent(orderId)}`;
   const r = await c.fetch(url, { headers: headers(c) });
   if (r.status === 404) return [];
-  if (!r.ok) throw new Error(`BTCPay list invoices ${r.status}`);
+  if (!r.ok) throw new Error(`Payment app list invoices ${r.status}`);
   const data = await r.json();
-  if (!Array.isArray(data)) throw new Error('BTCPay list invoices: unexpected body');
+  if (!Array.isArray(data)) throw new Error('Payment app list invoices: unexpected body');
   return (data as Invoice[]).filter((inv) => inv.storeId === c.storeId);
 }
 
@@ -168,7 +168,7 @@ export async function getInvoice(src: BtcpayAuth | BtcpayClient, invoiceId: stri
   let r = await c.fetch(`${c.baseUrl}/api/v1/stores/${encodeURIComponent(c.storeId)}/invoices/${id}`, { headers: headers(c) });
   if (r.status === 404) r = await c.fetch(`${c.baseUrl}/api/v1/invoices/${id}`, { headers: headers(c) });
   if (r.status === 404) return null;
-  if (!r.ok) throw new Error(`BTCPay get invoice ${r.status}`);
+  if (!r.ok) throw new Error(`Payment app get invoice ${r.status}`);
   const inv = (await r.json()) as Invoice;
   // Missing store id is not "ours". A payload from another store is ignored.
   if (inv.storeId !== c.storeId) return null;
@@ -182,7 +182,7 @@ export async function getInvoice(src: BtcpayAuth | BtcpayClient, invoiceId: stri
 export async function getPaymentTxids(src: BtcpayAuth | BtcpayClient, invoiceId: string, fetchImpl?: typeof fetch): Promise<string[]> {
   const c = asClient(src, fetchImpl);
   const r = await c.fetch(`${c.baseUrl}/api/v1/stores/${encodeURIComponent(c.storeId)}/invoices/${encodeURIComponent(invoiceId)}/payment-methods`, { headers: headers(c) });
-  if (!r.ok) throw new Error(`BTCPay payment methods ${r.status}`);
+  if (!r.ok) throw new Error(`Payment app payment methods ${r.status}`);
   return parseTxids(await r.json());
 }
 
@@ -203,9 +203,9 @@ export async function markInvoiceInvalid(
   const post = (url: string) => c.fetch(url, { method: 'POST', headers: headers(c), body });
   let r = await post(`${c.baseUrl}/api/v1/stores/${encodeURIComponent(c.storeId)}/invoices/${id}/status`);
   if (r.status === 404) r = await post(`${c.baseUrl}/api/v1/invoices/${id}/status`);
-  if (!r.ok) throw new Error(`BTCPay mark invoice invalid ${r.status}: ${(await r.text()).slice(0, 300)}`);
+  if (!r.ok) throw new Error(`Payment app mark invoice invalid ${r.status}: ${(await r.text()).slice(0, 300)}`);
   const inv = (await r.json()) as Invoice;
-  if (inv.storeId !== c.storeId) throw new Error('BTCPay mark invoice invalid: wrong store');
+  if (inv.storeId !== c.storeId) throw new Error('Payment app mark invoice invalid: wrong store');
   return inv;
 }
 
