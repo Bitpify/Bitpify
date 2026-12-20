@@ -334,7 +334,7 @@ test("landing sections: hero rotation and video, image strip, expanding panels, 
   assert.equal(gallery.blocks![0].settings.shape, "landscape", "an unknown shape falls back to the default");
   assert.equal(panels.blocks!.length, 4, "at most four panels");
   assert.equal(panels.blocks![0].settings.link, "", "unsafe links are dropped");
-  assert.equal(globe.settings.label_server, "Your BTCPay Server");
+  assert.equal(globe.settings.label_server, "Your payment server");
   assert.equal(globe.settings.status_title, "Payment received");
   assert.deepEqual(normalizeTheme(clone(out), base), out, "normalizing twice changes nothing");
   assert.equal(normalizeTheme({ ...clone(base), groups: { ...clone(base).groups, header: [...clone(base).groups.header, { id: "g2", type: "globe", settings: {} }] } }, base).groups.header.some((n) => n.type === "globe"), false, "not allowed in the header");

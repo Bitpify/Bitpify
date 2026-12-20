@@ -346,7 +346,7 @@ if (REGTEST) {
   // The list shows badges (and this tab is called "Needs attention" anyway);
   // the voided invoice's note is the flash on the order page.
   const detail = await admin.get(`/admin/orders/${B}`);
-  ok(r.text.includes(B) && detail.text.includes('BTCPay marked the invoice Invalid.'), 'shows under Needs attention');
+  ok(r.text.includes(B) && detail.text.includes('The payment app marked the invoice Invalid.'), 'shows under Needs attention');
 } else {
   ok(r.text.includes(B) && r.text.includes('Invoice expired'), 'shows under Needs attention');
 }
