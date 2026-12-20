@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { seedCatalog } from "../src/core/catalog.ts";
 import { adjustBalance, creditAccount } from "../src/core/ledger.ts";
 import { keptDiscount, orderTotals, stockMoves } from "../src/core/orderEdit.ts";
@@ -116,7 +117,7 @@ const settle = async (id: string, over: Partial<Invoice> = {}) => {
 
 before(async () => {
   await initPii({ ...SEAL, PII_SEAL_PRIVATE_KEY: b64url(new Uint8Array(Buffer.from(JSON.stringify(JWK)))) } as never).catch(() => false);
-  mf = new Miniflare({ modules: true, script: "export default { fetch: () => new Response() }", d1Databases: { DB: "order-edits" } });
+  mf = newMiniflare({ modules: true, script: "export default { fetch: () => new Response() }", d1Databases: { DB: "order-edits" } });
   db = await mf.getD1Database("DB");
   await applyMigrations(db as never);
 });

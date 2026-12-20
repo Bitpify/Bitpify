@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { applyMigrations } from "./sql.ts";
 import { getProduct, getProducts, loadProducts } from "../src/core/catalog.ts";
 import { collectionProducts, getCollection, matchesRule } from "../src/core/collections.ts";
@@ -17,7 +18,7 @@ let db: Awaited<ReturnType<Miniflare["getD1Database"]>>;
 const NOW = Date.UTC(2026, 11, 8, 12);
 
 before(async () => {
-  mf = new Miniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "translations-unit" }, d1Persist: false });
+  mf = newMiniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "translations-unit" }, d1Persist: false });
   db = await mf.getD1Database("DB");
   await applyMigrations(db);
   await db.batch([

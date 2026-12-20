@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { applyMigrations } from "./sql.ts";
 import { change, cleanHit, dayOf, daysBetween, deviceOf, isBot, pruneAnalytics, recordHit } from "../src/core/analytics.ts";
 
@@ -49,7 +50,7 @@ test("days and changes", () => {
 let mf: Miniflare;
 let db: Awaited<ReturnType<Miniflare["getD1Database"]>>;
 before(async () => {
-  mf = new Miniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "analytics-unit" }, d1Persist: false });
+  mf = newMiniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "analytics-unit" }, d1Persist: false });
   db = await mf.getD1Database("DB");
   await applyMigrations(db);
 });

@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { getProduct, loadProducts, seedCatalog } from "../src/core/catalog.ts";
 import { isShipDate, readBackorderDates, today } from "../src/core/backorders.ts";
 import { saveBundle } from "../src/core/bundles.ts";
@@ -23,7 +24,7 @@ let mf: Miniflare;
 let db: Awaited<ReturnType<Miniflare["getD1Database"]>>;
 
 before(async () => {
-  mf = new Miniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "backorders" }, d1Persist: false });
+  mf = newMiniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "backorders" }, d1Persist: false });
   db = await mf.getD1Database("DB");
   await applyMigrations(db);
   await seedCatalog(db);

@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { createHmac, webcrypto } from "node:crypto";
 import { after, before, test } from "node:test";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { b64url } from "../src/core/seal.ts";
 import { seedCatalog } from "../src/core/catalog.ts";
 import { createOrderId, ensureStockRows, reserveOrder } from "../src/core/stock.ts";
@@ -58,7 +59,7 @@ let answer: () => Response | Promise<Response> = () => new Response("ok", { stat
 const fake = (async (url: any, init: any) => { calls.push({ url: String(url), headers: init.headers, body: init.body, redirect: init.redirect }); return answer(); }) as typeof fetch;
 
 before(async () => {
-  mf = new Miniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "webhooks" }, d1Persist: false });
+  mf = newMiniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "webhooks" }, d1Persist: false });
   db = await mf.getD1Database("DB");
   await applyMigrations(db);
   await seedCatalog(db);

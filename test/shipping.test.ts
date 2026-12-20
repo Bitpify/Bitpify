@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { applyMigrations } from "./sql.ts";
 import { COUNTRIES, countryCode, countryName } from "../src/core/countries.ts";
 import { describeCountries, loadZones, quoteShipping, ratesFor, seedZones, shippableCountries, zoneFor, type Zone } from "../src/core/shipping.ts";
@@ -77,7 +78,7 @@ test("the checkout lists the countries the zones cover", () => {
 let mf: Miniflare;
 let db: Awaited<ReturnType<Miniflare["getD1Database"]>>;
 before(async () => {
-  mf = new Miniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "ship-unit" }, d1Persist: false });
+  mf = newMiniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "ship-unit" }, d1Persist: false });
   db = await mf.getD1Database("DB");
   await applyMigrations(db);
 });

@@ -60,7 +60,7 @@ export const MarkdownScript = () => null;
 /** POST /admin/content/preview {body} → {html}: the same renderer the store uses. */
 export const contentApi = new Hono<AppEnv>();
 contentApi.post('/preview', async (c) => {
-  const b = await c.req.json().catch(() => ({}));
+  const b = (await c.req.json().catch(() => null)) as { body?: unknown } | null;
   const body = typeof b?.body === 'string' ? b.body.slice(0, MAX_BODY) : '';
   return c.json({ html: renderMarkdown(body) });
 });

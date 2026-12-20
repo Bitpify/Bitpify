@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { loadProducts, resetCatalogSeedForTests, seedCatalog } from "../src/core/catalog.ts";
 import { consumeToken, takeAdmin2fa } from "../src/core/oneTimeToken.ts";
 import { sha256Hex } from "../src/core/receipt.ts";
@@ -16,7 +17,7 @@ let mf: Miniflare;
 let db: D1;
 
 before(async () => {
-  mf = new Miniflare({
+  mf = newMiniflare({
     modules: true,
     script: `export default { async fetch() { return new Response("ok"); } }`,
     d1Databases: { DB: "race-tokens", SEED: "race-seed", SEED2: "race-seed-2", STOCK: "race-stock" },

@@ -4,7 +4,8 @@
 /** Custom fields: typed values, safe web addresses, escaped output, and the product CSV file. */
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { applyMigrations } from "./sql.ts";
 import { allFieldValues, entityFields, fieldStatements, keyFromLabel, loadFieldDefs, parseFieldForm, parseFieldValue, safeFieldUrl, type FieldType } from "../src/core/customFields.ts";
 import { applyPlan, exportCsv, parseCsv, planImport } from "../src/core/productCsv.ts";
@@ -18,7 +19,7 @@ let db: Awaited<ReturnType<Miniflare["getD1Database"]>>;
 const SLUG = "silver-bar-1oz";
 
 before(async () => {
-  mf = new Miniflare({ modules: true, script: "export default {fetch(){return new Response()}}", d1Databases: ["DB"] });
+  mf = newMiniflare({ modules: true, script: "export default {fetch(){return new Response()}}", d1Databases: ["DB"] });
   db = await mf.getD1Database("DB");
   await applyMigrations(db);
   await seedCatalog(db as never);

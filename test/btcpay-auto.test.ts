@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { after, afterEach, before, beforeEach, test } from "node:test";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { b64url } from "../src/core/seal.ts";
 import { placeOrder } from "../src/core/placeOrder.ts";
 import { autoInvoiceEnabled, expiryReleasePolicy, paymentPolicy } from "../src/core/paymentPolicy.ts";
@@ -174,7 +175,7 @@ async function postWebhook(orderId: string, invoiceId: string, sig?: string) {
 }
 
 before(async () => {
-  mf = new Miniflare({
+  mf = newMiniflare({
     modules: true,
     script: `export default { async fetch() { return new Response("ok"); } }`,
     d1Databases: { DB: "btcpay-auto" },

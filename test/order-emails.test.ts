@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { after, afterEach, before, beforeEach, test } from "node:test";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { b64url } from "../src/core/seal.ts";
 import { seedCatalog } from "../src/core/catalog.ts";
 import { createOrderId, ensureStockRows, reserveOrder } from "../src/core/stock.ts";
@@ -36,7 +37,7 @@ let sent: { to: string[]; subject: string }[] = [];
 const env = () => ({ DB: db, PUBLIC_URL: "https://shop.example.com", ORDER_LINK_SECRET: "test_order_link_secret_0123456789abcdef", MAIL_FROM: "Shop <shop@example.com>", RESEND_API_KEY: "re_test" }) as Env;
 
 before(async () => {
-  mf = new Miniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "order-emails" }, d1Persist: false });
+  mf = newMiniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "order-emails" }, d1Persist: false });
   db = await mf.getD1Database("DB");
   await applyMigrations(db);
   await seedCatalog(db);

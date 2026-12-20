@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { applyMigrations } from "./sql.ts";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { getProduct, loadProducts, seedCatalog } from "../src/core/catalog.ts";
 import {
   StockError,
@@ -56,7 +57,7 @@ async function orderStatus(id: string): Promise<string | null> {
 }
 
 before(async () => {
-  mf = new Miniflare({
+  mf = newMiniflare({
     modules: true,
     script: `export default { async fetch() { return new Response("ok"); } }`,
     d1Databases: { DB: "stock-unit", SEED: "seed-unit" },

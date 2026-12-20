@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 import { Hono } from "hono";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { seedCatalog } from "../src/core/catalog.ts";
 import { b64url } from "../src/core/seal.ts";
 import { createOrderId, ensureStockRows, reserveOrder } from "../src/core/stock.ts";
@@ -32,7 +33,7 @@ app.use("*", async (c, next) => { c.set("settings", await loadSettings(c.env.DB)
 app.route(API_BASE, adminApi);
 
 before(async () => {
-  mf = new Miniflare({ modules: true, script: "export default {fetch(){return new Response()}}", d1Databases: ["DB"] });
+  mf = newMiniflare({ modules: true, script: "export default {fetch(){return new Response()}}", d1Databases: ["DB"] });
   db = await mf.getD1Database("DB");
   await applyMigrations(db);
   await seedCatalog(db as never);
