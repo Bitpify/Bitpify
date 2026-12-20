@@ -4,6 +4,8 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Admin wording: payments can be OpenTill or BTCPay Server.** The home banner that says checkout is closed, the order-approval hint in Settings and the error shown when no payment app is connected now name both apps instead of only BTCPay.
+
 - **Docs:** the README screenshots, the README hero and four docs-site walkthroughs (sending an invoice, shipping an order, analytics, price breaks) show the new admin look. Same file names, so no page changes. The theme editor, storefront and languages pictures are unchanged, as those screens did not change.
 
 - **New admin look.** The admin now sits on a white panel with rounded corners inside a dark frame. The side menu holds the logo, search, the sections, Settings and the store; the top bar keeps View store and your account. Buttons are near-black and white, tables and cards are lighter, and the setup cards on Home show their pictures in a tile under a centered heading. Bitcoin orange marks the open section, counts, charts and keyboard focus. The sign-in pages show a white card on the dark frame. Only the admin stylesheet changes (`src/views/adminSkin.ts`, loaded after the shared base): storefronts and the theme editor look the same as before. No setting to change, no migration.

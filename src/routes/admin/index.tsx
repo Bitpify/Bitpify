@@ -622,7 +622,7 @@ admin.get('/', async (c) => {
         {seeOrders ? <nav class="seg" aria-label="Date range">{RANGES.map((x) => <a href={href({ range: x.id })} class={x.id === range ? 'on' : ''} aria-current={x.id === range ? 'page' : undefined}>{x.label}</a>)}</nav> : null}
       </PageHeader>
       {!btcpayReady(c.env) ? (
-        <Banner tone="warn" title="Payments are not connected.">Your shop isn’t taking orders yet: checkout stays closed until BTCPay is connected. <a href="/admin/settings/checkout">Connect BTCPay</a></Banner>
+        <Banner tone="warn" title="Payments are not connected.">Your shop isn’t taking orders yet: checkout stays closed until a payment app is connected. <a href="/admin/settings/checkout">Connect OpenTill or BTCPay Server</a></Banner>
       ) : null}
       {c.var.settings.storefront_lock ? (
         <Banner tone="info" title="Your online store is password protected.">Only people with the password can see it. <a href="/admin/theme/preferences">Change in Preferences</a></Banner>

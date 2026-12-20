@@ -353,7 +353,7 @@ test("BTCPay down keeps the reservation, alerts staff, and a later retry creates
   assert.equal(await qty(), 13);
   assert.equal(btc.posts, 0);
   assert.equal(alerts.length, 1);
-  assert.match(alerts[0]!.title, /BTCPay invoice failed/);
+  assert.match(alerts[0]!.title, /Invoice failed/);
   assert.match(alerts[0]!.body, new RegExp(body.orderId));
   assert.equal(alerts[0]!.body.includes("down@"), false);
   assert.equal(alerts[0]!.body.includes("Lovelace"), false);
@@ -403,8 +403,8 @@ test("automatic retries stop after five attempts and alert again on the last", a
   assert.equal((await getOrder(db, order.id))?.status, "reserved");
   assert.equal(await qty(), 13);
   assert.deepEqual(alerts, [
-    `BTCPay invoice failed ${order.id}`,
-    `BTCPay invoice failed ${order.id}`,
+    `Invoice failed ${order.id}`,
+    `Invoice failed ${order.id}`,
   ]);
 });
 

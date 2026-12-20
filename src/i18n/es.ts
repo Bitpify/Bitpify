@@ -619,7 +619,7 @@ export const es: Record<string, string> = {
   "We are preparing your order for pickup": "Estamos preparando tu pedido para recogerlo",
   "We couldn’t send the email right now. Please try again later.": "No hemos podido enviar el correo en este momento. Inténtalo más tarde.",
   "We email a link to the new address; nothing changes until you open it. Your orders and addresses stay with the account.": "Te enviamos un enlace a la nueva dirección; no cambia nada hasta que lo abras. Tus pedidos y direcciones siguen asociados a la cuenta.",
-  "We email you an invoice from our own BTCPay Server, with shipping included. The BTC amount on it is fixed for {hours}. Prices on the site show an estimate only.": "Te enviamos por correo una factura emitida por nuestro propio servidor BTCPay, con el envío incluido. El importe en BTC queda fijo durante {hours}. Los precios de la web son solo una estimación.",
+  "We email you an invoice from our own payment server, with shipping included. The BTC amount on it is fixed for {hours}. Prices on the site show an estimate only.": "Te enviamos por correo una factura emitida por nuestro propio servidor de pagos, con el envío incluido. El importe en BTC queda fijo durante {hours}. Los precios de la web son solo una estimación.",
   "We email you an on-chain Bitcoin invoice, with shipping included.": "Te enviamos por correo una factura de bitcoin on-chain, con el envío incluido.",
   "We got your order. Check your email for the invoice.": "Hemos recibido tu pedido. Revisa tu correo para ver la factura.",
   "We only accept bitcoin, paid on-chain. Lightning, cards and bank transfers are not accepted.": "Solo aceptamos bitcoin, pagado on-chain. No aceptamos Lightning, tarjetas ni transferencias bancarias.",
