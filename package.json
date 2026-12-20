@@ -35,7 +35,7 @@
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "axe-core": "^4.14.1",
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.3.0",
     "miniflare": "4.20260730.0",
     "typescript": "^7.0.2",
     "wrangler": "^4.173.1"
