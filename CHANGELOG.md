@@ -4,6 +4,8 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Development only:** the lockfile is back in step with `package.json` (workers-types 5.20261210.1), after three Dependabot bumps were merged one after another. `npm ci` works again.
+
 - **Development only: ready for hono 5.** The admin Markdown preview reads its request body with an explicit type, which hono 5's stricter `c.req.json()` needs. No behaviour change. Unit tests now start Miniflare through one helper (`test/miniflare.ts`), so the move to Miniflare 5, which changes how a worker is described, touches one file.
 
 - **Settings: a list of sections on the left.** Every settings page now shows all the sections you can open in a column on the left, with the current one highlighted (on phones, a collapsible list above the page). Users and permissions moved up the list, and no address or permission changed.
