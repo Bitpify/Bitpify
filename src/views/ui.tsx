@@ -153,7 +153,7 @@ const Head: FC<{ title: string }> = ({ title }) => (
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="light" />
     <meta name="robots" content="noindex" />
     <title>{title}</title>
     <link rel="stylesheet" href={ADMIN_CSS_URL} />
@@ -185,32 +185,26 @@ export const AdminLayout: FC<{
       <body>
         <div class="adm">
           <header class="adm-top">
-            <button class="btn btn-plain menu-btn" type="button" aria-label="Menu"><Icon name="menu" /></button>
-            <a href="/admin" class="brand bp-brand" aria-label="Bitpify admin home">{raw(BITPIFY_LOGO_DARK_SVG)}</a>
-            <form class="adm-search" action="/admin/search" method="get">
-              <Icon name="search" />
-              <input type="search" name="q" placeholder="Search orders, customers, products and discounts" aria-label="Search" />
-            </form>
-            <div class="hstack right">
-              <a class="btn btn-plain" href={canOpen(admin, '/admin/theme') ? '/admin/theme/view-store' : '/'} target="_blank" rel="noopener"><Icon name="store" />View store</a>
-              {canOpen(admin, '/admin/settings/general') ? (
-                <a href="/admin/settings/general" class="store-chip" title="Store settings">
-                  <span class="store-chip-dot" aria-hidden="true">{settings.store_name.slice(0, 1).toUpperCase()}</span><span>{settings.store_name}</span>
-                </a>
-              ) : (
-                <span class="store-chip">
-                  <span class="store-chip-dot" aria-hidden="true">{settings.store_name.slice(0, 1).toUpperCase()}</span><span>{settings.store_name}</span>
-                </span>
-              )}
-              <a href="/admin/settings/staff" class="avatar" title={admin.email}>{(admin.name || admin.email).slice(0, 2).toUpperCase()}</a>
+            <div class="adm-bar">
+              <button class="btn btn-plain menu-btn" type="button" aria-label="Menu"><Icon name="menu" /></button>
+              <a href="/admin" class="brand-m" aria-label="Bitpify admin home">{raw(BITPIFY_MARK_SVG)}</a>
+              <div class="right">
+                <a class="btn btn-plain" href={canOpen(admin, '/admin/theme') ? '/admin/theme/view-store' : '/'} target="_blank" rel="noopener"><Icon name="store" /><span class="lbl-wide">View store</span></a>
+                <a href="/admin/settings/staff" class="avatar" title={admin.email}>{(admin.name || admin.email).slice(0, 2).toUpperCase()}</a>
+              </div>
             </div>
           </header>
           <aside class="adm-side">
-            <nav class="nav">
+            <a href="/admin" class="brand bp-brand" aria-label="Bitpify admin home">{raw(BITPIFY_LOGO_DARK_SVG)}</a>
+            <form class="adm-search" action="/admin/search" method="get" role="search">
+              <Icon name="search" />
+              <input type="search" name="q" placeholder="Search" aria-label="Search orders, customers, products and discounts" />
+            </form>
+            <nav class="nav" aria-label="Admin">
               {visibleNav(admin, active, settings).map((n) => (
                 <>
                   {n.sep ? <div class="nav-sep">{n.sep}</div> : null}
-                  <a href={n.href} class={`${n.sub ? 'nav-sub' : ''}${active === n.key ? ' on' : ''}`.trim()}>
+                  <a href={n.href} class={`${n.sub ? 'nav-sub' : ''}${active === n.key ? ' on' : ''}`.trim()} aria-current={active === n.key ? 'page' : undefined}>
                     {n.sub ? null : <Icon name={n.icon} />}
                     {n.label}
                     {n.key === 'orders' && counts?.toFulfill ? <span class="count">{counts.toFulfill}</span> : null}
@@ -218,10 +212,19 @@ export const AdminLayout: FC<{
                 </>
               ))}
             </nav>
-            <nav class="nav" style="margin-top:auto">
-              <a href="/admin/settings" class={active === 'settings' ? 'on' : ''}><Icon name="gear" />Settings</a>
+            <nav class="nav side-foot" aria-label="Account">
+              <a href="/admin/settings" class={active === 'settings' ? 'on' : ''} aria-current={active === 'settings' ? 'page' : undefined}><Icon name="gear" />Settings</a>
+              {canOpen(admin, '/admin/settings/general') ? (
+                <a href="/admin/settings/general" class="store-chip" title="Store details">
+                  <span class="store-chip-dot" aria-hidden="true">{settings.store_name.slice(0, 1).toUpperCase()}</span><span>{settings.store_name}</span>
+                </a>
+              ) : (
+                <span class="store-chip">
+                  <span class="store-chip-dot" aria-hidden="true">{settings.store_name.slice(0, 1).toUpperCase()}</span><span>{settings.store_name}</span>
+                </span>
+              )}
               <form method="post" action="/admin/logout">
-                <button class="btn btn-plain btn-block" style="justify-content:flex-start;padding:0 10px;height:34px" type="submit"><Icon name="logout" />Log out</button>
+                <button class="btn btn-plain btn-block" type="submit"><Icon name="logout" />Log out</button>
               </form>
               <PoweredBy />
             </nav>
@@ -275,8 +278,8 @@ export const AuthLayout: FC<{ title: string; settings: Settings; children?: Chil
       <body>
         <div class="auth-wrap">
           <div class="auth-col">
+          <div class="auth-logo bp-brand" role="img" aria-label="Bitpify">{raw(BITPIFY_LOGO_DARK_SVG)}</div>
           <div class="auth-card">
-            <div class="brand bp-brand" role="img" aria-label="Bitpify">{raw(BITPIFY_LOGO_DARK_SVG)}</div>
             <p class="auth-store">Admin for <strong>{settings.store_name}</strong></p>
             {children}
           </div>
