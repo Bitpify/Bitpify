@@ -85,7 +85,7 @@ test("an expired or already-used token is not consumed again", async () => {
   assert.equal(await consumeToken(db, "reset", once), null);
 });
 
-test("catalog seeding runs once per isolate, including a concurrent first burst, and still fills a fresh database", async () => {
+test("catalog seeding runs once per isolate, a concurrent first burst is safe, and it still fills a fresh database", async () => {
   resetCatalogSeedForTests();
   const seedDb = await mf.getD1Database("SEED");
   await applyMigrations(seedDb);
@@ -103,8 +103,12 @@ test("catalog seeding runs once per isolate, including a concurrent first burst,
   await applyMigrations(other);
   const burst = counting(other);
   await Promise.all(Array.from({ length: 10 }, () => seedCatalog(burst.db)));
-  assert.equal(burst.prepares(), once, "concurrent first calls share one seed");
+  // Calls that overlap each run the check (a promise cannot be shared between
+  // requests on Workers); the seed is INSERT OR IGNORE, so the rows are not doubled.
   assert.equal((await loadProducts(other)).length, products);
+  const afterBurst = burst.prepares();
+  await seedCatalog(burst.db);
+  assert.equal(burst.prepares(), afterBurst, "once the first run has finished, later calls do not touch D1");
 });
 
 test("concurrent checkouts for one email hold at most the per-email cap", async () => {

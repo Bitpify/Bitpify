@@ -4,6 +4,8 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Fixed: storefront pages could fail with "Something went wrong" on Cloudflare.** The one-time sample-catalog check kept a promise from one request and waited on it in the next, which the Workers runtime refuses. It now remembers only that the check finished. The admin, `/health` and the API were not affected. No migration.
+
 - **Development only:** the lockfile is back in step with `package.json` (workers-types 5.20261210.1), after three Dependabot bumps were merged one after another. `npm ci` works again.
 
 - **Development only: ready for hono 5.** The admin Markdown preview reads its request body with an explicit type, which hono 5's stricter `c.req.json()` needs. No behaviour change. Unit tests now start Miniflare through one helper (`test/miniflare.ts`), so the move to Miniflare 5, which changes how a worker is described, touches one file.
