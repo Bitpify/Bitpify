@@ -400,13 +400,19 @@ export async function getProducts(db: D1Database, slugs: readonly string[]): Pro
 /**
  * Copies store.config.ts `catalog` into `products` (as active, with a qty-0
  * stock row each) once per database, marked by cms_settings.catalog_seeded.
- * The first call in a Worker isolate does the work; every later call awaits
- * that same promise and does not touch D1 (index.tsx still invokes it per
+ * After one run has finished, every later call in the same Worker isolate
+ * returns at once without touching D1 (index.tsx still invokes it per
  * request). `fresh` skips the latch so tests can seed another database.
  * A marker, not "the table is empty": a shop that deletes every sample
  * product must not get them back on the next cold start.
+ *
+ * The latch is a plain flag set after a run succeeds, never a stored promise:
+ * the Workers runtime refuses to wait on a promise that another request
+ * created ("handle_cross_request_promise_resolution"), which turned every
+ * storefront page into an error. Two requests that arrive together may both
+ * run the check; that is safe because the seed is INSERT OR IGNORE.
  */
-let inflight: Promise<void> | null = null;
+let seeded = false;
 
 async function seedCatalogNow(db: D1Database): Promise<void> {
   const MARK = db.prepare("INSERT OR IGNORE INTO cms_settings (key, value) VALUES ('catalog_seeded', '1')");
@@ -432,25 +438,16 @@ async function seedCatalogNow(db: D1Database): Promise<void> {
   ]);
 }
 
-export function seedCatalog(db: D1Database, fresh = false): Promise<void> {
-  if (!fresh && inflight) return inflight;
-  const run = seedCatalogNow(db);
-  if (fresh) return run;
-  // Set the latch before this function returns. Callers in the same turn
-  // (a burst of requests) then share this run instead of each seeding.
-  inflight = run.then(
-    () => undefined,
-    (err) => {
-      inflight = null;
-      throw err;
-    },
-  );
-  return inflight;
+export async function seedCatalog(db: D1Database, fresh = false): Promise<void> {
+  if (fresh) return seedCatalogNow(db);
+  if (seeded) return;
+  await seedCatalogNow(db);
+  seeded = true;
 }
 
 /** Drops the in-isolate latch. Tests use this to measure a cold seed. */
 export function resetCatalogSeedForTests(): void {
-  inflight = null;
+  seeded = false;
 }
 
 export function formatMoney(cents: number, currency: string = CURRENCY): string {
