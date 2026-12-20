@@ -7,6 +7,7 @@
  * content, so a new deploy with new styles gets a new URL. Only the per-shop theme variables stay inline.
  */
 import { CSS, SHOP_CSS } from './css';
+import { ADMIN_SKIN } from './adminSkin';
 import { THEME_CSS } from '../theme/css';
 
 /** FNV-1a, 32 bit: a content fingerprint for the URL, not a security hash. */
@@ -17,12 +18,14 @@ function fingerprint(s: string): string {
 }
 
 const STORE = CSS + SHOP_CSS + THEME_CSS;
+// The admin's look sits on top of the shared base; the storefront never loads it.
+const ADMIN = CSS + ADMIN_SKIN;
 export const STORE_CSS_URL = `/css/store.${fingerprint(STORE)}.css`;
-export const ADMIN_CSS_URL = `/css/admin.${fingerprint(CSS)}.css`;
+export const ADMIN_CSS_URL = `/css/admin.${fingerprint(ADMIN)}.css`;
 
 /** The stylesheet for a /css/ path, or null (an old fingerprint is a 404, so a stale URL never gets new content cached under it). */
 export function stylesheet(path: string): string | null {
   if (path === STORE_CSS_URL) return STORE;
-  if (path === ADMIN_CSS_URL) return CSS;
+  if (path === ADMIN_CSS_URL) return ADMIN;
   return null;
 }
