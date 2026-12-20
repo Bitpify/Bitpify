@@ -4,6 +4,8 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Development only:** wrangler 4.176.0 (was 4.173.1) and workers-types 5.20261217.1 (was 5.20261210.1). No behaviour change.
+
 - **Admin wording: payments can be OpenTill or BTCPay Server.** The home banner that says checkout is closed, the order-approval hint in Settings and the error shown when no payment app is connected now name both apps instead of only BTCPay.
 
 - **Docs:** the README screenshots, the README hero and four docs-site walkthroughs (sending an invoice, shipping an order, analytics, price breaks) show the new admin look. Same file names, so no page changes. The theme editor, storefront and languages pictures are unchanged, as those screens did not change.
