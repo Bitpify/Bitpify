@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { applyMigrations } from "./sql.ts";
 import { chosenPrice, getProduct, rowToProduct, withBtcPrices } from "../src/core/catalog.ts";
 import {
@@ -164,7 +165,7 @@ async function refused(p: Promise<unknown>, code: string): Promise<void> {
 }
 
 before(async () => {
-  mf = new Miniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "pwyw-unit" }, d1Persist: false });
+  mf = newMiniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "pwyw-unit" }, d1Persist: false });
   db = await mf.getD1Database("DB");
   await applyMigrations(db);
   await product("tip-jar", { price: 500, suggested: 1500, max: 10_000 });

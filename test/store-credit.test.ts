@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { seedCatalog } from "../src/core/catalog.ts";
 import { adjustBalance, balanceOf, closeStatements, creditAccount, MIN_BITCOIN_REMAINDER_CENTS, planTender, releaseExcessStatements } from "../src/core/ledger.ts";
 import { placeOrder } from "../src/core/placeOrder.ts";
@@ -83,7 +84,7 @@ const request = (body: Record<string, unknown>) => new Request("http://shop.test
 const place = (body: Record<string, unknown>, cu: { id: string; verified: boolean } | null) => placeOrder({ request: request(body), env: env() as never, skipTurnstile: true, fetchImpl: btc, customer: cu });
 
 before(async () => {
-  mf = new Miniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "store-credit" }, d1Persist: false });
+  mf = newMiniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "store-credit" }, d1Persist: false });
   db = await mf.getD1Database("DB");
   await applyMigrations(db);
   await seedCatalog(db as never);

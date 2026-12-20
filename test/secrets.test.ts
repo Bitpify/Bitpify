@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { applyMigrations } from "./sql.ts";
 import { checkSecret, forgetSecrets, openSecret, savedSecrets, sealSecret, SECRET_FIELDS, withSecrets } from "../src/lib/secrets.ts";
 import { allowed, required } from "../src/lib/permissions.ts";
@@ -13,7 +14,7 @@ let mf: Miniflare;
 let db: Awaited<ReturnType<Miniflare["getD1Database"]>>;
 
 before(async () => {
-  mf = new Miniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "secrets-unit" }, d1Persist: false });
+  mf = newMiniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "secrets-unit" }, d1Persist: false });
   db = await mf.getD1Database("DB");
   await applyMigrations(db);
 });

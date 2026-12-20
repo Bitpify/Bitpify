@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { applyMigrations } from "./sql.ts";
 import { DHL_ENDPOINT, INPOST_ENDPOINT, PROVIDERS, providerFor, UKRPOSHTA_ENDPOINT } from "../src/lib/carriers.ts";
 import { maybeRefreshTracking, refreshTracking } from "../src/lib/tracking.ts";
@@ -83,7 +84,7 @@ test("Ukrposhta: bearer, one batch call, 41000 delivered, 31200 returning", asyn
 let mf: Miniflare;
 let db: Awaited<ReturnType<Miniflare["getD1Database"]>>;
 before(async () => {
-  mf = new Miniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "carriers-unit" }, d1Persist: false });
+  mf = newMiniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "carriers-unit" }, d1Persist: false });
   db = await mf.getD1Database("DB");
   await applyMigrations(db);
 });

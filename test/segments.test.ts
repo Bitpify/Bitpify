@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { applyMigrations } from "./sql.ts";
 import { conflicts, describe, normalizeFilters, parseCountries, parseStored, segmentWhere, toCents } from "../src/core/segments.ts";
 import { audienceSize, startCampaign } from "../src/lib/newsletter.ts";
@@ -14,7 +15,7 @@ const NOW = Date.parse("2026-06-01T00:00:00Z");
 const day = (n: number) => new Date(NOW - n * 86_400_000).toISOString();
 
 before(async () => {
-  mf = new Miniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "segments-unit" }, d1Persist: false });
+  mf = newMiniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "segments-unit" }, d1Persist: false });
   db = await mf.getD1Database("DB");
   await applyMigrations(db);
   // The same columns the people query exposes, as a plain table.

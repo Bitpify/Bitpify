@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { webcrypto } from "node:crypto";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { applyMigrations } from "./sql.ts";
 import { b64url } from "../src/core/seal.ts";
 import {
@@ -89,7 +90,7 @@ const KEYS = {
 let env: any;
 
 before(async () => {
-  mf = new Miniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "digital-unit" }, d1Persist: false });
+  mf = newMiniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "digital-unit" }, d1Persist: false });
   db = await mf.getD1Database("DB");
   await applyMigrations(db);
   await seedCatalog(db, true);

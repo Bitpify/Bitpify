@@ -8,7 +8,8 @@
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { getProduct, loadProducts, seedCatalog } from "../src/core/catalog.ts";
 import { bundleGuard, saveBundle } from "../src/core/bundles.ts";
 import { exportCsv, planImport } from "../src/core/productCsv.ts";
@@ -77,7 +78,7 @@ const save = (slug: string, list: { key: string; quantity: number }[]) => saveBu
 
 before(async () => {
   await initPii({ ...SEAL, PII_SEAL_PRIVATE_KEY: JSON.stringify({ kty: "OKP", crv: "X25519", x: JWK.x, d: JWK.d }) } as never);
-  mf = new Miniflare({ modules: true, script: "export default { fetch: () => new Response() }", d1Databases: { DB: "bundles" } });
+  mf = newMiniflare({ modules: true, script: "export default { fetch: () => new Response() }", d1Databases: { DB: "bundles" } });
   db = await mf.getD1Database("DB");
   await applyMigrations(db as never);
   await seedCatalog(db as never);

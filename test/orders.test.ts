@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { webcrypto } from "node:crypto";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { b64url, loadOpener, open, rowAad } from "../src/core/seal.ts";
 import { readOrderSummary } from "../src/core/orderSummary.ts";
 import { placeOrder, type OrderEnv } from "../src/core/placeOrder.ts";
@@ -68,7 +69,7 @@ function post(body: unknown, origin = "http://shop.test") {
 }
 
 before(async () => {
-  mf = new Miniflare({
+  mf = newMiniflare({
     modules: true,
     script: `export default { async fetch() { return new Response("ok"); } }`,
     d1Databases: { DB: "orders-unit" },

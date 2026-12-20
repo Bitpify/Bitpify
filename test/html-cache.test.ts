@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Hono } from 'hono';
-import { Miniflare } from 'miniflare';
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import {
   bypassReason, cacheKey, CACHE_STATUS_HEADER, hasBitpifyCookie, htmlCache, htmlCacheTtl, HTML_CACHE_TTL, refuseToStore, servedCopy, storedCopy, type CacheMode,
 } from '../src/lib/htmlCache.ts';
@@ -291,7 +292,7 @@ test('a page is kept no longer than the BTC rate stays fresh, and not at all whi
 
 // ── The version moves with stock (D1) ────────────────────────────────────
 test('placing, cancelling and returning an order each change the cache version', async () => {
-  const mf = new Miniflare({ modules: true, script: 'export default { async fetch() { return new Response("ok"); } }', d1Databases: { DB: 'html-cache-unit' }, d1Persist: false });
+  const mf = newMiniflare({ modules: true, script: 'export default { async fetch() { return new Response("ok"); } }', d1Databases: { DB: 'html-cache-unit' }, d1Persist: false });
   try {
     const db = await mf.getD1Database('DB');
     await applyMigrations(db);

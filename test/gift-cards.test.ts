@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { newMiniflare } from "./miniflare.ts";
 import { seedCatalog } from "../src/core/catalog.ts";
 import { placeOrder } from "../src/core/placeOrder.ts";
 import { b64url } from "../src/core/seal.ts";
@@ -80,7 +81,7 @@ async function buy(qty = 1) {
 const left = async (id: string) => (await getCard(db as never, id))!.balance;
 
 before(async () => {
-  mf = new Miniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "gift-cards" }, d1Persist: false });
+  mf = newMiniflare({ modules: true, script: `export default { async fetch() { return new Response("ok"); } }`, d1Databases: { DB: "gift-cards" }, d1Persist: false });
   db = await mf.getD1Database("DB");
   await applyMigrations(db);
   await seedCatalog(db as never);
