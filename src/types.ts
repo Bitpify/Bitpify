@@ -312,6 +312,12 @@ export interface Settings {
   review_request_days: number;
   /** Expire never-invoiced order requests after N hours (0 = off). */
   reserved_expiry_hours: number;
+  /** Retention in days (core/retentionPolicy.ts). 0 on delivered/shipped = keep until erased by hand; 0 on closed contact = erase with the shipping details. */
+  retain_delivered_days: number;
+  retain_shipped_days: number;
+  retain_closed_contact_days: number;
+  retain_expired_invoice_days: number;
+  retain_log_days: number;
   /** 1 = every staff member must have a passkey or authenticator app before using the admin. */
   require_staff_2fa: number;
   announcement: string;

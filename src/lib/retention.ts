@@ -6,6 +6,7 @@ import type { Env, OrderView, Settings } from '../types';
 import { mailConfigured } from './mail';
 import { closeOrder, erasePii, eraseShippingDetails, ERASED, ORDER_SELECT } from './orders';
 import { now } from './util';
+import { RETENTION_DEFAULTS, retentionPolicy } from '../core/retentionPolicy';
 import { pruneCheckouts } from './checkouts';
 import { LOG_READ_DAYS } from './apiTokens';
 
@@ -13,22 +14,16 @@ const HOUR = 3600_000;
 const DAY = 24 * HOUR;
 const BATCH = 50;
 
-/** Retention rules (SECURITY.md). Changing one = changing the plan. */
+/**
+ * Retention rules (SECURITY.md). The configurable ones come from core/retentionPolicy.ts (defaults below, changed in
+ * Admin → Settings → Privacy & data); the job reads them through retentionPolicy(settings). The rest are fixed.
+ */
 export const RETENTION = {
-  /** Shipping details and email, counted from the delivery scan. */
-  afterDeliveryDays: 30,
-  /** Shipped with no delivery scan (no live carrier tracking): counted from shipping. */
-  afterShippingNoScanDays: 60,
-  /** An invoice that ran out unpaid is closed (stock back) and erased after this. */
-  expiredInvoiceDays: 7,
+  ...RETENTION_DEFAULTS,
   /** Cancelled / expired orders lose their shipping details once they have been closed this long. */
   closedHours: 1,
-  /** ...and their name and email this long after that, so the shop can still contact the buyer. */
-  contactAfterCloseDays: 30,
   /** Accounts never confirmed, and newsletter signups never confirmed. */
   unconfirmedDays: 7,
-  /** Admin access log. */
-  accessLogDays: 365,
 } as const;
 
 /** Must match the second entry of [triggers].crons in wrangler.toml. */
@@ -45,6 +40,11 @@ export async function runRetention(env: Env, s: Settings, t = now()): Promise<Re
   const db = env.DB;
   const done: Record<string, number> = {};
   const author = 'retention';
+  const p = retentionPolicy(s);
+  // An unpaid order that closes: shipping details now, name and email after p.contactAfterCloseDays (0 = both now).
+  const closeContact = (id: string, why: string) => p.contactAfterCloseDays > 0
+    ? eraseShippingDetails(db, id, author, why, p.contactAfterCloseDays)
+    : erasePii(db, id, author, why);
 
   // 1. Order requests never invoiced. Default 48 hours (settings.ts); 0 turns it off.
   //    Invoiced orders are not touched here — BTCPay expiry covers those.
@@ -54,42 +54,42 @@ export async function runRetention(env: Env, s: Settings, t = now()): Promise<Re
     ).bind(iso(t - s.reserved_expiry_hours * HOUR)).all<OrderView>();
     for (const o of results) {
       await closeOrder(env, o, 'expired', false, author);
-      await eraseShippingDetails(db, o.id, author, `not invoiced within ${s.reserved_expiry_hours} h`, RETENTION.contactAfterCloseDays);
+      await closeContact(o.id, `not invoiced within ${s.reserved_expiry_hours} h`);
     }
     done.reservations = results.length;
   }
 
-  // 2. Invoices that ran out unpaid and were left alone for 7 days.
+  // 2. Invoices that ran out unpaid and were left alone for p.expiredInvoiceDays (default 7).
   {
     const { results } = await db.prepare(
       `${ORDER_SELECT} WHERE o.status = 'awaiting_payment' AND m.flag = 'invoice_expired' AND m.updated_at < ? LIMIT ${BATCH}`,
-    ).bind(t - RETENTION.expiredInvoiceDays * DAY).all<OrderView>();
+    ).bind(t - p.expiredInvoiceDays * DAY).all<OrderView>();
     for (const o of results) {
       await closeOrder(env, o, 'expired', false, author);
-      await eraseShippingDetails(db, o.id, author, `invoice unpaid for ${RETENTION.expiredInvoiceDays} days`, RETENTION.contactAfterCloseDays);
+      await closeContact(o.id, `invoice unpaid for ${p.expiredInvoiceDays} days`);
     }
     done.expiredInvoices = results.length;
   }
 
-  // 3. Cancelled or expired orders: shipping details after an hour, name and email 30 days later.
+  // 3. Cancelled or expired orders: shipping details after an hour, name and email p.contactAfterCloseDays later.
   {
     const { results } = await db.prepare(
       `SELECT o.id FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id
         WHERE o.status IN ('cancelled', 'expired') AND m.pii_erased_at IS NULL AND m.shipping_erased_at IS NULL
           AND o.buyer_email != ? AND o.updated_at < ? LIMIT ${BATCH}`,
     ).bind(ERASED, iso(t - RETENTION.closedHours * HOUR)).all<{ id: string }>();
-    for (const o of results) await eraseShippingDetails(db, o.id, author, 'order closed', RETENTION.contactAfterCloseDays);
+    for (const o of results) await closeContact(o.id, 'order closed');
     done.closed = results.length;
 
     const { results: aged } = await db.prepare(
       `SELECT o.id FROM orders o JOIN cms_order_meta m ON m.order_id = o.id
         WHERE o.status IN ('cancelled', 'expired') AND m.pii_erased_at IS NULL AND m.shipping_erased_at < ? LIMIT ${BATCH}`,
-    ).bind(t - RETENTION.contactAfterCloseDays * DAY).all<{ id: string }>();
-    for (const o of aged) await erasePii(db, o.id, author, `${RETENTION.contactAfterCloseDays} days after the order closed`);
+    ).bind(t - p.contactAfterCloseDays * DAY).all<{ id: string }>();
+    for (const o of aged) await erasePii(db, o.id, author, `${p.contactAfterCloseDays} days after the order closed`);
     done.closedContact = aged.length;
   }
 
-  // 4. Delivered 30 days ago, or shipped 60 days ago without a delivery scan.
+  // 4. Delivered p.afterDeliveryDays ago, or shipped p.afterShippingNoScanDays ago without a delivery scan. 0 = never (cutoff -1).
   {
     const { results } = await db.prepare(
       `SELECT o.id FROM orders o JOIN cms_order_meta m ON m.order_id = o.id
@@ -97,8 +97,8 @@ export async function runRetention(env: Env, s: Settings, t = now()): Promise<Re
           AND ((m.delivered_at IS NOT NULL AND m.delivered_at < ?1)
             OR (m.delivered_at IS NULL AND m.shipped_at IS NOT NULL AND m.shipped_at < ?2))
         LIMIT ${BATCH}`,
-    ).bind(t - RETENTION.afterDeliveryDays * DAY, t - RETENTION.afterShippingNoScanDays * DAY).all<{ id: string }>();
-    for (const o of results) await erasePii(db, o.id, author, `${RETENTION.afterDeliveryDays} days after delivery`);
+    ).bind(p.afterDeliveryDays > 0 ? t - p.afterDeliveryDays * DAY : -1, p.afterShippingNoScanDays > 0 ? t - p.afterShippingNoScanDays * DAY : -1).all<{ id: string }>();
+    for (const o of results) await erasePii(db, o.id, author, 'retention period after delivery or shipping');
     done.delivered = results.length;
   }
 
@@ -125,12 +125,12 @@ export async function runRetention(env: Env, s: Settings, t = now()): Promise<Re
   await db.prepare('DELETE FROM cms_email_change WHERE created_at < ?').bind(t - 2 * DAY).run();
 
   // 6. The access log itself.
-  const log = await db.prepare('DELETE FROM cms_pii_access WHERE at < ?').bind(t - RETENTION.accessLogDays * DAY).run();
+  const log = await db.prepare('DELETE FROM cms_pii_access WHERE at < ?').bind(t - p.accessLogDays * DAY).run();
   done.accessLog = log.meta.changes ?? 0;
-  const act = await db.prepare('DELETE FROM cms_activity WHERE at < ?').bind(t - RETENTION.accessLogDays * DAY).run();
+  const act = await db.prepare('DELETE FROM cms_activity WHERE at < ?').bind(t - p.accessLogDays * DAY).run();
   done.activityLog = act.meta.changes ?? 0;
   // Admin API log (lib/apiTokens.ts): requests that only read go sooner than changes.
-  const api = await db.prepare('DELETE FROM api_token_log WHERE at < ?1 OR (change IS NULL AND at < ?2)').bind(t - RETENTION.accessLogDays * DAY, t - LOG_READ_DAYS * DAY).run();
+  const api = await db.prepare('DELETE FROM api_token_log WHERE at < ?1 OR (change IS NULL AND at < ?2)').bind(t - p.accessLogDays * DAY, t - LOG_READ_DAYS * DAY).run();
   done.apiLog = api.meta.changes ?? 0;
 
   // Analytics: yesterday's salt is the last one kept; hits age out.

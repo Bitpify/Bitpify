@@ -8,6 +8,7 @@ import { LIMITS, LIMIT_RANGES } from '../core/orderLimits';
 import { applyPaymentSettings, paymentDefaults } from '../core/paymentPolicy';
 import { MAIL, validMailFrom } from '../core/liveMail';
 import { DEFAULT_TIP_MAX_PERCENT } from '../core/pwyw';
+import { applyRetentionSettings, RETENTION_DEFAULTS } from '../core/retentionPolicy';
 
 /**
  * Unpaid order requests (never invoiced) release their stock after this many
@@ -25,6 +26,11 @@ export const DEFAULT_SETTINGS: Settings = {
   low_stock_threshold: 5,
   announcement: '',
   reserved_expiry_hours: DEFAULT_RESERVED_EXPIRY_HOURS,
+  retain_delivered_days: RETENTION_DEFAULTS.afterDeliveryDays,
+  retain_shipped_days: RETENTION_DEFAULTS.afterShippingNoScanDays,
+  retain_closed_contact_days: RETENTION_DEFAULTS.contactAfterCloseDays,
+  retain_expired_invoice_days: RETENTION_DEFAULTS.expiredInvoiceDays,
+  retain_log_days: RETENTION_DEFAULTS.accessLogDays,
   require_staff_2fa: 0,
   tax_mode: 'inclusive',
   email_templates: '',
@@ -66,7 +72,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sells: '',
 };
 
-const NUMERIC: (keyof Settings)[] = ['ship_domestic_cents', 'ship_intl_cents', 'low_stock_threshold', 'reserved_expiry_hours', 'require_staff_2fa', 'max_per_piece', 'max_open_orders', 'orders_per_ip_hour', 'pay_signed_off', 'pay_confirmations', 'pay_invoice_hours', 'pay_overpay_cents', 'pay_auto_invoice', 'pay_grace_minutes', 'pay_reminder_hours', 'storefront_lock', 'abandoned_checkouts', 'reviews_enabled', 'review_request_days', 'html_cache', 'html_cache_ttl', 'ucp_catalog', 'product_feed', 'api_enabled', 'language_switcher', 'machine_translation_approval', 'machine_translation_monthly_chars', 'tips_enabled', 'tip_custom', 'tip_max_percent', 'store_credit', 'gift_cards', 'setup_cards'];
+const NUMERIC: (keyof Settings)[] = ['ship_domestic_cents', 'ship_intl_cents', 'low_stock_threshold', 'reserved_expiry_hours', 'retain_delivered_days', 'retain_shipped_days', 'retain_closed_contact_days', 'retain_expired_invoice_days', 'retain_log_days', 'require_staff_2fa', 'max_per_piece', 'max_open_orders', 'orders_per_ip_hour', 'pay_signed_off', 'pay_confirmations', 'pay_invoice_hours', 'pay_overpay_cents', 'pay_auto_invoice', 'pay_grace_minutes', 'pay_reminder_hours', 'storefront_lock', 'abandoned_checkouts', 'reviews_enabled', 'review_request_days', 'html_cache', 'html_cache_ttl', 'ucp_catalog', 'product_feed', 'api_enabled', 'language_switcher', 'machine_translation_approval', 'machine_translation_monthly_chars', 'tips_enabled', 'tip_custom', 'tip_max_percent', 'store_credit', 'gift_cards', 'setup_cards'];
 
 export async function loadSettings(db: D1Database): Promise<Settings> {
   const s: any = { ...DEFAULT_SETTINGS };
@@ -92,6 +98,7 @@ const inRange = (v: number, [lo, hi]: readonly [number, number]) => Number.isInt
 export function applySettings(s: Settings) {
   applyStoreSettings(s);
   applyPaymentSettings(s);
+  applyRetentionSettings(s);
   MAIL.from = validMailFrom(s.mail_from) ? s.mail_from : '';
   LIMITS.maxPerPiece = inRange(s.max_per_piece, LIMIT_RANGES.maxPerPiece) ? s.max_per_piece : storeConfig.limits.maxPerPiece;
   LIMITS.maxOpenOrdersPerEmail = inRange(s.max_open_orders, LIMIT_RANGES.maxOpenOrdersPerEmail) ? s.max_open_orders : storeConfig.limits.maxOpenOrdersPerEmail;

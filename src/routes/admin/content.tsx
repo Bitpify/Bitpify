@@ -14,7 +14,7 @@ import {
 } from '../../core/content';
 import { renderMarkdown } from '../../core/markdown';
 import { mediaConfigured, storeImage, MAX_UPLOAD_BYTES } from '../../lib/media';
-import { RETENTION } from '../../lib/retention';
+import { retentionPolicy } from '../../core/retentionPolicy';
 import { fmtDate, fromTzInput, slugify, str, toTzInput, SHOP_TZ } from '../../lib/util';
 import { paymentPolicy } from '../../core/paymentPolicy';
 import { Icon, PageHeader, Annotated } from '../../views/ui';
@@ -524,7 +524,7 @@ export const policiesAdmin = new Hono<AppEnv>();
 policiesAdmin.get('/', async (c) => {
   const policies = await loadPolicies(c.env.DB);
   const s = c.var.settings;
-  const facts = { store: s.store_name, email: s.contact_email, afterDeliveryDays: RETENTION.afterDeliveryDays, expiredInvoiceDays: RETENTION.expiredInvoiceDays, invoiceHours: paymentPolicy.invoiceExpiryHours };
+  const facts = { store: s.store_name, email: s.contact_email, afterDeliveryDays: retentionPolicy(s).afterDeliveryDays, expiredInvoiceDays: retentionPolicy(s).expiredInvoiceDays, invoiceHours: paymentPolicy.invoiceExpiryHours };
   return render(c, 'Policies', 'settings', (
     <form class="page" method="post" action="/admin/settings/policies">
       <PageHeader title="Policies" back="/admin/settings" sub="Each policy with text gets a page at /policies/… and a link at the bottom of the checkout and the store." />

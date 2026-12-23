@@ -13,6 +13,7 @@ import { CONFIRMATION_CHOICES, CURRENCY, invoiceExpiryMinutes, overpaymentThresh
 import { browserLabel, clearFailures, confirmedRecently, flash, issueToken, markConfirmed, listSessions, revokeOtherSessions, revokeSession, recordFailure, revokeAllSessions, startSession, tooManyAttempts } from '../../lib/auth';
 import { hashPassword, newId, verifyPassword } from '../../lib/crypto';
 import { saveSettings } from '../../lib/settings';
+import type { Settings } from '../../types';
 import { LIMIT_RANGES } from '../../core/orderLimits';
 import { PAYMENT_RANGES } from '../../core/paymentPolicy';
 import { MAIL, validMailFrom } from '../../core/liveMail';
@@ -29,6 +30,7 @@ import { BREACHED_MESSAGE, passwordBreached } from '../../lib/pwned';
 import { canOpen, DEFAULT_STAFF, isViewable, parsePermissions, PERMISSIONS, serializePermissions, type Grant } from '../../lib/permissions';
 import { raw } from 'hono/html';
 import { RETENTION } from '../../lib/retention';
+import { RETENTION_DEFAULTS, RETENTION_MAX_DAYS, RETENTION_SETTINGS, retentionPolicy, type RetentionSettingKey } from '../../core/retentionPolicy';
 import { eidx, piiKeyId } from '../../lib/pii';
 import { mailConfigured, securityNoticeEmail, sendMail, staffResetEmail } from '../../lib/mail';
 import { checkSecret, forgetSecrets, savedSecrets, sealSecret, SECRET_FIELDS, SECRET_GROUPS, type SecretGroup } from '../../lib/secrets';
@@ -189,6 +191,7 @@ const qs = (who: string, q: string) => {
 
 r.get('/privacy', async (c) => {
   const s = c.var.settings;
+  const rp = retentionPolicy(s);
   const log = await readLog(c, 'cms_pii_access');
   const base = `/admin/settings/privacy${qs(log.who, log.q)}`;
   return render(c, 'Privacy & data', 'settings', (
@@ -198,12 +201,41 @@ r.get('/privacy', async (c) => {
       <Annotated id="pv-del" title="What is deleted, and when" about="An hourly job removes the buyer's name, address, phone, note and email. The order id, date, items, amounts and country stay as an anonymous sales record.">
       <div class="card">
         <ul style="margin:0;padding-left:18px;line-height:1.7">
-          <li>{RETENTION.afterDeliveryDays} days after delivery, or {RETENTION.afterShippingNoScanDays} days after shipping when there is no delivery scan.</li>
-          <li>As soon as an order is cancelled or expired.</li>
-          <li>{RETENTION.expiredInvoiceDays} days after an invoice runs out unpaid: the order is closed, stock returns, and its data is removed.</li>
+          <li>{rp.afterDeliveryDays ? `${rp.afterDeliveryDays} days after delivery` : 'Delivered orders: kept until you erase them'}, {rp.afterShippingNoScanDays ? `or ${rp.afterShippingNoScanDays} days after shipping when there is no delivery scan` : 'and orders shipped without a delivery scan are kept until you erase them'}.</li>
+          <li>When an order closes unpaid (cancelled, expired, or a request never invoiced): the address and phone about an hour later; {rp.contactAfterCloseDays ? `the name and email ${rp.contactAfterCloseDays} days after that, so you can still contact the buyer` : 'the name and email at the same time'}.</li>
+          <li>{rp.expiredInvoiceDays} days after an invoice runs out unpaid, the order is closed and its stock returns.</li>
           <li>Accounts and newsletter signups never confirmed: after {RETENTION.unconfirmedDays} days{mailConfigured(c.env) ? '' : ' (paused until email is set up, since nobody can confirm without it)'}.</li>
-          <li>This access log: after {Math.round(RETENTION.accessLogDays / 30)} months.</li>
+          <li>This access log and the activity log: after {rp.accessLogDays} days.</li>
         </ul>
+      </div>
+      </Annotated>
+      <Annotated id="pv-keep" title="How long to keep buyer details" about="The defaults keep as little as a shop needs. If your accounting or tax rules make you keep order records longer, set the periods here. Keep them no longer than the law requires.">
+      <div class="card">
+        <div class="field">
+          <label for="retain-delivered">After delivery (days)</label>
+          <input id="retain-delivered" type="number" name="retain_delivered_days" value={String(rp.afterDeliveryDays)} min="0" max={String(RETENTION_MAX_DAYS)} />
+          <span class="hint">Default {RETENTION_DEFAULTS.afterDeliveryDays}. 0 keeps them until you erase them by hand. Up to {RETENTION_MAX_DAYS} (10 years).</span>
+        </div>
+        <div class="field mt-12">
+          <label for="retain-shipped">After shipping, with no delivery scan (days)</label>
+          <input id="retain-shipped" type="number" name="retain_shipped_days" value={String(rp.afterShippingNoScanDays)} min="0" max={String(RETENTION_MAX_DAYS)} />
+          <span class="hint">Default {RETENTION_DEFAULTS.afterShippingNoScanDays}. 0 keeps them until you erase them by hand.</span>
+        </div>
+        <div class="field mt-12">
+          <label for="retain-contact">Name and email after an unpaid order closes (days)</label>
+          <input id="retain-contact" type="number" name="retain_closed_contact_days" value={String(rp.contactAfterCloseDays)} min="0" max={String(RETENTION_MAX_DAYS)} />
+          <span class="hint">Default {RETENTION_DEFAULTS.contactAfterCloseDays}, so you can still write to a buyer whose order slipped through. 0 erases them with the address.</span>
+        </div>
+        <div class="field mt-12">
+          <label for="retain-invoice">Close orders whose invoice ran out after (days)</label>
+          <input id="retain-invoice" type="number" name="retain_expired_invoice_days" value={String(rp.expiredInvoiceDays)} min="1" max="90" />
+          <span class="hint">Default {RETENTION_DEFAULTS.expiredInvoiceDays}. From 1 to 90.</span>
+        </div>
+        <div class="field mt-12">
+          <label for="retain-log">Access and activity logs (days)</label>
+          <input id="retain-log" type="number" name="retain_log_days" value={String(rp.accessLogDays)} min="30" max={String(RETENTION_MAX_DAYS)} />
+          <span class="hint">Default {RETENTION_DEFAULTS.accessLogDays}. From 30 to {RETENTION_MAX_DAYS}.</span>
+        </div>
       </div>
       </Annotated>
       <Annotated id="pv-exp" title="Unpaid order requests" about="Requests that never get an invoice hold stock and personal data. Expiring them returns both.">
@@ -211,7 +243,7 @@ r.get('/privacy', async (c) => {
         <div class="field">
           <label for="expire-order-requests-not-invoiced-within-hours">Expire order requests not invoiced within (hours)</label>
           <input id="expire-order-requests-not-invoiced-within-hours" type="number" name="reserved_expiry_hours" value={String(s.reserved_expiry_hours)} min="0" max="720" />
-          <span class="hint">Default 48 hours. 0 turns it off, and unpaid requests then hold their stock until you cancel them. Expired requests return their stock and are erased.</span>
+          <span class="hint">Default 48 hours. 0 turns it off, and unpaid requests then hold their stock until you cancel them. Expired requests return their stock and are erased as above.</span>
         </div>
       </div>
       </Annotated>
@@ -248,7 +280,7 @@ r.get('/activity', async (c) => {
     <div class="page-narrow">
       <PageHeader title="Activity log" back="/admin/settings" />
       <div class="card card-flush">
-        <div class="card-h" style="padding:14px 16px 10px"><h2>Changes</h2><span class="muted">Edits to products, discounts, collections, content, shipping and the theme · kept {Math.round(RETENTION.accessLogDays / 30)} months</span></div>
+        <div class="card-h" style="padding:14px 16px 10px"><h2>Changes</h2><span class="muted">Edits to products, discounts, collections, content, shipping and the theme · kept {retentionPolicy(c.var.settings).accessLogDays} days</span></div>
         <LogFilters action="/admin/settings/activity" who={log.who} q={log.q} names={log.names} />
         {log.rows.length ? (
           <table class="tbl">
@@ -269,8 +301,17 @@ r.get('/activity', async (c) => {
 r.post('/privacy', async (c) => {
   const f = await c.req.parseBody();
   const hours = Math.min(720, Math.max(0, int(f.reserved_expiry_hours, 0)));
-  await saveSettings(c.env.DB, { reserved_expiry_hours: hours });
+  const before = retentionPolicy(c.var.settings);
+  const patch: Partial<Settings> = { reserved_expiry_hours: hours };
+  for (const [key, [field, min, max]] of Object.entries(RETENTION_SETTINGS) as [RetentionSettingKey, (typeof RETENTION_SETTINGS)[RetentionSettingKey]][]) {
+    if (f[key] === undefined) continue;
+    patch[key] = Math.min(max, Math.max(min, int(f[key], before[field])));
+  }
+  await saveSettings(c.env.DB, patch);
   await logAccess(c, 'Changed order-request expiry', hours ? `${hours} h` : 'off');
+  const after = retentionPolicy({ ...c.var.settings, ...patch });
+  const changed = (Object.keys(after) as (keyof typeof after)[]).filter((k) => after[k] !== before[k]).map((k) => `${k} ${before[k]} → ${after[k]}`);
+  if (changed.length) await logAccess(c, 'Changed retention periods', changed.join(', '));
   flash(c, 'ok', 'Saved.');
   return c.redirect('/admin/settings/privacy', 303);
 });

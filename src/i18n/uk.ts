@@ -661,6 +661,7 @@ export const uk: Record<string, string> = {
   "Your items are reserved. We'll email an on-chain Bitcoin invoice with the shipping cost included.": "Ваші товари зарезервовано. Ми надішлемо на е-пошту рахунок у Bitcoin on-chain з урахуванням вартості доставки.",
   "Your items are reserved. We'll email you the invoice with the final amount, shipping included, as soon as the order is confirmed. Nothing to pay yet.": "Ваші товари зарезервовано. Ми надішлемо на е-пошту рахунок із остаточною сумою, з доставкою, щойно замовлення буде підтверджено. Поки нічого сплачувати не потрібно.",
   "Your name and address are encrypted before they are stored, and erased {days} days after delivery.": "Ваші ім’я та адресу шифрують перед збереженням і видаляють через {days} дн. після доставки.",
+  "Your name and address are encrypted before they are stored.": "Ваші ім’я та адресу шифруємо ще до збереження.",
   "Your name, address and email are encrypted before they're stored, and erased 30 days after delivery.": "Ваші ім’я, адресу та е-пошту шифрують перед збереженням і видаляють через 30 днів після доставки.",
   "Your new recovery codes": "Ваші нові коди відновлення",
   "Your order": "Ваше замовлення",

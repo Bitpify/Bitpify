@@ -661,6 +661,7 @@ export const de: Record<string, string> = {
   "Your items are reserved. We'll email an on-chain Bitcoin invoice with the shipping cost included.": "Ihre Artikel sind reserviert. Wir senden Ihnen per E-Mail eine On-Chain-Bitcoin-Rechnung mit den Versandkosten.",
   "Your items are reserved. We'll email you the invoice with the final amount, shipping included, as soon as the order is confirmed. Nothing to pay yet.": "Ihre Artikel sind reserviert. Wir senden Ihnen die Rechnung mit dem endgültigen Betrag, inklusive Versand, per E-Mail, sobald die Bestellung bestätigt ist. Noch nichts zu zahlen.",
   "Your name and address are encrypted before they are stored, and erased {days} days after delivery.": "Ihr Name und Ihre Adresse werden vor der Speicherung verschlüsselt und {days} Tage nach der Lieferung gelöscht.",
+  "Your name and address are encrypted before they are stored.": "Ihr Name und Ihre Adresse werden vor dem Speichern verschlüsselt.",
   "Your name, address and email are encrypted before they're stored, and erased 30 days after delivery.": "Ihr Name, Ihre Adresse und Ihre E-Mail-Adresse werden vor der Speicherung verschlüsselt und 30 Tage nach der Lieferung gelöscht.",
   "Your new recovery codes": "Ihre neuen Wiederherstellungscodes",
   "Your order": "Ihre Bestellung",
