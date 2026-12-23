@@ -2,7 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
-import { RETENTION } from '../../lib/retention';
+import { retentionPolicy } from '../../core/retentionPolicy';
 import { quoteShipping } from '../../core/shipping';
 import { formatShipDate, readBackorderDates, today } from '../../core/backorders';
 import { formatRate, loadTaxRates, orderVatForCountry, stampOrderVat, taxMode } from '../../core/vat';
@@ -588,7 +588,7 @@ r.get('/:id', async (c) => {
             <h2 class="mb-8">Customer</h2>
             {o.pii_erased_at ? <div class="fw-6">Erased buyer</div> : <a href={`/admin/customers/view?k=${o.buyer_email_idx ?? ""}`} style="font-weight:600">{o.buyer_name}</a>}
             <div class="muted">{prior?.n ?? 0} paid order{prior?.n === 1 ? '' : 's'} · {account ? (account.email_verified_at ? 'has account' : 'account (unverified)') : 'no account'}</div>
-            <div class="card-section"><h3 class="mb-4">Contact</h3>{o.pii_erased_at ? <span class="muted">Erased</span> : <a href={`mailto:${o.buyer_email}`}>{o.buyer_email}</a>}{!o.pii_erased_at && o.shipping_erased_at ? <div class="hint">Kept until {fmtDate(o.shipping_erased_at + RETENTION.contactAfterCloseDays * 86_400_000, false)} so you can contact the buyer, then erased.</div> : null}</div>
+            <div class="card-section"><h3 class="mb-4">Contact</h3>{o.pii_erased_at ? <span class="muted">Erased</span> : <a href={`mailto:${o.buyer_email}`}>{o.buyer_email}</a>}{!o.pii_erased_at && o.shipping_erased_at ? <div class="hint">Kept until {fmtDate(o.shipping_erased_at + retentionPolicy(s).contactAfterCloseDays * 86_400_000, false)} so you can contact the buyer, then erased.</div> : null}</div>
             {pickup ? (
               <div class="card-section">
                 <h3 class="mb-4">Pickup</h3>

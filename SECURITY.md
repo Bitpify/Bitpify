@@ -56,6 +56,8 @@ An hourly cron (`src/lib/retention.ts`) erases the buyer's name, address, phone,
 - for an order that closes unpaid (cancelled, expired, an invoice that ran out 7 days ago, or a request never invoiced): the address, phone, note, locker id and pickup code about an hour after it closes, and the name and email 30 days later, so the shop can still write to the buyer. Both stay sealed meanwhile;
 - 7 days after sign-up for accounts and newsletter signups never confirmed.
 
+These are the defaults (`src/core/retentionPolicy.ts`). A shop that must keep order records longer, for its accounts or taxes, can change them in Admin → Settings → Privacy & data: after delivery and after shipping (up to 10 years, or 0 to keep until erased by hand), the name and email after an unpaid order closes (0 erases them with the address), when an expired invoice closes its order (1 to 90 days) and how long the access and activity logs are kept (30 days to 10 years). Each change is written to the access log, and the storefront and policy template follow the saved values. Erasing an order by hand, or a shopper deleting their account, still erases at once.
+
 A subscription keeps its own sealed delivery address while it is active or paused, since every renewal ships there. Cancelling it, by the shopper or staff, or deleting the account erases that address at once. Renewal orders are ordinary orders and follow the rules above. Staff viewing a subscription's address is written to the access log.
 
 Order requests that are never invoiced expire after 48 hours by default (Admin → Settings → Privacy, `0` turns it off), which returns their stock and erases them as above. The access log is kept for 12 months.

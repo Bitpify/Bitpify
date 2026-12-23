@@ -269,6 +269,11 @@ test("the pickup code and the locker id are erased with the buyer's data, on the
     await db.prepare("UPDATE orders SET status = 'shipped' WHERE id = ?1").bind(id).run();
     await updateMeta(db, id, { shipped_at: t - 32 * 86_400_000, delivered_at: t - 31 * 86_400_000 });
   }
+  // A shop that keeps delivered orders until erased by hand: nothing goes.
+  const kept = await runRetention(env(), { ...DEFAULT_SETTINGS, retain_delivered_days: 0, retain_shipped_days: 0 });
+  assert.equal(kept.delivered, 0, JSON.stringify(kept));
+  // A shop that keeps them 40 days: not yet.
+  assert.equal((await runRetention(env(), { ...DEFAULT_SETTINGS, retain_delivered_days: 40 })).delivered, 0);
   const done = await runRetention(env(), DEFAULT_SETTINGS);
   assert.ok(done.delivered >= 2, JSON.stringify(done));
   for (const id of [pk.body.orderId!, lk.body.orderId!]) {

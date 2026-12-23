@@ -860,6 +860,13 @@ sql(`UPDATE orders SET created_at = '${new Date(Date.now() - 5 * 86400000).toISO
 await admin.post('/admin/settings/privacy', { reserved_expiry_hours: '0' });
 await runCron();
 ok(order(R2).status === 'reserved', 'reservation expiry can be turned off');
+await admin.post('/admin/settings/privacy', { reserved_expiry_hours: '0', retain_delivered_days: '3650', retain_shipped_days: '0', retain_closed_contact_days: '99999', retain_expired_invoice_days: '7', retain_log_days: '365' });
+const keepRows = Object.fromEntries(sql("SELECT key, value FROM cms_settings WHERE key LIKE 'retain_%'").map((x) => [x.key, x.value]));
+ok(keepRows.retain_delivered_days === '3650' && keepRows.retain_shipped_days === '0' && keepRows.retain_closed_contact_days === '3650', 'retention periods are saved, clamped to ten years');
+const pvPage = (await admin.get('/admin/settings/privacy')).text;
+ok(pvPage.includes('3650 days after delivery') && pvPage.includes('kept until you erase them'), 'the privacy page describes the saved periods');
+ok(sql("SELECT action FROM cms_pii_access WHERE action = 'Changed retention periods'").length === 1, 'changing them is written to the access log');
+await admin.post('/admin/settings/privacy', { reserved_expiry_hours: '0', retain_delivered_days: '30', retain_shipped_days: '60', retain_closed_contact_days: '30', retain_expired_invoice_days: '7', retain_log_days: '365' });
 ok(!(await admin.get('/admin/customers')).text.includes('[erased]'), 'erased buyers are not listed as customers');
 
 console.log('Admin passkeys');

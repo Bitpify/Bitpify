@@ -543,6 +543,12 @@ test("unpaid reservations expire after 48 hours by default and the window is con
   assert.equal((await getOrder(db, stale.id))?.buyer_email, "[erased]", "erased 30 days after the order closed");
   assert.ok((await getOrder(db, stale.id))?.pii_erased_at);
 
+  // A shop that sets the contact period to 0 erases the name and email with the address, as before.
+  const strict = await reserve();
+  await db.prepare("UPDATE orders SET created_at = ?1, updated_at = ?1 WHERE id = ?2").bind(old, strict.id).run();
+  await runRetention(testEnv(), { ...DEFAULT_SETTINGS, retain_closed_contact_days: 0 });
+  assert.equal((await getOrder(db, strict.id))?.buyer_email, "[erased]");
+
   const custom = await reserve();
   const aged = new Date(Date.now() - 30 * 3600_000).toISOString();
   await db.prepare("UPDATE orders SET created_at = ?1, updated_at = ?1 WHERE id = ?2").bind(aged, custom.id).run();
