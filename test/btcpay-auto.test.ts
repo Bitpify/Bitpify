@@ -528,8 +528,20 @@ test("unpaid reservations expire after 48 hours by default and the window is con
   await runRetention(testEnv(), DEFAULT_SETTINGS);
   assert.equal((await getOrder(db, fresh.id))?.status, "reserved");
   assert.equal((await getOrder(db, stale.id))?.status, "expired");
-  assert.equal((await getOrder(db, stale.id))?.buyer_email, "[erased]");
+  // Shipping details go now; the email stays 30 days so the shop can still write to the buyer.
+  const closed = (await getOrder(db, stale.id))!;
+  assert.notEqual(closed.buyer_email, "[erased]");
+  assert.equal(closed.buyer_address, null);
+  assert.equal(closed.buyer_phone, null);
+  assert.ok(closed.shipping_erased_at);
+  assert.equal(closed.pii_erased_at, null);
   assert.equal(await qty(), held - 1);
+  await runRetention(testEnv(), DEFAULT_SETTINGS);
+  assert.notEqual((await getOrder(db, stale.id))?.buyer_email, "[erased]", "a second run leaves the email alone");
+  await db.prepare("UPDATE cms_order_meta SET shipping_erased_at = ?1 WHERE order_id = ?2").bind(Date.now() - 31 * 86_400_000, stale.id).run();
+  await runRetention(testEnv(), DEFAULT_SETTINGS);
+  assert.equal((await getOrder(db, stale.id))?.buyer_email, "[erased]", "erased 30 days after the order closed");
+  assert.ok((await getOrder(db, stale.id))?.pii_erased_at);
 
   const custom = await reserve();
   const aged = new Date(Date.now() - 30 * 3600_000).toISOString();

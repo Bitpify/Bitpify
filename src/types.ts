@@ -201,6 +201,8 @@ export interface OrderMeta {
   shipped_at: number | null;
   delivered_at: number | null;
   pii_erased_at: number | null;
+  /** Shipping details erased, name and email kept for a while (orders that closed unpaid). */
+  shipping_erased_at?: number | null;
   /** What the order is worth after its paid items were changed (lib/orderEdits.ts); null: never changed. */
   edited_value_cents?: number | null;
   customer_id: string | null;

@@ -848,7 +848,12 @@ ok(a.total_cents > 0 && a.buyer_country === 'United States', 'amounts and countr
 ok(!sql(`SELECT message FROM cms_order_events WHERE order_id = '${A}'`).some((x) => x.message.includes('@')), "the order's history is scrubbed of the email");
 ok((await rb.get('/account')).text.includes(A), "the erased order stays in its owner's account history");
 const rr = order(R);
-ok(rr.status === 'expired' && rr.buyer_email === '[erased]' && qty(GREEN) === g0 + 1, 'unpaid requests expire after 48 hours by default; stock returns and the buyer is erased');
+const rrMeta = one(`SELECT shipping_erased_at s, pii_erased_at p FROM cms_order_meta WHERE order_id = '${R}'`);
+ok(rr.status === 'expired' && rr.buyer_email !== '[erased]' && rrMeta.s && !rrMeta.p && qty(GREEN) === g0 + 1,
+  'unpaid requests expire after 48 hours by default; stock returns, shipping details go and the email is kept');
+sql(`UPDATE cms_order_meta SET shipping_erased_at = ${Date.now() - 31 * 86400000} WHERE order_id = '${R}'`);
+await runCron();
+ok(order(R).buyer_email === '[erased]' && order(R).buyer_pii === null, '…and the email is erased 30 days after the order closed');
 const R2 = 'EXM-20261121-6a6b6c6d';
 siteCheckout(R2, 'hold@example.com', [[GREEN, 1, 12900]]);
 sql(`UPDATE orders SET created_at = '${new Date(Date.now() - 5 * 86400000).toISOString()}' WHERE id = '${R2}'`);
