@@ -52,6 +52,8 @@ export interface Env {
   /** Ukrposhta StatusTracking bearer (lib/carriers.ts). */
   UKRPOSHTA_BEARER?: string;
   NTFY_TOPIC_URL?: string;
+  /** Who gets order alerts by email: addresses, or "off". Empty = every owner account (core/notify.ts). */
+  ALERT_EMAIL?: string;
   NTFY_TOKEN?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHAT_ID?: string;

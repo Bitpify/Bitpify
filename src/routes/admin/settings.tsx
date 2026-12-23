@@ -761,7 +761,7 @@ r.post('/checkout-text', async (c) => {
 /** The key forms are grouped by what they do, so the page reads as three cards, not one per vendor. */
 const KEY_CATEGORIES: { title: string; about: string; groups: string[] }[] = [
   { title: 'Email', about: 'Invoices, payment and shipping notices, account emails and the newsletter.', groups: ['email'] },
-  { title: 'Order alerts', about: 'Pings to you when an order request arrives, is paid or has a payment problem.', groups: ['ntfy', 'telegram'] },
+  { title: 'Order alerts', about: 'Emails to you when an order request arrives, is paid or has a payment problem. They go out once Email (Resend) is connected; ntfy and Telegram are optional extra channels.', groups: ['alerts', 'ntfy', 'telegram'] },
   { title: 'Parcel tracking', about: 'Bitpify checks the carrier and records delivery. A parcel is tracked when it ships with that carrier id. InPost needs no key: use the carrier id inpost.', groups: ['tracking', 'dhl', 'ukrposhta'] },
   { title: 'Translation', about: 'Drafts of your products, pages and policies in the other languages the shop sells in. Each draft is marked as a machine translation until someone checks it.', groups: ['translate'] },
 ];
@@ -781,7 +781,8 @@ const IntegrationForms = ({ c, saved }: { c: Context<AppEnv>; saved: string[] })
           <h3 class="fw-6" style="margin:0">{cat.title}</h3>
           <div class="hint">{cat.about}</div>
           {cat.groups.map((id) => SECRET_GROUPS.find((g) => g.id === id)).filter((g): g is NonNullable<typeof g> => !!g).map((g) => {
-            const connected = g.fields.filter((f) => !f.optional).every((f) => have(f.name));
+            // Email alerts need nothing of their own: they are on once the Resend key is.
+            const connected = g.id === 'alerts' ? have('RESEND_API_KEY') : g.fields.filter((f) => !f.optional).every((f) => have(f.name));
             return (
               <fieldset class="key-group">
                 <legend><span class="fw-6">{g.title}</span> {connected ? <span class="badge b-ok">Connected</span> : <span class="badge">Not set</span>}</legend>

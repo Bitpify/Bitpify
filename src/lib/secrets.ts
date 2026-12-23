@@ -21,6 +21,7 @@
 import type { Env } from '../types';
 import { PUBLISHED_PLACEHOLDER_SHA256 } from './devmode';
 import { sha256Hex, timingSafeEqual } from './crypto';
+import { checkAlertEmail } from '../core/notify';
 
 export interface SecretField {
   name: keyof Env & string;
@@ -51,6 +52,12 @@ export const SECRET_GROUPS: SecretGroup[] = [
     fields: [
       { name: 'RESEND_API_KEY', label: 'Resend API key', hint: 'Starts with re_. Create one at resend.com → API Keys, with "Sending access".', check: re(/^re_[A-Za-z0-9_-]{8,200}$/, 'A Resend key starts with re_.') },
       { name: 'RESEND_WEBHOOK_SECRET', optional: true, label: 'Webhook signing secret (optional)', hint: 'Bounce protection for Bitpify Email. In Resend → Webhooks, add <your shop>/api/cms/email/webhook with the events email.bounced and email.complained, then paste its signing secret (starts with whsec_).', check: re(/^whsec_[A-Za-z0-9+/=]{20,200}$/, 'A signing secret starts with whsec_.') },
+    ],
+  },
+  {
+    id: 'alerts', title: 'Email alerts', about: 'Sent through your Resend key above. Leave empty to email every owner account; enter up to five addresses to send them there instead, or off to stop email alerts.',
+    fields: [
+      { name: 'ALERT_EMAIL', label: 'Send alerts to (optional)', hint: 'Like you@example.com, or two addresses separated by a comma. off turns email alerts off.', optional: true, check: checkAlertEmail },
     ],
   },
   {
