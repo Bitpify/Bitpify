@@ -53,13 +53,12 @@ Generate the PII keys with `node scripts/gen-pii-keys.mjs` on your own machine. 
 An hourly cron (`src/lib/retention.ts`) erases the buyer's name, address, phone, note, locker id, pickup code (and its hash) and email. The order id, date, products, amounts and country stay as an anonymous sales record. Erasure happens:
 
 - 30 days after delivery, or 60 days after shipping when there is no delivery scan;
-- about an hour after an order is cancelled or expired;
-- 7 days after an invoice runs out unpaid (the order is closed and its stock returns);
+- for an order that closes unpaid (cancelled, expired, an invoice that ran out 7 days ago, or a request never invoiced): the address, phone, note, locker id and pickup code about an hour after it closes, and the name and email 30 days later, so the shop can still write to the buyer. Both stay sealed meanwhile;
 - 7 days after sign-up for accounts and newsletter signups never confirmed.
 
 A subscription keeps its own sealed delivery address while it is active or paused, since every renewal ships there. Cancelling it, by the shopper or staff, or deleting the account erases that address at once. Renewal orders are ordinary orders and follow the rules above. Staff viewing a subscription's address is written to the access log.
 
-Order requests that are never invoiced expire after 48 hours by default (Admin → Settings → Privacy, `0` turns it off), which erases them and returns their stock. The access log is kept for 12 months.
+Order requests that are never invoiced expire after 48 hours by default (Admin → Settings → Privacy, `0` turns it off), which returns their stock and erases them as above. The access log is kept for 12 months.
 
 Note that D1 Time Travel keeps prior database states for its retention window (up to 30 days). Erased or re-sealed data stays recoverable there until that window passes.
 

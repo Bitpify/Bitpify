@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { RETENTION } from '../../lib/retention';
 import { quoteShipping } from '../../core/shipping';
 import { formatShipDate, readBackorderDates, today } from '../../core/backorders';
 import { formatRate, loadTaxRates, orderVatForCountry, stampOrderVat, taxMode } from '../../core/vat';
@@ -587,7 +588,7 @@ r.get('/:id', async (c) => {
             <h2 class="mb-8">Customer</h2>
             {o.pii_erased_at ? <div class="fw-6">Erased buyer</div> : <a href={`/admin/customers/view?k=${o.buyer_email_idx ?? ""}`} style="font-weight:600">{o.buyer_name}</a>}
             <div class="muted">{prior?.n ?? 0} paid order{prior?.n === 1 ? '' : 's'} · {account ? (account.email_verified_at ? 'has account' : 'account (unverified)') : 'no account'}</div>
-            <div class="card-section"><h3 class="mb-4">Contact</h3>{o.pii_erased_at ? <span class="muted">Erased</span> : <a href={`mailto:${o.buyer_email}`}>{o.buyer_email}</a>}</div>
+            <div class="card-section"><h3 class="mb-4">Contact</h3>{o.pii_erased_at ? <span class="muted">Erased</span> : <a href={`mailto:${o.buyer_email}`}>{o.buyer_email}</a>}{!o.pii_erased_at && o.shipping_erased_at ? <div class="hint">Kept until {fmtDate(o.shipping_erased_at + RETENTION.contactAfterCloseDays * 86_400_000, false)} so you can contact the buyer, then erased.</div> : null}</div>
             {pickup ? (
               <div class="card-section">
                 <h3 class="mb-4">Pickup</h3>
@@ -596,12 +597,12 @@ r.get('/:id', async (c) => {
                 {pickup.instructions ? <div class="muted" style="white-space:pre-wrap">{pickup.instructions}</div> : null}
                 {o.pickup_code ? <div class="mt-8">Pickup code <code class="pickup-code">{o.pickup_code}</code></div> : null}
                 <p class="hint">The buyer sees the address and the pickup code only once the order is paid.</p>
-                {!o.pii_erased_at ? <div class="spread mt-8"><span>{o.buyer_name}{o.buyer_phone ? <span class="muted"> · {o.buyer_phone}</span> : null}</span><a href={`/admin/orders/${o.id}/address`} style="font-size:13px">Edit</a></div> : <p class="muted">Erased {fmtDate(o.pii_erased_at, false)}</p>}
+                {!o.pii_erased_at && !o.shipping_erased_at ? <div class="spread mt-8"><span>{o.buyer_name}{o.buyer_phone ? <span class="muted"> · {o.buyer_phone}</span> : null}</span><a href={`/admin/orders/${o.id}/address`} style="font-size:13px">Edit</a></div> : <p class="muted">Erased {fmtDate((o.shipping_erased_at ?? o.pii_erased_at)!, false)}</p>}
               </div>
             ) : (
               <div class="card-section">
-                <div class="spread mb-4"><h3>{o.shipping_kind === 'locker' ? 'Locker or parcel shop' : 'Shipping address'}</h3>{!o.pii_erased_at ? <a href={`/admin/orders/${o.id}/address`} style="font-size:13px">Edit</a> : null}</div>
-                {o.pii_erased_at ? <p class="muted">Erased {fmtDate(o.pii_erased_at, false)}</p> : o.shipping_kind === 'locker' ? (
+                <div class="spread mb-4"><h3>{o.shipping_kind === 'locker' ? 'Locker or parcel shop' : 'Shipping address'}</h3>{!o.pii_erased_at && !o.shipping_erased_at ? <a href={`/admin/orders/${o.id}/address`} style="font-size:13px">Edit</a> : null}</div>
+                {o.pii_erased_at || o.shipping_erased_at ? <p class="muted">Erased {fmtDate((o.shipping_erased_at ?? o.pii_erased_at)!, false)}</p> : o.shipping_kind === 'locker' ? (
                   <div style="line-height:1.6"><div>{o.buyer_name}</div><div class="mono">{o.buyer_locker || '—'}</div><div>{o.buyer_country}</div>{o.buyer_phone ? <div class="muted">{o.buyer_phone}</div> : null}</div>
                 ) : <AddressBlock a={orderAddress(o)} />}
               </div>
@@ -630,8 +631,8 @@ r.get('/:id', async (c) => {
                 <form method="post" action={`/admin/orders/${o.id}/clear-flag`}><button class="btn" type="submit">Mark attention item resolved</button></form>
               ) : null}
               {!o.pii_erased_at && (o.delivered_at || o.status === 'cancelled' || o.status === 'expired') ? (
-                <form method="post" action={`/admin/orders/${o.id}/erase`} data-confirm="Erase name, phone and address from this order? This can't be undone.">
-                  <button class="btn btn-plain" type="submit">Erase shipping details (privacy)</button>
+                <form method="post" action={`/admin/orders/${o.id}/erase`} data-confirm="Erase name, email, phone and address from this order now? This can't be undone.">
+                  <button class="btn btn-plain" type="submit">Erase buyer details now (privacy)</button>
                 </form>
               ) : null}
             </div>

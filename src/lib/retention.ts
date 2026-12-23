@@ -4,7 +4,7 @@
 import { pruneAnalytics } from '../core/analytics';
 import type { Env, OrderView, Settings } from '../types';
 import { mailConfigured } from './mail';
-import { closeOrder, erasePii, ERASED, ORDER_SELECT } from './orders';
+import { closeOrder, erasePii, eraseShippingDetails, ERASED, ORDER_SELECT } from './orders';
 import { now } from './util';
 import { pruneCheckouts } from './checkouts';
 import { LOG_READ_DAYS } from './apiTokens';
@@ -21,8 +21,10 @@ export const RETENTION = {
   afterShippingNoScanDays: 60,
   /** An invoice that ran out unpaid is closed (stock back) and erased after this. */
   expiredInvoiceDays: 7,
-  /** Cancelled / expired orders are erased once they have been closed this long. */
+  /** Cancelled / expired orders lose their shipping details once they have been closed this long. */
   closedHours: 1,
+  /** ...and their name and email this long after that, so the shop can still contact the buyer. */
+  contactAfterCloseDays: 30,
   /** Accounts never confirmed, and newsletter signups never confirmed. */
   unconfirmedDays: 7,
   /** Admin access log. */
@@ -52,7 +54,7 @@ export async function runRetention(env: Env, s: Settings, t = now()): Promise<Re
     ).bind(iso(t - s.reserved_expiry_hours * HOUR)).all<OrderView>();
     for (const o of results) {
       await closeOrder(env, o, 'expired', false, author);
-      await erasePii(db, o.id, author, `not invoiced within ${s.reserved_expiry_hours} h`);
+      await eraseShippingDetails(db, o.id, author, `not invoiced within ${s.reserved_expiry_hours} h`, RETENTION.contactAfterCloseDays);
     }
     done.reservations = results.length;
   }
@@ -64,20 +66,27 @@ export async function runRetention(env: Env, s: Settings, t = now()): Promise<Re
     ).bind(t - RETENTION.expiredInvoiceDays * DAY).all<OrderView>();
     for (const o of results) {
       await closeOrder(env, o, 'expired', false, author);
-      await erasePii(db, o.id, author, `invoice unpaid for ${RETENTION.expiredInvoiceDays} days`);
+      await eraseShippingDetails(db, o.id, author, `invoice unpaid for ${RETENTION.expiredInvoiceDays} days`, RETENTION.contactAfterCloseDays);
     }
     done.expiredInvoices = results.length;
   }
 
-  // 3. Cancelled or expired orders.
+  // 3. Cancelled or expired orders: shipping details after an hour, name and email 30 days later.
   {
     const { results } = await db.prepare(
       `SELECT o.id FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id
-        WHERE o.status IN ('cancelled', 'expired') AND m.pii_erased_at IS NULL AND o.buyer_email != ?
-          AND o.updated_at < ? LIMIT ${BATCH}`,
+        WHERE o.status IN ('cancelled', 'expired') AND m.pii_erased_at IS NULL AND m.shipping_erased_at IS NULL
+          AND o.buyer_email != ? AND o.updated_at < ? LIMIT ${BATCH}`,
     ).bind(ERASED, iso(t - RETENTION.closedHours * HOUR)).all<{ id: string }>();
-    for (const o of results) await erasePii(db, o.id, author, 'order closed');
+    for (const o of results) await eraseShippingDetails(db, o.id, author, 'order closed', RETENTION.contactAfterCloseDays);
     done.closed = results.length;
+
+    const { results: aged } = await db.prepare(
+      `SELECT o.id FROM orders o JOIN cms_order_meta m ON m.order_id = o.id
+        WHERE o.status IN ('cancelled', 'expired') AND m.pii_erased_at IS NULL AND m.shipping_erased_at < ? LIMIT ${BATCH}`,
+    ).bind(t - RETENTION.contactAfterCloseDays * DAY).all<{ id: string }>();
+    for (const o of aged) await erasePii(db, o.id, author, `${RETENTION.contactAfterCloseDays} days after the order closed`);
+    done.closedContact = aged.length;
   }
 
   // 4. Delivered 30 days ago, or shipped 60 days ago without a delivery scan.
