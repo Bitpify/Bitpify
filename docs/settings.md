@@ -29,7 +29,7 @@ The rule: the owner edits business settings in the admin; platform and security 
 | Email wording | Settings → Email templates | In the admin |
 | Webhooks | Settings → Webhooks | In the admin |
 | Retention and order-request expiry | Settings → Privacy & data | In the admin |
-| Email, alerts and tracking keys (Resend API key and webhook signing secret, ntfy, Telegram, carriers) | Settings → Notifications & integrations | In the admin, sealed |
+| Email, alerts and tracking keys (Resend API key and webhook signing secret, email alert recipients, ntfy, Telegram, carriers) | Settings → Notifications & integrations | In the admin, sealed |
 | Staff, permissions, two-step policy, sessions | Settings → Staff | In the admin |
 | Payment terms (confirmations, invoice window, auto-invoice or approve by hand, expiry and grace, reminder, overpayment threshold, sign-off) | Settings → Payments (owner) | In the admin (part 2) |
 | Transaction link for buyers (block-explorer link with `{txid}`; empty = buyers see no transaction) | Settings → Payments (owner) | In the admin |

@@ -4,6 +4,8 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Order alerts now come by email.** New order requests, paid orders, payment problems and the other owner alerts are emailed through the shop's own Resend key to every owner account, with no extra setup. Settings → Notifications → **Email alerts** can send them to up to five other addresses instead, or `off` turns them off (changing it needs your password, like the other keys). ntfy and Telegram keep working as optional extra channels. Alerts carry the order id, amount, items and admin link, never buyer details. No migration.
+
 - **Orders that close unpaid keep the buyer's email for 30 days.** When an order request is never invoiced, an invoice runs out or an order is cancelled, retention still erases the address, phone, note, locker id and pickup code about an hour after it closes, but now keeps the buyer's name and email (sealed, as before) for 30 more days, so you can still write to someone whose order slipped through. The order page shows the email and the date it will be erased; **Erase buyer details now** still erases everything at once. Migration `0071_contact_retention.sql` adds one column; run `wrangler d1 migrations apply` as usual. Orders erased before this change stay erased.
 
 - **Settings → Payments: choose the payment app by its card.** The OpenTill and BTCPay Server cards at the top are now the choice itself, in place of a second pair of buttons further down under "Connect or change the app". The note after a successful test is shorter, so its last part (which address to add in OpenTill) is no longer cut off.

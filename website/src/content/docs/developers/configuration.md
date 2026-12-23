@@ -56,7 +56,8 @@ Set them with `npx wrangler secret put NAME`. Never put them in a file in the re
 | `RESEND_API_KEY` | For email. |
 | `ADMIN_SETUP_TOKEN` | Optional. Only for `/admin/setup` when there is no Access email. |
 | `NP_API_KEY`, `DHL_API_KEY`, `UKRPOSHTA_BEARER` | Optional. Live parcel tracking. |
-| `NTFY_TOPIC_URL`, `NTFY_TOKEN`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Optional. Order alerts. |
+| `ALERT_EMAIL` | Optional. Who gets order alerts by email (up to five addresses, or `off`). Empty: every owner account. Needs `RESEND_API_KEY`. |
+| `NTFY_TOPIC_URL`, `NTFY_TOKEN`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Optional. Extra channels for order alerts. |
 
 Keep `PASSWORD_PEPPER` and the two customer-data private values in a safe place. Losing or changing them makes data that was sealed with them unreadable.
 
