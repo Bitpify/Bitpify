@@ -322,14 +322,16 @@ r.get('/checkout', async (c) => {
       <Annotated id="pay-btcpay" title="Payment app" about="The app that creates invoices and tells the shop when they are paid. OpenTill and BTCPay Server work side by side: choose the one you run. Changing it needs your password, is tested against the server first, and every owner is emailed.">
       <div class="card">
         <p class="mt-0">{connected ? <>{app.label}: <span class="badge b-ok">Connected</span> {fromAdmin ? <span class="badge b-info">Saved here</span> : <span class="badge">Worker config</span>}</> : <span class="badge b-bad">Not connected: checkout cannot create invoices yet</span>}</p>
-        <div class="row" role="list">
+        {/* The cards are the choice itself: radios of the owner's form below, which holds the fields for the chosen app. */}
+        <fieldset class="row" style="border:0;padding:0;margin:0 0 12px;align-items:stretch" disabled={!isOwner}>
+          <legend class="sr-only">Payment app</legend>
           {PAYMENT_APPS.map((a) => (
-            <div class="card" role="listitem" style="flex:1 1 240px;margin:0 0 12px">
-              <h3 class="mb-4">{a.label}{connected && a.id === app.id ? <> <span class="badge b-ok">In use</span></> : null}</h3>
-              <p class="muted mt-0">{a.about}</p>
-            </div>
+            <label class="radio-card" style="flex:1 1 240px;margin:0">
+              <input type="radio" name="app" value={a.id} form="pay-app" checked={a.id === app.id} />
+              <div><b>{a.label}</b>{connected && a.id === app.id ? <> <span class="badge b-ok">In use</span></> : null}<div class="muted">{a.about}</div></div>
+            </label>
           ))}
-        </div>
+        </fieldset>
         <dl class="kv">
           <dt>Server</dt><dd class="mono">{c.env.BTCPAY_URL || '—'}</dd>
           <dt>Store ID</dt><dd class="mono">{c.env.BTCPAY_STORE_ID || '—'}</dd>
@@ -339,13 +341,8 @@ r.get('/checkout', async (c) => {
           <dt>Payment methods</dt><dd>{c.env.BTCPAY_PAYMENT_METHODS ? <span class="mono">{c.env.BTCPAY_PAYMENT_METHODS}</span> : <span class="muted">store default — keep Lightning off (policy is on-chain only)</span>}</dd>
         </dl>
         {c.var.admin!.role === 'owner' ? (
-          <form method="post" action="/admin/settings/checkout/btcpay" class="mt-16" autocomplete="off">
-            <h3 class="mb-8">Connect or change the app</h3>
-            <fieldset class="field" style="border:0;padding:0;margin:0 0 12px">
-              <legend class="fw-6">App</legend>
-              {PAYMENT_APPS.map((a) => <label class="check"><input type="radio" name="app" value={a.id} checked={a.id === app.id} /> {a.label}</label>)}
-              <span class="hint">Switching app means entering the new app's server address, store id, API key and webhook secret below. The old values belong to the other app.</span>
-            </fieldset>
+          <form id="pay-app" method="post" action="/admin/settings/checkout/btcpay" class="mt-16" autocomplete="off" aria-label="Payment app connection">
+            <p class="hint mt-0">To switch app, select it above and enter its server address, store id, API key and webhook secret here. The old values belong to the other app.</p>
             <p class="hint mt-0">Leave a field empty to keep its current value (a new server address needs its API key and webhook secret entered again). Before anything is saved, Bitpify asks the server whether the key belongs to this store and may create, read and cancel invoices. Keys are stored encrypted and never shown again. Every owner is emailed when this changes.</p>
             <div class="field"><label for="bp-url">Server address</label><input id="bp-url" type="text" name="BTCPAY_URL" placeholder="https://pay.yourshop.com" maxlength={200} /></div>
             <div class="field"><label for="bp-store">Store ID</label><input id="bp-store" type="text" name="BTCPAY_STORE_ID" maxlength={64} /><span class="hint">{PAYMENT_APPS.map((a) => `${a.short}: ${a.where.store}`).join(' ')}</span></div>

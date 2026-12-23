@@ -4,6 +4,8 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Settings → Payments: choose the payment app by its card.** The OpenTill and BTCPay Server cards at the top are now the choice itself, in place of a second pair of buttons further down under "Connect or change the app". The note after a successful test is shorter, so its last part (which address to add in OpenTill) is no longer cut off.
+
 - **Development only:** wrangler 4.176.0 (was 4.173.1) and workers-types 5.20261217.1 (was 5.20261210.1). No behaviour change.
 
 - **Admin wording: payments can be OpenTill or BTCPay Server.** The home banner that says checkout is closed, the order-approval hint in Settings and the error shown when no payment app is connected now name both apps instead of only BTCPay.

@@ -138,14 +138,15 @@ async function readJson(res: Response): Promise<any | null> {
  * an invoice is still created, but the buyer is not led back, so the owner should know before the first order.
  */
 async function returnAddressNote(get: (path: string) => Promise<Response>, storeId: string, shopOrigin: string): Promise<string> {
-  const how = `Add ${shopOrigin} in the OpenTill dashboard → Settings → Return addresses, so buyers are led back to the shop after they pay.`;
+  const add = `Add ${shopOrigin} in the OpenTill dashboard → Settings → Return addresses`;
+  const how = `${add}, so buyers are led back to the shop after they pay.`;
   try {
     const r = await get(`/api/v1/stores/${encodeURIComponent(storeId)}/checkout-redirects`);
-    if (!r.ok) return `Could not read OpenTill's list of return addresses (the key may not read store settings). ${how}`;
+    if (!r.ok) return `Could not read OpenTill's list of return addresses. ${add}.`; // short: shown with the webhook note in one toast
     const body = await readJson(r);
     const origins: unknown[] = Array.isArray(body?.origins) ? body.origins : [];
     return origins.some((o) => o === shopOrigin) ? 'This shop is on OpenTill\'s list of return addresses.' : `This shop is not on OpenTill's list of return addresses yet. ${how}`;
-  } catch { return `Could not read OpenTill's list of return addresses. ${how}`; }
+  } catch { return `Could not read OpenTill's list of return addresses. ${add}.`; }
 }
 
 /**
@@ -203,7 +204,7 @@ export async function testConnection(
         const list = await readJson(wh);
         const found = Array.isArray(list) && list.some((w) => w && w.enabled !== false && typeof w.url === 'string' && w.url.replace(/\/$/, '') === opts.webhookUrl.replace(/\/$/, ''));
         notes.push(found ? `${name} has a webhook pointing at this shop.` : `No enabled webhook points at ${opts.webhookUrl}. Add one in ${app.id === 'opentill' ? 'the OpenTill dashboard → Settings → Webhooks' : 'BTCPay → Store → Webhooks'}, for all invoice events, with the webhook secret you enter here.`);
-      } else notes.push(`Could not check the webhook (the key has no permission to list webhooks). Make sure ${name} has one pointing at this shop.`);
+      } else notes.push(`The key can't list webhooks, so check that ${name} has one pointing at this shop.`);
     } catch { notes.push('Could not check the webhook.'); }
     if (app.id === 'opentill' && opts.shopOrigin) notes.push(await returnAddressNote(get, c.storeId, opts.shopOrigin));
     if (app.id === 'btcpay') { if (isOldServer(serverVersion)) notes.unshift(versionNote(serverVersion)); else notes.push(versionNote(serverVersion)); }
