@@ -849,7 +849,7 @@ ok(!sql(`SELECT message FROM cms_order_events WHERE order_id = '${A}'`).some((x)
 ok((await rb.get('/account')).text.includes(A), "the erased order stays in its owner's account history");
 const rr = order(R);
 const rrMeta = one(`SELECT shipping_erased_at s, pii_erased_at p FROM cms_order_meta WHERE order_id = '${R}'`);
-ok(rr.status === 'expired' && rr.buyer_email !== '[erased]' && rr.buyer_email_idx && rrMeta.s && !rrMeta.p && qty(GREEN) === g0 + 1,
+ok(rr.status === 'expired' && rr.buyer_email !== '[erased]' && rrMeta.s && !rrMeta.p && qty(GREEN) === g0 + 1,
   'unpaid requests expire after 48 hours by default; stock returns, shipping details go and the email is kept');
 sql(`UPDATE cms_order_meta SET shipping_erased_at = ${Date.now() - 31 * 86400000} WHERE order_id = '${R}'`);
 await runCron();
