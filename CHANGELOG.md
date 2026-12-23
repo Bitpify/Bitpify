@@ -4,6 +4,8 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Order alerts now come by email.** New order requests, paid orders, payment problems and the other owner alerts are emailed through the shop's own Resend key to every owner account, with no extra setup. Settings → Notifications → **Email alerts** can send them to up to five other addresses instead, or `off` turns them off (changing it needs your password, like the other keys). ntfy and Telegram keep working as optional extra channels. Alerts carry the order id, amount, items and admin link, never buyer details. No migration.
+
 - **Settings → Payments: choose the payment app by its card.** The OpenTill and BTCPay Server cards at the top are now the choice itself, in place of a second pair of buttons further down under "Connect or change the app". The note after a successful test is shorter, so its last part (which address to add in OpenTill) is no longer cut off.
 
 - **Development only:** wrangler 4.176.0 (was 4.173.1) and workers-types 5.20261217.1 (was 5.20261210.1). No behaviour change.

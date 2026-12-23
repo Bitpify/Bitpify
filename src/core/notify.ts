@@ -2,11 +2,14 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 import { formatMoney } from "./catalog.ts";
-import { CMS_URL, ORDER_PREFIX } from "./store.ts";
+import { MAIL } from "./liveMail.ts";
+import { CMS_URL, ORDER_PREFIX, STORE_NAME } from "./store.ts";
 
 /**
- * One owner notifier. ntfy is the topic in NTFY_TOPIC_URL; Telegram is optional
- * and uses the same title and body. Callers pass no buyer names, emails,
+ * One owner notifier. Email through the shop's Resend key is the default channel:
+ * it goes to every owner account, or to ALERT_EMAIL when that is set ("off" turns
+ * email alerts off). ntfy (NTFY_TOPIC_URL) and Telegram are optional extras with
+ * the same title and body. Callers pass no buyer names, emails,
  * phones or addresses. The order helper below only includes the order id,
  * item count, total and admin link.
  */
@@ -16,7 +19,42 @@ export type NotifyEnv = {
   NTFY_TOKEN?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHAT_ID?: string;
+  /** Email alerts: the shop's Resend key and sender, and optionally who gets them. */
+  RESEND_API_KEY?: string;
+  MAIL_FROM?: string;
+  ALERT_EMAIL?: string;
+  /** Read for the owner accounts' addresses when ALERT_EMAIL is empty. */
+  DB?: D1Database;
 };
+
+const EMAIL_RE = /^[^\s@<>",;]{1,64}@[^\s@<>",;]{1,190}\.[A-Za-z]{2,24}$/;
+const MAX_ALERT_RECIPIENTS = 5;
+
+/** The ALERT_EMAIL value: "off", or up to five addresses separated by commas or spaces. Returns an error or null. */
+export function checkAlertEmail(v: string): string | null {
+  const value = v.trim();
+  if (value.toLowerCase() === "off") return null;
+  const list = value.split(/[\s,]+/).filter(Boolean);
+  if (!list.length || list.length > MAX_ALERT_RECIPIENTS) return `Enter one to ${MAX_ALERT_RECIPIENTS} email addresses, or off.`;
+  const bad = list.find((a) => !EMAIL_RE.test(a));
+  return bad ? `${bad.slice(0, 60)} is not an email address.` : null;
+}
+
+/** Who gets email alerts: ALERT_EMAIL, else every owner account. Empty when turned off or nobody qualifies. */
+export async function alertRecipients(env: NotifyEnv): Promise<string[]> {
+  const set = typeof env.ALERT_EMAIL === "string" ? env.ALERT_EMAIL.trim() : "";
+  if (set.toLowerCase() === "off") return [];
+  if (set) return checkAlertEmail(set) ? [] : [...new Set(set.split(/[\s,]+/).filter(Boolean))];
+  if (!env.DB || typeof env.DB.prepare !== "function") return [];
+  try {
+    const { results } = await env.DB.prepare(
+      `SELECT email FROM cms_admins WHERE role = 'owner' ORDER BY created_at LIMIT ${MAX_ALERT_RECIPIENTS}`,
+    ).all<{ email: string }>();
+    return results.map((r) => r.email).filter((e) => EMAIL_RE.test(e));
+  } catch {
+    return [];
+  }
+}
 
 export type WaitUntilCtx = { waitUntil(promise: Promise<unknown>): void };
 
@@ -127,12 +165,36 @@ async function postTelegram(
   }
 }
 
+const escHtml = (v: string) => v.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
+
+async function postEmail(env: NotifyEnv, notice: OwnerNotice, fetchImpl: typeof fetch): Promise<void> {
+  const key = typeof env.RESEND_API_KEY === "string" ? env.RESEND_API_KEY.trim() : "";
+  const from = MAIL.from || (typeof env.MAIL_FROM === "string" ? env.MAIL_FROM.trim() : "");
+  if (!key || !from || !/^[\x21-\x7E]+$/.test(key)) return;
+  const to = await alertRecipients(env);
+  if (!to.length) return;
+  const footer = "Order alert from your shop. Change who gets these in Admin → Settings → Notifications.";
+  const text = `${notice.body}\n\n${footer}`;
+  const html = `<p style="white-space:pre-wrap;font-family:system-ui,sans-serif">${escHtml(notice.body)}</p>`
+    + `<p style="color:#666;font-size:12px;font-family:system-ui,sans-serif">${escHtml(footer)}</p>`;
+  try {
+    const response = await fetchImpl("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from, to, subject: `${STORE_NAME}: ${notice.title}`.slice(0, 200), text, html }),
+    });
+    if (!response.ok) console.warn(`email notification failed: HTTP ${response.status}`);
+  } catch (error) {
+    logFailure("email", error);
+  }
+}
+
 async function deliver(env: NotifyEnv, notice: OwnerNotice, fetchImpl: typeof fetch): Promise<void> {
-  await Promise.all([postNtfy(env, notice, fetchImpl), postTelegram(env, notice, fetchImpl)]);
+  await Promise.all([postEmail(env, notice, fetchImpl), postNtfy(env, notice, fetchImpl), postTelegram(env, notice, fetchImpl)]);
 }
 
 /**
- * Tell the owner. An unset ntfy topic is a no-op for ntfy. Failures are logged
+ * Tell the owner by email, and by ntfy and Telegram where set. An unset channel is a no-op. Failures are logged
  * in one short line, without the topic URL or token, and are never thrown.
  * Uses `ctx.waitUntil` when the runtime provides it; otherwise awaits with a
  * short timeout so a hung topic cannot block the caller.

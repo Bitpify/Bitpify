@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { notifyOwner, orderReservedNotice } from "../src/core/notify.ts";
+import { alertRecipients, checkAlertEmail, notifyOwner, orderReservedNotice } from "../src/core/notify.ts";
 
 const TOPIC = "https://ntfy.example.test/shop-topic";
 const TOKEN = "ntfy-test-token";
@@ -149,4 +149,62 @@ test("without waitUntil a hung topic does not block past the timeout", async () 
   );
   assert.ok(Date.now() - started < 400);
   assert.equal(fetched, false);
+});
+
+// ── Email alerts (Resend) ─────────────────────────────────────────────────
+const ownersDb = (emails: string[]) => ({
+  prepare: (sql: string) => {
+    assert.match(sql, /FROM cms_admins WHERE role = 'owner'/);
+    return { all: async () => ({ results: emails.map((email) => ({ email })) }) };
+  },
+}) as unknown as D1Database;
+
+const captureMail = () => {
+  const sent: Array<{ url: string; auth: string; body: { from: string; to: string[]; subject: string; text: string } }> = [];
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push({ url: String(input), auth: new Headers(init?.headers).get("Authorization") ?? "", body: JSON.parse(String(init?.body)) });
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  return { sent, fetchImpl };
+};
+
+const MAIL_ENV = { RESEND_API_KEY: "re_test_key", MAIL_FROM: "Shop <shop@example.com>" };
+
+test("order alerts are emailed through Resend to every owner account by default", async () => {
+  const { sent, fetchImpl } = captureMail();
+  await notifyOwner({ ...MAIL_ENV, DB: ownersDb(["owner@example.com", "partner@example.com"]) },
+    { title: "EXM order reserved", body: "EXM-20261223-abcdef01\n1 item\n€41.00" }, { fetchImpl });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.url, "https://api.resend.com/emails");
+  assert.equal(sent[0]?.auth, "Bearer re_test_key");
+  assert.deepEqual(sent[0]?.body.to, ["owner@example.com", "partner@example.com"]);
+  assert.equal(sent[0]?.body.from, "Shop <shop@example.com>");
+  assert.match(sent[0]?.body.subject ?? "", /EXM order reserved$/);
+  assert.match(sent[0]?.body.text ?? "", /EXM-20261223-abcdef01/);
+});
+
+test("ALERT_EMAIL replaces the owner list, and off turns email alerts off", async () => {
+  const db = ownersDb(["owner@example.com"]);
+  assert.deepEqual(await alertRecipients({ ALERT_EMAIL: "alerts@example.com, ops@example.com", DB: db }), ["alerts@example.com", "ops@example.com"]);
+  assert.deepEqual(await alertRecipients({ ALERT_EMAIL: " OFF ", DB: db }), []);
+  assert.deepEqual(await alertRecipients({ DB: db }), ["owner@example.com"]);
+  const { sent, fetchImpl } = captureMail();
+  await notifyOwner({ ...MAIL_ENV, ALERT_EMAIL: "off", DB: db }, { title: "Hi", body: "There" }, { fetchImpl });
+  assert.equal(sent.length, 0);
+});
+
+test("without a Resend key or a sender, no email is attempted", async () => {
+  const db = ownersDb(["owner@example.com"]);
+  for (const env of [{ MAIL_FROM: "shop@example.com", DB: db }, { RESEND_API_KEY: "re_x", DB: db }]) {
+    const { sent, fetchImpl } = captureMail();
+    await notifyOwner(env, { title: "Hi", body: "There" }, { fetchImpl });
+    assert.equal(sent.length, 0);
+  }
+});
+
+test("checkAlertEmail accepts up to five addresses or off", () => {
+  assert.equal(checkAlertEmail("off"), null);
+  assert.equal(checkAlertEmail("a@example.com b@example.com"), null);
+  assert.match(checkAlertEmail("not-an-email") ?? "", /not an email/);
+  assert.match(checkAlertEmail(Array.from({ length: 6 }, (_, i) => `a${i}@example.com`).join(",")) ?? "", /one to 5/);
 });

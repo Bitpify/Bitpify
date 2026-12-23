@@ -140,7 +140,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 |---|---|
 | **Accounts** | Password or emailed code with optional two-step; order history, returns, saved addresses; shoppers can download or delete their data. |
 | **Privacy and security** | Buyer details sealed and erased on schedule, a strict content security policy, passkeys, breach-checked passwords, order limits. [More](#security-and-privacy). |
-| **Team and operations** | Staff access per area, owner-only refunds and activity log, cookie-free analytics, signed webhooks, ntfy and Telegram alerts. |
+| **Team and operations** | Staff access per area, owner-only refunds and activity log, cookie-free analytics, signed webhooks, order alerts by email (with optional ntfy and Telegram). |
 | **Your own programs** | Optional [admin API](docs/api.md) with scoped tokens that expire. |
 
 ## Screenshots
@@ -234,7 +234,7 @@ flowchart TB
   w -->|"invoices · webhook back"| btc[OpenTill or BTCPay Server]
   btc --> chain{{Bitcoin on-chain}}
   w --> mail[Resend email]
-  w --> ping[ntfy / Telegram]
+  w --> ping[Email alerts / ntfy / Telegram]
 ```
 
 Prices always come from the products table, never from the browser. The payment app only gets the order id and a list of items, nothing that identifies the buyer. The BTC price beside your currency comes from [mempool.space](https://mempool.space/).

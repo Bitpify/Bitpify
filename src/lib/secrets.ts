@@ -21,6 +21,7 @@
 import type { Env } from '../types';
 import { PUBLISHED_PLACEHOLDER_SHA256 } from './devmode';
 import { sha256Hex, timingSafeEqual } from './crypto';
+import { checkAlertEmail } from '../core/notify';
 
 export interface SecretField {
   name: keyof Env & string;
@@ -54,14 +55,20 @@ export const SECRET_GROUPS: SecretGroup[] = [
     ],
   },
   {
-    id: 'ntfy', title: 'ntfy order pings', about: 'New order requests, paid orders and payment problems on your phone.',
+    id: 'alerts', title: 'Email alerts', about: 'Sent through your Resend key above. Leave empty to email every owner account; enter up to five addresses to send them there instead, or off to stop email alerts.',
+    fields: [
+      { name: 'ALERT_EMAIL', label: 'Send alerts to (optional)', hint: 'Like you@example.com, or two addresses separated by a comma. off turns email alerts off.', optional: true, check: checkAlertEmail },
+    ],
+  },
+  {
+    id: 'ntfy', title: 'ntfy order pings (optional)', about: 'New order requests, paid orders and payment problems on your phone.',
     fields: [
       { name: 'NTFY_TOPIC_URL', label: 'Topic address', hint: 'For example https://ntfy.sh/your-long-random-topic. Anyone who knows it can read your pings, so make it hard to guess.', check: httpsUrl },
       { name: 'NTFY_TOKEN', optional: true, label: 'Access token (optional)', hint: 'Only for a protected topic.', check: re(/^[A-Za-z0-9_.-]{8,200}$/, 'That does not look like an ntfy token.') },
     ],
   },
   {
-    id: 'telegram', title: 'Telegram alerts', about: 'The same alerts in a Telegram chat. Needs both fields.',
+    id: 'telegram', title: 'Telegram alerts (optional)', about: 'The same alerts in a Telegram chat. Needs both fields.',
     fields: [
       { name: 'TELEGRAM_BOT_TOKEN', label: 'Bot token', hint: 'From @BotFather, like 123456789:AA…', check: re(/^\d{6,12}:[A-Za-z0-9_-]{30,60}$/, 'A bot token looks like 123456789:AAH…') },
       { name: 'TELEGRAM_CHAT_ID', label: 'Chat ID', hint: 'A number such as 123456789 or -1001234567890, or @channelname.', check: re(/^(-?\d{3,20}|@[A-Za-z0-9_]{4,32})$/, 'Use the numeric chat id, or @channelname.') },
