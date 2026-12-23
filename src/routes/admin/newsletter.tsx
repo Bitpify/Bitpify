@@ -5,7 +5,8 @@
 import { eidx, subscriberEmail } from '../../lib/pii';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
-import type { AppEnv } from '../../types';
+import type { AppEnv, Settings } from '../../types';
+import { darkEmail, emailLogoUrl, emailStyle } from '../../core/emailLook';
 import { flash } from '../../lib/auth';
 import { newId } from '../../lib/crypto';
 import { campaignEmail, cartReminderEmail, marketingEmail, renderLite, sendMail } from '../../lib/mail';
@@ -285,13 +286,20 @@ const BlockEditor = ({ blocks, ch }: { blocks: Block[]; ch: Choices }) => (
 );
 
 /** Email preview: the rendered blocks on white, like an inbox shows them. */
-const Preview = ({ subject, preheader, html, from }: { subject: string; preheader: string; html: string; from: string }) => (
-  <section class="card email-preview" aria-labelledby="pv-h">
-    <h2 id="pv-h" class="mb-8">Preview</h2>
-    <div class="inbox-line"><b>{from}</b><span>{subject || 'No subject yet'}</span><span class="subtle">{preheader}</span></div>
-    <div class="email-canvas">{html ? raw(html) : <p style="color:#71717a">Add blocks to see your email here.</p>}</div>
-  </section>
-);
+const Preview = ({ subject, preheader, html, from, s }: { subject: string; preheader: string; html: string; from: string; s?: Settings }) => {
+  const dark = !!s && emailStyle(s.email_style) === 'dark';
+  const logo = s ? emailLogoUrl(s.email_logo) : '';
+  return (
+    <section class="card email-preview" aria-labelledby="pv-h">
+      <h2 id="pv-h" class="mb-8">Preview</h2>
+      <div class="inbox-line"><b>{from}</b><span>{subject || 'No subject yet'}</span><span class="subtle">{preheader}</span></div>
+      <div class={dark ? 'email-canvas email-dark' : 'email-canvas'}>
+        <div class="email-bar">{logo ? <img src={logo} alt={from} /> : from}</div>
+        {html ? raw(dark ? darkEmail(html) : html) : <p style="color:#71717a">Add blocks to see your email here.</p>}
+      </div>
+    </section>
+  );
+};
 
 /**
  * A save from the editor: read the fields, apply the button that was pressed
@@ -387,7 +395,7 @@ r.get('/campaigns/:id', async (c) => {
             <div class="hstack"><button class="btn btn-primary" type="submit" name="op" value="save">Save</button><span class="hint">Changes show in the preview after saving.</span></div>
           </form>
           <div>
-            <Preview subject={cp.subject} preheader={cp.preheader} html={preview} from={s.store_name} />
+            <Preview subject={cp.subject} preheader={cp.preheader} html={preview} from={s.store_name} s={s} />
             <form class="card" method="post" action={`/admin/newsletter/campaigns/${cp.id}/test`}>
               <h2 class="mb-12">Send a test</h2>
               <div class="field"><label for="test-email">Email</label><input id="test-email" type="email" name="email" required value={c.var.admin!.email} /></div>
@@ -435,7 +443,7 @@ r.get('/campaigns/:id', async (c) => {
       </div>
       <div class="cols">
         <div>
-          <Preview subject={cp.subject} preheader={cp.preheader} html={preview} from={s.store_name} />
+          <Preview subject={cp.subject} preheader={cp.preheader} html={preview} from={s.store_name} s={s} />
         </div>
         <div>
           <section class="card card-flush" aria-labelledby="links-h">
@@ -578,7 +586,7 @@ r.get('/automations/:key', async (c) => {
           <div class="hstack"><button class="btn btn-primary" type="submit" name="op" value="save">Save</button></div>
         </form>
         <div>
-          <Preview subject={a.subject} preheader={a.preheader} html={preview.html} from={c.var.settings.store_name} />
+          <Preview subject={a.subject} preheader={a.preheader} html={preview.html} from={c.var.settings.store_name} s={c.var.settings} />
           <form class="card" method="post" action={`/admin/newsletter/automations/${key}/test`}>
             <h2 class="mb-12">Send a test</h2>
             <div class="field"><label for="test-email">Email</label><input id="test-email" type="email" name="email" required value={c.var.admin!.email} /></div>

@@ -14,6 +14,7 @@ import { browserLabel, clearFailures, confirmedRecently, flash, issueToken, mark
 import { hashPassword, newId, verifyPassword } from '../../lib/crypto';
 import { saveSettings } from '../../lib/settings';
 import type { Settings } from '../../types';
+import { cleanEmailLogo, emailStyle } from '../../core/emailLook';
 import { LIMIT_RANGES } from '../../core/orderLimits';
 import { PAYMENT_RANGES } from '../../core/paymentPolicy';
 import { MAIL, validMailFrom } from '../../core/liveMail';
@@ -915,6 +916,16 @@ r.get('/emails', async (c) => {
   return render(c, 'Email templates', 'settings', (
     <form class="page" method="post" action="/admin/settings/emails">
       <PageHeader title="Email templates" back="/admin/settings" sub="Reword what buyers read. The order table, pay and tracking buttons and links are always included." />
+      <Annotated id="tpl-look" title="Look" about="Applies to every email the shop sends: order emails, account emails and Bitpify Email campaigns.">
+      <div class="card">
+        <div class="field"><label for="email-logo">Logo in the top bar</label><input id="email-logo" type="text" name="email_logo" maxlength={500} value={c.var.settings.email_logo} placeholder="/site/logo.png" />
+          <span class="hint">A picture on your site (/site/… or /media/…) or an https address. The top bar is black, so use a light logo. PNG works in every inbox; some desktop mail apps don't show WebP. Leave empty to show the shop's name.</span></div>
+        <div class="field mt-12"><label for="email-style">Colours</label><select id="email-style" name="email_style">
+          <option value="light" selected={emailStyle(c.var.settings.email_style) === 'light'}>Light: white card on grey</option>
+          <option value="dark" selected={emailStyle(c.var.settings.email_style) === 'dark'}>Dark: black, light text, orange headings</option>
+        </select><span class="hint">Most inboxes show it as set. A few apps may still adjust colours in their own dark mode.</span></div>
+      </div>
+      </Annotated>
       {TEMPLATE_KEYS.map((k) => {
         const t = TEMPLATES[k];
         const mine = custom[k];
@@ -939,6 +950,8 @@ r.get('/emails', async (c) => {
 
 r.post('/emails', async (c) => {
   const f = await c.req.parseBody();
+  const logo = cleanEmailLogo(f.email_logo);
+  if (logo === null) { flash(c, 'err', 'Logo: use a picture on your site (/site/… or /media/…) or an https address.'); return c.redirect('/admin/settings/emails', 303); }
   const out: Custom = {};
   for (const k of TEMPLATE_KEYS) {
     const subject = str(f[`${k}_subject`], SUBJECT_MAX).replace(/[\r\n]+/g, ' ').trim();
@@ -948,7 +961,10 @@ r.post('/emails', async (c) => {
     if (subject === TEMPLATES[k].subject && !body) continue;
     if (subject || body) out[k] = { ...(subject ? { subject } : {}), ...(body ? { body } : {}) };
   }
-  await saveSettings(c.env.DB, { email_templates: Object.keys(out).length ? JSON.stringify(out) : '' });
+  const style = emailStyle(f.email_style);
+  const s0 = c.var.settings;
+  await saveSettings(c.env.DB, { email_templates: Object.keys(out).length ? JSON.stringify(out) : '', email_logo: logo, email_style: style });
+  if (s0.email_logo !== logo || emailStyle(s0.email_style) !== style) await logActivity(c, `Email look: ${style}${logo ? ', with a logo' : ', no logo'}`);
   flash(c, 'ok', 'Email templates saved. New emails use them straight away.');
   return c.redirect('/admin/settings/emails', 303);
 });

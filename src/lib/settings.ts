@@ -34,6 +34,8 @@ export const DEFAULT_SETTINGS: Settings = {
   require_staff_2fa: 0,
   tax_mode: 'inclusive',
   email_templates: '',
+  email_logo: '',
+  email_style: 'light',
   time_zone: FILE_SHOP_TZ,
   store_description: FILE_STORE_DESCRIPTION,
   max_per_piece: LIMITS.maxPerPiece,
