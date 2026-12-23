@@ -15,7 +15,7 @@
  * Everything extra (shipping quote, BTCPay invoice, tracking, flags) is in
  * cms_order_meta.
  */
-import { eidx, openOrder } from './pii';
+import { eidx, openOrder, sealOrderPii } from './pii';
 import type { Env, Flag, Issue, OrderLine, OrderView, Settings } from '../types';
 import { getInvoice, getPaymentTxids, type Invoice } from './btcpay';
 import { hmacSha256Hex, timingSafeEqual } from './crypto';
@@ -45,7 +45,7 @@ const META_COLS = `m.source, m.shipping_cents, m.invoice_total_cents, m.btcpay_i
   COALESCE(m.issue, '') AS issue, COALESCE(m.issue_invoice, '') AS issue_invoice, m.issue_at, m.issue_resolved_at, COALESCE(m.issue_resolution, '') AS issue_resolution, COALESCE(m.issue_payout_link, '') AS issue_payout_link,
   COALESCE(m.tracking_carrier, '') AS tracking_carrier, COALESCE(m.tracking_number, '') AS tracking_number,
   COALESCE(m.tracking_status, '') AS tracking_status, COALESCE(m.tracking_code, '') AS tracking_code, m.tracking_checked_at,
-  m.shipped_at, m.delivered_at, m.pii_erased_at, (SELECT e.value_cents FROM order_edits e WHERE e.order_id = o.id AND e.status = 'applied' ORDER BY e.rowid DESC LIMIT 1) AS edited_value_cents, m.customer_id, COALESCE(m.preorder_note, '') AS preorder_note, (SELECT COALESCE(SUM(b.backorder_qty), 0) FROM order_lines b WHERE b.order_id = o.id) AS backorder_units, COALESCE(m.delivery, '') AS delivery, COALESCE(m.payment_txids, '') AS payment_txids`;
+  m.shipped_at, m.delivered_at, m.pii_erased_at, m.shipping_erased_at, (SELECT e.value_cents FROM order_edits e WHERE e.order_id = o.id AND e.status = 'applied' ORDER BY e.rowid DESC LIMIT 1) AS edited_value_cents, m.customer_id, COALESCE(m.preorder_note, '') AS preorder_note, (SELECT COALESCE(SUM(b.backorder_qty), 0) FROM order_lines b WHERE b.order_id = o.id) AS backorder_units, COALESCE(m.delivery, '') AS delivery, COALESCE(m.payment_txids, '') AS payment_txids`;
 
 export const ORDER_SELECT = `SELECT o.id, o.status, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, o.discount_title, o.discount_lines, o.free_shipping, o.shipping_rate, o.shipping_quote_cents, o.vat_rate_bps, o.vat_cents, o.vat_mode, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.shipping_rate_id, COALESCE(o.tip_cents, 0) AS tip_cents, o.tip_max_pct, o.tender_cents, o.buyer_name, o.buyer_email, o.buyer_country,
   o.buyer_address, o.buyer_city, o.buyer_postal_code, o.buyer_phone, o.buyer_note, o.buyer_pii, o.buyer_email_idx, o.ack_optional, o.invoice_sent_at, o.lang,
@@ -635,4 +635,35 @@ export async function erasePii(db: D1Database, orderId: string, author: string, 
   await db.batch(stmts);
   await updateMeta(db, orderId, { pii_erased_at: t, payment_txids: '' });
   await addEvent(db, orderId, 'system', `Shipping details and email erased${reason ? ` (${reason})` : ''} by ${author}`, author);
+}
+
+/**
+ * First step for an order that closed unpaid: the address, phone, note, locker id and pickup code go now; the name and
+ * email stay (still sealed) so the shop can write to the buyer, until retention runs erasePii (RETENTION.contactAfterCloseDays).
+ * Does nothing once the order is fully erased or its shipping details are already gone.
+ */
+export async function eraseShippingDetails(db: D1Database, orderId: string, author: string, reason = '', keepDays = 0) {
+  const o = await getOrder(db, orderId);
+  if (!o || o.pii_erased_at || o.shipping_erased_at) return;
+  const t = now();
+  const email = o.buyer_email && o.buyer_email !== ERASED && o.buyer_email !== '[sealed]' ? o.buyer_email : null;
+  const stmts: D1PreparedStatement[] = [];
+  if (o.buyer_pii && email) {
+    const { pii } = await sealOrderPii(o.id, { name: o.buyer_name, email, address: null, city: null, postalCode: null, phone: null, note: null });
+    stmts.push(db.prepare(
+      `UPDATE orders SET buyer_pii = ?1, buyer_address = NULL, buyer_city = NULL, buyer_postal_code = NULL, buyer_phone = NULL,
+         buyer_note = NULL, pickup_code_idx = NULL, updated_at = ?2 WHERE id = ?3`,
+    ).bind(pii, new Date(t).toISOString(), orderId));
+  } else {
+    // Not sealed (an old row) or no email to keep: clear the plain columns the same way.
+    stmts.push(db.prepare(
+      `UPDATE orders SET buyer_address = NULL, buyer_city = NULL, buyer_postal_code = NULL, buyer_phone = NULL,
+         buyer_note = NULL, pickup_code_idx = NULL, updated_at = ?1 WHERE id = ?2`,
+    ).bind(new Date(t).toISOString(), orderId));
+  }
+  stmts.push(db.prepare("UPDATE return_requests SET note = '' WHERE order_id = ?1").bind(orderId));
+  await db.batch(stmts);
+  await updateMeta(db, orderId, { shipping_erased_at: t });
+  const kept = keepDays > 0 ? `; name and email kept ${keepDays} days so you can contact the buyer` : '';
+  await addEvent(db, orderId, 'system', `Shipping details erased${reason ? ` (${reason})` : ''}${kept}, by ${author}`, author);
 }

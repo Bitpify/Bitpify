@@ -4,6 +4,8 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Orders that close unpaid keep the buyer's email for 30 days.** When an order request is never invoiced, an invoice runs out or an order is cancelled, retention still erases the address, phone, note, locker id and pickup code about an hour after it closes, but now keeps the buyer's name and email (sealed, as before) for 30 more days, so you can still write to someone whose order slipped through. The order page shows the email and the date it will be erased; **Erase buyer details now** still erases everything at once. Migration `0071_contact_retention.sql` adds one column; run `wrangler d1 migrations apply` as usual. Orders erased before this change stay erased.
+
 - **Settings → Payments: choose the payment app by its card.** The OpenTill and BTCPay Server cards at the top are now the choice itself, in place of a second pair of buttons further down under "Connect or change the app". The note after a successful test is shorter, so its last part (which address to add in OpenTill) is no longer cut off.
 
 - **Development only:** wrangler 4.176.0 (was 4.173.1) and workers-types 5.20261217.1 (was 5.20261210.1). No behaviour change.
