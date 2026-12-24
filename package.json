@@ -25,7 +25,7 @@
   "author": "Bitpify contributors",
   "license": "AGPL-3.0-only",
   "dependencies": {
-    "@simplewebauthn/server": "^14.1.0",
+    "@simplewebauthn/server": "^14.2.1",
     "hono": "^5.0.3",
     "jose": "^6.3.1"
   },
