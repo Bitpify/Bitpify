@@ -3,6 +3,7 @@
 
 import type { Context } from 'hono';
 import type { AppEnv } from '../types';
+import { isLocalDev } from './devmode';
 import storeConfig from 'bitpify-store-config';
 import { CURRENCY } from '../core/catalog';
 import { SHOP_TZ } from '../core/store';
@@ -84,8 +85,17 @@ export function int(v: unknown, def = 0): number {
   return Number.isFinite(n) ? n : def;
 }
 
+/**
+ * The visitor's IP, for the per-address limits (sign-in, codes, orders, the store password). Cloudflare sets
+ * cf-connecting-ip on every request from the internet, and a client can't forge it. X-Forwarded-For is whatever the
+ * client sent, so it is read only in local development (DEV=1 on localhost); anywhere else a request without the
+ * Cloudflare header counts as one shared address, which keeps the limits closed instead of open.
+ */
 export function clientIp(c: Context<AppEnv>): string {
-  return c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for')?.split(',')[0].trim() || '0.0.0.0';
+  const cf = c.req.header('cf-connecting-ip')?.trim();
+  if (cf) return cf;
+  if (isLocalDev(c.env, c.req.url, c.req.header('host'))) return c.req.header('x-forwarded-for')?.split(',')[0].trim() || '0.0.0.0';
+  return '0.0.0.0';
 }
 
 export function publicUrl(c: Context<AppEnv>, path = ''): string {
