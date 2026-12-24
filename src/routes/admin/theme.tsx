@@ -29,7 +29,7 @@ import { render, who, logActivity } from './common';
 import { Annotated, Banner } from '../../views/ui';
 import { saveSettings } from '../../lib/settings';
 import { HTML_CACHE_TTL, htmlCacheTtl } from '../../lib/htmlCache';
-import { checkStorefrontPassword, grantStorefrontPass, MESSAGE_MAX, PASSWORD_MAX, saveStorefrontPassword, storefrontPassword } from '../../lib/storefrontLock';
+import { checkStorefrontPassword, grantStorefrontPass, MESSAGE_MAX, PASSWORD_MAX, passwordMatches, saveStorefrontPassword, storefrontPassword } from '../../lib/storefrontLock';
 
 /**
  * Online store → Themes, and the theme editor (Shopify's "Customize").
@@ -192,7 +192,7 @@ r.post('/presets/:id', async (c) => {
 // ── Online store → Preferences: password protection ───────────────────────
 r.get('/preferences', async (c) => {
   const s = c.var.settings;
-  const password = await storefrontPassword(c.env.DB);
+  const hasPassword = !!(await storefrontPassword(c.env.DB));
   const langs = shopLanguages(s);
   return render(c, 'Preferences', 'preferences', (
     <div class="page">
@@ -203,8 +203,8 @@ r.get('/preferences', async (c) => {
             <label class="check"><input type="checkbox" name="storefront_lock" value="1" checked={!!s.storefront_lock} /> Restrict access to visitors with the password</label>
             <div class="field mt-16">
               <label for="sf-pw">Password</label>
-              <input id="sf-pw" type="text" name="storefront_password" value={password} maxlength={PASSWORD_MAX} autocomplete="off" spellcheck={false} />
-              <span class="hint">Share it with the people who should see the store before it opens. Changing it asks everyone to enter the new one.</span>
+              <input id="sf-pw" type="text" name="storefront_password" value="" placeholder={hasPassword ? 'A password is set. Type a new one to change it.' : ''} maxlength={PASSWORD_MAX} autocomplete="off" spellcheck={false} />
+              <span class="hint">Share it with the people who should see the store before it opens. It is stored scrambled, so it can't be shown here again: keep a note of it. Changing it asks everyone to enter the new one.</span>
             </div>
             <div class="field">
               <label for="sf-msg">Message for your visitors</label>
@@ -329,15 +329,18 @@ r.post('/preferences', async (c) => {
   const lock = body.storefront_lock === '1' ? 1 : 0;
   const password = typeof body.storefront_password === 'string' ? body.storefront_password.trim() : '';
   const message = typeof body.storefront_message === 'string' ? body.storefront_message.replace(/\r\n?/g, '\n').trim().slice(0, MESSAGE_MAX) : '';
-  const bad = password || lock ? checkStorefrontPassword(password) : null;
+  const oldPassword = await storefrontPassword(c.env.DB);
+  // The field is always shown empty (the password is stored hashed): left empty, the saved password stays.
+  const bad = password || (lock && !oldPassword) ? checkStorefrontPassword(password) : null;
   if (bad) { flash(c, 'err', bad, { field: 'storefront_password' }); return c.redirect('/admin/theme/preferences', 303); }
   const before = c.var.settings.storefront_lock;
-  const oldPassword = await storefrontPassword(c.env.DB);
+  // Typing the same password again changes nothing, so visitors who entered it stay in.
+  const changed = !!password && !(await passwordMatches(password, oldPassword, c.env.PASSWORD_PEPPER));
   await saveSettings(c.env.DB, { storefront_lock: lock, storefront_message: message });
-  if (password !== oldPassword) await saveStorefrontPassword(c.env.DB, password);
+  if (changed) await saveStorefrontPassword(c.env.DB, password, c.env.PASSWORD_PEPPER);
   const what = [
     before !== lock ? (lock ? 'password protection turned on' : 'password protection turned off') : null,
-    password !== oldPassword ? 'store password changed' : null,
+    changed ? 'store password changed' : null,
     message !== c.var.settings.storefront_message ? 'password page message changed' : null,
   ].filter(Boolean).join(', ');
   if (what) await logActivity(c, `Online store: ${what}`);
