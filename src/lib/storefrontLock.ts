@@ -7,14 +7,15 @@
  * they enter the password. The admin, the payment and email webhooks, email
  * click links and product images keep working.
  *
- * Entering the password sets a cookie holding an HMAC of the password, so a
- * new password signs everyone out of the preview at once. Staff open the store
- * from the admin ("View store") without typing it.
+ * The password is stored as a peppered PBKDF2 hash (like account passwords), so
+ * a copy of the database does not show it. Entering it sets a cookie holding an
+ * HMAC of that stored hash, so a new password signs everyone out of the preview
+ * at once. Staff open the store from the admin ("View store") without typing it.
  */
 import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
 import type { AppEnv } from '../types';
-import { hmacSha256Hex, sha256Hex, timingSafeEqual } from './crypto';
+import { hashPassword, hmacSha256Hex, sha256Hex, timingSafeEqual, verifyPassword } from './crypto';
 import { secure } from './auth';
 
 /** The password lives in its own row, never in `Settings`, so it can't reach a template or a JSON response by accident. */
@@ -22,6 +23,8 @@ export const PASSWORD_KEY = 'storefront_password';
 export const PASSWORD_MAX = 100;
 export const MESSAGE_MAX = 500;
 const COOKIE_DAYS = 30;
+/** Marks a stored hash. A value without it is a plain-text password saved before 1.6.0. */
+const HASHED = 'h1:';
 
 const cookieName = (c: Context<AppEnv>) => (secure(c) ? '__Host-bp_storepass' : 'bp_storepass');
 
@@ -29,13 +32,34 @@ const cookieName = (c: Context<AppEnv>) => (secure(c) ? '__Host-bp_storepass' : 
 // /download: a buyer who paid gets their files even while the store is password protected.
 const OPEN = /^\/(admin|password)(\/|$)|^\/media\/|^\/download\//;
 
+export const isHashedPassword = (stored: string) => stored.startsWith(HASHED);
+
+/** The stored value: a hash, a plain-text password from before 1.6.0, or '' when none is set. Never shown to anyone. */
 export async function storefrontPassword(db: D1Database): Promise<string> {
   const row = await db.prepare('SELECT value FROM cms_settings WHERE key = ?').bind(PASSWORD_KEY).first<{ value: string }>();
   return row?.value ?? '';
 }
 
-export async function saveStorefrontPassword(db: D1Database, password: string): Promise<void> {
-  await db.prepare('INSERT INTO cms_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(PASSWORD_KEY, password).run();
+export const hashStorefrontPassword = async (password: string, pepper?: string) => HASHED + (await hashPassword(password, pepper));
+
+/** Saves a new password, hashed. Returns the stored value. */
+export async function saveStorefrontPassword(db: D1Database, password: string, pepper?: string): Promise<string> {
+  const stored = await hashStorefrontPassword(password, pepper);
+  await db.prepare('INSERT INTO cms_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(PASSWORD_KEY, stored).run();
+  return stored;
+}
+
+/**
+ * Replaces a plain-text password saved before 1.6.0 with its hash (every-minute job, and after a visitor enters it).
+ * Only the row that still holds that same text is changed, so a password saved in the meantime wins.
+ * Returns the stored value after the call.
+ */
+export async function upgradeStorefrontPassword(db: D1Database, pepper?: string, stored?: string): Promise<string> {
+  const current = stored ?? (await storefrontPassword(db));
+  if (!current || isHashedPassword(current)) return current;
+  const hashed = await hashStorefrontPassword(current, pepper);
+  const r = await db.prepare('UPDATE cms_settings SET value = ? WHERE key = ? AND value = ?').bind(hashed, PASSWORD_KEY, current).run();
+  return r.meta.changes ? hashed : storefrontPassword(db);
 }
 
 /** Why `password` can't be the store password, or null. */
@@ -46,28 +70,33 @@ export function checkStorefrontPassword(password: string): string | null {
   return null;
 }
 
-async function passToken(c: Context<AppEnv>, password: string): Promise<string> {
+async function passToken(c: Context<AppEnv>, stored: string): Promise<string> {
   // ORDER_LINK_SECRET is required in production. Local dev without it still works, unsigned by a real key.
   const key = c.env.ORDER_LINK_SECRET || c.env.PASSWORD_PEPPER || 'local-dev';
-  return (await hmacSha256Hex(key, `storefront-pass:v1:${password}`)).slice(0, 48);
+  return (await hmacSha256Hex(key, `storefront-pass:v1:${stored}`)).slice(0, 48);
 }
 
-export async function hasStorefrontPass(c: Context<AppEnv>, password: string): Promise<boolean> {
+/** `stored` is the stored value from storefrontPassword(). */
+export async function hasStorefrontPass(c: Context<AppEnv>, stored: string): Promise<boolean> {
   const got = getCookie(c, cookieName(c));
-  if (!got || !password) return false;
-  return timingSafeEqual(got, await passToken(c, password));
+  if (!got || !stored) return false;
+  return timingSafeEqual(got, await passToken(c, stored));
 }
 
-export async function grantStorefrontPass(c: Context<AppEnv>, password: string): Promise<void> {
-  setCookie(c, cookieName(c), await passToken(c, password), {
+export async function grantStorefrontPass(c: Context<AppEnv>, stored: string): Promise<void> {
+  setCookie(c, cookieName(c), await passToken(c, stored), {
     path: '/', httpOnly: true, secure: secure(c), sameSite: 'Lax', maxAge: COOKIE_DAYS * 86400,
   });
 }
 
-/** Constant time on the content: both sides are hashed first, so lengths never differ. */
-export async function passwordMatches(input: string, password: string): Promise<boolean> {
-  if (!password) return false;
-  return timingSafeEqual(await sha256Hex(input), await sha256Hex(password));
+/**
+ * Whether `input` is the password. Against a hash, the PBKDF2 check (constant time). Against a plain-text value from
+ * before 1.6.0, both sides are hashed first, so lengths never differ. No password set lets nobody in.
+ */
+export async function passwordMatches(input: string, stored: string, pepper?: string): Promise<boolean> {
+  if (!stored || !input) return false;
+  if (isHashedPassword(stored)) return verifyPassword(input, stored.slice(HASHED.length), pepper);
+  return timingSafeEqual(await sha256Hex(input), await sha256Hex(stored));
 }
 
 /** Only a local path, never `//host` or a scheme. */

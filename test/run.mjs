@@ -3902,7 +3902,8 @@ console.log('Online store password');
   x = await admin.follow(await admin.post('/admin/theme/preferences', { storefront_lock: '1', storefront_password: '' }));
   ok(x.text.includes('Enter a password') && !one("SELECT value v FROM cms_settings WHERE key = 'storefront_lock'")?.v, 'turning it on needs a password');
   x = await admin.follow(await admin.post('/admin/theme/preferences', { storefront_lock: '1', storefront_password: 'open sesame', storefront_message: 'Doors open in spring.' }));
-  ok(x.text.includes('Your store is password protected') && x.text.includes('value="open sesame"'), 'the owner turns it on and sees the password');
+  ok(x.text.includes('Your store is password protected') && !x.text.includes('open sesame') && x.text.includes('A password is set'), 'the owner turns it on; the page says a password is set but never shows it');
+  ok(/^h1:pbkdf2p\$/.test(one("SELECT value v FROM cms_settings WHERE key = 'storefront_password'")?.v ?? ''), 'the store password is stored as a peppered hash, not as text');
   ok(!!one("SELECT 1 x FROM cms_activity WHERE what LIKE 'Online store: password protection turned on%'") && !one("SELECT 1 x FROM cms_activity WHERE what LIKE '%open sesame%'"), 'the change is logged without the password');
   const v = new Browser();
   x = await v.get('/shop?sort=new');
@@ -3935,6 +3936,23 @@ console.log('Online store password');
   for (let i = 0; i < 11; i++) last = await g.post('/password', { password: `guess-${i}` });
   ok(last.status === 429 && last.text.includes('Too many tries'), 'guessing is throttled');
   sql('DELETE FROM cms_login_attempts');
+  // Saving with the field left empty, or with the same password typed again, keeps everyone in.
+  const pwChanges = () => one("SELECT COUNT(*) n FROM cms_activity WHERE what LIKE '%store password changed%'")?.n ?? 0;
+  const changesBefore = pwChanges();
+  await admin.post('/admin/theme/preferences', { storefront_lock: '1', storefront_password: '', storefront_message: 'Doors open in spring.' });
+  await admin.post('/admin/theme/preferences', { storefront_lock: '1', storefront_password: 'open sesame', storefront_message: 'Doors open in spring.' });
+  ok((await v.get('/shop')).status === 200 && pwChanges() === changesBefore, 'saving with the field empty or the same password keeps the password and the visitors in');
+  // A plain-text password saved before 1.6.0 still works, and is hashed when a visitor enters it.
+  sql("UPDATE cms_settings SET value = 'old sesame' WHERE key = 'storefront_password'");
+  const legacy = new Browser();
+  x = await legacy.post('/password', { password: 'old sesame', next: '/shop' });
+  ok(x.status === 303 && (await legacy.get('/shop')).status === 200, 'a plain-text password from before 1.6.0 still lets visitors in');
+  ok(/^h1:pbkdf2p\$/.test(one("SELECT value v FROM cms_settings WHERE key = 'storefront_password'")?.v ?? ''), 'and is replaced by its hash once entered');
+  // ... or by the every-minute job.
+  sql("UPDATE cms_settings SET value = 'old sesame' WHERE key = 'storefront_password'");
+  for (let i = 0; i < 5 && !/^h1:/.test(one("SELECT value v FROM cms_settings WHERE key = 'storefront_password'")?.v ?? ''); i++) { await fetch(`${W}/__scheduled?cron=*+*+*+*+*`); await sleep(1500); }
+  ok(/^h1:pbkdf2p\$/.test(one("SELECT value v FROM cms_settings WHERE key = 'storefront_password'")?.v ?? ''), 'the every-minute job hashes a plain-text store password');
+  ok((await (async () => { const b = new Browser(); return b.post('/password', { password: 'old sesame', next: '/shop' }); })()).status === 303, 'the hashed password still lets visitors in');
   // A new password signs everyone out of the preview.
   await admin.post('/admin/theme/preferences', { storefront_lock: '1', storefront_password: 'new sesame', storefront_message: 'Doors open in spring.' });
   ok((await v.get('/shop')).status === 302, 'changing the password asks visitors for the new one');

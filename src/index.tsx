@@ -42,7 +42,7 @@ import { click, resendWebhook, runAutomations } from './lib/email';
 import { sendReviewRequests } from './lib/reviews';
 import { deliverDueWebhooks } from './lib/webhooks';
 import { findRedirect } from './core/redirects';
-import { storefrontLock } from './lib/storefrontLock';
+import { storefrontLock, upgradeStorefrontPassword } from './lib/storefrontLock';
 import { storeSuspended, suspendedStore } from './lib/managed';
 import ucp, { isUcpCall } from './routes/ucp';
 import productFeed, { isFeedCall } from './routes/productFeed';
@@ -306,6 +306,8 @@ async function scheduled(ev: ScheduledController, env: Env) {
 
   const sealed = await sealBacklog(env).catch((e) => { console.error('seal backlog', e); return null; });
   if (sealed && Object.values(sealed).some((n) => n > 0)) console.log('sealed', JSON.stringify(sealed));
+  // A store password saved in plain text before 1.6.0 is replaced by its hash (once; one read a minute afterwards).
+  await upgradeStorefrontPassword(env.DB, env.PASSWORD_PEPPER).catch(() => console.error('store password upgrade failed'));
 
   // A suspended store sends no marketing, no review requests and starts no subscription orders; payments, webhooks and mail for orders already placed go on.
   const suspended = storeSuspended(env);
