@@ -71,6 +71,11 @@ git push
 
 The push builds, applies migrations and deploys. This has not been fully tested in a copy made by the button. If git says "refusing to merge unrelated histories", copy the changed files across by hand. See [Deploy button](/start/deploy-button/).
 
+## Coming from 1.5.0
+
+- 1.6.0 adds migration `0071`. Apply it before you deploy.
+- If your store is password protected, note the password first: from 1.6.0 it is stored hashed and is not shown again in Online store → Preferences.
+
 ## Coming from 1.4.1 or earlier
 
 - 1.5.0 adds migrations `0058` to `0061` and `0065` to `0070`. Numbers `0062` to `0064` are unused.

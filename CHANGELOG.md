@@ -4,7 +4,23 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+## 1.6.0 — 2026-12-24
+
+Ready for hosting shops for other people, and easier to start: a Deploy to Cloudflare template, setup cards on the admin home, plan limits a host can set, order alerts by email, and retention periods a business can lengthen for its records. A new admin look, a Custom HTML theme section and more theme sections. Two security fixes from the December code review: the store password is stored hashed, and the per-address limits no longer trust a client's `X-Forwarded-For`. There has still been no independent security audit.
+
+### Upgrading from 1.5.0
+1. `git pull && npm ci`, then `npm run upgrade:check`.
+2. **Migration `0071`** (`0071_contact_retention.sql`, additive, one column): run `wrangler d1 migrations apply` **before** `deploy`.
+3. **If your store is password protected:** within a minute of the update the password is stored hashed and can no longer be shown in Online store → Preferences. Note it before you update. Visitors who had entered it are asked for it once more.
+4. **Order alerts now also come by email** to every owner account, through your Resend key. To stop them, set Settings → Notifications → Email alerts to `off`.
+5. **Orders that close unpaid now keep the buyer's name and email for 30 days** (sealed) before they are erased. If that does not suit your privacy promise, shorten it in Settings → Privacy & data.
+6. A saved *Confirmations before shipping* of 3 to 5 is now shown as 6, which is what the payment app already waited for.
+
+### Changes
+
 - **Security: the online store password is stored hashed.** Online store → Preferences used to keep the password that opens a password-protected store as plain text in the database, so a copy of the database showed it. It is now stored as a peppered PBKDF2 hash, like account passwords, and the Preferences page no longer shows it: the field stays empty and says a password is set; type a new one to change it, or leave it empty to keep it. A password saved before this version keeps working and is replaced by its hash within a minute of the update (by the every-minute job, or when a visitor enters it). Visitors who had entered it are asked for it once more after that. Going back to an older version afterwards leaves the store locked to everyone: save a new password there. No migration.
+
+- **Security: per-address limits read only Cloudflare's visitor address.** Sign-in tries, discount-code guesses, store-password tries, saved checkouts, failed admin API tokens, search and the other per-minute limits count per IP. When Cloudflare's `cf-connecting-ip` header was missing, these took the address from `X-Forwarded-For`, which the client chooses itself (the checkout's bot check and order limits already read only Cloudflare's header). On Cloudflare that header is always set, so this was not reachable, but a request without it could have dodged every limit by sending a new address each time. `X-Forwarded-For` is now read only in local development (`DEV=1` on localhost); elsewhere such requests share one address, so the limits stay closed. No migration.
 
 - **Development only: docs-site build tool updated for a domutils advisory.** The docs site (`website/`) now builds with `css-select` 7 and `domutils` 4.1.2 (was 6.0.0 and 3.2.2), through an `overrides` entry, because svgo (inside Astro) pins the older pair and domutils 3 has six open advisories (GHSA-qx47-vpjg-465w and others). They only matter when untrusted HTML is searched, and the docs build reads this repository's own files, so nothing was exposed. The built site is byte-for-byte the same. Not part of the shop itself. No migration.
 
