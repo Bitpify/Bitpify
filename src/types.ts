@@ -404,6 +404,10 @@ export interface Settings {
   payment_app: string;
   /** JSON of the owner's reworded order emails (core/emailTemplates.ts); empty = the built-in wording. */
   email_templates: string;
+  /** Logo in the top bar of every email (/site/…, /media/… or https); empty = the shop's name (core/emailLook.ts). */
+  email_logo: string;
+  /** 'light' (default) or 'dark' frame for every email. */
+  email_style: string;
   /** 1 shows the "Set up your store" cards on the admin home (lib/setupCards.ts). Off by default; a host turns it on. */
   setup_cards: number;
   /** What the shop sells, a comma list of physical, digital, subscriptions. Empty = physical. Orders the setup cards. */

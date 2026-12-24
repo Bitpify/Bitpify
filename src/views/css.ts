@@ -256,6 +256,8 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
 .email-preview .inbox-line span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .email-canvas{background:#fff;color:#18181b;border-radius:10px;padding:20px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;overflow:hidden}
 .email-canvas a{color:#c2410c}
+.email-canvas .email-bar{margin:-20px -20px 18px;padding:14px 18px;background:#0b0b0c;color:#f7931a;font-weight:800;letter-spacing:.08em;font-size:14px}.email-canvas .email-bar img{display:block;width:130px;max-width:60%;height:auto}
+.email-canvas.email-dark{background:#0f0f10;color:#e4e4e7;border:1px solid #262628}.email-canvas.email-dark td{color:#e4e4e7}.email-canvas.email-dark a{color:#f7931a}
 .tpl-grid>.card{margin:0}
 .email-canvas td{color:#18181b}
 .tpl-grid,.auto-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px}

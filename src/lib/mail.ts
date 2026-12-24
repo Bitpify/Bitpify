@@ -9,6 +9,7 @@ import { formatRate } from '../core/vat';
 import { MAIL } from '../core/liveMail';
 import { parseCustom, templateBody, templateSubject, type TemplateKey } from '../core/emailTemplates';
 import { PAYMENT_INFO_URL } from '../core/store';
+import { DARK, darkEmail, emailLogoUrl, emailStyle } from '../core/emailLook';
 import { explorerUrl, txidList } from './txid';
 import type { PickupView } from './pickup';
 import { dateLocale, shopLanguages, t, withLang } from '../i18n/index.ts';
@@ -90,12 +91,22 @@ export async function sendMail(env: Env, m: Mail): Promise<{ ok: boolean; error?
 const questions = (s: Settings) => th('Questions? Reply to this email or write to {email}.', { email: esc(s.contact_email) });
 
 function shell(s: Settings, title: string, bodyHtml: string, footerHtml = '', preheader = '') {
-  return `<!doctype html><html><body style="margin:0;background:#f4f4f5;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#18181b">${preheader ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">${esc(preheader)}${'&#847;&zwnj;&nbsp;'.repeat(40)}</div>` : ''}
-<table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5;padding:24px 0"><tr><td align="center">
-<table width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden">
-<tr><td style="background:#0b0b0c;padding:18px 24px;color:#f7931a;font-weight:800;letter-spacing:.08em;font-size:16px">${esc(s.store_name)}</td></tr>
-<tr><td style="padding:24px">${title ? `<h1 style="font-size:20px;margin:0 0 12px">${esc(title)}</h1>` : ''}${bodyHtml}</td></tr>
-<tr><td style="padding:16px 24px;border-top:1px solid #eee;color:#71717a;font-size:12px">${footerHtml || questions(s)}</td></tr>
+  const dark = emailStyle(s.email_style) === 'dark';
+  const logo = emailLogoUrl(s.email_logo);
+  const c = dark
+    ? { page: DARK.page, card: `background:${DARK.card};border:1px solid ${DARK.border}`, text: DARK.text, rule: DARK.border, foot: DARK.muted, h1: `;color:${DARK.heading}` }
+    : { page: '#f4f4f5', card: 'background:#ffffff', text: '#18181b', rule: '#eee', foot: '#71717a', h1: '' };
+  const brand = logo
+    ? `<img src="${esc(logo)}" alt="${esc(s.store_name)}" width="150" style="display:block;width:150px;max-width:60%;height:auto;border:0;color:#f7931a;font-weight:800">`
+    : esc(s.store_name);
+  const body = dark ? darkEmail(bodyHtml) : bodyHtml;
+  const foot = footerHtml || questions(s);
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="${dark ? 'dark' : 'light'}"><meta name="supported-color-schemes" content="${dark ? 'dark' : 'light'}"></head><body style="margin:0;background:${c.page};font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:${c.text}">${preheader ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">${esc(preheader)}${'&#847;&zwnj;&nbsp;'.repeat(40)}</div>` : ''}
+<table width="100%" cellpadding="0" cellspacing="0" style="background:${c.page};padding:24px 0"><tr><td align="center">
+<table width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;${c.card};border-radius:12px;overflow:hidden">
+<tr><td style="background:#0b0b0c;padding:${logo ? '20px 24px' : '18px 24px'};color:#f7931a;font-weight:800;letter-spacing:.08em;font-size:16px">${brand}</td></tr>
+<tr><td style="padding:24px;color:${c.text}">${title ? `<h1 style="font-size:20px;margin:0 0 12px${c.h1}">${esc(title)}</h1>` : ''}${body}</td></tr>
+<tr><td style="padding:16px 24px;border-top:1px solid ${c.rule};color:${c.foot};font-size:12px">${dark ? darkEmail(foot) : foot}</td></tr>
 </table></td></tr></table></body></html>`;
 }
 
