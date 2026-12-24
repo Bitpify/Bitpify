@@ -52,14 +52,14 @@ export async function saveStorefrontPassword(db: D1Database, password: string, p
 /**
  * Replaces a plain-text password saved before 1.6.0 with its hash (every-minute job, and after a visitor enters it).
  * Only the row that still holds that same text is changed, so a password saved in the meantime wins.
- * Returns the stored value after the call.
+ * Returns the stored value after the call, and whether this call wrote it.
  */
-export async function upgradeStorefrontPassword(db: D1Database, pepper?: string, stored?: string): Promise<string> {
+export async function upgradeStorefrontPassword(db: D1Database, pepper?: string, stored?: string): Promise<{ value: string; changed: boolean }> {
   const current = stored ?? (await storefrontPassword(db));
-  if (!current || isHashedPassword(current)) return current;
+  if (!current || isHashedPassword(current)) return { value: current, changed: false };
   const hashed = await hashStorefrontPassword(current, pepper);
   const r = await db.prepare('UPDATE cms_settings SET value = ? WHERE key = ? AND value = ?').bind(hashed, PASSWORD_KEY, current).run();
-  return r.meta.changes ? hashed : storefrontPassword(db);
+  return r.meta.changes ? { value: hashed, changed: true } : { value: await storefrontPassword(db), changed: false };
 }
 
 /** Why `password` can't be the store password, or null. */

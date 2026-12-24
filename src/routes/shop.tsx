@@ -597,7 +597,13 @@ shop.post('/password', async (c) => {
   const input = typeof body.password === 'string' ? body.password.slice(0, 200) : '';
   if (!(await passwordMatches(input, stored, c.env.PASSWORD_PEPPER))) return passwordPage(c, next, t('That password isn’t right.'), 401);
   // A plain-text password saved before 1.6.0 is hashed now, if the every-minute job has not done it yet.
-  stored = await upgradeStorefrontPassword(c.env.DB, c.env.PASSWORD_PEPPER, stored);
+  const up = await upgradeStorefrontPassword(c.env.DB, c.env.PASSWORD_PEPPER, stored);
+  // Someone else changed the row in the meantime (the owner saved a new password, or the job hashed it): the cookie
+  // is only for what is stored now, so the typed password must match that too.
+  if (!up.changed && up.value !== stored && !(await passwordMatches(input, up.value, c.env.PASSWORD_PEPPER))) {
+    return passwordPage(c, next, t('That password isn’t right.'), 401);
+  }
+  stored = up.value;
   await grantStorefrontPass(c, stored);
   return c.redirect(next, 303);
 });
