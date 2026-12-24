@@ -36,7 +36,7 @@ Backorders also start off for each product until you give it a ship date.
 
 ## Know the status before you decide
 
-The current release is version 1.5.0. The README states that Bitpify has not had an independent security audit. That includes store credit, gift cards, discounts and changes to paid orders. Internal reviews and tests are not a substitute for one. Weigh that before you take real payments.
+The current release is version 1.6.0. The README states that Bitpify has not had an independent security audit. That includes store credit, gift cards, discounts and changes to paid orders. Internal reviews and tests are not a substitute for one. Weigh that before you take real payments.
 
 The test suite uses mock versions of BTCPay Server and the parcel-tracking services. An optional workflow runs the suite against a real BTCPay Server in regtest, on demand. Refunds in particular are tested against BTCPay's documented API and a mock, not yet against a live server.
 
