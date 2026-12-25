@@ -741,6 +741,59 @@ export async function restoreOrder(
 }
 
 /**
+ * The way back from `restoreOrder` for an order that expired unpaid: expired → awaiting_payment, and the stock its lines
+ * held is taken again, in one batch. Short stock (or an order that moved on meanwhile) rolls everything back.
+ * Backordered units were never taken, so they are not taken here either. `releaseAt` is when the every-minute job closes
+ * the order again if no new invoice follows (null: only when staff do). `pii`: the buyer's details sealed again, when
+ * the shipping details were already erased and staff typed them in. lib/reopen.ts decides which orders may come back.
+ */
+export async function reopenExpiredOrder(
+  db: D1Database,
+  orderId: string,
+  opts: { releaseAt: number | null; pii?: string | null },
+): Promise<void> {
+  if (!isOrderId(orderId)) throw new StockError("invalid", "Unknown order.");
+  const now = new Date().toISOString();
+  const { results: held } = await db
+    .prepare(
+      `SELECT v.slug, SUM(v.units) - COALESCE((SELECT l.backorder_owed FROM order_lines l WHERE l.order_id = ?1 AND l.slug = v.slug), 0) AS units
+         FROM order_line_stock v WHERE v.order_id = ?1 GROUP BY v.slug`,
+    )
+    .bind(orderId)
+    .all<{ slug: string; units: number }>();
+  const statements: D1PreparedStatement[] = [
+    db
+      .prepare(`UPDATE orders SET status = 'awaiting_payment', updated_at = ?2, buyer_pii = COALESCE(?3, buyer_pii) WHERE id = ?1 AND status = 'expired'`)
+      .bind(orderId, now, opts.pii ?? null),
+    // Not expired any more (a second click): nothing below may run.
+    db.prepare(GUARD_SQL).bind("order-moved-on"),
+  ];
+  for (const s of held ?? []) {
+    if (s.units > 0) statements.push(db.prepare(DECREMENT_SQL).bind(s.units, now, s.slug), db.prepare(GUARD_SQL).bind(s.slug));
+  }
+  statements.push(
+    db.prepare("INSERT OR IGNORE INTO cms_order_meta(order_id, source, updated_at) VALUES (?1, 'web', ?2)").bind(orderId, Date.now()),
+    // The state of an order whose invoice has just expired: staff may send a new one, and it closes again if they don't.
+    db
+      .prepare(
+        `UPDATE cms_order_meta SET flag = 'invoice_expired', flag_note = '', stock_release_at = ?2, shipping_erased_at = NULL,
+           invoice_attempts = 0, invoice_next_at = NULL, invoice_invalidate_id = NULL, invoice_claim = NULL, invoice_claim_at = NULL,
+           reminder_sent_at = NULL, updated_at = ?3 WHERE order_id = ?1`,
+      )
+      .bind(orderId, opts.releaseAt, Date.now()),
+    htmlCacheBump(db),
+  );
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    const guard = readGuardFailure(error);
+    if (!guard.failed) throw error;
+    if (guard.slug === "order-moved-on") throw new StockError("invalid", "This order is not expired any more.");
+    throw new StockError("unavailable", "Not enough stock to reopen this order.", guard.slug);
+  }
+}
+
+/**
  * Replace the lines of an order request that hasn't been invoiced yet
  * (Shopify: Edit order). One batch: the old lines' stock goes back, the new
  * lines are reserved (stock guard), and the totals are recomputed. Lines kept

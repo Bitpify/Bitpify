@@ -228,9 +228,14 @@ async function finishExisting(env: Env, o: OrderView): Promise<EnsureResult> {
   };
 }
 
-async function findOurs(env: Env, orderId: string, token: string, totalCents: number, currency: string, fetchImpl?: typeof fetch): Promise<Invoice | null> {
+/**
+ * `replacingId`: a replacement never adopts the invoice it replaces, nor another dead one from an earlier replacement.
+ * It may adopt a live one with the same token, if an earlier attempt created it and died before saving the id.
+ */
+async function findOurs(env: Env, orderId: string, token: string, totalCents: number, currency: string, replacingId: string | null, fetchImpl?: typeof fetch): Promise<Invoice | null> {
   const list = await listInvoices(env, orderId, fetchImpl);
   const matches = list.filter((inv) => {
+    if (replacingId && (inv.id === replacingId || inv.status === 'Expired' || inv.status === 'Invalid')) return false;
     const meta = inv.metadata ?? {};
     return meta.orderId === orderId && meta.issueToken === token && invoiceAmountMatches({ amount_cents: totalCents, currency }, inv);
   });
@@ -264,10 +269,12 @@ async function attachInvoice(
        shipping_cents = ?1, invoice_total_cents = ?2, btcpay_invoice_id = ?3, checkout_link = ?4,
        invoice_status = ?5, invoice_additional = ?6, invoice_checked_at = ?7, invoice_hold = ?10,
        flag = '', flag_note = '', invoice_claim = NULL, invoice_claim_at = NULL, invoice_next_at = NULL,
-       invoice_invalidate_id = NULL, stock_release_at = NULL, updated_at = ?7
+       invoice_invalidate_id = NULL, stock_release_at = NULL, updated_at = ?7,
+       -- A new invoice gets a reminder of its own.
+       reminder_sent_at = CASE WHEN ?11 = 1 THEN NULL ELSE reminder_sent_at END
      WHERE order_id = ?8 AND invoice_claim = ?9`,
   ).bind(
-    shippingCents, total, inv.id, link, inv.status, inv.additionalStatus || 'None', nowMs, o.id, token, held ? 'pending' : null,
+    shippingCents, total, inv.id, link, inv.status, inv.additionalStatus || 'None', nowMs, o.id, token, held ? 'pending' : null, replacingId ? 1 : 0,
   ).run();
   if (changesOf(res) < 1) return false;
   const iso = new Date(nowMs).toISOString();
@@ -394,11 +401,7 @@ export async function ensureInvoice(
       }
     }
     const issueToken = await invoiceIssueToken(env.ORDER_LINK_SECRET, o.id);
-    const found = await findOurs(env, o.id, issueToken, total, currency, opts.fetchImpl);
-    // A replacement must not adopt the invoice it is replacing. It may adopt
-    // a newer one with the same token if an earlier attempt created it and
-    // died before saving the id.
-    let inv = found && found.id !== replacingId ? found : null;
+    let inv = await findOurs(env, o.id, issueToken, total, currency, replacingId, opts.fetchImpl);
     const created = !inv;
     if (!inv) {
       inv = await createInvoice(env, {

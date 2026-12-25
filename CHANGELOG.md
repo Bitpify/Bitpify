@@ -4,6 +4,10 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **An expired order can be reopened with a new invoice.** When an invoice ran out and the grace after it passed (one hour by default), the order closed as Expired and staff could not invoice it again. The page of an expired order now has **Reopen and send a new invoice**: it takes the items from stock again, at the order's own prices and discounts, voids the previous invoice and emails the buyer a new one. If the stock was sold meanwhile, nothing changes and the page says so. If the shipping address was already erased (about an hour after closing), the form asks for it. Not offered when a payment arrived late, the buyer's details were erased, part was paid from a balance, or the order belongs to a subscription or an exchange; the page says why. No migration.
+- **Fixed: a second replacement invoice could be a dead one.** With two or more expired invoices of the same amount on an order, a new invoice could reuse the oldest expired one instead of creating a fresh one.
+- **Fixed: a replacement invoice gets its own payment reminder.** The reminder went out once per order, so a buyer who had been reminded about the first invoice was never reminded about the next.
+
 ## 1.6.0 — 2026-12-24
 
 Ready for hosting shops for other people, and easier to start: a Deploy to Cloudflare template, setup cards on the admin home, plan limits a host can set, order alerts by email, and retention periods a business can lengthen for its records. A new admin look, a Custom HTML theme section and more theme sections. Two security fixes from the December code review: the store password is stored hashed, and the per-address limits no longer trust a client's `X-Forwarded-For`. There has still been no independent security audit.

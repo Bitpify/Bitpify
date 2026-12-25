@@ -446,6 +446,24 @@ if (REGTEST) {
 o = order(C);
 ok(o.status === 'cancelled' && o.flag === 'needs_attention', 'payment after cancel → flagged, status untouched');
 
+console.log('Expired order → reopen with a new invoice');
+const X = 'EXM-20261121-7e7f7e7f';
+siteCheckout(X, 'asleep@example.com', [[GREEN, 1, 12900]]);
+const xStock = qty(GREEN);
+await admin.post(`/admin/orders/${X}/invoice`, { shipping: '42.00' });
+const xInv = order(X).btcpay_invoice_id;
+await admin.post(`/admin/orders/${X}/close`, { to: 'expired' });
+ok(order(X).status === 'expired' && qty(GREEN) === xStock + 1, 'the order is expired and its stock is back');
+r = await admin.get(`/admin/orders/${X}`);
+ok(r.text.includes('Reopen and send a new invoice') && r.text.includes('value="42.00"'), 'its page offers to reopen it, with the shipping quoted before');
+await admin.post(`/admin/orders/${X}/reopen`, { shipping: '42.00' });
+o = order(X);
+ok(o.status === 'awaiting_payment' && o.flag === '' && o.btcpay_invoice_id !== xInv && o.invoice_total_cents === 17100 && qty(GREEN) === xStock, 'reopen creates a new invoice and reserves the stock again', JSON.stringify(o));
+ok((await invoice(xInv)).status === 'Invalid', 'the previous invoice can no longer be paid');
+r = await admin.get(`/admin/orders/${X}`);
+ok(!r.text.includes('Reopen and send a new invoice'), 'an open order is not offered again');
+await admin.post(`/admin/orders/${X}/close`, { to: 'cancelled' });
+
 console.log('Missed webhook → cron');
 const D = 'EXM-20261121-3a3b3c3d';
 siteCheckout(D, 'cron@example.com', [[BLUE, 1, 7900]]);

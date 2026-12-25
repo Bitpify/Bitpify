@@ -12,6 +12,8 @@
  *       │                      └── Expired/Invalid: grace, then expired (stock restored)
  *       └──────────── cancel / expire (stock restored by restoreOrder) ───┘
  *
+ * Staff can bring an expired order back to awaiting_payment with a new invoice (lib/reopen.ts): its stock is taken again.
+ *
  * Everything extra (shipping quote, BTCPay invoice, tracking, flags) is in
  * cms_order_meta.
  */
@@ -640,11 +642,12 @@ export async function erasePii(db: D1Database, orderId: string, author: string, 
 /**
  * First step for an order that closed unpaid: the address, phone, note, locker id and pickup code go now; the name and
  * email stay (still sealed) so the shop can write to the buyer, until retention runs erasePii (RETENTION.contactAfterCloseDays).
- * Does nothing once the order is fully erased or its shipping details are already gone.
+ * Does nothing once the order is fully erased or its shipping details are already gone, nor on an order that is not
+ * closed (paid or reopened since the job picked it).
  */
 export async function eraseShippingDetails(db: D1Database, orderId: string, author: string, reason = '', keepDays = 0) {
   const o = await getOrder(db, orderId);
-  if (!o || o.pii_erased_at || o.shipping_erased_at) return;
+  if (!o || o.pii_erased_at || o.shipping_erased_at || (o.status !== 'cancelled' && o.status !== 'expired')) return;
   const t = now();
   const email = o.buyer_email && o.buyer_email !== ERASED && o.buyer_email !== '[sealed]' ? o.buyer_email : null;
   const stmts: D1PreparedStatement[] = [];

@@ -10,7 +10,7 @@ import { isShipDate, readBackorderDates, today } from "../src/core/backorders.ts
 import { saveBundle } from "../src/core/bundles.ts";
 import { applyPlan, exportCsv, planImport } from "../src/core/productCsv.ts";
 import { productFeed } from "../src/core/productFeed.ts";
-import { createOrderId, editReservedOrder, ensureStockRows, readShopStock, readStock, recordReturn, reserveOrder, restoreOrder, StockError, type ReserveOrderInput } from "../src/core/stock.ts";
+import { createOrderId, editReservedOrder, ensureStockRows, readShopStock, readStock, recordReturn, reopenExpiredOrder, reserveOrder, restoreOrder, StockError, type ReserveOrderInput } from "../src/core/stock.ts";
 import { fillBackorders } from "../src/lib/backorders.ts";
 import { applyMigrations } from "./sql.ts";
 
@@ -32,7 +32,7 @@ before(async () => {
 });
 
 beforeEach(async () => {
-  for (const table of ["backorder_fills", "order_line_components", "bundle_items", "cms_order_events", "order_returns", "order_lines", "orders"]) await db.prepare(`DELETE FROM ${table}`).run();
+  for (const table of ["backorder_fills", "order_line_components", "bundle_items", "cms_order_events", "order_returns", "order_lines", "cms_order_meta", "orders"]) await db.prepare(`DELETE FROM ${table}`).run();
   await db.prepare("UPDATE stock SET backorder_date = NULL, qty = 0").run();
   await db.prepare("UPDATE products SET kind = 'physical'").run();
 });
@@ -82,6 +82,16 @@ test("an order takes what stock there is, records the rest, and restore gives ba
   assert.equal((await restoreOrder(db, a.id, "cancelled")).restored, true);
   assert.equal(await qty(WHITE), 2);
   assert.equal((await restoreOrder(db, a.id, "cancelled")).restored, false);
+  assert.equal(await qty(WHITE), 2);
+
+  // Expired and reopened: the units that were taken are taken again, the backordered ones stay owed.
+  const c = await order([{ slug: WHITE, quantity: 5 }]);
+  await restoreOrder(db, c.id, "expired");
+  assert.equal(await qty(WHITE), 2);
+  await reopenExpiredOrder(db, c.id, { releaseAt: null });
+  assert.equal(await qty(WHITE), 0);
+  assert.equal((await line(c.id))!.backorder_owed, 3);
+  await restoreOrder(db, c.id, "expired");
   assert.equal(await qty(WHITE), 2);
 
   // Fully from stock: nothing recorded.

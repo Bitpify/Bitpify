@@ -23,6 +23,7 @@ import {
   addEvent, awaitingApproval, bitcoinDue, canSendInvoice, closeOrder, declineOrder, emailInvoice, erasePii, getLines, getOrder, invoiceTotal, markPaid, ORDER_SELECT, orderLink, orderValue,
   refreshFromBtcpay, sendInvoice, updateMeta,
 } from '../../lib/orders';
+import { needsAddress, reopenBlocked, reopenOrder } from '../../lib/reopen';
 import { defaultShipping } from '../../lib/settings';
 import { CURRENCY, createOrderId, loadProducts, paymentPolicy, productImageUrl, readAllStock, reserveOrder, StockError } from '../../lib/site';
 import { hasLiveTracking, refreshTracking } from '../../lib/tracking';
@@ -338,6 +339,7 @@ r.get('/:id', async (c) => {
   const bought = await cardsOfOrder(c.env.DB, o.id);
   const orderTags = await loadOrderTags(c, o.id);
   const pickup = await pickupForStaff(c.env.DB, o);
+  const noReopen = o.status === 'expired' ? await reopenBlocked(c.env, o, lines) : null;
   const shipDefault = o.shipping_cents ?? (o.free_shipping ? 0 : o.shipping_quote_cents ?? (zoneQuote?.ok ? zoneQuote.rates[0]?.priceCents : undefined) ?? defaultShipping(s, o.buyer_country));
   return render(c, o.id, 'orders', (
     <div class="page">
@@ -502,6 +504,32 @@ r.get('/:id', async (c) => {
                   <div class="field"><label>&nbsp;</label><label class="check" style="height:36px;align-items:center"><input type="checkbox" name="email" value="1" checked /> Email it to {o.buyer_email}</label></div>
                 </div>
                 <button class="btn btn-primary" type="submit">{o.status === 'reserved' && paymentPolicy.autoInvoice === false ? `Approve and create ${app.short} invoice` : `Create ${app.short} invoice`}</button>
+              </form>
+            ) : null}
+
+            {o.status === 'expired' && noReopen ? <p class="muted" style="margin:8px 0 0">{noReopen}</p> : null}
+            {o.status === 'expired' && !noReopen ? (
+              <form method="post" action={`/admin/orders/${o.id}/reopen`} class="card-section">
+                <h3 class="mb-4">Reopen and send a new invoice</h3>
+                <p class="muted">Takes the items from stock again, at the prices of this order, and creates a new {app.short} invoice, valid {policy.invoiceExpiryHours} h.</p>
+                {needsAddress(o, lines) ? (o.shipping_kind === 'locker' ? (
+                  <div class="field"><label for="reopen-locker">Locker or parcel shop id</label><input id="reopen-locker" type="text" name="locker" maxlength={64} required /><div class="hint">It was erased when the order closed. Ask the buyer for it.</div></div>
+                ) : (
+                  <>
+                    <p class="hint">The shipping address was erased when the order closed. Ask the buyer for it and type it here.</p>
+                    <div class="field"><label for="reopen-address">Street address / carrier branch</label><input id="reopen-address" type="text" name="address" maxlength={300} required /></div>
+                    <div class="row3">
+                      <div class="field"><label for="reopen-city">City</label><input id="reopen-city" type="text" name="city" maxlength={80} /></div>
+                      <div class="field"><label for="reopen-postal">Postal code</label><input id="reopen-postal" type="text" name="postal" maxlength={20} /></div>
+                      <div class="field"><label for="reopen-phone">Phone</label><input id="reopen-phone" type="tel" name="phone" maxlength={40} /></div>
+                    </div>
+                  </>
+                )) : null}
+                <div class="row">
+                  <div class="field"><label for="reopen-shipping">Shipping ({o.currency || CURRENCY}) to {o.buyer_country}</label><input id="reopen-shipping" type="text" name="shipping" value={centsToInput(shipDefault)} inputmode="decimal" required /></div>
+                  <div class="field"><label>&nbsp;</label><label class="check" style="height:36px;align-items:center"><input type="checkbox" name="email" value="1" checked /> Email it to {o.buyer_email}</label></div>
+                </div>
+                <button class="btn btn-primary" type="submit">Reopen and create {app.short} invoice</button>
               </form>
             ) : null}
 
@@ -711,6 +739,25 @@ r.post('/:id/invoice', async (c) => {
     else flash(c, 'ok', `Invoice for ${money(bitcoinDue(fresh))} created${f.email ? ` and emailed to ${o.buyer_email}` : ''}.`);
   } catch (e: any) {
     flash(c, 'err', `Payment app: ${String(e?.message || e).slice(0, 200)}`);
+  }
+  return back(c, o.id);
+});
+
+r.post('/:id/reopen', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  const f = await c.req.parseBody();
+  const ship = parseMoney(f.shipping);
+  if (ship === null) { flash(c, 'err', 'Enter the shipping cost, e.g. 3.00 (0 for free).'); return back(c, o.id); }
+  const opened = await reopenOrder(c.env, o, {
+    author: who(c),
+    address: { address: str(f.address, 300), city: str(f.city, 80), postalCode: str(f.postal, 20), phone: str(f.phone, 40), locker: str(f.locker, 64) },
+  });
+  if (!opened.ok) { flash(c, 'err', opened.error); return back(c, o.id); }
+  try {
+    const fresh = await sendInvoice(c.env, c.var.settings, opened.order, ship, { email: !!f.email, author: who(c) });
+    flash(c, 'ok', `Order reopened. Invoice for ${money(bitcoinDue(fresh))} created${f.email && !awaitingApproval(fresh) ? ` and emailed to ${o.buyer_email}` : ''}.`);
+  } catch (e: any) {
+    flash(c, 'err', `The order is open again and its stock is reserved, but no invoice was created. Try again below. Payment app: ${String(e?.message || e).slice(0, 200)}`);
   }
   return back(c, o.id);
 });
