@@ -14,7 +14,7 @@ import { getProduct, loadProducts, seedCatalog } from "../src/core/catalog.ts";
 import { bundleGuard, saveBundle } from "../src/core/bundles.ts";
 import { exportCsv, planImport } from "../src/core/productCsv.ts";
 import { b64url } from "../src/core/seal.ts";
-import { createOrderId, editReservedOrder, ensureStockRows, readAllStock, recordReturn, reserveOrder, restoreOrder, StockError } from "../src/core/stock.ts";
+import { createOrderId, editReservedOrder, ensureStockRows, readAllStock, recordReturn, reopenExpiredOrder, reserveOrder, restoreOrder, StockError } from "../src/core/stock.ts";
 import { ensureInvoice } from "../src/lib/autoInvoice.ts";
 import type { Invoice } from "../src/lib/btcpay.ts";
 import { createExchange, quoteExchange, receiveExchange } from "../src/lib/exchanges.ts";
@@ -139,6 +139,18 @@ test("an order takes the items' stock, records them, and cancelling gives them b
   assert.deepEqual(await restoreOrder(db as never, r.id, "cancelled"), { restored: true });
   assert.deepEqual(await restoreOrder(db as never, r.id, "expired"), { restored: false });
   assert.deepEqual(await stocks(), [10, 10, 0]);
+});
+
+test("reopening an expired order takes the items' stock again, or nothing", async () => {
+  const r = await buy([{ slug: SET, quantity: 2 }, { slug: BAR, quantity: 1 }]);
+  await restoreOrder(db as never, r.id, "expired");
+  await reopenExpiredOrder(db as never, r.id, { releaseAt: null });
+  assert.deepEqual(await stocks(), [5, 8, 0]);
+  await assert.rejects(reopenExpiredOrder(db as never, r.id, { releaseAt: null }), /not expired any more/);
+  await restoreOrder(db as never, r.id, "expired");
+  await db.prepare("UPDATE stock SET qty = 1 WHERE slug = ?1").bind(CHIP).run();
+  await assert.rejects(reopenExpiredOrder(db as never, r.id, { releaseAt: null }), (e: unknown) => e instanceof StockError && e.code === "unavailable");
+  assert.deepEqual(await stocks(), [10, 1, 0]);
 });
 
 test("one short item stops the whole order and names the bundle's line", async () => {

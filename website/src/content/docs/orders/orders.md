@@ -37,6 +37,13 @@ To keep a filter you use often, type a name next to **Save view**. The team can 
 
 If your payment app holds the invoice for approval, the order page says so. Approve or decline it in that app. It cannot be done from the admin.
 
+### When the invoice expires unpaid
+
+1. For a while after the invoice runs out (one hour by default, set in **Settings → Payments**) the order stays open and its stock reserved. Use **Send a new invoice** on the order page.
+2. After that the order closes as **Expired** and its stock goes back on sale. To invoice it again, open it and use **Reopen and send a new invoice**. It takes the stock again and keeps the prices of the order.
+
+About an hour after an order closes, its shipping address is erased. The reopen form then asks you to type it again. An order cannot be reopened when a payment arrived late, when the buyer's details were erased, when part of it was paid from a balance, or when it belongs to a subscription or an exchange. The page says which.
+
 ## Ship an order
 
 <figure class="walkthrough">

@@ -15,6 +15,7 @@ import { createOrderId, reserveOrder } from "../src/core/stock.ts";
 import {
   AUTO_INVOICE_MAX_ATTEMPTS,
   ensureInvoice,
+  issueStaffInvoice,
   invoiceIssueToken,
   releaseInvoicesPastGrace,
   retryAutoInvoices,
@@ -22,7 +23,8 @@ import {
 import { getInvoice, isBtcpayCheckoutUrl, markInvoiceInvalid, type Invoice } from "../src/lib/btcpay.ts";
 import { handleBtcpayWebhook } from "../src/lib/btcpayWebhook.ts";
 import { hmacSha256Hex } from "../src/lib/crypto.ts";
-import { applyInvoice, getOrder } from "../src/lib/orders.ts";
+import { applyInvoice, erasePii, eraseShippingDetails, getLines, getOrder } from "../src/lib/orders.ts";
+import { needsAddress, reopenBlocked, reopenOrder } from "../src/lib/reopen.ts";
 import { acceptUnderpayment, issueActions, refundIssue, resolveIssue } from "../src/lib/issues.ts";
 import { initPii } from "../src/lib/pii.ts";
 import { runRetention } from "../src/lib/retention.ts";
@@ -493,6 +495,149 @@ test("an expired invoice releases stock after the grace, once, and a later payme
   assert.equal(fresh.flag, "needs_attention");
   assert.equal(await qty(), 14);
   assert.equal(await paidEvents(order.id), 0);
+});
+
+const NO_ADDRESS = { address: "", city: "", postalCode: "", phone: "", locker: "" };
+const reopen = async (id: string, address = NO_ADDRESS) => reopenOrder(testEnv(), (await getOrder(db, id))!, { author: "Staff", address });
+/** The order's invoice runs out unpaid and the grace passes: the order is expired and its stock is back on sale. */
+async function runOut(id: string) {
+  const inv = btc.invoices.get((await getOrder(db, id))!.btcpay_invoice_id!)!;
+  inv.status = "Expired";
+  await postWebhook(id, inv.id);
+  assert.equal(await releaseInvoicesPastGrace(testEnv(), (await getOrder(db, id))!.stock_release_at!), 1);
+  assert.equal((await getOrder(db, id))!.status, "expired");
+}
+async function expiredOrder() {
+  const o = await reserve();
+  assert.equal((await ensureInvoice(testEnv(), DEFAULT_SETTINGS, o, { shippingCents: 4200, fetchImpl: btc.fetch, author: "Staff" })).ok, true);
+  await runOut(o.id);
+  return o.id;
+}
+const staffInvoice = async (id: string) => issueStaffInvoice(testEnv(), DEFAULT_SETTINGS, (await getOrder(db, id))!, 4200, { email: false, author: "Staff", fetchImpl: btc.fetch });
+
+test("an expired order can be reopened with a new invoice, more than once, and then paid", async () => {
+  const id = await expiredOrder();
+  assert.equal(await qty(), 14);
+  await db.prepare("UPDATE cms_order_meta SET reminder_sent_at = 1 WHERE order_id = ?1").bind(id).run();
+
+  const opened = await reopen(id);
+  assert.equal(opened.ok, true);
+  assert.equal(await qty(), 13, "the stock is held again");
+  assert.equal((await reopen(id)).ok, false, "a second click changes nothing");
+  assert.equal(await qty(), 13);
+  const second = await staffInvoice(id);
+  assert.equal(second.status, "awaiting_payment");
+  assert.equal(second.btcpay_invoice_id, "INV2");
+  assert.equal(second.flag, "");
+  assert.equal(second.stock_release_at, null);
+  assert.equal(second.shipping_cents, 4200);
+  const reminder = () => db.prepare("SELECT reminder_sent_at AS at FROM cms_order_meta WHERE order_id = ?1").bind(id).first<{ at: number | null }>();
+  assert.equal((await reminder())?.at, null, "the new invoice gets its own reminder");
+
+  // Unopened again: the third invoice is a new one, not the dead first one that has the same amount and token.
+  await runOut(id);
+  assert.equal(await qty(), 14);
+  assert.equal((await reopen(id)).ok, true);
+  const third = await staffInvoice(id);
+  assert.equal(third.btcpay_invoice_id, "INV3");
+  btc.invoices.get("INV3")!.status = "Settled";
+  await postWebhook(id, "INV3");
+  assert.equal((await getOrder(db, id))!.status, "paid");
+  assert.equal(await paidEvents(id), 1);
+  assert.equal(await qty(), 13);
+});
+
+test("a second new invoice inside the grace does not pick up the dead first one, and resets the reminder", async () => {
+  const o = await reserve();
+  await ensureInvoice(testEnv(), DEFAULT_SETTINGS, o, { shippingCents: 4200, fetchImpl: btc.fetch });
+  for (const next of ["INV2", "INV3"]) {
+    const inv = btc.invoices.get((await getOrder(db, o.id))!.btcpay_invoice_id!)!;
+    inv.status = "Expired";
+    await postWebhook(o.id, inv.id);
+    await db.prepare("UPDATE cms_order_meta SET reminder_sent_at = 1 WHERE order_id = ?1").bind(o.id).run();
+    assert.equal((await staffInvoice(o.id)).btcpay_invoice_id, next);
+    assert.equal((await db.prepare("SELECT reminder_sent_at AS at FROM cms_order_meta WHERE order_id = ?1").bind(o.id).first<{ at: number | null }>())?.at, null);
+  }
+});
+
+test("reopening needs the stock: when it is sold meanwhile, nothing changes", async () => {
+  const id = await expiredOrder();
+  await db.prepare("UPDATE stock SET qty = 0 WHERE slug = ?1").bind(WHITE).run();
+  const r = await reopen(id);
+  assert.equal(r.ok, false);
+  assert.match(r.ok ? "" : r.error, /Not enough stock.*silver-bar-1oz/);
+  assert.equal((await getOrder(db, id))!.status, "expired");
+  assert.equal(await qty(), 0);
+});
+
+test("reopened but no invoice (payment app down): the order can be tried again, and closes again after the grace", async () => {
+  const id = await expiredOrder();
+  assert.equal((await reopen(id)).ok, true);
+  btc.down = true;
+  await assert.rejects(staffInvoice(id));
+  const o = (await getOrder(db, id))!;
+  assert.equal(o.status, "awaiting_payment");
+  assert.equal(o.flag, "invoice_expired");
+  assert.equal(await releaseInvoicesPastGrace(testEnv(), o.stock_release_at! - 1), 0);
+  assert.equal(await releaseInvoicesPastGrace(testEnv(), o.stock_release_at!), 1);
+  assert.equal((await getOrder(db, id))!.status, "expired");
+  assert.equal(await qty(), 14);
+});
+
+test("reopening after the address was erased asks for it again, and it is erased again if the order closes again", async () => {
+  const id = await expiredOrder();
+  await eraseShippingDetails(db, id, "test", "", 30);
+  let o = (await getOrder(db, id))!;
+  assert.equal(needsAddress(o, await getLines(db, id)), true);
+  const refused = await reopen(id);
+  assert.match(refused.ok ? "" : refused.error, /Enter the shipping address/);
+  assert.equal((await getOrder(db, id))!.status, "expired");
+
+  assert.equal((await reopen(id, { ...NO_ADDRESS, address: "2 Rua Nova", city: "Porto", postalCode: "4000" })).ok, true);
+  o = (await getOrder(db, id))!;
+  assert.equal(o.buyer_address, "2 Rua Nova");
+  assert.equal(o.buyer_email, "ada@example.com");
+  assert.equal(o.shipping_erased_at, null);
+  const raw = await db.prepare("SELECT buyer_address FROM orders WHERE id = ?1").bind(id).first<{ buyer_address: string | null }>();
+  assert.equal(raw?.buyer_address, null, "only the sealed copy holds it");
+  await eraseShippingDetails(db, id, "test");
+  assert.equal((await getOrder(db, id))!.buyer_address, "2 Rua Nova", "an open order keeps its address");
+
+  await releaseInvoicesPastGrace(testEnv(), o.stock_release_at!);
+  await runRetention(testEnv(), DEFAULT_SETTINGS, Date.now() + 2 * 3600_000);
+  o = (await getOrder(db, id))!;
+  assert.equal(o.buyer_address, null);
+  assert.ok(o.shipping_erased_at);
+});
+
+test("an order is not reopened when money arrived late, its buyer is erased, or a balance paid part of it", async () => {
+  const why = async (id: string) => { const o = (await getOrder(db, id))!; return reopenBlocked(testEnv(), o, await getLines(db, id)); };
+  const late = await expiredOrder();
+  assert.equal(await why(late), null);
+  const inv = btc.invoices.get((await getOrder(db, late))!.btcpay_invoice_id!)!;
+  Object.assign(inv, { status: "Settled", additionalStatus: "PaidLate" });
+  await postWebhook(late, inv.id);
+  assert.match((await why(late)) ?? "", /a payment arrived/);
+  assert.equal((await reopen(late)).ok, false);
+
+  const erased = await expiredOrder();
+  await erasePii(db, erased, "test");
+  assert.match((await why(erased)) ?? "", /details were erased/);
+
+  const balance = await expiredOrder();
+  await db.prepare("UPDATE orders SET tender_cents = 100 WHERE id = ?1").bind(balance).run();
+  assert.match((await why(balance)) ?? "", /balance/);
+});
+
+test("reopened, but the earlier invoice turns out to be paid: no second invoice, and the order becomes paid", async () => {
+  const id = await expiredOrder();
+  btc.invoices.get("INV1")!.status = "Settled";
+  assert.equal((await reopen(id)).ok, true);
+  await assert.rejects(staffInvoice(id), /previous invoice is paid/);
+  assert.equal(btc.posts, 1);
+  await postWebhook(id, "INV1");
+  assert.equal((await getOrder(db, id))!.status, "paid");
+  assert.equal(await qty(), 13);
 });
 
 test("grace 0 releases on the webhook for Expired and Invalid, and a repeat does not restore twice", async () => {
