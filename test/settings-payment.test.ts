@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyPaymentSettings, FILE_PAYMENT, paymentDefaults, paymentPolicy, invoiceReminderMs, expiryReleasePolicy, autoInvoiceEnabled } from '../src/core/paymentPolicy.ts';
+import { applyPaymentSettings, confirmationChoices, FILE_PAYMENT, paymentDefaults, paymentPolicy, invoiceReminderMs, expiryReleasePolicy, autoInvoiceEnabled } from '../src/core/paymentPolicy.ts';
 import { validMailFrom } from '../src/core/liveMail.ts';
 import { parseReassurance } from '../src/core/store.ts';
 
@@ -18,6 +18,15 @@ test('saved payment terms become the live policy', () => {
   assert.equal(expiryReleasePolicy().release, false);
   assert.equal(invoiceReminderMs(), 6 * 3600_000);
   assert.equal(paymentPolicy.overpaymentReturnThresholdCents, 700);
+});
+
+test('confirmations: Bitpify Payments waits for the exact number, BTCPay Server only for 0, 1, 2 or 6', () => {
+  const shown = (n: number, app?: string) => { applyPaymentSettings({ ...paymentDefaults(), pay_confirmations: n, payment_app: app }); return paymentPolicy.confirmationsBeforeShipment; };
+  assert.deepEqual([0, 1, 2, 3, 5, 6].map((n) => shown(n, 'opentill')), [1, 1, 2, 3, 5, 6]);
+  for (const app of ['btcpay', '', undefined]) assert.deepEqual([0, 1, 2, 3, 5, 6].map((n) => shown(n, app)), [0, 1, 2, 6, 6, 6]);
+  assert.deepEqual(confirmationChoices('btcpay'), [0, 1, 2, 6]);
+  assert.deepEqual(confirmationChoices('opentill'), [1, 2, 3, 4, 5, 6]);
+  applyPaymentSettings(paymentDefaults());
 });
 
 test('out-of-range payment values keep the file default', () => {

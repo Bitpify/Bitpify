@@ -20,12 +20,12 @@ const respond = (routes: Record<string, () => Response>) => (async (input: any) 
   return f ? f() : new Response("{}", { status: 404 });
 }) as unknown as typeof fetch;
 
-test("both apps are listed, OpenTill first, and neither is a fallback for the other", () => {
+test("both apps are listed, Bitpify Payments first, and neither is a fallback for the other", () => {
   assert.deepEqual(PAYMENT_APPS.map((a) => a.id), ["opentill", "btcpay"]);
   assert.ok(isPaymentAppId("opentill") && isPaymentAppId("btcpay"));
   assert.equal(isPaymentAppId("stripe"), false);
   assert.equal(isPaymentAppId(undefined), false);
-  assert.equal(paymentAppById("opentill").refunds, false, "OpenTill is watch-only");
+  assert.equal(paymentAppById("opentill").refunds, false, "Bitpify Payments is watch-only");
   assert.equal(paymentAppById("btcpay").refunds, true);
 });
 
@@ -38,7 +38,7 @@ test("the saved choice wins; without one the API key says which app it is", () =
   assert.equal(paymentAppOf("junk", OTK).id, "opentill", "an unknown saved value is ignored");
 });
 
-test("key shapes: an OpenTill key may contain _ and -, a BTCPay key may not", () => {
+test("key shapes: a Bitpify Payments key may contain _ and -, a BTCPay key may not", () => {
   const ot = connectionChecks("opentill");
   const bp = connectionChecks("btcpay");
   assert.equal(ot.BTCPAY_API_KEY(OTK), null);
@@ -72,23 +72,23 @@ const routes = (extra: Record<string, () => Response> = {}) => ({
   ...extra,
 });
 
-test("OpenTill connection test: passes, names OpenTill, and says whether the shop is a return address", async () => {
+test("Bitpify Payments connection test: passes, names Bitpify Payments, and says whether the shop is a return address", async () => {
   const shop = "https://shop.example.com";
   let r = await testConnection(ot, { webhookUrl: wh, app: "opentill", shopOrigin: shop, fetchImpl: respond(routes({ "/api/v1/stores/store-01_abc/checkout-redirects": J({ origins: [shop], max: 10 }) })) });
   assert.equal(r.ok, true);
-  assert.match(r.notes.join(" "), /OpenTill has a webhook pointing at this shop/);
-  assert.match(r.notes.join(" "), /This shop is on OpenTill's list of return addresses/);
+  assert.match(r.notes.join(" "), /Bitpify Payments has a webhook pointing at this shop/);
+  assert.match(r.notes.join(" "), /This shop is on the Bitpify Payments list of return addresses/);
 
   r = await testConnection(ot, { webhookUrl: wh, app: "opentill", shopOrigin: shop, fetchImpl: respond(routes({ "/api/v1/stores/store-01_abc/checkout-redirects": J({ origins: ["https://other.example.com"], max: 10 }) })) });
   assert.equal(r.ok, true, "a missing return address is a note, not a failure: the shop still sells");
-  assert.match(r.notes.join(" "), /not on OpenTill's list of return addresses yet\. Add https:\/\/shop\.example\.com in the OpenTill dashboard/);
+  assert.match(r.notes.join(" "), /not on the Bitpify Payments list of return addresses yet\. Add https:\/\/shop\.example\.com in the Bitpify Payments dashboard/);
 
   r = await testConnection(ot, { webhookUrl: wh, app: "opentill", shopOrigin: shop, fetchImpl: respond(routes({ "/api/v1/stores/store-01_abc/checkout-redirects": J({ code: "missing-permission" }, 403) })) });
   assert.equal(r.ok, true);
-  assert.match(r.notes.join(" "), /Could not read OpenTill's list of return addresses.*Add https:\/\/shop\.example\.com/);
+  assert.match(r.notes.join(" "), /Could not read the Bitpify Payments list of return addresses.*Add https:\/\/shop\.example\.com/);
 });
 
-test("the return-address check is OpenTill only, and BTCPay's wording is unchanged", async () => {
+test("the return-address check is Bitpify Payments only, and BTCPay's wording is unchanged", async () => {
   let asked = false;
   const spy = respond(routes({ "/api/v1/stores/store-01_abc/checkout-redirects": () => { asked = true; return new Response("{}"); } }));
   const r = await testConnection({ ...ot, storeId: "store-01_abc" }, { webhookUrl: wh, fetchImpl: spy, shopOrigin: "https://shop.example.com" });
@@ -97,14 +97,14 @@ test("the return-address check is OpenTill only, and BTCPay's wording is unchang
   assert.match(r.notes.join(" "), /BTCPay has a webhook pointing at this shop/);
 });
 
-test("OpenTill: a key with only 'modify invoices' passes, a key that cannot create is told what is missing", async () => {
+test("Bitpify Payments: a key with only 'modify invoices' passes, a key that cannot create is told what is missing", async () => {
   let r = await testConnection(ot, { webhookUrl: wh, app: "opentill", fetchImpl: respond(routes({ "/api/v1/api-keys/current": J({ permissions: ["btcpay.store.canmodifyinvoices"] }) })) });
   assert.equal(r.ok, true);
   r = await testConnection(ot, { webhookUrl: wh, app: "opentill", fetchImpl: respond(routes({ "/api/v1/api-keys/current": J({ permissions: ["btcpay.store.canviewinvoices"] }) })) });
   assert.equal(r.ok, false);
   assert.match(r.problems.join(" "), /missing: btcpay\.store\.cancreateinvoice, btcpay\.store\.canmodifyinvoices/);
   r = await testConnection(ot, { webhookUrl: wh, app: "opentill", fetchImpl: respond({ "/api/v1/api-keys/current": () => new Response("x", { status: 500 }) }) });
-  assert.match(r.problems.join(" "), /Is this an OpenTill address\?/);
+  assert.match(r.problems.join(" "), /Is this a Bitpify Payments address\?/);
 });
 
 const create = (fetchImpl: typeof fetch) => createInvoice(
@@ -138,7 +138,7 @@ test("any other 422, and a first-try success, behave as before", async () => {
   assert.equal(inv.noReturnAddress, undefined);
 });
 
-test("OpenTill is watch-only: refunds say so instead of calling it", async () => {
+test("Bitpify Payments is watch-only: refunds say so instead of calling it", async () => {
   let called = false;
   const prev = globalThis.fetch;
   globalThis.fetch = (async () => { called = true; return new Response("{}"); }) as typeof fetch;
@@ -147,10 +147,10 @@ test("OpenTill is watch-only: refunds say so instead of calling it", async () =>
     const o = { id: "ORD1", status: "paid", btcpay_invoice_id: "INV1", total_cents: 1000, shipping_cents: 0, issue: "overpaid", issue_invoice: "INV1" } as unknown as OrderView;
     const a = await issueRefund(env, DEFAULT_SETTINGS, o, { cents: 500, note: "", by: "Staff", emailBuyer: false });
     assert.equal(a.ok, false);
-    assert.match(String(!a.ok && a.error), /OpenTill never holds your funds/);
+    assert.match(String(!a.ok && a.error), /Bitpify Payments never holds your funds/);
     const b = await refundIssue(env, DEFAULT_SETTINGS, o, { note: "", by: "Staff", emailBuyer: false });
     assert.equal(b.ok, false);
-    assert.match(String(!b.ok && b.error), /OpenTill never holds your funds/);
+    assert.match(String(!b.ok && b.error), /Bitpify Payments never holds your funds/);
     assert.equal(called, false);
     // The same shop with BTCPay chosen is not blocked by this rule.
     const c = await issueRefund({ ...env, BTCPAY_API_KEY: "k".repeat(40) } as Env, DEFAULT_SETTINGS, { ...o, status: "cancelled" } as OrderView, { cents: 500, note: "", by: "Staff", emailBuyer: false });

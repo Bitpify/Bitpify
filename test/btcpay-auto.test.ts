@@ -410,6 +410,40 @@ test("automatic retries stop after five attempts and alert again on the last", a
   ]);
 });
 
+test("orders approved by hand: a failed invoice alerts without promising a retry, and none is planned", async () => {
+  const was = paymentPolicy.autoInvoice;
+  paymentPolicy.autoInvoice = false;
+  try {
+    btc.down = true;
+    const alerts: string[] = [];
+    globalThis.fetch = async (_input, init) => {
+      alerts.push(String(init?.body ?? ""));
+      return new Response("ok");
+    };
+    const env = testEnv({ NTFY_TOPIC_URL: TOPIC });
+    const order = await reserve();
+    await assert.rejects(issueStaffInvoice(env, DEFAULT_SETTINGS, order, 4200, { email: true, author: "owner", fetchImpl: btc.fetch }), /503/);
+    assert.equal(alerts.length, 1);
+    assert.match(alerts[0]!, /did not create an invoice\. Nothing is retried by itself, because you approve orders by hand\. Open the order and try again in a few minutes\. The buyer has not been sent an invoice yet\./);
+    assert.doesNotMatch(alerts[0]!, /scheduled|attempt 1 of/);
+    const row = await db.prepare("SELECT invoice_attempts AS n, invoice_next_at AS at FROM cms_order_meta WHERE order_id = ?1").bind(order.id).first<{ n: number; at: number | null }>();
+    assert.deepEqual({ ...row }, { n: 1, at: null });
+
+    // Switching automatic invoices on later must not send this order an invoice nobody approved.
+    btc.down = false;
+    paymentPolicy.autoInvoice = true;
+    assert.equal((await retryAutoInvoices(env, DEFAULT_SETTINGS, { nowMs: Date.now() + 86_400_000, fetchImpl: btc.fetch })).attempted, 0);
+    paymentPolicy.autoInvoice = false;
+
+    // Approving it again works.
+    const sent = await issueStaffInvoice(env, DEFAULT_SETTINGS, (await getOrder(db, order.id))!, 4200, { email: false, author: "owner", fetchImpl: btc.fetch });
+    assert.equal(sent.status, "awaiting_payment");
+    assert.equal(btc.posts, 1);
+  } finally {
+    paymentPolicy.autoInvoice = was;
+  }
+});
+
 test("webhook: processing then settled marks the order paid once, a duplicate does not repeat it, a bad signature is ignored", async () => {
   const order = await reserve();
   const created = await ensureInvoice(testEnv(), DEFAULT_SETTINGS, order, { shippingCents: 0, fetchImpl: btc.fetch, author: "checkout" });

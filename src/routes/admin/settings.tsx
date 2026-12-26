@@ -9,7 +9,7 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { Admin, AppEnv } from '../../types';
 import { accessConfigured } from '../../lib/access';
-import { CONFIRMATION_CHOICES, CURRENCY, invoiceExpiryMinutes, overpaymentThresholdLabel, paymentPolicy, speedPolicy, storeConfig, supportedConfirmations } from '../../lib/site';
+import { confirmationChoices, CURRENCY, invoiceExpiryMinutes, overpaymentThresholdLabel, paymentPolicy, speedPolicy, storeConfig, supportedConfirmations } from '../../lib/site';
 import { browserLabel, clearFailures, confirmedRecently, flash, issueToken, markConfirmed, listSessions, revokeOtherSessions, revokeSession, recordFailure, revokeAllSessions, startSession, tooManyAttempts } from '../../lib/auth';
 import { hashPassword, newId, verifyPassword } from '../../lib/crypto';
 import { saveSettings } from '../../lib/settings';
@@ -338,11 +338,11 @@ r.get('/checkout', async (c) => {
         <form class="card" method="post" action="/admin/settings/checkout">
           <label class="check"><input type="checkbox" name="pay_signed_off" value="1" checked={!!s.pay_signed_off} /> I have reviewed these terms</label>
           <p class="hint">Shown below as "signed off". Leave it off while the numbers are still samples.</p>
-          <div class="field"><label for="pay-conf">Confirmations before shipping</label><select id="pay-conf" name="pay_confirmations">{CONFIRMATION_CHOICES.map((n) => <option value={String(n)} selected={supportedConfirmations(s.pay_confirmations) === n}>{n}</option>)}</select><span class="hint">On-chain confirmations before a paid order may ship. These are the counts the payment app can wait for. Now: speed policy <span class="mono">{speedPolicy()}</span>.</span></div>
+          <div class="field"><label for="pay-conf">Confirmations before shipping</label><select id="pay-conf" name="pay_confirmations">{confirmationChoices(s.payment_app).map((n) => <option value={String(n)} selected={supportedConfirmations(s.pay_confirmations, s.payment_app) === n}>{n}</option>)}</select><span class="hint">On-chain confirmations before a paid order may ship. {s.payment_app === 'opentill' ? <>{app.short} waits for the number its own dashboard shows (Settings → Confirmations), and for more on large amounts. Choose the same number here, so your shop tells buyers the truth.</> : <>These are the counts the payment app can wait for. Now: speed policy <span class="mono">{speedPolicy()}</span>.</>}</span></div>
           <div class="field"><label for="pay-hours">Invoice window (hours)</label><input id="pay-hours" type="number" name="pay_invoice_hours" value={String(s.pay_invoice_hours)} min={R.invoiceHours[0]} max={R.invoiceHours[1]} required /><span class="hint">The BTC amount is fixed for this long. {R.invoiceHours[0]}–{R.invoiceHours[1]}.</span></div>
-          <div class="field"><label for="pay-over">Return overpayments from</label><input id="pay-over" type="text" inputmode="decimal" name="pay_overpay" value={centsToInput(s.pay_overpay_cents)} required /><span class="hint">In {CURRENCY}. An overpayment at or above this is returned minus the network fee, by hand (in BTCPay, or from your wallet with OpenTill).</span></div>
+          <div class="field"><label for="pay-over">Return overpayments from</label><input id="pay-over" type="text" inputmode="decimal" name="pay_overpay" value={centsToInput(s.pay_overpay_cents)} required /><span class="hint">In {CURRENCY}. An overpayment at or above this is returned minus the network fee, by hand (in BTCPay, or from your wallet with Bitpify Payments).</span></div>
           <label class="check"><input type="checkbox" name="pay_auto_invoice" value="1" checked={!!s.pay_auto_invoice} /> Create the invoice at checkout</label>
-          <p class="hint">Off means you approve each order by hand: checkout takes order requests even before a payment app (OpenTill or BTCPay Server) is connected, the buyer is emailed at once that the request arrived (nothing is charged), and in Orders you approve it (quote shipping, create the invoice) or decline it (the buyer is emailed). Requests nobody approves release their stock after the expiry set in Settings → Privacy &amp; data.</p>
+          <p class="hint">Off means you approve each order by hand: checkout takes order requests even before a payment app (Bitpify Payments or BTCPay Server) is connected, the buyer is emailed at once that the request arrived (nothing is charged), and in Orders you approve it (quote shipping, create the invoice) or decline it (the buyer is emailed). Requests nobody approves release their stock after the expiry set in Settings → Privacy &amp; data.</p>
           <div class="field"><label for="pay-exp">When an unpaid invoice expires</label><select id="pay-exp" name="pay_expiry_stock"><option value="release" selected={s.pay_expiry_stock !== 'hold'}>Give the stock back after the grace period</option><option value="hold" selected={s.pay_expiry_stock === 'hold'}>Keep the stock reserved and flag the order</option></select><span class="hint">A partial payment is never released automatically.</span></div>
           <div class="field"><label for="pay-grace">Grace period (minutes)</label><input id="pay-grace" type="number" name="pay_grace_minutes" value={String(s.pay_grace_minutes)} min={R.graceMinutes[0]} max={R.graceMinutes[1]} required /><span class="hint">Wait this long after expiry before releasing stock, so a payment that lands as the invoice expires still completes. 0 releases at once.</span></div>
           <div class="field"><label for="pay-rem">Reminder after (hours)</label><input id="pay-rem" type="number" name="pay_reminder_hours" value={String(s.pay_reminder_hours)} min={R.reminderHours[0]} max={R.reminderHours[1]} required /><span class="hint">One reminder email to an unpaid buyer. 0 turns it off; it must be shorter than the invoice window.</span></div>
@@ -355,13 +355,13 @@ r.get('/checkout', async (c) => {
           <dl class="kv">
             <dt>Signed off</dt><dd>{p.signedOff ? <span class="badge b-ok">Yes</span> : <span class="badge b-bad">No</span>}</dd>
             <dt>Invoice window</dt><dd>{p.invoiceExpiryHours} h → payment app expiration {invoiceExpiryMinutes()} min</dd>
-            <dt>Confirmations</dt><dd>{p.confirmationsBeforeShipment} → payment app speed policy <span class="mono">{speedPolicy()}</span></dd>
+            <dt>Confirmations</dt><dd>{p.confirmationsBeforeShipment}{s.payment_app === 'opentill' ? null : <> → payment app speed policy <span class="mono">{speedPolicy()}</span></>}</dd>
             <dt>Overpayment</dt><dd>returned from {overpaymentThresholdLabel()} (minus network fee)</dd>
           </dl>
         </div>
       )}
       </Annotated>
-      <Annotated id="pay-btcpay" title="Payment app" about="The app that creates invoices and tells the shop when they are paid. OpenTill and BTCPay Server work side by side: choose the one you run. Changing it needs your password, is tested against the server first, and every owner is emailed.">
+      <Annotated id="pay-btcpay" title="Payment app" about="The app that creates invoices and tells the shop when they are paid. Bitpify Payments and BTCPay Server work side by side: choose the one you run. Changing it needs your password, is tested against the server first, and every owner is emailed.">
       <div class="card">
         <p class="mt-0">{connected ? <>{app.label}: <span class="badge b-ok">Connected</span> {fromAdmin ? <span class="badge b-info">Saved here</span> : <span class="badge">Worker config</span>}</> : <span class="badge b-bad">Not connected: checkout cannot create invoices yet</span>}</p>
         {/* The cards are the choice itself: radios of the owner's form below, which holds the fields for the chosen app. */}
@@ -407,7 +407,7 @@ r.get('/checkout', async (c) => {
             </ConfirmPassword>
           </form>
         ) : null}
-        <p class="hint mt-8">The accepted payment methods (<span class="mono">BTCPAY_PAYMENT_METHODS</span>) stay in the Worker configuration. They apply to BTCPay Server only: OpenTill takes on-chain Bitcoin.</p>
+        <p class="hint mt-8">The accepted payment methods (<span class="mono">BTCPAY_PAYMENT_METHODS</span>) stay in the Worker configuration. They apply to BTCPay Server only: Bitpify Payments takes on-chain Bitcoin.</p>
       </div>
       </Annotated>
       {isOwner ? (
@@ -452,7 +452,7 @@ async function stepUp(c: Context<AppEnv>, code: unknown): Promise<string | null>
 const unpaidInvoices = async (c: Context<AppEnv>) =>
   (await c.env.DB.prepare("SELECT (SELECT COUNT(*) FROM orders o JOIN cms_order_meta m ON m.order_id = o.id WHERE o.status = 'awaiting_payment' AND m.btcpay_invoice_id IS NOT NULL) + (SELECT COUNT(*) FROM order_edits WHERE status = 'pending' AND invoice_id IS NOT NULL) AS n").first<{ n: number }>())?.n ?? 0;
 
-// ── Payment app connection (OpenTill or BTCPay Server) ──────────────────────────────────────────────────────
+// ── Payment app connection (Bitpify Payments or BTCPay Server) ──────────────────────────────────────────────────────
 // Whoever controls these four values controls where buyers pay, so: owner only, password re-check, tested against the
 // real server before anything is saved, throttled, logged without the values, and announced to every owner.
 async function announceBtcpay(c: Context<AppEnv>, summary: string) {
@@ -482,7 +482,7 @@ r.post('/checkout/btcpay', async (c) => {
   // Which app this connection is for. Unchanged unless the form names the other one.
   const curApp = paymentAppOf(c.var.settings.payment_app, cur.BTCPAY_API_KEY);
   const chosen = field('app');
-  if (chosen && !isPaymentAppId(chosen)) return fail('Choose OpenTill or BTCPay Server.');
+  if (chosen && !isPaymentAppId(chosen)) return fail('Choose Bitpify Payments or BTCPay Server.');
   const nextApp = chosen && isPaymentAppId(chosen) ? paymentAppOf(chosen, '') : curApp;
   const appChanged = nextApp.id !== curApp.id;
   const checks = connectionChecks(nextApp.id);
@@ -590,7 +590,8 @@ r.post('/checkout', async (c) => {
     pay_reminder_hours: int(f.pay_reminder_hours, NaN),
   };
   const out = (n: number, [lo, hi]: readonly [number, number]) => !Number.isInteger(n) || n < lo || n > hi;
-  const problem = !(CONFIRMATION_CHOICES as readonly number[]).includes(v.pay_confirmations) ? 'Choose 0, 1, 2 or 6 confirmations.'
+  const choices = confirmationChoices(c.var.settings.payment_app);
+  const problem = !choices.includes(v.pay_confirmations) ? `Choose ${choices.slice(0, -1).join(', ')} or ${choices[choices.length - 1]} confirmations.`
     : out(v.pay_invoice_hours, R.invoiceHours) ? 'The invoice window is outside its range.'
     : out(v.pay_overpay_cents, R.overpayCents) ? 'Enter the overpayment threshold as an amount, such as 5.00.'
     : out(v.pay_grace_minutes, R.graceMinutes) ? 'The grace period is outside its range.'

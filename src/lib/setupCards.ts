@@ -30,7 +30,7 @@ export function setupCardList(sellsRaw: string): SetupCard[] {
     text: sells.subscriptions ? 'Add something to sell, or a product people subscribe to.' : 'Add the first thing you want to sell, with a photo and a price.',
     href: '/admin/products/new', button: 'Add product',
   };
-  const payments: SetupCard = { id: 'payments', title: 'Connect payments', text: 'Connect OpenTill or BTCPay Server so buyers can pay you in Bitcoin.', href: '/admin/settings/checkout', button: 'Connect payments' };
+  const payments: SetupCard = { id: 'payments', title: 'Connect payments', text: 'Connect Bitpify Payments or BTCPay Server so buyers can pay you in Bitcoin.', href: '/admin/settings/checkout', button: 'Connect payments' };
   const shipping: SetupCard = { id: 'shipping', title: 'Set shipping rates', text: 'Say where you ship and what each delivery costs.', href: '/admin/settings/shipping', button: 'Set rates' };
   const design: SetupCard = { id: 'design', title: 'Choose the design', text: 'Pick colors, fonts and a layout, then publish your store.', href: '/admin/theme', button: 'Open the design' };
   const email: SetupCard = { id: 'email', title: 'Set up email sending', text: 'So invoices, receipts and password resets reach your buyers.', href: '/admin/settings/notifications', button: 'Set up email' };

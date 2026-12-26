@@ -1,16 +1,16 @@
 ---
 title: Payments
-description: Connect OpenTill or BTCPay Server, set payment terms and handle payment problems.
+description: Connect Bitpify Payments or BTCPay Server, set payment terms and handle payment problems.
 ---
 
-Bitpify takes on-chain Bitcoin only. Your payment app creates the invoices, and buyers pay to your own wallet. Choose [BTCPay Server](https://btcpayserver.org/) or OpenTill.
+Bitpify takes on-chain Bitcoin only. Your payment app creates the invoices, and buyers pay to your own wallet. Choose [BTCPay Server](https://btcpayserver.org/) or Bitpify Payments, made by the same project.
 
-| | BTCPay Server | OpenTill |
+| | BTCPay Server | Bitpify Payments |
 |---|---|---|
 | Refunds from the admin | Yes, through BTCPay | No. Send them from your own wallet |
-| Holding an invoice for your approval | No | Yes, if your OpenTill store is set up that way |
+| Holding an invoice for your approval | No | Yes, if your Bitpify Payments store is set up that way |
 
-The Bitpify project describes OpenTill as pre-alpha, with a default cap of 0.01 BTC per invoice. Read its own status notice. Test either app with a small real payment before you rely on it.
+[Bitpify Payments](https://github.com/Bitpify/Bitpify-Payments) is a release candidate for capped use, with a default cap of 0.01 BTC per invoice. Read its own status notice. Test either app with a small real payment before you rely on it.
 
 ## Connect the app
 
@@ -26,7 +26,7 @@ The server must have a public `https://` host name on the standard port. Keys ar
 
 Moving an existing connection to another server, store or app also needs a code from your authenticator app. Check unpaid invoices first: their status will no longer update in Bitpify.
 
-With OpenTill, also add your shop's address under **Settings → Return addresses** in OpenTill, so buyers come back after paying. With BTCPay Server, turn Lightning off. Keep the server updated: the test warns about versions older than 2.4.2.
+With Bitpify Payments, also add your shop's address under **Settings → Return addresses** in Bitpify Payments, so buyers come back after paying. With BTCPay Server, turn Lightning off. Keep the server updated: the test warns about versions older than 2.4.2.
 
 ## Payment terms
 
@@ -34,7 +34,7 @@ Set these under **Payment terms**, then choose **Save payment terms**. Defaults 
 
 | Field | Default | Range |
 |---|---|---|
-| Confirmations before shipping | 2 | 0, 1, 2 or 6 |
+| Confirmations before shipping | 2 | BTCPay Server: 0, 1, 2 or 6. Bitpify Payments: 1 to 6, the same number as in its dashboard |
 | Invoice window (hours) | 6 | 1–168 |
 | Create the invoice at checkout | On | On or off |
 | When an unpaid invoice expires | Give the stock back | Or keep it and flag the order |
@@ -50,7 +50,7 @@ With **Create the invoice at checkout** off, you approve each order in **Orders*
 - **Confirming:** the payment is seen but needs more confirmations. Do not ship yet.
 - **Paid:** confirmed. You can ship.
 
-If the app cannot create an invoice at checkout, the order stays reserved. Bitpify tries up to five times in total and then you send the invoice by hand. The shop also re-checks open invoices in case a webhook is missed.
+If the app cannot create an invoice at checkout, the order stays reserved. Bitpify tries up to five times in total and then you send the invoice by hand. When you approve orders by hand, nothing is retried: open the order and approve it again. The shop also re-checks open invoices in case a webhook is missed.
 
 ## Payment issues
 

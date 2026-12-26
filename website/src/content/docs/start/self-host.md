@@ -7,7 +7,7 @@ Self-hosting runs the whole shop as one Cloudflare Worker on your domain. You ne
 
 - Node 22.6 or later and git.
 - A Cloudflare account with your domain, with Workers, D1, R2, Turnstile and Access.
-- An [OpenTill or BTCPay Server](/orders/payments/) store that pays to your own wallet.
+- An [Bitpify Payments or BTCPay Server](/orders/payments/) store that pays to your own wallet.
 - A Resend account for email.
 
 To look around first, see [Try it locally](/start/try-locally/).

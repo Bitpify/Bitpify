@@ -278,7 +278,7 @@ async function onInvoiceUnpayable(env: Env, o: OrderView, kind: 'expired' | 'inv
   if (o.stock_release_at == null) await updateMeta(env.DB, o.id, { stock_release_at: now() + release.graceMs });
 }
 
-// ── Invoices held for the owner's decision (OpenTill's manual approval) ──────────────────────────────
+// ── Invoices held for the owner's decision (Bitpify Payments’ manual approval) ──────────────────────────────
 /**
  * The most an approved amount may rise above what the shop asked for, and still be accepted without a person looking.
  * It may never fall below the value of the goods (`total_cents`, after discounts and without shipping). Outside that,
@@ -305,7 +305,7 @@ function wholeCents(amount: unknown): number | null {
  *    treating a payment on it as money that is not the shop's, and the order is flagged.
  * 2. The buyer. The first time the hold is seen as decided, the time to pay starts now and the invoice is emailed.
  *
- * The approval itself is trusted because only the app's owner can make it: OpenTill answers 403 to an API key that
+ * The approval itself is trusted because only the app's owner can make it: Bitpify Payments answers 403 to an API key that
  * tries (dashboard only, with a passkey or recovery code). Core reads it back from the app, never from a webhook body.
  */
 async function onInvoiceApproved(env: Env, s: Settings, o: OrderView, rec: IssuedInvoice, inv: Invoice): Promise<OrderView> {
@@ -559,7 +559,7 @@ export async function closeOrder(env: Env, o: OrderView, to: 'cancelled' | 'expi
     }
     await env.DB.batch(stmts);
     const revoked = await revokeAccess(env.DB, o.id);
-    await addEvent(env.DB, o.id, 'system', `Paid order cancelled by ${author}${restockPaid ? ' — stock restored' : ''}${revoked ? ' — downloads closed' : ''}. ${o.tender_cents ? 'Part of it was paid from a balance: refund it from the order page.' : 'Refund it yourself: in BTCPay (Invoice → Issue refund), or from your own wallet if you use OpenTill.'}`, author);
+    await addEvent(env.DB, o.id, 'system', `Paid order cancelled by ${author}${restockPaid ? ' — stock restored' : ''}${revoked ? ' — downloads closed' : ''}. ${o.tender_cents ? 'Part of it was paid from a balance: refund it from the order page.' : 'Refund it yourself: in BTCPay (Invoice → Issue refund), or from your own wallet if you use Bitpify Payments.'}`, author);
     await emitWebhook(env, 'order.cancelled', o.id);
     return true;
   }

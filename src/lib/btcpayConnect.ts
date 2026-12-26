@@ -134,26 +134,26 @@ async function readJson(res: Response): Promise<any | null> {
 }
 
 /**
- * OpenTill returns a buyer to the shop only to an address on the store's list (Settings → Return addresses). Without it
+ * Bitpify Payments returns a buyer to the shop only to an address on the store's list (Settings → Return addresses). Without it
  * an invoice is still created, but the buyer is not led back, so the owner should know before the first order.
  */
 async function returnAddressNote(get: (path: string) => Promise<Response>, storeId: string, shopOrigin: string): Promise<string> {
-  const add = `Add ${shopOrigin} in the OpenTill dashboard → Settings → Return addresses`;
+  const add = `Add ${shopOrigin} in the Bitpify Payments dashboard → Settings → Return addresses`;
   const how = `${add}, so buyers are led back to the shop after they pay.`;
   try {
     const r = await get(`/api/v1/stores/${encodeURIComponent(storeId)}/checkout-redirects`);
-    if (!r.ok) return `Could not read OpenTill's list of return addresses. ${add}.`; // short: shown with the webhook note in one toast
+    if (!r.ok) return `Could not read the Bitpify Payments list of return addresses. ${add}.`; // short: shown with the webhook note in one toast
     const body = await readJson(r);
     const origins: unknown[] = Array.isArray(body?.origins) ? body.origins : [];
-    return origins.some((o) => o === shopOrigin) ? 'This shop is on OpenTill\'s list of return addresses.' : `This shop is not on OpenTill's list of return addresses yet. ${how}`;
-  } catch { return `Could not read OpenTill's list of return addresses. ${add}.`; }
+    return origins.some((o) => o === shopOrigin) ? 'This shop is on the Bitpify Payments list of return addresses.' : `This shop is not on the Bitpify Payments list of return addresses yet. ${how}`;
+  } catch { return `Could not read the Bitpify Payments list of return addresses. ${add}.`; }
 }
 
 /**
  * Asks the payment app's server whether this key belongs to this store and may take invoices. Read-only requests, no
  * redirects, 8 s each. Only fixed messages come back: nothing the server said is shown or stored.
  *
- * `app` only changes the words and one extra check: OpenTill sends a buyer back to the shop after paying only to an
+ * `app` only changes the words and one extra check: Bitpify Payments sends a buyer back to the shop after paying only to an
  * address its owner listed, so the test says whether this shop's address is on that list (when the key may read it).
  */
 export async function testConnection(
@@ -172,10 +172,10 @@ export async function testConnection(
   try { key = await get('/api/v1/api-keys/current'); } catch { return { ok: false, problems: ['The server did not answer. Check the address and that it is online.'], notes }; }
   if (key.status >= 300 && key.status < 400) return { ok: false, problems: ['The server redirected the request. Use the final address (the one you reach after any redirect).'], notes };
   if (key.status === 401 || key.status === 403) return { ok: false, problems: ['The server did not accept this API key.'], notes };
-  if (!key.ok) return { ok: false, problems: [`The server answered with an error (${key.status}). Is this ${app.id === 'opentill' ? 'an' : 'a'} ${app.label} address?`], notes };
+  if (!key.ok) return { ok: false, problems: [`The server answered with an error (${key.status}). Is this a ${app.label} address?`], notes };
   const info = await readJson(key);
   const perms: string[] = Array.isArray(info?.permissions) ? info.permissions.filter((p: unknown): p is string => typeof p === 'string') : [];
-  if (!perms.length) problems.push(`The server did not list the key's permissions. Is this ${app.id === 'opentill' ? 'an' : 'a'} ${app.label} address?`);
+  if (!perms.length) problems.push(`The server did not list the key's permissions. Is this a ${app.label} address?`);
   const has = (p: string) => holdsPermission(perms, p, c.storeId);
   const missing = REQUIRED_PERMISSIONS.filter((p) => !has(p));
   if (perms.length && missing.length) problems.push(`The API key is missing: ${missing.join(', ')}. Create a key with those permissions for this store.`);
@@ -203,7 +203,7 @@ export async function testConnection(
       if (wh.ok) {
         const list = await readJson(wh);
         const found = Array.isArray(list) && list.some((w) => w && w.enabled !== false && typeof w.url === 'string' && w.url.replace(/\/$/, '') === opts.webhookUrl.replace(/\/$/, ''));
-        notes.push(found ? `${name} has a webhook pointing at this shop.` : `No enabled webhook points at ${opts.webhookUrl}. Add one in ${app.id === 'opentill' ? 'the OpenTill dashboard → Settings → Webhooks' : 'BTCPay → Store → Webhooks'}, for all invoice events, with the webhook secret you enter here.`);
+        notes.push(found ? `${name} has a webhook pointing at this shop.` : `No enabled webhook points at ${opts.webhookUrl}. Add one in ${app.id === 'opentill' ? 'the Bitpify Payments dashboard → Settings → Webhooks' : 'BTCPay → Store → Webhooks'}, for all invoice events, with the webhook secret you enter here.`);
       } else notes.push(`The key can't list webhooks, so check that ${name} has one pointing at this shop.`);
     } catch { notes.push('Could not check the webhook.'); }
     if (app.id === 'opentill' && opts.shopOrigin) notes.push(await returnAddressNote(get, c.storeId, opts.shopOrigin));

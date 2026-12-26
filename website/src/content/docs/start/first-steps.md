@@ -28,7 +28,7 @@ Open **Settings → Store details**. Set the **Store name**, **Contact email**, 
 ## 4. Connect payments
 
 1. Open **Settings → Payments**.
-2. Connect OpenTill or BTCPay Server and choose **Test and save**.
+2. Connect Bitpify Payments or BTCPay Server and choose **Test and save**.
 3. Read the **Payment terms**, adjust them, tick **I have reviewed these terms** and choose **Save payment terms**.
 
 Until a payment app is connected, checkout is closed. See [Payments](/orders/payments/).

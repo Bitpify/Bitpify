@@ -15,14 +15,14 @@ export interface Invoice {
   checkoutLink: string;
   metadata?: Record<string, unknown>;
   /**
-   * Present only on an invoice the payment app holds for its owner's decision (OpenTill's manual approval). Always read
+   * Present only on an invoice the payment app holds for its owner's decision (Bitpify Payments’ manual approval). Always read
    * back from the app over the authenticated connection, never taken from a webhook body. `requestedAmount` is what
    * the shop asked for; `amount` is what was approved, which the owner may have changed (to add shipping, say).
    */
   approval?: { status: 'pending' | 'approved' | 'declined' | 'expired'; requestedAmount: string | null; decidedTime: number | null };
   /**
    * Set by `createInvoice` (never by the server): the app refused this shop's return address, so the invoice was
-   * made without one. OpenTill does that until the owner lists the shop's address in its dashboard.
+   * made without one. Bitpify Payments does that until the owner lists the shop's address in its dashboard.
    */
   noReturnAddress?: true;
 }
@@ -61,7 +61,7 @@ function timed(fetchImpl: typeof fetch, ms: number): typeof fetch {
 }
 
 export function btcpayClient(env: BtcpayAuth, fetchImpl: typeof fetch = fetch): BtcpayClient {
-  if (!env.BTCPAY_URL?.trim() || !env.BTCPAY_STORE_ID?.trim() || !env.BTCPAY_API_KEY?.trim()) throw new Error('No payment app is connected: add OpenTill or BTCPay Server in Admin → Settings → Payments');
+  if (!env.BTCPAY_URL?.trim() || !env.BTCPAY_STORE_ID?.trim() || !env.BTCPAY_API_KEY?.trim()) throw new Error('No payment app is connected: add Bitpify Payments or BTCPay Server in Admin → Settings → Payments');
   return {
     baseUrl: env.BTCPAY_URL.replace(/\/$/, ''),
     storeId: env.BTCPAY_STORE_ID,
@@ -125,7 +125,7 @@ export async function createInvoice(
   let r = await post(body);
   let noReturnAddress = false;
   if (r.status === 422) {
-    // OpenTill refuses a return address that its owner has not listed. A missing return link must not stop a sale:
+    // Bitpify Payments refuses a return address that its owner has not listed. A missing return link must not stop a sale:
     // the invoice is created without it, and the order timeline says what to fix. Anything else is a real error.
     const text = await r.text();
     if (!text.includes('redirect-url-not-allowed')) throw new Error(`Payment app create invoice 422: ${text.slice(0, 300)}`);
