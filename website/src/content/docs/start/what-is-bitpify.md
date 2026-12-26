@@ -5,7 +5,7 @@ description: Bitpify is an open source online shop that takes only Bitcoin. It r
 
 Bitpify is an online shop for merchants who sell for Bitcoin only. One app gives you the storefront, checkout, customer accounts and the admin area. It runs as a Cloudflare Worker and keeps its data in Cloudflare D1 and R2.
 
-Buyers pay on-chain to your own BTCPay Server or OpenTill. Payments go to your wallet. Bitpify does not use a card processor, a custodian or Lightning.
+Buyers pay on-chain to your own BTCPay Server or Bitpify Payments. Payments go to your wallet. Bitpify does not use a card processor, a custodian or Lightning.
 
 ## What you can sell
 

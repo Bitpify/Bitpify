@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
-// An OpenTill-style payment app that holds each new invoice until its owner decides it (ADR 0013 in that project).
+// A Bitpify Payments-style payment app that holds each new invoice until its owner decides it (ADR 0013 in that project).
 // The fake app below is the only place the "approval" object comes from, exactly as in production: core reads it back
 // over the connection and never takes it from a webhook body.
 

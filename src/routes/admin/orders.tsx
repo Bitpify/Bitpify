@@ -491,7 +491,7 @@ r.get('/:id', async (c) => {
             {canSendInvoice(o) && !btcpayReady(c.env) ? (
               <div class="card-section">
                 <h3 class="mb-4">{o.status === 'reserved' ? 'Approve this order' : 'Send a new invoice'}</h3>
-                <p class="muted">No payment app is connected, so no invoice can be created yet. Connect OpenTill or BTCPay Server in <a href="/admin/settings/checkout">Settings → Payments</a>, then come back to approve the order. Its stock stays reserved until then.</p>
+                <p class="muted">No payment app is connected, so no invoice can be created yet. Connect Bitpify Payments or BTCPay Server in <a href="/admin/settings/checkout">Settings → Payments</a>, then come back to approve the order. Its stock stays reserved until then.</p>
               </div>
             ) : null}
 
@@ -650,7 +650,7 @@ r.get('/:id', async (c) => {
                 </div>
               ) : null}
               {o.status === 'paid' ? (
-                <form method="post" action={`/admin/orders/${o.id}/close`} data-confirm="Cancel a PAID order? Refund it yourself: in BTCPay (Invoice → Issue refund), or from your own wallet if you use OpenTill.">
+                <form method="post" action={`/admin/orders/${o.id}/close`} data-confirm="Cancel a PAID order? Refund it yourself: in BTCPay (Invoice → Issue refund), or from your own wallet if you use Bitpify Payments.">
                   <label class="check mb-8"><input type="checkbox" name="restock" value="1" checked /> Put the items back in stock</label>
                   <button class="btn btn-critical" type="submit" name="to" value="cancelled">Cancel paid order</button>
                 </form>
@@ -914,7 +914,7 @@ r.post('/:id/close', async (c) => {
   const to = f.to === 'expired' ? 'expired' : 'cancelled';
   if (o.status === 'paid' && await pendingChange(c.env.DB, o.id)) { flash(c, 'err', CHANGE_WAITS); return back(c, o.id); }
   const ok = await closeOrder(c.env, o, to, !!f.restock, who(c));
-  flash(c, ok ? 'ok' : 'err', ok ? (o.status === 'paid' ? (o.tender_cents ? 'Cancelled. Part of it was paid from a balance: refund it from this page.' : 'Cancelled. Refund it yourself: in BTCPay (Invoice → Issue refund), or from your own wallet if you use OpenTill.') : `Order ${to}; stock restored.`) : 'Nothing changed — the order moved on meanwhile.');
+  flash(c, ok ? 'ok' : 'err', ok ? (o.status === 'paid' ? (o.tender_cents ? 'Cancelled. Part of it was paid from a balance: refund it from this page.' : 'Cancelled. Refund it yourself: in BTCPay (Invoice → Issue refund), or from your own wallet if you use Bitpify Payments.') : `Order ${to}; stock restored.`) : 'Nothing changed — the order moved on meanwhile.');
   return back(c, o.id);
 });
 

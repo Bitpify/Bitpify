@@ -48,7 +48,7 @@ no products and the stock logo.
    checkout, account sign-up and password reset refuse every request.
 4. **E-mail:** set the sender (for example `My Shop <shop@example.com>`) and your Resend key in the admin,
    under Settings. Set the shop's contact address there too: it starts as a placeholder.
-5. Connect OpenTill or BTCPay in Settings → Payments, and add the webhook it shows. Until then checkout is closed.
+5. Connect Bitpify Payments or BTCPay in Settings → Payments, and add the webhook it shows. Until then checkout is closed.
 6. Back up the keys offline, in two places.
 7. **A custom domain:** add it to the Worker (Settings → Domains & Routes), add the secret `PUBLIC_URL`
    (`https://` and no trailing slash), and add the hostname to the Turnstile widget. Passkeys made on the

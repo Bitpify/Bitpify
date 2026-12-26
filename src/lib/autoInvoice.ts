@@ -124,8 +124,12 @@ async function alertStaff(env: Env, orderId: string, totalCents: number, attempt
     : kind === 'blocked'
       ? 'The previous invoice is paid or is not from this store, so it was not replaced'
       : 'The payment app did not create an invoice';
+  const auto = autoInvoiceEnabled();
   const next = kind === 'blocked'
     ? 'Nothing will be retried. Check the order in your payment app.'
+    // Orders approved by hand are never retried by the job (retryAutoInvoices), so the alert must not promise it.
+    : !auto
+      ? `Nothing is retried by itself, because you approve orders by hand. Open the order and try again in a few minutes.${kind === 'void' ? ' The previous invoice stays in place until then.' : ' The buyer has not been sent an invoice yet.'}`
     : last
       ? 'Automatic retries have stopped. Check the order in the admin and in your payment app.'
       : kind === 'void'
@@ -134,7 +138,7 @@ async function alertStaff(env: Env, orderId: string, totalCents: number, attempt
   const title = kind === 'create' ? `Invoice failed ${orderId}` : `Invoice not voided ${orderId}`;
   await notifyOwner(env, {
     title,
-    body: `${orderId} (${money(totalCents)}). ${problem} (attempt ${attempt} of ${AUTO_INVOICE_MAX_ATTEMPTS}). ${next}\n${CMS_URL}/admin/orders/${orderId}`,
+    body: `${orderId} (${money(totalCents)}). ${problem}${auto ? ` (attempt ${attempt} of ${AUTO_INVOICE_MAX_ATTEMPTS})` : ''}. ${next}\n${CMS_URL}/admin/orders/${orderId}`,
   });
 }
 
@@ -162,7 +166,8 @@ async function noteFailure(db: D1Database, orderId: string, token: string, nowMs
   const attempt = (row?.n ?? 0) + 1;
   const last = attempt >= AUTO_INVOICE_MAX_ATTEMPTS;
   const delay = AUTO_INVOICE_BACKOFF_MS[Math.min(attempt - 1, AUTO_INVOICE_BACKOFF_MS.length - 1)] ?? AUTO_INVOICE_BACKOFF_MS[AUTO_INVOICE_BACKOFF_MS.length - 1]!;
-  const next = last ? null : nowMs + delay;
+  // No date when nothing will act on it: turning automatic invoices on later must not send this order's invoice unasked.
+  const next = last || !autoInvoiceEnabled() ? null : nowMs + delay;
   await db.prepare(
     `UPDATE cms_order_meta SET invoice_attempts = ?1, invoice_next_at = ?2, invoice_invalidate_id = ?3,
        invoice_claim = NULL, invoice_claim_at = NULL, updated_at = ?4
@@ -259,7 +264,7 @@ async function attachInvoice(
   created: boolean,
 ): Promise<boolean> {
   const currency = o.currency || 'EUR';
-  // OpenTill can hold a new invoice for its owner's decision. A held invoice has no address and cannot be paid, so the
+  // Bitpify Payments can hold a new invoice for its owner's decision. A held invoice has no address and cannot be paid, so the
   // buyer is not given the link, no payment clock starts and no invoice email goes out until it is approved
   // (applyInvoice, lib/orders.ts, sees that and takes it from there).
   const held = inv.status === 'New' && inv.approval?.status === 'pending';
@@ -428,7 +433,7 @@ export async function ensureInvoice(
     await stampOrderVat(env.DB, o.id, vat, mode);
     let fresh = (await getOrder(env.DB, o.id))!;
     if (inv.noReturnAddress) {
-      await addEvent(env.DB, o.id, 'payment', `The payment app did not accept this shop's address as a return address, so the buyer is not led back here after paying. Add ${new URL(env.PUBLIC_URL).origin} to its list of return addresses (OpenTill dashboard → Settings → Return addresses).`);
+      await addEvent(env.DB, o.id, 'payment', `The payment app did not accept this shop's address as a return address, so the buyer is not led back here after paying. Add ${new URL(env.PUBLIC_URL).origin} to its list of return addresses (Bitpify Payments dashboard → Settings → Return addresses).`);
     }
     const held = fresh.invoice_hold === 'pending';
     // While held, the buyer is told the order is received (the invoice follows on approval) and stays on the order page.

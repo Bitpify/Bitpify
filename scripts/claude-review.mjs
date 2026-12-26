@@ -70,7 +70,7 @@ const reviewRules = rules('REVIEW.md');
 const projectRules = rules('CLAUDE.md');
 
 const system = `You review one pull request of Bitpify: an open-source (AGPL-3.0) online shop that runs as one
-Cloudflare Worker with a D1 database and takes Bitcoin payments through OpenTill or BTCPay Server. This repository
+Cloudflare Worker with a D1 database and takes Bitcoin payments through Bitpify Payments or BTCPay Server. This repository
 is public and real shops run this code, so a defect can lose money or expose buyer data.
 Look first for real defects: money handling and double processing (a payment, refund or approval applied twice or
 on the wrong order), trust placed in data that a webhook, a payment app or a buyer controls, authentication,

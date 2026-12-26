@@ -12,7 +12,7 @@
 
 <p>
   Storefront, checkout, customer accounts and admin in one Cloudflare Worker.<br>
-  Paid on-chain to your own BTCPay Server or OpenTill. No card processor, no custodian.
+  Paid on-chain to your own BTCPay Server or Bitpify Payments. No card processor, no custodian.
 </p>
 
 <p>
@@ -60,7 +60,7 @@ The copy is made from [Bitpify-deploy](https://github.com/Bitpify/Bitpify-deploy
 
 ---
 
-Bitpify is an open source online shop for merchants who sell for Bitcoin only. One [Cloudflare Workers](https://workers.cloudflare.com/) app gives you the storefront, checkout, customer accounts and admin on D1 and R2. Buyers pay on-chain to your own [BTCPay Server](https://btcpayserver.org/) or OpenTill, so the money never passes through anyone else. All of it is AGPL-3.0: read it, change it, run it.
+Bitpify is an open source online shop for merchants who sell for Bitcoin only. One [Cloudflare Workers](https://workers.cloudflare.com/) app gives you the storefront, checkout, customer accounts and admin on D1 and R2. Buyers pay on-chain to your own [BTCPay Server](https://btcpayserver.org/) or Bitpify Payments, so the money never passes through anyone else. All of it is AGPL-3.0: read it, change it, run it.
 
 <table>
 <tr>
@@ -119,7 +119,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 
 | | |
 |---|---|
-| **Payments** | On-chain to your OpenTill or BTCPay Server. Underpaid, overpaid, paid twice or late each have a one-click fix. Refunds from the order page (BTCPay), or from your own wallet (OpenTill). |
+| **Payments** | On-chain to your Bitpify Payments or BTCPay Server. Underpaid, overpaid, paid twice or late each have a one-click fix. Refunds from the order page (BTCPay), or from your own wallet (Bitpify Payments). |
 | **Orders** | Tags, saved views, bulk actions, draft orders, partial shipments, packing slips and invoices. [Change a paid order](docs/selling.md#changing-a-paid-order) before it ships. |
 | **Returns** | Returns with restock and refund, and [exchanges](docs/selling.md#exchanges) that invoice the difference for a dearer item. |
 | **Shipping and taxes** | Zones with flat, free-over and weight-based rates, pickup and parcel lockers. Live tracking for Nova Poshta, DHL, InPost and Ukrposhta. VAT per country. |
@@ -231,7 +231,7 @@ flowchart TB
     w["Bitpify Worker<br/>Hono + JSX"] --> d1[("D1<br/>products · orders<br/>sealed customer data")]
     w --> r2[("R2<br/>product photos")]
   end
-  w -->|"invoices · webhook back"| btc[OpenTill or BTCPay Server]
+  w -->|"invoices · webhook back"| btc[Bitpify Payments or BTCPay Server]
   btc --> chain{{Bitcoin on-chain}}
   w --> mail[Resend email]
   w --> ping[Email alerts / ntfy / Telegram]
@@ -239,7 +239,7 @@ flowchart TB
 
 Prices always come from the products table, never from the browser. The payment app only gets the order id and a list of items, nothing that identifies the buyer. The BTC price beside your currency comes from [mempool.space](https://mempool.space/).
 
-**Built with:** Cloudflare Workers, [Hono](https://hono.dev/), TypeScript, D1 (SQLite), R2, OpenTill or BTCPay Server, passkeys (WebAuthn), Resend and Cloudflare Turnstile.
+**Built with:** Cloudflare Workers, [Hono](https://hono.dev/), TypeScript, D1 (SQLite), R2, Bitpify Payments or BTCPay Server, passkeys (WebAuthn), Resend and Cloudflare Turnstile.
 
 <details>
 <summary><b>Routes</b></summary>
@@ -282,7 +282,7 @@ stateDiagram-v2
   delivered --> [*]: customer data erased after 30 days
 ```
 
-Refunds are issued from the order page: Bitpify creates a BTCPay pull payment for the amount (up to what was paid, minus earlier refunds), and the buyer collects it with their own wallet. With OpenTill, which never holds your funds, you send the refund from your own wallet. The shop talks to both apps through the same API, and the rest of this section uses BTCPay's name for it. Orders can ship in several parcels; the order is “Partly shipped” until the last one goes.
+Refunds are issued from the order page: Bitpify creates a BTCPay pull payment for the amount (up to what was paid, minus earlier refunds), and the buyer collects it with their own wallet. With Bitpify Payments, which never holds your funds, you send the refund from your own wallet. The shop talks to both apps through the same API, and the rest of this section uses BTCPay's name for it. Orders can ship in several parcels; the order is “Partly shipped” until the last one goes.
 
 **Checkout invoices.** `payment.autoInvoice` defaults to **on**. As soon as checkout reserves the stock, Bitpify creates one BTCPay invoice and sends the buyer to it. Set it to `false` to approve each order by hand: checkout then takes the order request even before BTCPay is connected, the buyer gets a "We received your order" email at once (nothing is charged), and the order stays reserved until a staff member approves it (quotes shipping and creates the invoice) or declines it (the order is cancelled, the stock goes back on sale and the buyer is emailed). Approving needs BTCPay to be connected. A request nobody decides on expires like any other (48 hours by default). Payment terms can also be changed by the owner in Settings → Payments.
 
@@ -315,7 +315,7 @@ To start without a command line, use the [Deploy to Cloudflare](#deploy-to-cloud
 
 ### From the command line
 
-**Self-hosting** is free and stays AGPL. You need a Cloudflare account with your domain (Workers, D1, R2 and Access; the free tiers are enough to start), an OpenTill or BTCPay Server store that pays to your own on-chain wallet, and a Resend account for email.
+**Self-hosting** is free and stays AGPL. You need a Cloudflare account with your domain (Workers, D1, R2 and Access; the free tiers are enough to start), a Bitpify Payments or BTCPay Server store that pays to your own on-chain wallet, and a Resend account for email.
 
 ```bash
 cp wrangler.example.toml wrangler.toml          # your domain + vars; git-ignored
@@ -343,7 +343,7 @@ npx wrangler deploy
 <summary><b>After the first deploy</b></summary>
 
 1. **Back up the keys.** Keep the private key, the index key and the pepper offline, in at least two places. If you lose the private key, every stored address is gone for good.
-2. **Set up a payment app.** Bitpify works with two, side by side: **OpenTill** (a watch-only checkout you run on your own Cloudflare account) and **BTCPay Server**. Pick one in Settings → Payments; the rest of this step is the same for both, and the `BTCPAY_*` variable names are used for either. An OpenTill API key starts with `otk_`; with OpenTill, add this shop's address under *Settings → Return addresses* in the OpenTill dashboard so buyers are led back after paying (without it the invoice still works, and the order's timeline says what to add). OpenTill is pre-alpha software: read its own status notice before you take real payments, and note that by default it caps each invoice at 0.01 BTC per store. It never holds your funds, so refunds are sent from your own wallet, not from Bitpify. If your OpenTill store holds new invoices for approval, the order waits as *Awaiting approval* until you decide it in the OpenTill dashboard; the buyer is emailed the invoice when you approve (at the amount you approve), and the order is cancelled and its stock restored if you decline. Connect it with the `BTCPAY_*` variables, or after the first sign-in in Settings → Payments (tested before it is saved). Until it is connected the shop and admin run, checkout says the shop isn't taking orders yet, and the admin home says what to do. Add a webhook pointing to `https://<your domain>/api/cms/btcpay/webhook`, for all invoice events. Use the on-chain wallet only: turn off Lightning, or set `BTCPAY_PAYMENT_METHODS` to the on-chain payment method (`BTC-CHAIN` on BTCPay 2.x). Checkout creates the invoice itself while `payment.autoInvoice` is true (the default). The API key and webhook secret are secrets and never belong in a file.
+2. **Set up a payment app.** Bitpify works with two, side by side: **Bitpify Payments** (a watch-only checkout you run on your own Cloudflare account) and **BTCPay Server**. Pick one in Settings → Payments; the rest of this step is the same for both, and the `BTCPAY_*` variable names are used for either. A Bitpify Payments API key starts with `otk_`; with Bitpify Payments, add this shop's address under *Settings → Return addresses* in the Bitpify Payments dashboard so buyers are led back after paying (without it the invoice still works, and the order's timeline says what to add). [Bitpify Payments](https://github.com/Bitpify/Bitpify-Payments) is a release candidate for capped use and has not been audited by a human: read its own status notice before you take real payments, and note that by default it caps each invoice at 0.01 BTC per store. It never holds your funds, so refunds are sent from your own wallet, not from Bitpify. If your Bitpify Payments store holds new invoices for approval, the order waits as *Awaiting approval* until you decide it in the Bitpify Payments dashboard; the buyer is emailed the invoice when you approve (at the amount you approve), and the order is cancelled and its stock restored if you decline. Connect it with the `BTCPAY_*` variables, or after the first sign-in in Settings → Payments (tested before it is saved). Until it is connected the shop and admin run, checkout says the shop isn't taking orders yet, and the admin home says what to do. Add a webhook pointing to `https://<your domain>/api/cms/btcpay/webhook`, for all invoice events. Use the on-chain wallet only: turn off Lightning, or set `BTCPAY_PAYMENT_METHODS` to the on-chain payment method (`BTC-CHAIN` on BTCPay 2.x). Checkout creates the invoice itself while `payment.autoInvoice` is true (the default). The API key and webhook secret are secrets and never belong in a file.
 3. **Set up Cloudflare Access.** Protect `/admin*` with an Access application whose policy allows **only you**, then put its team domain and AUD in `wrangler.toml`.
 4. **Create the owner account.** Open `/admin/setup`. You arrive through Access, so the email Access verified becomes the owner and you only choose a password. Then add a passkey under Settings → Staff. (Only if you run without Access identity, such as local development, set `ADMIN_SETUP_TOKEN` with `openssl rand -hex 16` and enter it on that page; delete the secret afterwards.)
 5. **Set up products and inventory.** Edit or replace the starter products in Admin → Products and upload photos, then set quantities in Admin → Inventory.
@@ -539,7 +539,7 @@ docs/                threat model, settings map, managed hosting, admin design r
 - **A small theme library.** Two built-in themes (Shop and Launch), plus any a deployment adds; there is no marketplace of third-party themes.
 - **Fixed account layouts.** Home, product, product grid and page templates are built from sections. The account, blog, search, collections list and “Paying with Bitcoin” pages have a fixed layout; they follow your colour schemes, fonts, buttons, header and footer. The cart and checkout are styled from the theme editor's Checkout group.
 - **Sample products are added once.** `catalog` in `store.config.ts` is copied in on the very first start, and only if the database has no products. Deleting the samples is permanent.
-- **Refunds are pull payments.** With BTCPay, the admin creates the refund there, but the buyer still has to claim it with a wallet, and BTCPay sends the money. With OpenTill, you send it from your own wallet. Overpayments are flagged on the order; returning the difference is manual. The refund path is tested against BTCPay's documented API and a mock, not yet a live server.
+- **Refunds are pull payments.** With BTCPay, the admin creates the refund there, but the buyer still has to claim it with a wallet, and BTCPay sends the money. With Bitpify Payments, you send it from your own wallet. Overpayments are flagged on the order; returning the difference is manual. The refund path is tested against BTCPay's documented API and a mock, not yet a live server.
 - **Webhooks are at-least-once.** A receiver can see an event twice; every delivery carries a unique `Bitpify-Delivery` id and the event `id` in the body, so de-duplicate on those.
 - **Resized photos need the optional Images binding.** Without it the original upload is served (up to 8 MB per photo).
 - **Live parcel tracking covers four carriers.** Nova Poshta, DHL, InPost and Ukrposhta. For every other carrier the admin keeps the tracking number and a link, and you mark delivery yourself. DHL's free key allows 250 lookups a day; Ukrposhta needs the status-tracking bearer from a Ukrposhta contract.
