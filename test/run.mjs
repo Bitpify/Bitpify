@@ -2817,8 +2817,10 @@ console.log('Settings: BTCPay connection');
     sql("INSERT INTO cms_settings (key, value) VALUES ('payment_app', 'opentill') ON CONFLICT(key) DO UPDATE SET value = 'opentill'");
     ok((await save()).includes('<option value="3" selected'), 'Bitpify Payments: 3 confirmations is saved');
     ok((await admin.get('/admin/settings/checkout')).text.includes('waits for the number its own dashboard shows'), 'and the hint says where the number comes from');
+    const buyerPage = (await admin.get('/pay-with-bitcoin')).text;
+    ok(/\b3 (on-chain )?confirmations/.test(buyerPage) && !/\b[26] (on-chain )?confirmations/.test(buyerPage), 'the page buyers read says 3 too');
     sql("DELETE FROM cms_settings WHERE key LIKE 'pay\\_%' ESCAPE '\\' OR key = 'payment_app'");
-    for (const k of kept) sql(`INSERT INTO cms_settings (key, value) VALUES ('${k.key}', '${k.value}')`);
+    for (const k of kept) sql(`INSERT INTO cms_settings (key, value) VALUES ('${k.key}', '${String(k.value).replaceAll("'", "''")}')`);
   }
   let t = await go(admin, { app: 'opentill' });
   ok(t.includes('Switching to Bitpify Payments needs its server address') && !savedNames().length, 'switching app needs the new app\'s own values');

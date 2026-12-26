@@ -10,7 +10,7 @@ Bitpify takes on-chain Bitcoin only. Your payment app creates the invoices, and 
 | Refunds from the admin | Yes, through BTCPay | No. Send them from your own wallet |
 | Holding an invoice for your approval | No | Yes, if your Bitpify Payments store is set up that way |
 
-[Bitpify Payments](https://github.com/Bitpify/Bitpify-Payments) is a release candidate for capped use, with a default cap of 0.01 BTC per invoice. Read its own status notice. Test either app with a small real payment before you rely on it.
+[Bitpify Payments](https://github.com/Bitpify/Bitpify-Payments) is a release candidate for capped use and has not been audited by a human; it has a default cap of 0.01 BTC per invoice. Read its own status notice. Test either app with a small real payment before you rely on it.
 
 ## Connect the app
 
@@ -34,7 +34,7 @@ Set these under **Payment terms**, then choose **Save payment terms**. Defaults 
 
 | Field | Default | Range |
 |---|---|---|
-| Confirmations before shipping | 2 | BTCPay Server: 0, 1, 2 or 6. Bitpify Payments: 1 to 6, the same number as in its dashboard |
+| Confirmations before shipping | 2 | BTCPay Server: 0, 1, 2 or 6. Bitpify Payments, once chosen under **Payment app** below: 1 to 6, the same number as in its dashboard |
 | Invoice window (hours) | 6 | 1–168 |
 | Create the invoice at checkout | On | On or off |
 | When an unpaid invoice expires | Give the stock back | Or keep it and flag the order |
