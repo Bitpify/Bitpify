@@ -55,6 +55,8 @@ export interface Mail {
   headers?: Record<string, string>;
   /** Where a reply goes, when not back to the sender. */
   replyTo?: string;
+  /** Resend's Idempotency-Key: the same message asked for twice within 24 hours is sent once. */
+  idempotencyKey?: string;
 }
 
 /** True when emails can actually leave (Resend key set), or this request is local dev. */
@@ -78,7 +80,7 @@ export async function sendMail(env: Env, m: Mail): Promise<{ ok: boolean; error?
   try {
     const r = await fetch('https://api.resend.com/emails', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', ...(m.idempotencyKey ? { 'Idempotency-Key': m.idempotencyKey } : {}) },
       body: JSON.stringify({ from: MAIL.from || env.MAIL_FROM, to: [m.to], subject: m.subject, html: m.html, text: m.text, headers: m.headers, reply_to: m.replyTo }),
     });
     if (!r.ok) return { ok: false, error: `resend ${r.status}: ${(await r.text()).slice(0, 200)}` };

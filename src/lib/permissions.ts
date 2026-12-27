@@ -106,6 +106,8 @@ export function required(path: string): null | Permission[] | 'owner' {
   if (under('/pages') || under('/blog') || under('/content') || under('/redirects') || under('/settings/policies')) return ['content'];
   if (under('/theme')) return ['theme'];
   if (under('/settings/shipping')) return ['shipping'];
+  // The report email goes to the owner accounts, so only the owner turns it on.
+  if (p === '/analytics/reports/email') return 'owner';
   if (under('/analytics')) return ['analytics'];
   if (under('/newsletter')) return ['newsletter'];
   if (['/settings/general', '/settings/limits', '/settings/checkout-text', '/settings/reviews', '/settings/privacy', '/settings/checkout', '/settings/notifications', '/settings/emails', '/settings/taxes'].includes(p)) return ['settings'];
