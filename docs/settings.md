@@ -22,6 +22,8 @@ The rule: the owner edits business settings in the admin; platform and security 
 | Custom fields for products and collections (which exist; their values are on each product and collection) | Settings → Custom fields (owner) | In the admin |
 | Abandoned checkouts (save carts that get an email but no order) | Settings → Checkout text | In the admin |
 | Shipping zones, rates, carriers | Settings → Shipping | In the admin |
+| Carriers for labels and live prices: sender details, usual parcel, default product weight (all off by default, see [carriers.md](carriers.md)) | Settings → Shipping → Carriers | In the admin |
+| A rate's price from a carrier, with an extra percentage or amount and a price for when the carrier gives none (see [carriers.md](carriers.md)) | Settings → Shipping → a zone's rates | In the admin |
 | A rate's delivery: to an address, pickup (area shown before payment; address and instructions shown once paid) or locker / parcel shop | Settings → Shipping → a zone's rates | In the admin |
 | Phone number at checkout per zone (follow the store, optional, not asked; never more than the store) | Settings → Shipping → a zone | In the admin |
 | VAT mode and rates | Settings → Taxes | In the admin |

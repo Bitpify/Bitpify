@@ -239,7 +239,7 @@ test("a fixed rate next to it ignores a price from the browser, as before", asyn
 });
 
 test("free shipping makes a live rate 0", async () => {
-  await db.prepare("INSERT INTO discounts (method, title, type, starts_at, created_at, updated_at) VALUES ('automatic', 'Free delivery', 'free_shipping', 1, 1, 1)").run();
+  await db.prepare("INSERT INTO discounts (method, title, type, starts_at, created_at, updated_at) VALUES ('automatic', 'Free delivery', 'shipping', 1, 1, 1)").run();
   assert.equal((await order({ shippingCents: LIVE })).body.shippingCents, 0);
   assert.equal((await quoted((await order({ shippingCents: 0 })).body.orderId)).c, 0);
 });
