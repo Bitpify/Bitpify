@@ -14,6 +14,7 @@ import {
 import { getBtcRate, isRateExpired, parseBtc, satsToInput } from '../../lib/btcRate';
 import { readAllStock } from '../../core/stock';
 import { readBackorderDates } from '../../core/backorders';
+import { clearLevels } from '../../core/locations';
 import { newVariantId, parseSpecs, parseTags } from '../../core/productFields';
 import { can } from '../../lib/permissions';
 import { allFieldValues, fieldStatements, fieldValuesOf, loadFieldDefs, parseFieldForm, type FieldDef } from '../../core/customFields';
@@ -1004,6 +1005,7 @@ r.post('/:slug/options', async (c) => {
       db.prepare('DELETE FROM product_variants WHERE product_slug = ?1 AND id = ?2').bind(p.slug, v.id),
       // A stock row that orders refer to stays (at 0); otherwise it goes too.
       db.prepare('UPDATE stock SET qty = 0 WHERE slug = ?1').bind(key),
+      clearLevels(db, key),
       db.prepare('DELETE FROM stock WHERE slug = ?1 AND NOT EXISTS (SELECT 1 FROM order_lines WHERE slug = ?1)').bind(key),
     );
   }

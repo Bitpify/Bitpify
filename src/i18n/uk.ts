@@ -528,6 +528,7 @@ export const uk: Record<string, string> = {
   "That password is not right for this account.": "Цей пароль не підходить для цього облікового запису.",
   "That password isn’t right.": "Пароль невірний.",
   "That quantity is no longer available.": "Цієї кількості більше немає.",
+  "We can’t ship that many of this item to your country right now. Lower the quantity, remove it or choose another country.": "Зараз ми не можемо надіслати стільки одиниць цього товару до вашої країни. Зменште кількість, приберіть товар або виберіть іншу країну.",
   "That reset link is invalid or expired.": "Посилання для скидання недійсне або прострочене.",
   "That subscription option isn’t available any more.": "Цей варіант підписки більше недоступний.",
   "The bot check didn’t pass. Try again.": "Перевірку на бота не пройдено. Спробуйте ще раз.",

@@ -9,6 +9,7 @@ import { taxMode } from '../../core/vat';
 import { NO_TAX, netShipping, stampedTerms, taxLinesOf, taxTermsFor } from '../../core/orderTax';
 import { isEuCountry, parseBuyerVat } from '../../core/euVat';
 import { countryCode } from '../../core/countries';
+import { lineStockText, orderStockAt } from '../../core/locations';
 import { decideVat, type VatDecision } from '../../lib/vies';
 import { checkLine, vatRows } from '../../lib/taxView';
 import { countryLock, retaxForCountry } from '../../lib/orderTax';
@@ -343,6 +344,7 @@ r.get('/:id', async (c) => {
   // Invoice shipping: what staff set, else free, else the rate the buyer picked, else the zone's cheapest rate.
   const zoneQuote = o.shipping_cents == null && !o.free_shipping && o.shipping_quote_cents == null
     ? quoteShipping(await shippingZones(c.env.DB, s), o.buyer_country ?? '', o.total_cents - (o.tip_cents ?? 0), false, lines.reduce((a, l) => a + l.quantity * (l.weightG ?? 0), 0)) : null;
+  const stockAt = await orderStockAt(c.env.DB, o.id);
   const returns = await loadReturns(c, o.id);
   const links = await exchangeLinks(c.env.DB, o.id);
   const exchanged = await loadExchanged(c, o.id);
@@ -379,7 +381,7 @@ r.get('/:id', async (c) => {
               {lines.map((l) => (
                 <div class="line">
                   {l.image ? <img class="thumb" src={productImageUrl(l.image)} alt="" /> : <div class="thumb"><Icon name="tag" /></div>}
-                  <div class="flex-1"><div class="fw-6">{l.name}{l.digital ? <> <span class="badge b-info plain">Digital</span></> : null}</div><div class="muted mono">{l.slug}</div>{chosenAmountText(l) ? <div class="subtle">Pay what you want: the buyer chose {chosenAmountText(l)} each</div> : null}{l.backorder_qty && l.backorder_date ? <div class="subtle" data-backorder>Backorder: {l.backorder_qty} not in stock when ordered, promised to ship by {formatShipDate(l.backorder_date, 'en-GB')}. {l.backorder_owed && o.status !== 'shipped' && o.status !== 'cancelled' && o.status !== 'expired' ? `${l.backorder_owed} not yet taken from stock.` : null}</div> : null}{l.components ? <div class="subtle">Each contains {l.components.map((x) => `${x.quantity} × ${x.name}`).join(', ')}</div> : null}</div>
+                  <div class="flex-1"><div class="fw-6">{l.name}{l.digital ? <> <span class="badge b-info plain">Digital</span></> : null}</div><div class="muted mono">{l.slug}</div>{chosenAmountText(l) ? <div class="subtle">Pay what you want: the buyer chose {chosenAmountText(l)} each</div> : null}{l.backorder_qty && l.backorder_date ? <div class="subtle" data-backorder>Backorder: {l.backorder_qty} not in stock when ordered, promised to ship by {formatShipDate(l.backorder_date, 'en-GB')}. {l.backorder_owed && o.status !== 'shipped' && o.status !== 'cancelled' && o.status !== 'expired' ? `${l.backorder_owed} not yet taken from stock.` : null}</div> : null}{l.components ? <div class="subtle">Each contains {l.components.map((x) => `${x.quantity} × ${x.name}`).join(', ')}</div> : null}{lineStockText(l, stockAt) ? <div class="subtle" data-stock-at>Stock from {lineStockText(l, stockAt)}</div> : null}</div>
                   <div class="muted"><Amount cents={l.unit_price_cents} /> × {l.quantity}</div>
                   <div style="min-width:80px;text-align:right"><Amount cents={l.line_cents} /></div>
                 </div>
@@ -995,8 +997,8 @@ r.post('/:id/address', async (c) => {
   });
   await c.env.DB.prepare(
     `UPDATE orders SET buyer_pii = ?, buyer_email_idx = ?, buyer_name = '[sealed]', buyer_email = '[sealed]', buyer_phone = NULL, buyer_address = NULL,
-       buyer_city = NULL, buyer_postal_code = NULL, buyer_note = NULL, buyer_country = ?, updated_at = ? WHERE id = ?`,
-  ).bind(pii, idx, country, new Date().toISOString(), o.id).run();
+       buyer_city = NULL, buyer_postal_code = NULL, buyer_note = NULL, buyer_country = ?, ship_country = ?, updated_at = ? WHERE id = ?`,
+  ).bind(pii, idx, country, countryCode(country), new Date().toISOString(), o.id).run();
   await addEvent(c.env.DB, o.id, 'system', 'Shipping address edited', who(c));
   const retaxed = await retaxForCountry(c.env.DB, c.var.settings, o.id);
   if (retaxed) await addEvent(c.env.DB, o.id, 'system', retaxed, who(c));

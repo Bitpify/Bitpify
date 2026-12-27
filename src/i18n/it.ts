@@ -528,6 +528,7 @@ export const it: Record<string, string> = {
   "That password is not right for this account.": "Questa password non è quella giusta per questo account.",
   "That password isn’t right.": "Questa password non è corretta.",
   "That quantity is no longer available.": "Questa quantità non è più disponibile.",
+  "We can’t ship that many of this item to your country right now. Lower the quantity, remove it or choose another country.": "Al momento non possiamo spedire così tante unità di questo articolo nel tuo Paese. Riduci la quantità, rimuovilo o scegli un altro Paese.",
   "That reset link is invalid or expired.": "Questo link di reimpostazione non è valido o è scaduto.",
   "That subscription option isn’t available any more.": "Questa opzione di abbonamento non è più disponibile.",
   "The bot check didn’t pass. Try again.": "La verifica anti-bot non è stata superata. Riprova.",

@@ -18,6 +18,7 @@ import { fillStatement } from '../core/backorders';
 import { bundleGuard, lineStock, sameItems, type Component } from '../core/bundles';
 import { capDiscounts, parseOrderDiscounts } from '../core/discounts';
 import { htmlCacheBump } from '../core/htmlCacheVersion';
+import { availableSql, forOrder, orderDone, orderLocation, takeAt } from '../core/locations';
 import { notifyOwner } from '../core/notify';
 import { keptDiscount, orderTotals, stockMoves, taxedTotals, type EditTerms, type EditTotals } from '../core/orderEdit';
 import { extendTerms, stampedTerms, taxStatements, type OrderTax, type TaxTerms } from '../core/orderTax';
@@ -208,7 +209,8 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
     }
   }
   for (const [slug, x] of taken) {
-    const have = (await db.prepare('SELECT qty FROM stock WHERE slug = ?1').bind(slug).first<{ qty: number }>())?.qty ?? 0;
+    // With several locations: only what can ship to this buyer.
+    const have = (await db.prepare(`SELECT ${availableSql('?1', '?2')} AS qty`).bind(o.id, slug).first<{ qty: number }>())!.qty;
     if (have < x.quantity) return fail(`Not enough stock of ${x.name} (${have} left).`);
   }
   // A bundle line being added is listed with nothing to take, so its stock row stays while the change waits.
@@ -264,11 +266,13 @@ function applyStatements(db: D1Database, e: EditRow, at: number): D1PreparedStat
     ).bind(e.id, at),
     db.prepare('INSERT INTO order_change_guard (sentinel) SELECT 1 WHERE changes() <> 1'),
     // What the change takes off goes back on sale (read before the old lines are removed).
+    forOrder(db, e.order_id),
     db.prepare(
       `UPDATE stock SET qty = qty + (SELECT SUM(v.per_unit * (l.quantity - ${newQty})) FROM order_lines l JOIN order_line_stock v ON v.order_id = l.order_id AND v.line_slug = l.slug
             WHERE l.order_id = ?2 AND v.slug = stock.slug AND l.quantity > ${newQty}), updated_at = ?3
         WHERE slug IN (SELECT v.slug FROM order_lines l JOIN order_line_stock v ON v.order_id = l.order_id AND v.line_slug = l.slug WHERE l.order_id = ?2 AND l.quantity > ${newQty})`,
     ).bind(e.id, e.order_id, new Date(at).toISOString()),
+    orderDone(db),
     db.prepare('DELETE FROM order_line_components WHERE order_id = ?1').bind(e.order_id),
     db.prepare('DELETE FROM order_lines WHERE order_id = ?1').bind(e.order_id),
     db.prepare(
@@ -297,12 +301,16 @@ function applyStatements(db: D1Database, e: EditRow, at: number): D1PreparedStat
 
 /** Drops a pending change and gives back the units it held, once. */
 async function dropChange(db: D1Database, id: string, status: 'cancelled' | 'expired'): Promise<boolean> {
-  const [claim] = await db.batch<{ id: string }>([
+  const orderId = (await changeById(db, id))?.order_id ?? '';
+  const [, claim] = await db.batch<{ id: string }>([
+    // The units the change held are the last the order took, so they go back to where the change took them from.
+    forOrder(db, orderId),
     db.prepare("UPDATE order_edits SET status = ?2, closed_at = ?3 WHERE id = ?1 AND status = 'pending' RETURNING id").bind(id, status, Date.now()),
     db.prepare(
       `UPDATE stock SET qty = qty + (SELECT json_extract(j.value, '$.quantity') FROM order_edits e, json_each(e.held) j WHERE e.id = ?1 AND json_extract(j.value, '$.slug') = stock.slug), updated_at = ?2
         WHERE changes() = 1 AND slug IN (SELECT json_extract(j.value, '$.slug') FROM order_edits e, json_each(e.held) j WHERE e.id = ?1)`,
     ).bind(id, new Date().toISOString()),
+    orderDone(db),
     htmlCacheBump(db),
     fillStatement(db),
   ]);
@@ -365,10 +373,13 @@ export async function createChange(env: Env, s: Settings, o: OrderView, input: C
   // A bundle edited since the quote read it: nothing happens.
   const heldBefore = new Set((await getLines(db, o.id)).map((l) => l.slug));
   for (const l of quote.lines) if (l.components && !heldBefore.has(l.slug)) statements.push(bundleGuard(db, l.slug, l.components));
+  const soldAt = await orderLocation(db, o.id);
+  if (soldAt === null) statements.push(forOrder(db, o.id));
   for (const h of quote.held) {
-    if (h.quantity) statements.push(db.prepare(DECREMENT_SQL).bind(h.quantity, iso, h.slug), db.prepare(GUARD_SQL).bind(h.slug));
+    if (h.quantity && soldAt !== null) statements.push(...takeAt(db, o.id, h.slug, h.quantity, soldAt));
+    else if (h.quantity) statements.push(db.prepare(DECREMENT_SQL).bind(h.quantity, iso, h.slug), db.prepare(GUARD_SQL).bind(h.slug));
   }
-  statements.push(...(quote.dueCents ? [htmlCacheBump(db)] : applyStatements(db, row, at)));
+  statements.push(orderDone(db), ...(quote.dueCents ? [htmlCacheBump(db)] : applyStatements(db, row, at)));
   try {
     await db.batch(statements);
   } catch (e) {

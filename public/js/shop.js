@@ -1361,6 +1361,7 @@ function safeUrl(u) {
           show(formError, r.body.backorder ? tr('Some items are now on backorder. Check the ship date in your order, then send again.') : tr('That quantity is no longer available.'));
           return;
         }
+        if (r.status === 409 && r.body.error === 'not_shippable') { lineError(r.body.slug || '', tr('We can’t ship that many of this item to your country right now. Lower the quantity, remove it or choose another country.')); return; }
         if (r.status === 409) { lineError(r.body.slug || '', tr('That quantity is no longer available.')); return; }
         if (r.status === 400) {
           var f = r.body.field || '';

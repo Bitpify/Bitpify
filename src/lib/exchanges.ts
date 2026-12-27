@@ -12,6 +12,7 @@
  * The return record, the replacement order and its stock are written in one batch.
  */
 import { fillStatement } from '../core/backorders';
+import { forOrder, orderDone } from '../core/locations';
 import { getProducts, splitKey, CURRENCY } from '../core/catalog';
 import { exchangedSql, overReturnedSql, priceExchange, priceMixedExchange, voidExchangeSql, type ExchangeMoney } from '../core/exchange';
 import { newPickupCode } from '../core/shipping';
@@ -298,7 +299,8 @@ export async function createExchange(env: Env, s: Settings, o: OrderView, input:
  */
 export async function receiveExchange(db: D1Database, orderId: string, returnId: number, restock: boolean): Promise<boolean> {
   const iso = new Date().toISOString();
-  const [claim] = await db.batch<{ id: number }>([
+  const res = await db.batch<{ id: number }>([
+    ...(restock ? [forOrder(db, orderId)] : []),
     db.prepare(
       `UPDATE order_returns SET received_at = ?1, restocked = ?2
         WHERE id = ?3 AND order_id = ?4 AND exchange_order_id IS NOT NULL AND received_at IS NULL AND NOT ${voidExchangeSql('order_returns')}
@@ -312,10 +314,11 @@ export async function receiveExchange(db: D1Database, orderId: string, returnId:
           WHERE changes() = 1 AND slug IN (SELECT v.slug FROM order_returns r, json_each(r.lines) j, order_line_stock v
               WHERE r.id = ?1 AND v.order_id = r.order_id AND v.line_slug = json_extract(j.value, '$.slug'))`,
       ).bind(returnId, iso),
+      orderDone(db),
       htmlCacheBump(db),
       fillStatement(db),
     ] : []),
   ]);
-  return claim.results.length === 1;
+  return res[restock ? 1 : 0].results.length === 1;
 }
 

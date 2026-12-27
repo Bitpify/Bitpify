@@ -112,7 +112,7 @@ export function required(path: string): null | Permission[] | 'owner' {
   if (under('/settings/shipping')) return ['shipping'];
   if (under('/analytics')) return ['analytics'];
   if (under('/newsletter')) return ['newsletter'];
-  if (['/settings/general', '/settings/limits', '/settings/checkout-text', '/settings/reviews', '/settings/privacy', '/settings/checkout', '/settings/notifications', '/settings/emails', '/settings/taxes'].includes(p)) return ['settings'];
+  if (['/settings/general', '/settings/limits', '/settings/checkout-text', '/settings/reviews', '/settings/privacy', '/settings/checkout', '/settings/notifications', '/settings/emails', '/settings/taxes'].includes(p) || under('/settings/locations')) return ['settings'];
 
   // Staff management (/settings/staff/add, /settings/staff/<id>…) and anything new.
   return 'owner';

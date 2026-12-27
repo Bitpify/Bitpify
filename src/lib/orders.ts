@@ -27,6 +27,7 @@ import { emitWebhook } from './webhooks';
 import { expiryReleasePolicy, type ExpiryRelease } from '../core/paymentPolicy.ts';
 import { restoreOrder } from './site';
 import { fillStatement } from '../core/backorders';
+import { forOrder, orderDone } from '../core/locations';
 import { restockOrder } from '../core/stock';
 import { orderComponents } from '../core/bundles';
 import { appOfShop } from './paymentApp';
@@ -554,9 +555,9 @@ export async function closeOrder(env: Env, o: OrderView, to: 'cancelled' | 'expi
     // A change waiting for payment holds stock and money of its own: it is cancelled first.
     if (await pendingChange(env.DB, o.id)) return false;
     const iso = new Date().toISOString();
-    const stmts = [env.DB.prepare("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'paid'").bind(iso, o.id)];
+    const stmts = [...(restockPaid ? [forOrder(env.DB, o.id)] : []), env.DB.prepare("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'paid'").bind(iso, o.id)];
     if (restockPaid) {
-      stmts.push(restockOrder(env.DB, o.id, iso, true), htmlCacheBump(env.DB), fillStatement(env.DB));
+      stmts.push(restockOrder(env.DB, o.id, iso, true), orderDone(env.DB), htmlCacheBump(env.DB), fillStatement(env.DB));
     }
     await env.DB.batch(stmts);
     const revoked = await revokeAccess(env.DB, o.id);
