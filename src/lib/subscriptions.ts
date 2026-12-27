@@ -308,7 +308,7 @@ async function renew(env: Env, s: Settings, sub: Subscription, t: number): Promi
       vat, vatMode: vat.rateBps > 0 && mode !== 'off' ? mode : null,
     });
   } catch (e) {
-    if (e instanceof StockError && e.code === 'unavailable') return pause('stock', 'the item is out of stock');
+    if (e instanceof StockError && (e.code === 'unavailable' || e.code === 'unreachable')) return pause('stock', 'the item is out of stock');
     throw e;
   }
   // The order exists from here on: never throw, or the next run would renew again.

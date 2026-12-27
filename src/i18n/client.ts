@@ -69,6 +69,7 @@ export const CLIENT_KEYS: readonly string[] = [
   "That is the most you can order of one piece.",
   "That is the published stock for this piece. Stock is confirmed again before invoicing.",
   "That quantity is no longer available.",
+  "We can’t ship that many of this item to your country right now. Lower the quantity, remove it or choose another country.",
   "That subscription option isn’t available any more.",
   "The check failed. Please retry it.",
   "The exact address and your pickup code are on your order page and in the payment email once the order is paid.",

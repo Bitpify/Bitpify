@@ -40,6 +40,7 @@
  * - Nothing is written unless the whole file is valid: the plan lists every
  *   problem by line first.
  */
+import { clearLevels } from './locations.ts';
 import { canBackorder, fillStatement, isShipDate } from './backorders.ts';
 import { IMAGE_REF_RE, isValidSlug, MAX_OPTIONS, MAX_VARIANTS, PRODUCT_STATUSES, type Product, type ProductOption, type ProductStatus } from './catalog.ts';
 import { newVariantId, parseSpecs, parseTags } from './productFields.ts';
@@ -512,6 +513,7 @@ export async function applyPlan(db: D1Database, plan: Plan, existing: ReadonlyMa
         stmts.push(
           db.prepare('DELETE FROM product_variants WHERE product_slug = ?1 AND id = ?2').bind(p.slug, v.id),
           db.prepare('UPDATE stock SET qty = 0 WHERE slug = ?1').bind(v.key),
+          clearLevels(db, v.key),
           db.prepare('DELETE FROM stock WHERE slug = ?1 AND NOT EXISTS (SELECT 1 FROM order_lines WHERE slug = ?1)').bind(v.key),
         );
       }

@@ -25,6 +25,7 @@ import { notifyOwner, orderReservedNotice, type WaitUntilCtx } from "./notify.ts
 import { createReceiptToken, receiptExpiresAt, sha256Hex } from "./receipt.ts";
 import { isShipDate } from "./backorders.ts";
 import { createOrderId, getDb, reserveOrder, StockError } from "./stock.ts";
+import { stockForCountry } from "./locations.ts";
 import { AVAILABLE, isLang, type Lang } from "../i18n/index.ts";
 import { createSubscriptionId, planDiscountCents, type Plan } from "./subscriptions.ts";
 import { allDigital } from "./digital.ts";
@@ -599,10 +600,17 @@ export async function placeOrder(input: {
     if (error instanceof StockError && error.code === "backorder") {
       // The page is out of date: say what is true now, so it can show it and the buyer can send again.
       const row = await db.prepare("SELECT qty, backorder_date FROM stock WHERE slug = ?1").bind(error.slug ?? "").first<{ qty: number; backorder_date: string | null }>();
-      return json(409, { error: "backorder_changed", slug: error.slug, stock: row?.qty ?? 0, backorder: row?.backorder_date ?? null });
+      // With several locations, "in stock" means where it can ship to this buyer: the rest is what waits.
+      const near = await stockForCountry(db, parsed.buyerCountry, rate?.kind === "pickup");
+      const stock = near ? near[error.slug ?? ""] ?? 0 : row?.qty ?? 0;
+      return json(409, { error: "backorder_changed", slug: error.slug, stock, backorder: row?.backorder_date ?? null });
     }
     if (error instanceof StockError && error.code === "unavailable") {
       return json(409, { error: "out_of_stock", slug: error.slug ?? parsed.lines[0]?.slug });
+    }
+    // In stock, but only at locations that don't ship to this buyer (core/locations.ts).
+    if (error instanceof StockError && error.code === "unreachable") {
+      return json(409, { error: "not_shippable", slug: error.slug });
     }
     if (error instanceof StockError && error.code === "invalid") {
       return json(400, { error: "invalid" });
