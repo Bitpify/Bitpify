@@ -98,7 +98,7 @@ export const PickupCard: FC<{ o: OrderView; p: PickupView; contact: string }> = 
 };
 
 export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings; full?: boolean; parcels?: ShipmentRow[]; digital?: DigitalBlock | null; reviewLinks?: { name: string; url: string }[]; pickup?: PickupView | null; exchange?: { replaces: string | null; replacedBy: string[] }; change?: { due_cents: number; value_cents: number; checkout_link: string | null; items: { name: string; quantity: number }[] } | null; owed?: number }> = ({ o, lines, s, full = false, parcels = [], digital = null, reviewLinks = [], pickup = null, exchange, change = null, owed = 0 }) => {
-  const email = o.pii_erased_at ? '' : full ? o.buyer_email : maskEmail(o.buyer_email);
+  const email = o.pii_erased_at || !o.buyer_email ? '' : full ? o.buyer_email : maskEmail(o.buyer_email);
   const policy = paymentPolicy;
   const invoiced = o.status !== 'reserved' && !awaitingApproval(o);
   const paid = o.status === 'paid' || o.status === 'shipped';
@@ -108,6 +108,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
   const tUrl = trackingUrl(o.tracking_carrier ?? '', o.tracking_number ?? '');
   const txids = txidList(o.payment_txids);
   const digitalOnly = o.delivery === 'digital' || (lines.length > 0 && lines.every((l) => l.digital));
+  const atCounter = o.channel === 'pos';
   const isPickup = !digitalOnly && o.shipping_kind === 'pickup';
   const isLocker = !digitalOnly && o.shipping_kind === 'locker';
   return (
@@ -127,8 +128,8 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
           <div class="st done">{t('Requested')}</div>
           <div class={`st ${invoiced ? 'done' : ''}`}>{t('Invoiced')}</div>
           <div class={`st ${paid ? 'done' : ''}`}>{t('Paid')}</div>
-          {digitalOnly ? null : <div class={`st ${shipped ? 'done' : ''}`}>{isPickup ? t('Ready for pickup') : t('Shipped')}</div>}
-          <div class={`st ${delivered ? 'done' : ''}`}>{digitalOnly ? t('Downloads ready') : isPickup ? t('Picked up') : t('Delivered')}</div>
+          {digitalOnly || atCounter ? null : <div class={`st ${shipped ? 'done' : ''}`}>{isPickup ? t('Ready for pickup') : t('Shipped')}</div>}
+          <div class={`st ${delivered ? 'done' : ''}`}>{atCounter ? t('Handed over') : digitalOnly ? t('Downloads ready') : isPickup ? t('Picked up') : t('Delivered')}</div>
         </div>
       )}
 
@@ -244,7 +245,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
             <span class="muted">{t('Items')}</span><span>{money(o.subtotal_cents ?? o.total_cents)}</span>
             {orderDiscounts(o).map((d) => <><span class="muted">{t('Discount')}{d.title ? ` (${d.title})` : ''}</span><span>{d.freeShipping ? t('Free shipping') : `−${money(d.amountCents)}`}</span></>)}
             {o.tip_cents ? <><span class="muted">{t('Tip')}</span><span>{money(o.tip_cents)}</span></> : null}
-            <span class="muted">{t('Shipping')}</span><span>{o.shipping_cents != null ? money(o.shipping_cents) : t('Quoted with the invoice')}</span>
+            {atCounter ? null : <><span class="muted">{t('Shipping')}</span><span>{o.shipping_cents != null ? money(o.shipping_cents) : t('Quoted with the invoice')}</span></>}
             {o.vat_rate_bps ? (o.vat_mode === 'exclusive'
               ? <><span class="muted">{t('VAT ({rate})', { rate: formatRate(o.vat_rate_bps) })}</span><span>{money(o.vat_cents ?? 0)}</span></>
               : <><span class="muted">{o.tip_cents ? t('Net excl. VAT and tip') : t('Net excl. VAT')}</span><span>{money(orderValue(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0))}</span>
@@ -256,8 +257,10 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
           </div>
         </div>
         <div class="card">
-          <h2 style="margin-bottom:8px">{digitalOnly || isPickup || isLocker ? t('Delivery') : t('Shipping to')}</h2>
-          {digitalOnly ? (
+          <h2 style="margin-bottom:8px">{digitalOnly || isPickup || isLocker || atCounter ? t('Delivery') : t('Shipping to')}</h2>
+          {atCounter ? (
+            <p class="m-0">{t('Bought in person: nothing ships.')}</p>
+          ) : digitalOnly ? (
             <p class="muted">{lines.length && lines.every((l) => l.giftCard) ? t('Gift card: nothing ships. The code is emailed to you once the order is paid.') : t('Digital: nothing ships. Downloads and keys are on this page and in your email.')}</p>
           ) : isPickup ? (
             <p class="m-0">{t('Pickup')}{o.shipping_rate ? ` (${o.shipping_rate})` : ''}{pickup?.area ? `, ${pickup.area}` : ''}. {t('No address was collected.')}</p>

@@ -940,4 +940,9 @@ export const uk: Record<string, string> = {
   "On backorder: {n}, ships by {date}": "Очікується поставка: {n}, надішлемо до {date}",
   "{n} on backorder, ships by {date}": "Очікують поставки: {n}, надішлемо до {date}",
   "Some items are now on backorder. Check the ship date in your order, then send again.": "Деякі товари тепер лише під замовлення. Перевірте дату відправлення в замовленні й надішліть ще раз.",
+  "Handed over": "Передано",
+  "Order {order} is paid. You bought it in person, so nothing ships.": "Замовлення {order} оплачено. Ви купили його особисто, тому нічого не надсилається.",
+  "Your receipt from {store}": "Ваш чек від {store}",
+  "Paid in Bitcoin": "Оплачено в Bitcoin",
+  "Bought in person: nothing ships.": "Куплено особисто: нічого не надсилається.",
 };

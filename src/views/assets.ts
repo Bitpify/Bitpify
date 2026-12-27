@@ -9,6 +9,7 @@
 import { CSS, SHOP_CSS } from './css';
 import { ADMIN_SKIN } from './adminSkin';
 import { THEME_CSS } from '../theme/css';
+import { POS_CSS } from './posCss';
 
 /** FNV-1a, 32 bit: a content fingerprint for the URL, not a security hash. */
 function fingerprint(s: string): string {
@@ -22,10 +23,13 @@ const STORE = CSS + SHOP_CSS + THEME_CSS;
 const ADMIN = CSS + ADMIN_SKIN;
 export const STORE_CSS_URL = `/css/store.${fingerprint(STORE)}.css`;
 export const ADMIN_CSS_URL = `/css/admin.${fingerprint(ADMIN)}.css`;
+/** The till (routes/admin/pos.tsx), on top of the admin stylesheet. */
+export const POS_CSS_URL = `/css/pos.${fingerprint(POS_CSS)}.css`;
 
 /** The stylesheet for a /css/ path, or null (an old fingerprint is a 404, so a stale URL never gets new content cached under it). */
 export function stylesheet(path: string): string | null {
   if (path === STORE_CSS_URL) return STORE;
   if (path === ADMIN_CSS_URL) return ADMIN;
+  if (path === POS_CSS_URL) return POS_CSS;
   return null;
 }

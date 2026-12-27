@@ -65,6 +65,7 @@ import newsletter from './newsletter';
 import settings from './settings';
 import customFields from './customFields';
 import apiTokens from './apiTokens';
+import pos, { posSettings } from './pos';
 
 const admin = new Hono<AppEnv>();
 
@@ -97,12 +98,12 @@ admin.use('*', loadAdmin);
 // Any change a signed-in staff member makes (products, collections, pages, posts, theme, settings, stock, reviews…)
 // gets a new storefront cache version, so cached pages show it at once (core/htmlCacheVersion.ts). Every POST counts,
 // not a list of routes, so a new admin route cannot forget it. The theme editor's preview frame and its draft autosave
-// change nothing public (publishing does), so they keep the cache.
+// change nothing public (publishing does), so they keep the cache. So does a counter sale's quote, which only reads.
 admin.use('*', async (c, next) => {
   await next();
   // A request refused by the permission check (401, 403) ran nothing, so it keeps the cache. Any other status still
   // bumps: a handler that failed part-way may have written something.
-  if (c.req.method === 'GET' || c.req.method === 'HEAD' || !c.var.admin || c.res.status === 401 || c.res.status === 403 || c.req.path.startsWith('/admin/theme/frame') || c.req.path === '/admin/theme/draft' || c.req.path === '/admin/setup-cards/hide') return;
+  if (c.req.method === 'GET' || c.req.method === 'HEAD' || !c.var.admin || c.res.status === 401 || c.res.status === 403 || c.req.path.startsWith('/admin/theme/frame') || c.req.path === '/admin/theme/draft' || c.req.path === '/admin/setup-cards/hide' || c.req.path === '/admin/pos/quote') return;
   await bumpHtmlCache(c.env.DB).catch(() => console.error('storefront cache version not bumped'));
 });
 // Admin amounts show in BTC at the shop's current rate (views/ui.tsx <Amount>).
@@ -576,7 +577,7 @@ admin.get('/', async (c) => {
         SUM(o.status = 'awaiting_payment' AND COALESCE(m.flag,'') = '') AS unpaid,
         SUM(o.status = 'awaiting_payment' AND m.flag = 'processing') AS confirming,
         SUM(m.flag = 'needs_attention' OR (m.flag = 'invoice_expired' AND o.status = 'awaiting_payment')) AS attention,
-        SUM(o.status = 'shipped' AND COALESCE(m.tracking_number,'') = '' AND COALESCE(m.delivery,'') <> 'digital' AND o.shipping_kind <> 'pickup') AS no_tracking,
+        SUM(o.status = 'shipped' AND COALESCE(m.tracking_number,'') = '' AND COALESCE(m.delivery,'') <> 'digital' AND o.shipping_kind <> 'pickup' AND COALESCE(o.channel,'') <> 'pos') AS no_tracking,
         (SELECT COUNT(*) FROM return_requests WHERE status = 'open') AS returns
       FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id`),
     db.prepare(`${ORDER_SELECT} ORDER BY o.created_at DESC LIMIT 6`),
@@ -743,6 +744,8 @@ admin.route('/blog/posts', translateRoutes('article'));
 admin.route('/blog/blogs', translateRoutes('blog'));
 admin.route('/settings/custom-fields', customFields);
 admin.route('/settings/api', apiTokens);
+admin.route('/settings/pos', posSettings);
+admin.route('/pos', pos);
 admin.route('/settings/policies', translateRoutes('policy'));
 admin.route('/products/reviews', reviewsAdmin);
 admin.route('/products', products);

@@ -344,7 +344,7 @@ r.get('/:id', async (c) => {
   return render(c, o.id, 'orders', (
     <div class="page">
       <PageHeader back="/admin/orders" title={<span class="hstack"><span class="mono" style="font-size:20px">{o.id}</span> <PayBadge o={o} /> <FulBadge o={o} />{o.preorder_note ? <span class="badge b-info">Pre-order</span> : null}{o.backorder_units ? <span class="badge b-info">Backorder</span> : null}</span>}
-        sub={`${fmtDate(o.created_ms)} · ${o.source === 'admin' ? 'Created by staff' : 'Shop checkout'}`}>
+        sub={`${fmtDate(o.created_ms)} · ${o.channel === 'pos' ? 'Point of sale' : o.source === 'admin' ? 'Created by staff' : 'Shop checkout'}`}>
         <a class="btn" href={`/admin/orders/print?doc=slip&ids=${o.id}`} target="_blank" rel="noopener">Packing slip</a>
         <a class="btn" href={`/admin/orders/print?doc=invoice&ids=${o.id}`} target="_blank" rel="noopener">Invoice</a>
         <a class="btn" href={await orderLink(c.env, o.id)} target="_blank" rel="noopener">Customer view ↗</a>
@@ -501,7 +501,7 @@ r.get('/:id', async (c) => {
                 <p class="muted">{app.short} invoice in {o.currency || CURRENCY}, on-chain, valid {policy.invoiceExpiryHours} h, paid after {policy.confirmationsBeforeShipment} confirmations.</p>
                 <div class="row">
                   <div class="field"><label>Shipping ({o.currency || CURRENCY}) to {o.buyer_country}</label><input type="text" name="shipping" value={centsToInput(shipDefault)} inputmode="decimal" required /></div>
-                  <div class="field"><label>&nbsp;</label><label class="check" style="height:36px;align-items:center"><input type="checkbox" name="email" value="1" checked /> Email it to {o.buyer_email}</label></div>
+                  {o.buyer_email ? <div class="field"><label>&nbsp;</label><label class="check" style="height:36px;align-items:center"><input type="checkbox" name="email" value="1" checked /> Email it to {o.buyer_email}</label></div> : null}
                 </div>
                 <button class="btn btn-primary" type="submit">{o.status === 'reserved' && paymentPolicy.autoInvoice === false ? `Approve and create ${app.short} invoice` : `Create ${app.short} invoice`}</button>
               </form>
@@ -533,7 +533,7 @@ r.get('/:id', async (c) => {
               </form>
             ) : null}
 
-            {o.status === 'reserved' && !o.btcpay_invoice_id && !o.pii_erased_at ? (
+            {o.status === 'reserved' && !o.btcpay_invoice_id && !o.pii_erased_at && o.buyer_email ? (
               <form method="post" action={`/admin/orders/${o.id}/decline`} class="card-section" data-confirm="Decline this order? It is cancelled, its stock goes back on sale, and the buyer is emailed.">
                 <h3 class="mb-4">Decline this order</h3>
                 <p class="muted">Cancels the request and emails {o.buyer_email}. Nothing was charged, so there is nothing to refund.</p>
@@ -614,9 +614,9 @@ r.get('/:id', async (c) => {
           {o.ack_optional ? <div class="card"><span class="badge b-info plain">Optional box ticked at checkout</span><p class="muted" style="margin:8px 0 0">“{OPTIONAL_ACK || 'Optional confirmation'}”</p></div> : null}
           <div class="card">
             <h2 class="mb-8">Customer</h2>
-            {o.pii_erased_at ? <div class="fw-6">Erased buyer</div> : <a href={`/admin/customers/view?k=${o.buyer_email_idx ?? ""}`} style="font-weight:600">{o.buyer_name}</a>}
+            {o.pii_erased_at ? <div class="fw-6">Erased buyer</div> : !o.buyer_email_idx && o.channel === 'pos' ? <div class="fw-6">Counter sale, no customer details</div> : <a href={`/admin/customers/view?k=${o.buyer_email_idx ?? ""}`} style="font-weight:600">{o.buyer_name || (o.channel === 'pos' ? 'Counter sale' : '')}</a>}
             <div class="muted">{prior?.n ?? 0} paid order{prior?.n === 1 ? '' : 's'} · {account ? (account.email_verified_at ? 'has account' : 'account (unverified)') : 'no account'}</div>
-            <div class="card-section"><h3 class="mb-4">Contact</h3>{o.pii_erased_at ? <span class="muted">Erased</span> : <a href={`mailto:${o.buyer_email}`}>{o.buyer_email}</a>}{!o.pii_erased_at && o.shipping_erased_at ? <div class="hint">Kept until {fmtDate(o.shipping_erased_at + retentionPolicy(s).contactAfterCloseDays * 86_400_000, false)} so you can contact the buyer, then erased.</div> : null}</div>
+            <div class="card-section"><h3 class="mb-4">Contact</h3>{o.pii_erased_at ? <span class="muted">Erased</span> : o.buyer_email ? <a href={`mailto:${o.buyer_email}`}>{o.buyer_email}</a> : <span class="muted">None given</span>}{!o.pii_erased_at && o.shipping_erased_at ? <div class="hint">Kept until {fmtDate(o.shipping_erased_at + retentionPolicy(s).contactAfterCloseDays * 86_400_000, false)} so you can contact the buyer, then erased.</div> : null}</div>
             {pickup ? (
               <div class="card-section">
                 <h3 class="mb-4">Pickup</h3>
@@ -627,7 +627,7 @@ r.get('/:id', async (c) => {
                 <p class="hint">The buyer sees the address and the pickup code only once the order is paid.</p>
                 {!o.pii_erased_at && !o.shipping_erased_at ? <div class="spread mt-8"><span>{o.buyer_name}{o.buyer_phone ? <span class="muted"> · {o.buyer_phone}</span> : null}</span><a href={`/admin/orders/${o.id}/address`} style="font-size:13px">Edit</a></div> : <p class="muted">Erased {fmtDate((o.shipping_erased_at ?? o.pii_erased_at)!, false)}</p>}
               </div>
-            ) : (
+            ) : o.channel === 'pos' ? null : (
               <div class="card-section">
                 <div class="spread mb-4"><h3>{o.shipping_kind === 'locker' ? 'Locker or parcel shop' : 'Shipping address'}</h3>{!o.pii_erased_at && !o.shipping_erased_at ? <a href={`/admin/orders/${o.id}/address`} style="font-size:13px">Edit</a> : null}</div>
                 {o.pii_erased_at || o.shipping_erased_at ? <p class="muted">Erased {fmtDate((o.shipping_erased_at ?? o.pii_erased_at)!, false)}</p> : o.shipping_kind === 'locker' ? (
@@ -970,6 +970,7 @@ r.post('/:id/address', async (c) => {
   const name = str(f.name, 200), country = str(f.country, 80);
   if (!name || !country) { flash(c, 'err', 'Name and country are required.'); return c.redirect(`/admin/orders/${o.id}/address`, 303); }
   if (o.pii_erased_at) { flash(c, 'err', 'This order\'s details were erased.'); return back(c, o.id); }
+  if (o.channel === 'pos') { flash(c, 'err', 'A counter sale has no address.'); return back(c, o.id); }
   const street = o.shipping_kind !== 'pickup' && o.shipping_kind !== 'locker'; // pickup and locker orders keep no street address
   const { pii, idx } = await sealOrderPii(o.id, {
     name, email: o.buyer_email, phone: str(f.phone, 40) || null, address: street ? str(f.address, 300) || null : null,

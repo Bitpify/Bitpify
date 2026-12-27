@@ -940,4 +940,9 @@ export const es: Record<string, string> = {
   "On backorder: {n}, ships by {date}": "Pendiente de reposición: {n}, envío antes del {date}",
   "{n} on backorder, ships by {date}": "{n} pendientes de reposición, envío antes del {date}",
   "Some items are now on backorder. Check the ship date in your order, then send again.": "Algunos artículos están ahora pendientes de reposición. Compruebe la fecha de envío en su pedido y vuelva a enviarlo.",
+  "Handed over": "Entregado en mano",
+  "Order {order} is paid. You bought it in person, so nothing ships.": "El pedido {order} está pagado. Lo compraste en persona, así que no se envía nada.",
+  "Your receipt from {store}": "Tu recibo de {store}",
+  "Paid in Bitcoin": "Pagado en bitcoin",
+  "Bought in person: nothing ships.": "Comprado en persona: no se envía nada.",
 };
