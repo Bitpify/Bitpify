@@ -11,22 +11,26 @@
  * - the carrier's id is saved as soon as it answers, before the parcel is put on the order, so nothing after that
  *   can lose it.
  *
- * No buyer data and no label file is stored. Carrier messages can repeat what was sent, so they go to the person who
+ * No buyer data is stored with a label. The one exception is the file of a carrier that gives it only once: it is kept
+ * sealed for a while (files.ts). A label from a carrier's test environment never touches the order. Carrier messages can repeat what was sent, so they go to the person who
  * pressed the button and never into the order's log.
  */
 import type { OrderLine, OrderView, Settings } from '../../types';
+import { countryCode } from '../../core/countries';
 import { planParcel, shippedQuantities, type Parcel } from '../../core/shipments';
 import { emitWebhook } from '../webhooks';
 import { orderShippedEmail, sendMail } from '../mail';
 import { addEvent, getLines, getOrder, orderLink, updateMeta } from '../orders';
 import { hasLiveTracking, refreshTracking } from '../tracking';
+import { buildCustoms, needsCustoms, type CustomsInput } from './customs';
+import { keepFiles, keptFile, LABEL_FILE_DAYS } from './files';
 import { carrierApi } from './index';
-import { CarrierRefused, type CarrierCtx, type LabelRequest, type LabelResult } from './types';
+import { CarrierRefused, type CarrierCtx, type LabelDoc, type LabelRequest, type LabelResult } from './types';
 
 export type LabelStatus = 'creating' | 'unknown' | 'waiting' | 'created' | 'cancelling' | 'cancelled' | 'failed';
 export interface LabelRow {
   id: number; order_id: string; form_key: string; carrier: string; service: string; status: LabelStatus; carrier_ref: string; tracking_number: string;
-  cost_cents: number | null; currency: string; weight_g: number; items: string; parcels_before: number; notify: number; shipment_id: number | null; created_at: number; updated_at: number; created_by: string;
+  cost_cents: number | null; currency: string; weight_g: number; items: string; parcels_before: number; notify: number; shipment_id: number | null; test: number; created_at: number; updated_at: number; created_by: string;
 }
 type Wait = { waitUntil(p: Promise<unknown>): void };
 type Done = { ok: true; message: string } | { ok: false; message: string };
@@ -52,34 +56,53 @@ export async function labelOpen(db: D1Database, orderId: string): Promise<boolea
 export const parcelLines = (lines: OrderLine[]) => (lines.some((l) => !l.digital) ? lines.filter((l) => !l.digital) : lines);
 
 export interface NewLabel {
-  order: OrderView; formKey: string; carrier: string; request: Omit<LabelRequest, 'labelId' | 'reference'>;
+  order: OrderView; formKey: string; carrier: string; request: Omit<LabelRequest, 'labelId' | 'reference' | 'customs'>;
+  /** For a parcel that crosses a customs border, with a worldwide carrier. */
+  customs?: CustomsInput;
   /** Items of a partial parcel; null = everything that is left. */
   want: Record<string, number> | null;
   notify: boolean; by: string;
 }
 
 /** Asks the carrier for a label and puts the parcel on the order. Safe to send twice: the second one buys nothing. */
-export async function buyLabel(carrier: CarrierCtx, s: Settings, n: NewLabel, wait: Wait | null): Promise<Done> {
-  const db = carrier.env.DB;
+export async function buyLabel(ctx: CarrierCtx, s: Settings, n: NewLabel, wait: Wait | null): Promise<Done> {
+  const db = ctx.env.DB;
   const api = carrierApi(n.carrier);
+  const test = !!api?.testMode?.(ctx.settings);
+  const carrier: CarrierCtx = { ...ctx, test };
   if (!api?.createLabel || api.missing(carrier)) return { ok: false, message: api?.missing(carrier) ?? 'This carrier can’t make labels.' };
   const o = n.order;
   if (o.status !== 'paid') return { ok: false, message: 'Only paid orders can be shipped.' };
   // Counted before the plan is made; the claim checks that no parcel was added since.
   const before = (await db.prepare('SELECT COUNT(*) AS n FROM order_shipments WHERE order_id = ?1').bind(o.id).first<{ n: number }>())!.n;
-  const plan = planParcel(parcelLines(await getLines(db, o.id)), await shippedQuantities(db, o.id), n.want);
+  const lines = parcelLines(await getLines(db, o.id));
+  const plan = planParcel(lines, await shippedQuantities(db, o.id), n.want);
   if (!plan.ok) return { ok: false, message: plan.error };
+  let request: Omit<LabelRequest, 'labelId' | 'reference'> = n.request;
+  if (!api.country) {
+    // The country is the order's, never the form's: the parcel goes where the buyer's shipping and VAT were worked out for.
+    const country = countryCode(o.buyer_country ?? '');
+    if (!country) return { ok: false, message: 'This order has no country a carrier can ship to.' };
+    const { sender, parcel } = ctx.settings;
+    request = { ...request, to: { ...request.to, country }, customs: null };
+    if (needsCustoms(sender, { country, postalCode: request.to.postalCode })) {
+      const input = n.customs ?? { reason: 'sale', dutiesBy: 'buyer', lines: {} };
+      const papers = await buildCustoms(db, { order: o, lines, parcel: plan.parcel, input: { ...input, dutiesBy: api.dutiesByShopOnly ? 'shop' : input.dutiesBy }, itemWeightG: parcel.itemWeightG, parcelWeightG: request.parcel.weightG });
+      if (!papers.ok) return { ok: false, message: papers.error };
+      request.customs = papers.customs;
+    }
+  }
   const at = Date.now();
   // The previous attempt's Worker died: what it did is unknown, and someone has to look.
   await db.prepare("UPDATE shipping_labels SET status = 'unknown', updated_at = ?2 WHERE order_id = ?1 AND status = 'creating' AND updated_at < ?3").bind(o.id, at, at - STALE_MS).run();
   const claim = await db.prepare(
-    `INSERT INTO shipping_labels (order_id, form_key, carrier, service, status, currency, weight_g, items, parcels_before, notify, created_at, updated_at, created_by)
-     SELECT ?1, ?2, ?3, ?4, 'creating', ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11
+    `INSERT INTO shipping_labels (order_id, form_key, carrier, service, status, currency, weight_g, items, parcels_before, notify, created_at, updated_at, created_by, test)
+     SELECT ?1, ?2, ?3, ?4, 'creating', ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11, ?12
       WHERE EXISTS (SELECT 1 FROM orders WHERE id = ?1 AND status = 'paid' AND shipping_kind <> 'pickup')
         AND NOT EXISTS (SELECT 1 FROM order_edits WHERE order_id = ?1 AND status = 'pending')
         AND (SELECT COUNT(*) FROM order_shipments WHERE order_id = ?1) = ?8
      ON CONFLICT DO NOTHING`,
-  ).bind(o.id, n.formKey, api.id, n.request.service, api.currency, n.request.parcel.weightG, JSON.stringify(plan.parcel), before, n.notify ? 1 : 0, at, n.by).run();
+  ).bind(o.id, n.formKey, api.id, n.request.service, api.currency, n.request.parcel.weightG, JSON.stringify(plan.parcel), before, n.notify && !test ? 1 : 0, at, n.by, test ? 1 : 0).run();
   if (claim.meta.changes !== 1) {
     const twin = await db.prepare('SELECT status FROM shipping_labels WHERE form_key = ?1').bind(n.formKey).first<{ status: LabelStatus }>();
     if (twin) return { ok: false, message: twin.status === 'failed' ? 'That form was already sent, and the carrier refused it. Fill it in again.' : 'That form was already sent. Nothing was bought twice.' };
@@ -89,7 +112,7 @@ export async function buyLabel(carrier: CarrierCtx, s: Settings, n: NewLabel, wa
 
   let made: LabelResult;
   try {
-    made = await api.createLabel(carrier, { ...n.request, labelId: id, reference: labelReference(o.id, id) });
+    made = await api.createLabel(carrier, { ...request, labelId: id, reference: labelReference(o.id, id) });
   } catch (e) {
     const refused = e instanceof CarrierRefused;
     await db.prepare("UPDATE shipping_labels SET status = ?2, updated_at = ?3 WHERE id = ?1 AND status = 'creating'").bind(id, refused ? 'failed' : 'unknown', Date.now()).run();
@@ -97,14 +120,16 @@ export async function buyLabel(carrier: CarrierCtx, s: Settings, n: NewLabel, wa
     return { ok: false, message: refused ? (e as Error).message : `${e instanceof Error && e.message ? e.message : api.name} The label may exist all the same: look for it on this page before you make another.` };
   }
   await saveAnswer(db, id, made);
-  await addEvent(db, o.id, 'fulfillment', `Label ${id} made with ${api.name}`, n.by);
+  await addEvent(db, o.id, 'fulfillment', `${test ? 'Test label' : 'Label'} ${id} made with ${api.name}`, n.by);
   return finishLabel(carrier, s, o.id, id, wait);
 }
 
 /** Keeps what the carrier answered. A label that staff closed meanwhile stays closed, but its id at the carrier is kept. */
 async function saveAnswer(db: D1Database, id: number, r: LabelResult) {
-  await db.prepare("UPDATE shipping_labels SET status = CASE WHEN status IN ('creating', 'unknown') THEN 'waiting' ELSE status END, carrier_ref = ?2, tracking_number = ?3, cost_cents = COALESCE(?4, cost_cents), updated_at = ?5 WHERE id = ?1")
-    .bind(id, r.ref, r.tracking, r.costCents, Date.now()).run();
+  await db.prepare("UPDATE shipping_labels SET status = CASE WHEN status IN ('creating', 'unknown') THEN 'waiting' ELSE status END, carrier_ref = ?2, tracking_number = ?3, cost_cents = COALESCE(?4, cost_cents), currency = COALESCE(?6, currency), updated_at = ?5 WHERE id = ?1")
+    .bind(id, r.ref, r.tracking, r.costCents, Date.now(), r.currency ?? null).run();
+  // After the id: a file that can't be kept must not lose the label. finishLabel notices when it is missing.
+  if (r.files?.length) await keepFiles(db, id, r.files).catch((e) => console.error('label file not kept', id, e instanceof Error ? e.name : 'Error'));
 }
 
 /**
@@ -117,6 +142,13 @@ export async function finishLabel(carrier: CarrierCtx, s: Settings, orderId: str
   if (!l || l.status !== 'waiting') return l?.status === 'created' ? { ok: true, message: 'The label is on the order.' } : { ok: false, message: 'This label can’t be added to the order.' };
   const api = carrierApi(l.carrier)!;
   if (!l.tracking_number) return { ok: true, message: `${api.name} made the label. Its tracking number isn’t ready yet: use “Check again” in a minute.` };
+  if (api.fileOnce && !(await db.prepare("SELECT 1 FROM shipping_label_files WHERE label_id = ?1 AND kind = 'label'").bind(id).first())) {
+    return { ok: false, message: `${api.name} made this label, but its file is lost, and ${api.name} gives it only once. ${api.cancelLabel ? 'Cancel' : 'Close'} this label and make a new one.` };
+  }
+  if (l.test) {
+    await db.prepare("UPDATE shipping_labels SET status = 'created', updated_at = ?2 WHERE id = ?1 AND status = 'waiting'").bind(id, Date.now()).run();
+    return { ok: true, message: `Test label made. ${api.name} is in test mode, so the order stays unshipped and the buyer gets no email.` };
+  }
   const items = JSON.parse(l.items) as Parcel[];
   const lines = parcelLines(await getLines(db, orderId));
   const plan = planParcel(lines, await shippedQuantities(db, orderId), Object.fromEntries(items.map((i) => [i.slug, i.quantity])));
@@ -165,9 +197,10 @@ export async function finishLabel(carrier: CarrierCtx, s: Settings, orderId: str
 }
 
 /** "Check again" on an unfinished label: reads it at the carrier, or looks for the one whose answer was lost. */
-export async function recoverLabel(carrier: CarrierCtx, s: Settings, orderId: string, id: number, number: string, wait: Wait | null): Promise<Done> {
-  const db = carrier.env.DB;
+export async function recoverLabel(ctx: CarrierCtx, s: Settings, orderId: string, id: number, number: string, wait: Wait | null): Promise<Done> {
+  const db = ctx.env.DB;
   const l = await labelOf(db, orderId, id);
+  const carrier: CarrierCtx = { ...ctx, test: !!l?.test };
   const api = l ? carrierApi(l.carrier) : null;
   if (!l || !api || !(l.status === 'unknown' || l.status === 'waiting' || (l.status === 'creating' && isStale(l)))) return { ok: false, message: 'There is nothing to check on this label.' };
   try {
@@ -210,17 +243,19 @@ async function removeFromOrder(db: D1Database, l: LabelRow, from: LabelStatus, b
     db.prepare(`UPDATE shipping_labels SET status = 'cancelled', shipment_id = CASE WHEN ${MOVABLE} THEN NULL ELSE shipment_id END, updated_at = ?4 WHERE id = ?1 AND status = ?2`).bind(l.id, from, l.order_id, at),
   ]);
   if (res[4].meta.changes !== 1) return null;
+  await db.prepare('DELETE FROM shipping_label_files WHERE label_id = ?1').bind(l.id).run();
   const kept = l.shipment_id !== null && res[3].meta.changes === 0;
   await addEvent(db, l.order_id, 'fulfillment', `${what}${kept ? '. Its parcel stays on the order' : ''}`, by);
   return kept ? 'kept' : 'removed';
 }
 const KEPT = 'The order and its parcel stay as they are, because it was delivered, returned or erased.';
 
-export async function cancelLabel(carrier: CarrierCtx, orderId: string, id: number, by: string): Promise<Done> {
-  const db = carrier.env.DB;
+export async function cancelLabel(ctx: CarrierCtx, orderId: string, id: number, by: string): Promise<Done> {
+  const db = ctx.env.DB;
   const l = await labelOf(db, orderId, id);
+  const carrier: CarrierCtx = { ...ctx, test: !!l?.test };
   const api = l ? carrierApi(l.carrier) : null;
-  if (!l || !api?.cancelLabel || !l.carrier_ref || !(l.status === 'created' || l.status === 'waiting' || isStale(l))) return { ok: false, message: 'This label can’t be cancelled.' };
+  if (!l || !api?.cancelLabel || !l.carrier_ref || !(l.status === 'created' || l.status === 'waiting' || isStale(l))) return { ok: false, message: api?.noCancel ?? 'This label can’t be cancelled.' };
   // Claimed, so two clicks ask the carrier once. OR IGNORE: another unfinished label of this order holds the place.
   const claim = await db.prepare("UPDATE OR IGNORE shipping_labels SET status = 'cancelling', updated_at = ?3 WHERE id = ?1 AND status = ?2 AND updated_at = ?4").bind(id, l.status, Date.now(), l.updated_at).run();
   if (claim.meta.changes !== 1) return { ok: false, message: 'This label is already being worked on, or another label of this order is unfinished.' };
@@ -244,9 +279,15 @@ export async function dropLabel(db: D1Database, orderId: string, id: number, by:
   return ok ? { ok: true, message: `Label closed. Nothing was sent to the carrier.${ok === 'kept' ? ` ${KEPT}` : ''}` } : { ok: false, message: 'This label changed meanwhile. Check it again.' };
 }
 
-/** The file to print, from the carrier each time it is asked for. */
-export async function labelFile(carrier: CarrierCtx, l: LabelRow): Promise<Uint8Array> {
+/** The file to print: from the carrier each time it is asked for, or the one kept because the carrier gives it once. */
+export async function labelFile(ctx: CarrierCtx, l: LabelRow, kind: LabelDoc['kind'] = 'label'): Promise<LabelDoc> {
   const api = carrierApi(l.carrier);
-  if (!api?.getLabelFile || !l.carrier_ref || l.status === 'cancelled') throw new CarrierRefused('This label has no file.');
-  return api.getLabelFile(carrier, l.carrier_ref);
+  if (!l.carrier_ref || l.status === 'cancelled') throw new CarrierRefused('This label has no file.');
+  let why: unknown = null;
+  if (kind === 'label' && api?.getLabelFile) {
+    try { return { kind, mime: 'application/pdf', bytes: await api.getLabelFile({ ...ctx, test: !!l.test }, l.carrier_ref) }; } catch (e) { why = e; }
+  }
+  const kept = await keptFile(ctx.env.DB, l.id, kind);
+  if (kept) return kept;
+  throw why ?? new CarrierRefused(`This file is not here any more. The shop keeps it for ${LABEL_FILE_DAYS} days, and not after the order's details are erased.`);
 }

@@ -207,7 +207,7 @@ api.post('/discounts/preview', async (c) => {
   const want = Number.isInteger(body?.shippingRate) ? body.shippingRate : null;
   const zones = country.trim() && !digitalOnly ? await withLiveRates({
     db: c.env.DB, env: c.env, zones: await shippingZones(c.env.DB, c.var.settings), settings: c.var.settings.carrier_settings, country,
-    city: typeof body?.city === 'string' ? body.city.slice(0, 80) : '', products, lines,
+    city: typeof body?.city === 'string' ? body.city.slice(0, 80) : '', postalCode: typeof body?.postalCode === 'string' ? body.postalCode.slice(0, 20) : '', products, lines,
     mayAsk: async () => (await claimIpSlot(c.env.DB, await ipKey(c, 'carrier'), CARRIER_ASKS_PER_10_MIN, Date.now(), 10 * 60_000)) !== null,
   }) : null;
   const picked = await pickDiscounts(c.env.DB, products, lines, codes, null, (goodsCents) =>

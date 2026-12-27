@@ -496,7 +496,7 @@ export async function placeOrder(input: {
   const [savedZones, taxSettings] = await Promise.all([loadZones(db), loadSettings(db)]);
   // Rates priced by a carrier get its price here, the same way the checkout preview does (lib/parcels/rates.ts).
   const zones = digitalOnly ? savedZones : await withLiveRates({
-    db, env: input.env as unknown as Env, zones: savedZones, settings: taxSettings.carrier_settings, country: parsed.buyerCountry, city: parsed.buyerCity ?? "",
+    db, env: input.env as unknown as Env, zones: savedZones, settings: taxSettings.carrier_settings, country: parsed.buyerCountry, city: parsed.buyerCity ?? "", postalCode: parsed.buyerPostalCode ?? "",
     products: products.values(), lines: parsed.lines, fetchImpl: input.fetchImpl,
   });
 

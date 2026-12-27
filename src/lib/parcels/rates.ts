@@ -10,8 +10,8 @@
  * the one the buyer saw; the browser also sends that price back, and the order is refused when it is no longer it.
  *
  * Code that doesn't call this (subscription renewals, staff orders, exchanges) sees the rate's own price, the one the
- * shop entered for when the carrier doesn't answer. So does every rate whose carrier is off, not set up, in another
- * currency or in another country.
+ * shop entered for when the carrier doesn't answer. So does every rate whose carrier is off, not set up, in its test
+ * environment, answering in another currency, or in another country.
  */
 import type { Env } from '../../types';
 import { chosenPrice, CURRENCY, resolveKey, splitKey, type Product } from '../../core/catalog';
@@ -61,6 +61,7 @@ export interface LiveQuestion {
   settings: string;
   country: string;
   city: string;
+  postalCode?: string;
   products: Iterable<Product>;
   lines: { slug: string; quantity: number; amount?: number }[];
   fetchImpl?: typeof fetch;
@@ -80,6 +81,7 @@ export async function withLiveRates(q: LiveQuestion): Promise<Zone[]> {
   const ctx: CarrierCtx = { env: q.env, settings, fetchImpl: q.fetchImpl ?? fetch, timeoutMs: q.timeoutMs ?? QUOTE_TIMEOUT_MS };
   const parcel = parcelOf(q.products, q.lines, settings);
   const { lengthCm, widthCm, heightCm } = settings.parcel;
+  const currency = q.currency ?? CURRENCY;
   let asked: Promise<boolean> | null = null;
   const mayAsk = () => (asked ??= q.mayAsk ? q.mayAsk() : Promise.resolve(true));
 
@@ -87,11 +89,19 @@ export async function withLiveRates(q: LiveQuestion): Promise<Zone[]> {
     if (!r.live) return r;
     const api = carrierApi(r.live.carrier);
     const service = serviceOf(api, r.live.service);
-    if (!api?.quote || !service || service.rateKind !== r.kind || api.currency !== (q.currency ?? CURRENCY) || api.country !== code || api.missing(ctx)) return r;
+    if (!api?.quote || !service || service.rateKind !== r.kind || (api.currency && api.currency !== currency) || !code || (api.country && api.country !== code) || api.missing(ctx) || api.testMode?.(settings)) return r;
+    const worldwide = !api.country;
     const city = api.priceNeedsCity ? cityKey(q.city) : '';
     if (api.priceNeedsCity && !city) return r;
-    const cents = await price(q.db, [api.id, service.id, city, parcel, lengthCm, widthCm, heightCm, settings.novaPoshta.cityRef, settings.inpost.organization], mayAsk, () =>
-      withDeadline(api.quote!(ctx, { service: service.id, parcel: { weightG: parcel.weightG, lengthCm, widthCm, heightCm }, city: q.city, valueCents: parcel.valueCents }), q.timeoutMs ?? QUOTE_TIMEOUT_MS));
+    const postalCode = worldwide ? (q.postalCode ?? '').trim().toUpperCase().slice(0, 12) : '';
+    if (worldwide && !postalCode) return r;
+    const where = worldwide ? [code, postalCode, currency, settings.sender.country, settings.sender.postalCode, settings.sender.city, settings.sender.state, ...(api.priceKey?.(settings) ?? [])] : [];
+    const cents = await price(q.db, [api.id, service.id, city, parcel, lengthCm, widthCm, heightCm, settings.novaPoshta.cityRef, settings.inpost.organization, ...where], mayAsk, async () => {
+      const got = await withDeadline(api.quote!(ctx, { service: service.id, parcel: { weightG: parcel.weightG, lengthCm, widthCm, heightCm }, city: q.city, country: code, postalCode, currency, valueCents: parcel.valueCents }), q.timeoutMs ?? QUOTE_TIMEOUT_MS);
+      const p = typeof got === 'number' ? { cents: got, currency: api.currency } : got;
+      // The shop has no exchange rate to go by: a price in another currency is no price.
+      return p.currency === currency ? p.cents : null;
+    });
     return cents === null ? r : { ...r, priceCents: markedUp(cents, r.live) };
   }));
   return q.zones.map((z) => (z === zone ? { ...z, rates } : z));
@@ -106,7 +116,7 @@ async function withDeadline<T>(p: Promise<T>, ms: number): Promise<T> {
 }
 
 /** The kept answer, or a new one. Null = no price: the rate's own price is used. */
-async function price(db: D1Database, question: unknown[], mayAsk: () => Promise<boolean>, ask: () => Promise<number>): Promise<number | null> {
+async function price(db: D1Database, question: unknown[], mayAsk: () => Promise<boolean>, ask: () => Promise<number | null>): Promise<number | null> {
   const key = await quoteKey(question);
   const kept = await db.prepare('SELECT price_cents FROM carrier_quotes WHERE key = ?1 AND expires_at > ?2').bind(key, Date.now()).first<{ price_cents: number | null }>();
   if (kept) return kept.price_cents;

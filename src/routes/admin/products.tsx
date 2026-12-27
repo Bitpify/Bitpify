@@ -43,6 +43,10 @@ import { Amount, Icon, PageHeader, ProductBadge } from '../../views/ui';
 import { TranslateButton } from './translations';
 import { render, who, logActivity } from './common';
 import { TaxClassCard } from './taxSetup';
+import { COUNTRIES } from '../../core/countries';
+import { readyCarriers } from '../../lib/parcels';
+import { productCustoms, setProductCustoms, type ProductCustoms } from '../../lib/parcels/customs';
+import { parseCarrierSettings } from '../../lib/parcels/settings';
 import { productTaxClass, setProductTaxClass } from '../../lib/taxClasses';
 
 /**
@@ -688,6 +692,9 @@ r.get('/:slug', async (c) => {
   if (!p) return c.notFound();
   const locations = await loadLocations(c.env.DB);
   const taxClass = await productTaxClass(c.env.DB, slug);
+  // Only a shop with a worldwide carrier, or with something already saved, sees the customs card.
+  const customs = p.kind === 'digital' ? null : (await productCustoms(c.env.DB, [slug])).get(slug) ?? null;
+  const customsCard = customs && (customs.hsCode || customs.origin || readyCarriers(c.env, parseCarrierSettings(c.var.settings.carrier_settings)).some((x) => !x.country));
   // A card to bundle items only where one is possible: physical, fixed price, no variants or plans, not itself an item.
   const bundleCard = !!p.bundle || (!p.options.length && p.kind === 'physical' && !p.pwyw && !planRows.results.length && !within.length);
   // Every product is read only when there is a picker to fill.
@@ -722,6 +729,7 @@ r.get('/:slug', async (c) => {
           {bundleCard ? <BundleCard p={p} all={all} available={stock ?? 0} /> : null}
           <PurchaseOptionsCard p={p} plans={planRows.results} />
           {p.giftCard ? null : <TaxClassCard slug={p.slug} {...taxClass} />}
+          {customs && customsCard ? <CustomsCard slug={p.slug} v={customs} bundle={!!p.bundle} /> : null}
           <CustomFieldsCard defs={fieldDefs} stored={fieldValues} formId={FORM} />
           <SearchCard p={form} slug={p.slug} />
         </div>
@@ -863,6 +871,27 @@ const PurchaseOptionsCard = ({ p, plans }: { p: Product; plans: (SubPlan & { sub
     ) : <p class="hint">Up to {MAX_PLANS_PER_PRODUCT} plans per product.</p>}
   </section>
 );
+
+const CustomsCard = ({ slug, v, bundle }: { slug: string; v: ProductCustoms; bundle: boolean }) => (
+  <form class="card" method="post" action={`/admin/products/${slug}/customs`} style="margin-top:16px">
+    <h2 class="mb-8">Customs</h2>
+    <p class="muted mt-0">For the customs papers of parcels sent abroad. Not shown in the shop.{bundle ? ' A bundle goes on them as one item, with the code given here.' : ''}</p>
+    <div class="row">
+      <div class="field"><label for="p-hs">HS code</label><input id="p-hs" type="text" name="hs_code" maxlength={20} value={v.hsCode} placeholder="6109.10" autocomplete="off" /><span class="hint">6 to 12 digits. You are responsible for the right code.</span></div>
+      <div class="field"><label for="p-origin">Country of origin</label><select id="p-origin" name="origin_country"><option value="">Not set</option>{COUNTRIES.map((x) => <option value={x.code} selected={x.code === v.origin}>{x.name}</option>)}</select><span class="hint">Where it was made, not where you send it from.</span></div>
+    </div>
+    <button class="btn" type="submit">Save customs details</button>
+  </form>
+);
+
+r.post('/:slug/customs', async (c) => {
+  const slug = c.req.param('slug');
+  const f = await c.req.parseBody();
+  const error = await setProductCustoms(c.env.DB, slug, str(f.hs_code, 20), str(f.origin_country, 2));
+  if (!error) await logActivity(c, `customs details changed: ${slug}`);
+  flash(c, error ? 'err' : 'ok', error ?? 'Customs details saved.');
+  return c.redirect(`/admin/products/${encodeURIComponent(slug)}`, 303);
+});
 
 r.post('/:slug/tax-class', async (c) => {
   const slug = c.req.param('slug');

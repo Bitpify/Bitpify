@@ -888,7 +888,7 @@ function safeUrl(u) {
   function previewDiscount(lines, codes, extra) {
     var seq = ++previewSeq;
     var body = { lines: lines, codes: codes.length ? codes : undefined };
-    if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; if (extra.city) body.city = extra.city; if (extra.tip) body.tip = extra.tip; if (extra.useCredit) body.useCredit = true; if (extra.giftCard) body.giftCard = extra.giftCard; if (extra.business) body.business = extra.business; }
+    if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; if (extra.city) body.city = extra.city; if (extra.postalCode) body.postalCode = extra.postalCode; if (extra.tip) body.tip = extra.tip; if (extra.useCredit) body.useCredit = true; if (extra.giftCard) body.giftCard = extra.giftCard; if (extra.business) body.business = extra.business; }
     return fetch('/api/cms/discounts/preview', {
       method: 'POST',
       credentials: 'same-origin',
@@ -1449,8 +1449,8 @@ function safeUrl(u) {
       var codes = tryCodes || appliedCodes;
       var tip = selectedTip();
       show(document.getElementById('tip-error'), tip === 'bad' ? 'Enter the tip as an amount, like 2.00.' : '');
-      var sentCity = hasLiveRate() ? clean(val('f-city')) : '';
-      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate(), city: sentCity, tip: tip === 'bad' ? null : tip, useCredit: checked('use-credit'), giftCard: tryGift || appliedGift, business: checked('f-business') && clean(val('f-vat')) ? { vatId: clean(val('f-vat')) } : null }).then(function (r) {
+      var sent = hasLiveRate() ? liveAddress() : { city: '', postalCode: '' };
+      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate(), city: sent.city, postalCode: sent.postalCode, tip: tip === 'bad' ? null : tip, useCredit: checked('use-credit'), giftCard: tryGift || appliedGift, business: checked('f-business') && clean(val('f-vat')) ? { vatId: clean(val('f-vat')) } : null }).then(function (r) {
         if (!r) return;
         showBusiness(r);
         if (r.balanceError) show(formError, tr('Store credit and gift cards can’t pay for a gift card. Remove them to send this order.'));
@@ -1463,8 +1463,8 @@ function safeUrl(u) {
         if (r.subtotalCents === undefined) return;
         setDigitalOnly(r.digitalOnly);
         renderShipping(r.shipping);
-        // The first answer says whether a carrier prices the delivery; only then is the city needed, and sent.
-        if (hasLiveRate() && clean(val('f-city')) !== sentCity) return refreshTotals(tryCodes, tryGift);
+        // The first answer says whether a carrier prices the delivery; only then are the city and postal code needed, and sent.
+        if (hasLiveRate() && (liveAddress().city !== sent.city || liveAddress().postalCode !== sent.postalCode)) return refreshTotals(tryCodes, tryGift);
         var on = r.discountCents > 0, ship = r.shippingCents !== null && r.shippingCents !== undefined, tipOn = r.tipCents > 0;
         var creditOn = r.creditCents > 0, giftOn = r.giftCents > 0, paidOn = creditOn || giftOn;
         if (dLines) dLines.hidden = !on && !ship && !tipOn && !paidOn && !(r.tax && r.tax.reverse);
@@ -1512,6 +1512,7 @@ function safeUrl(u) {
       });
     };
     /** True when a delivery price comes from a carrier, which can depend on the city. */
+    function liveAddress() { return { city: clean(val('f-city')), postalCode: clean(val('f-postal')) }; }
     function hasLiveRate() { return !!lastShipping && (lastShipping.rates || []).some(function (x) { return x.live; }); }
     function selectedRate() {
       var el = document.querySelector('#shipping-options input[name="shipping-rate"]:checked');
@@ -1571,8 +1572,10 @@ function safeUrl(u) {
     }
     var countryEl = document.getElementById('f-country');
     if (countryEl) countryEl.addEventListener('change', function () { setError('f-country', ''); refreshTotals(); });
-    var cityEl = document.getElementById('f-city');
-    if (cityEl) cityEl.addEventListener('change', function () { if (hasLiveRate()) refreshTotals(); });
+    ['f-city', 'f-postal'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('change', function () { if (hasLiveRate()) refreshTotals(); });
+    });
     var shipOpts = document.getElementById('shipping-options');
     if (shipOpts) shipOpts.addEventListener('change', function () { show(document.getElementById('shipping-error'), ''); applyKind(); refreshTotals(); });
     var tipBox = document.getElementById('tip-box');

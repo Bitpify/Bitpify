@@ -27,7 +27,7 @@ r.get('/', (c) => {
   const keyLine = (has: boolean, what: string) => (has
     ? <p class="hint">{what} is saved.</p>
     : <Banner tone="warn" title={`${what} is missing.`}>{owner ? <>Paste it under <a href="/admin/settings/notifications#int-keys">Notifications → Integration keys</a> first.</> : 'Ask the owner to paste it under Notifications → Integration keys.'}</Banner>);
-  const other = CARRIER_APIS.filter((x) => x.currency !== CURRENCY);
+  const other = CARRIER_APIS.filter((x) => x.currency && x.currency !== CURRENCY);
   return render(c, 'Carriers', 'settings', (
     <form class="page-narrow" method="post" action={HERE}>
       <PageHeader title="Carriers" back="/admin/settings/shipping" sub="Make shipping labels from a paid order, and let the carrier price a delivery at checkout. The carrier bills your own account with it." />
@@ -127,7 +127,7 @@ r.post('/', async (c) => {
     if (inpost.sending === 'parcel_locker' && !inpost.dropoff) return no('InPost: enter the locker you send from.');
   }
 
-  await saveSettings(c.env.DB, { carrier_settings: JSON.stringify({ parcel, novaPoshta, inpost }) });
+  await saveSettings(c.env.DB, { carrier_settings: JSON.stringify({ ...was, parcel, novaPoshta, inpost }) });
   await logActivity(c, `Parcel carriers changed: ${[novaPoshta.enabled ? 'Nova Poshta' : '', inpost.enabled ? 'InPost' : ''].filter(Boolean).join(', ') || 'none in use'}`);
   flash(c, 'ok', 'Carriers saved.');
   return c.redirect(HERE, 303);

@@ -39,6 +39,7 @@ import { issueGiftCards } from './giftcards';
 import { digitalBlock, onPaidDigital, revokeAccess } from './digital';
 import { htmlCacheBump } from '../core/htmlCacheVersion';
 import { pickupFor } from './pickup';
+import { dropFilesOfOrder } from './parcels/files';
 import { emailReceipt, handOver } from './posPaid';
 // The cycle (orderEdits imports this file) is safe: only called inside a request.
 import { applyChangeInvoice, changeByInvoice, pendingChange } from './orderEdits';
@@ -627,7 +628,7 @@ export async function erasePii(db: D1Database, orderId: string, author: string, 
     );
   }
   if (email) stmts.push(db.prepare("UPDATE cms_order_events SET message = replace(message, ?1, '[erased]') WHERE order_id = ?2").bind(email, orderId));
-  stmts.push(db.prepare("UPDATE return_requests SET note = '' WHERE order_id = ?1").bind(orderId));
+  stmts.push(db.prepare("UPDATE return_requests SET note = '' WHERE order_id = ?1").bind(orderId), dropFilesOfOrder(db, orderId));
   stmts.push(
     db.prepare(
       `UPDATE orders SET buyer_name = '[erased]', buyer_email = '[erased]', buyer_address = NULL, buyer_city = NULL,
@@ -676,7 +677,7 @@ export async function eraseShippingDetails(db: D1Database, orderId: string, auth
          buyer_note = NULL, pickup_code_idx = NULL, updated_at = ?1 WHERE id = ?2`,
     ).bind(new Date(t).toISOString(), orderId));
   }
-  stmts.push(db.prepare("UPDATE return_requests SET note = '' WHERE order_id = ?1").bind(orderId));
+  stmts.push(db.prepare("UPDATE return_requests SET note = '' WHERE order_id = ?1").bind(orderId), dropFilesOfOrder(db, orderId));
   await db.batch(stmts);
   await updateMeta(db, orderId, { shipping_erased_at: t });
   const kept = keepDays > 0 ? `; name and email kept ${keepDays} days so you can contact the buyer` : '';

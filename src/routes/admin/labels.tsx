@@ -11,6 +11,7 @@ import { countryCode } from '../../core/countries';
 import { lineStockText, orderStockAt } from '../../core/locations';
 import { remaining, shippedQuantities } from '../../core/shipments';
 import { carrierApi, readyCarriers, serviceOf } from '../../lib/parcels';
+import { keptKinds } from '../../lib/parcels/files';
 import { buyLabel, cancelLabel, dropLabel, isStale, labelFile, labelOf, labelReference, labelsOf, parcelLines, recoverLabel, type LabelRow, type LabelStatus } from '../../lib/parcels/labels';
 import { inParcelRange, PARCEL_RANGES, parseCarrierSettings } from '../../lib/parcels/settings';
 import type { CarrierApi, CarrierCtx, CarrierService, LockerSize } from '../../lib/parcels/types';
@@ -29,15 +30,18 @@ const waiter = (c: Context<AppEnv>) => { try { return c.executionCtx; } catch { 
 /** Carriers that are set up and deliver in the buyer's country. */
 const carriersFor = (c: Context<AppEnv>, o: OrderView): CarrierApi[] =>
   o.status !== 'paid' || o.shipping_kind === 'pickup' || o.pii_erased_at ? []
-    : readyCarriers(c.env, parseCarrierSettings(c.var.settings.carrier_settings)).filter((x) => x.createLabel && x.country === countryCode(o.buyer_country ?? ''));
+    : readyCarriers(c.env, parseCarrierSettings(c.var.settings.carrier_settings)).filter((x) => x.createLabel && (x.country ? x.country === countryCode(o.buyer_country ?? '') : countryCode(o.buyer_country ?? '')));
 
 const BADGE: Record<LabelStatus, [string, string]> = {
   creating: ['b-info', 'Being made'], unknown: ['b-warn', 'Check needed'], waiting: ['b-info', 'No tracking number yet'], created: ['b-ok', 'Made'],
   cancelling: ['b-info', 'Being cancelled'], cancelled: ['', 'Cancelled'], failed: ['b-bad', 'Refused'],
 };
 
-export type LabelSectionData = { labels: LabelRow[]; carriers: CarrierApi[] };
-export const loadLabels = async (c: Context<AppEnv>, o: OrderView): Promise<LabelSectionData> => ({ labels: await labelsOf(c.env.DB, o.id), carriers: carriersFor(c, o) });
+export type LabelSectionData = { labels: LabelRow[]; carriers: CarrierApi[]; /** Files the shop keeps, as "<label id>:<kind>". */ files: Set<string> };
+export const loadLabels = async (c: Context<AppEnv>, o: OrderView): Promise<LabelSectionData> => {
+  const labels = await labelsOf(c.env.DB, o.id);
+  return { labels, carriers: carriersFor(c, o), files: labels.length ? await keptKinds(c.env.DB, o.id) : new Set() };
+};
 
 /** Part of the order page's item card. Nothing at all for a shop that has set no carrier up. */
 export const LabelSection = ({ o, d, blocked }: { o: OrderView; d: LabelSectionData; /** A change of the items waits for payment. */ blocked: boolean }) => {
@@ -56,22 +60,27 @@ export const LabelSection = ({ o, d, blocked }: { o: OrderView; d: LabelSectionD
         const stale = isStale(l);
         const lost = l.status === 'unknown' || (l.status === 'creating' && stale);
         const [tone, text] = lost ? BADGE.unknown : BADGE[l.status];
+        // A carrier that gives the file once, and that file is gone (lost with the answer, or older than it is kept).
+        const noFile = !!api?.fileOnce && !d.files.has(`${l.id}:label`);
         const made = l.status === 'created' || l.status === 'waiting' || (l.status === 'cancelling' && stale);
         return (
           <div class="parcel-line">
-            <div><span class={`badge ${tone}`}>{text}</span> {name}{serviceOf(api, l.service) ? `, ${serviceOf(api, l.service)!.label.toLowerCase()}` : ''} <span class="mono">{l.tracking_number}</span> <span class="subtle fs-12">label {l.id} · {fmtDate(l.created_at)}{l.cost_cents !== null ? ` · ${centsToInput(l.cost_cents)} ${l.currency}` : ''}</span></div>
+            <div><span class={`badge ${tone}`}>{text}</span> {l.test ? <><span class="badge b-warn">Test, not a real label</span> </> : null}{name}{serviceOf(api, l.service) ? `, ${serviceOf(api, l.service)!.label.toLowerCase()}` : ''} <span class="mono">{l.tracking_number}</span> <span class="subtle fs-12">label {l.id} · {fmtDate(l.created_at)}{l.cost_cents !== null ? ` · ${centsToInput(l.cost_cents)} ${l.currency}` : ''}</span></div>
             {lost ? <p class="muted mt-8">{name} gave no clear answer, so this label may exist. {api?.findNeedsNumber ? <>Open your {name} account and look for a waybill with the client order number <b>{l.id}</b>. If it is there, enter its number here.</> : <>“Check again” looks for the reference <span class="mono">{labelReference(o.id, l.id)}</span>.</>} If it was never made, close it and make a new one.</p> : null}
-            {l.status === 'created' && !l.shipment_id ? <p class="muted mt-8">This label is not on the order. Cancel it if you don't need it.</p> : null}
+            {l.status === 'waiting' && l.tracking_number && noFile ? <p class="muted mt-8">{name} made this label, but its file is lost and {name} gives it only once. {api?.cancelLabel ? 'Cancel' : 'Close'} it and make a new one.</p> : null}
+            {made && !api?.cancelLabel && api?.noCancel ? <p class="muted mt-8">{api.noCancel}</p> : null}
+            {l.status === 'created' && !l.shipment_id && !l.test ? <p class="muted mt-8">This label is not on the order. Cancel it if you don't need it.</p> : null}
             {l.status === 'creating' && !stale ? <p class="muted mt-8">Waiting for {name}. Reload the page in a moment.</p> : null}
             <div class="hstack mt-8">
-              {made && l.tracking_number ? <a class="btn" href={url(l, 'file')} download={`label-${l.tracking_number}.pdf`}>Download label</a> : null}
-              {lost || l.status === 'waiting' ? (
+              {made && l.tracking_number && !noFile ? <a class="btn" href={url(l, 'file')} download>Download label</a> : null}
+              {made && d.files.has(`${l.id}:invoice`) ? <a class="btn" href={url(l, 'invoice')} download>Download customs invoice</a> : null}
+              {lost || (l.status === 'waiting' && !(l.tracking_number && noFile)) ? (
                 <form class="inline hstack" method="post" action={url(l, 'check')}>
                   {lost && api?.findNeedsNumber ? <input type="text" name="number" inputmode="numeric" maxlength={20} aria-label="Waybill number" placeholder="Waybill number" required /> : null}
                   <button class="btn" type="submit">Check again</button>
                 </form>
               ) : null}
-              {made ? <form class="inline" method="post" action={url(l, 'cancel')} data-confirm={`Cancel this label with ${name}? Its parcel is taken off the order and can't use this tracking number.`}><button class="btn btn-critical" type="submit">Cancel label</button></form> : null}
+              {made && api?.cancelLabel ? <form class="inline" method="post" action={url(l, 'cancel')} data-confirm={`Cancel this label with ${name}? ${l.test ? 'It was only a test.' : "Its parcel is taken off the order and can't use this tracking number."}`}><button class="btn btn-critical" type="submit">Cancel label</button></form> : null}
               {lost || made ? <form class="inline" method="post" action={url(l, 'close')} data-confirm={`Close this label here only? ${name} is not told: do this when it was never made, or when you already cancelled it in your account.`}><button class="btn btn-plain" type="submit">Close here only</button></form> : null}
             </div>
           </div>
@@ -226,19 +235,22 @@ r.post('/:id/labels/:label{[0-9]+}/check', act(async (c, orderId, id) => recover
 r.post('/:id/labels/:label{[0-9]+}/cancel', act((c, orderId, id) => cancelLabel(carrierCtx(c), orderId, id, who(c))));
 r.post('/:id/labels/:label{[0-9]+}/close', act((c, orderId, id) => dropLabel(c.env.DB, orderId, id, who(c))));
 
-r.get('/:id/labels/:label{[0-9]+}/file', async (c) => {
-  const orderId = c.req.param('id');
+const download = (kind: 'label' | 'invoice') => async (c: Context<AppEnv>) => {
+  const orderId = c.req.param('id')!;
   const l = await labelOf(c.env.DB, orderId, Number(c.req.param('label')));
   if (!l) return c.notFound();
-  await logAccess(c, 'Downloaded shipping label', orderId);
+  await logAccess(c, kind === 'label' ? 'Downloaded shipping label' : 'Downloaded customs invoice', orderId);
   try {
-    // Fetched each time and never stored: it shows the buyer's name and address.
-    const pdf = await labelFile(carrierCtx(c), l);
-    return new Response(pdf as BodyInit, { headers: { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="label-${l.tracking_number.replace(/[^A-Za-z0-9]/g, '') || l.id}.pdf"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
+    // It shows the buyer's name and address: never cached, and kept by the shop only sealed (lib/parcels/files.ts).
+    const f = await labelFile(carrierCtx(c), l, kind);
+    const name = `${l.test ? 'test-' : ''}${kind}-${l.tracking_number.replace(/[^A-Za-z0-9]/g, '') || l.id}.${f.mime === 'image/gif' ? 'gif' : 'pdf'}`;
+    return new Response(f.bytes as BodyInit, { headers: { 'content-type': f.mime, 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
   } catch (e) {
     flash(c, 'err', e instanceof Error ? e.message : 'The carrier did not answer.');
     return back(c, orderId);
   }
-});
+};
+r.get('/:id/labels/:label{[0-9]+}/file', download('label'));
+r.get('/:id/labels/:label{[0-9]+}/invoice', download('invoice'));
 
 export default r;

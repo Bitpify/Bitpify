@@ -6,6 +6,12 @@
  * carrier up. It holds the shop's own sender details, never a buyer's and never a key (lib/secrets.ts holds those).
  */
 export interface CarrierSettings {
+  /** The address worldwide carriers collect from and print on the label. Country and state are codes. */
+  sender: { company: string; name: string; phone: string; email: string; line1: string; line2: string; city: string; state: string; postalCode: string; country: string };
+  /** `test`: the carrier's test environment, whose labels are not real. */
+  fedex: { enabled: boolean; test: boolean; account: string; handover: 'dropoff' | 'pickup'; format: 'label' | 'a4' };
+  ups: { enabled: boolean; test: boolean; account: string };
+  dhlExpress: { enabled: boolean; test: boolean; account: string; format: 'label' | 'a4' };
   parcel: { itemWeightG: number; lengthCm: number; widthCm: number; heightCm: number; description: string };
   novaPoshta: {
     enabled: boolean; city: string; region: string; branch: string; phone: string; senderName: string; payment: 'Cash' | 'NonCash'; format: 'a4' | '100x100';
@@ -20,6 +26,10 @@ export interface CarrierSettings {
 }
 
 export const CARRIER_DEFAULTS: CarrierSettings = {
+  sender: { company: '', name: '', phone: '', email: '', line1: '', line2: '', city: '', state: '', postalCode: '', country: '' },
+  fedex: { enabled: false, test: false, account: '', handover: 'dropoff', format: 'label' },
+  ups: { enabled: false, test: false, account: '' },
+  dhlExpress: { enabled: false, test: false, account: '', format: 'label' },
   parcel: { itemWeightG: 500, lengthCm: 20, widthCm: 15, heightCm: 8, description: '' },
   novaPoshta: { enabled: false, city: '', region: '', branch: '', phone: '', senderName: '', payment: 'Cash', format: '100x100', cityRef: '', branchRef: '', branchText: '', senderRef: '', senderText: '', contactRef: '', contactText: '' },
   inpost: { enabled: false, organization: '', company: '', email: '', phone: '', street: '', building: '', city: '', postalCode: '', quoteLocker: '', sending: '', dropoff: '', format: 'A6' },
@@ -30,7 +40,7 @@ export function parseCarrierSettings(raw: string | null | undefined): CarrierSet
   let v: any = {};
   try { v = raw ? JSON.parse(raw) : {}; } catch { /* unreadable: the defaults, everything off */ }
   const pick = <T extends object>(d: T, x: any): T => Object.fromEntries(Object.entries(d).map(([k, def]) => [k, typeof x?.[k] === typeof def ? x[k] : def])) as T;
-  return { parcel: pick(CARRIER_DEFAULTS.parcel, v?.parcel), novaPoshta: pick(CARRIER_DEFAULTS.novaPoshta, v?.novaPoshta), inpost: pick(CARRIER_DEFAULTS.inpost, v?.inpost) };
+  return Object.fromEntries(Object.entries(CARRIER_DEFAULTS).map(([k, d]) => [k, pick(d, v?.[k])])) as unknown as CarrierSettings;
 }
 
 /** Whole numbers inside what a parcel can be. */

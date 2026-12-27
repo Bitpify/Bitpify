@@ -313,7 +313,7 @@ test("the file comes from the carrier each time, only as a PDF; the key never sh
   const [l] = await labelsOf(db as never, id);
   const path = `GET /orders/printMarking100x100/orders[]/${l.carrier_ref}/type/pdf/apiKey/${KEY}/zebra`;
   on[path] = () => new Response(PDF, { headers: { "content-type": "application/pdf" } });
-  assert.deepEqual(await labelFile(ctx(), l), PDF);
+  assert.deepEqual(await labelFile(ctx(), l), { kind: "label", mime: "application/pdf", bytes: PDF });
   assert.ok(calls.at(-1)!.url.startsWith("https://my.novaposhta.ua/"));
   for (const bad of [() => new Response("<html>sign in</html>"), () => new Response("", { status: 302, headers: { location: "https://evil.example.com/" } }), () => Promise.reject(new Error(calls.at(-1)!.url))]) {
     on[path] = bad as never;
@@ -372,7 +372,7 @@ test("InPost to a locker: made, polled until its number is there, then on the or
     { first_name: "Anna Maria", last_name: "Przykład", email: "label@example.com", phone: "500111222" }, undefined,
   ], "a locker gets no street address");
   on["GET /v1/shipments/9001/label"] = () => new Response(PDF);
-  assert.deepEqual(await labelFile(ctx(), l), PDF);
+  assert.deepEqual((await labelFile(ctx(), l)).bytes, PDF);
   assert.ok(calls.at(-1)!.url.endsWith("?format=pdf&type=A6"));
 });
 

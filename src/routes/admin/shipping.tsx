@@ -62,7 +62,7 @@ r.get('/', async (c) => {
         <h2 class="mb-4">Carriers you ship with</h2>
         <p class="muted mt-0">{shipChoices(c.var.settings).slice(0, -1).map((x) => x.name).join(', ') || 'None'}</p>
         <p class="m-0"><a class="btn" href="/admin/settings/shipping/carrier-list">Choose carriers</a></p>
-        <p class="muted mb-0">Labels and live prices from Nova Poshta or InPost: <a href="/admin/settings/shipping/carriers">set up carriers</a>.</p>
+        <p class="muted mb-0">Labels and live prices from {CARRIER_APIS.map((x) => x.name).join(', ')}: <a href="/admin/settings/shipping/carriers">set up carriers</a>.</p>
       </div>
     </div>
   ));
@@ -148,9 +148,9 @@ function validate(f: ZoneForm, others: Zone[]): { ok: true; v: Clean } | { ok: f
       const [cid, sid] = row.live.split(':');
       const api = carrierApi(cid), service = serviceOf(api, sid ?? '');
       if (!api?.quote || !service) return { ok: false, error: `“${rname}”: that carrier price isn’t available. Pick another.` };
-      if (api.currency !== CURRENCY) return { ok: false, error: `“${rname}”: ${api.name} gives prices in ${api.currency} and this shop sells in ${CURRENCY}, so its prices can’t be used. Use a fixed price.` };
+      if (api.currency && api.currency !== CURRENCY) return { ok: false, error: `“${rname}”: ${api.name} gives prices in ${api.currency} and this shop sells in ${CURRENCY}, so its prices can’t be used. Use a fixed price.` };
       if (service.rateKind !== row.kind) return { ok: false, error: `“${rname}”: “${api.name}: ${service.label.toLowerCase()}” needs the delivery “${KIND_LABEL[service.rateKind]}”.` };
-      if (countries.length !== 1 || countries[0] !== api.country) return { ok: false, error: `“${rname}”: ${api.name} gives prices for ${countryName(api.country)} only. Make a zone with just ${countryName(api.country)} for it.` };
+      if (api.country && (countries.length !== 1 || countries[0] !== api.country)) return { ok: false, error: `“${rname}”: ${api.name} gives prices for ${countryName(api.country)} only. Make a zone with just ${countryName(api.country)} for it.` };
       if (price < 1) return { ok: false, error: `“${rname}”: enter the price to charge when ${api.name} gives none. It can’t be 0.` };
       const pct = row.mpct.trim().replace(',', '.'), fix = row.mfix.trim() ? parseMoney(row.mfix) : 0;
       if (pct && !(/^\d{1,3}(\.\d{1,2})?$/.test(pct))) return { ok: false, error: `“${rname}”: the extra percentage is a number like 10 or 7.5.` };
@@ -190,8 +190,9 @@ const ZonePage = (c: Context<AppEnv>, opts: { f: ZoneForm; others: Zone[]; id?: 
   const rows = [...f.rates, ...Array.from({ length: f.rates.length ? 1 : 2 }, () => ({ ...EMPTY_ROW }))].slice(0, MAX_RATES + 2);
   const restTaken = others.some((z) => z.countries.includes(REST_OF_WORLD));
   // Live prices show up only once a carrier is set up, or on a rate that already has one.
-  const ready = readyCarriers(c.env, parseCarrierSettings(c.var.settings.carrier_settings)).filter((x) => x.quote);
-  const offered = ready.filter((x) => x.currency === CURRENCY);
+  const parcels = parseCarrierSettings(c.var.settings.carrier_settings);
+  const ready = readyCarriers(c.env, parcels).filter((x) => x.quote);
+  const offered = ready.filter((x) => !x.currency || x.currency === CURRENCY);
   const liveOptions = CARRIER_APIS.flatMap((x) => x.services.map((s) => ({ value: `${x.id}:${s.id}`, text: `Price from ${x.name}: ${s.label.toLowerCase()}`, on: offered.includes(x) })));
   const showLive = offered.length > 0 || rows.some((x) => x.live);
   return render(c, id ? f.name : 'Add zone', 'settings', (<>
@@ -252,6 +253,7 @@ const ZonePage = (c: Context<AppEnv>, opts: { f: ZoneForm; others: Zone[]; id?: 
         </div>
         <p class="hint mt-8">Save to get another empty row.</p>
         {showLive ? <p class="hint"><b>Price from a carrier</b>: checkout asks the carrier for the price of the buyer's parcel, then adds your extra percentage and amount. The rate's own price is charged whenever the carrier doesn't answer within a few seconds, and for subscription renewals and orders you make here, so set it to what a delivery usually costs.</p> : null}
+        {offered.some((x) => !x.country) ? <p class="hint">{offered.filter((x) => !x.country).map((x) => `${x.name}${x.testMode?.(parcels) ? ' (in test mode: its prices are not used)' : ''}`).join(', ')}: the price is used only when the carrier answers in {CURRENCY}, and the buyer's city and postal code are needed for it. Give a zone only services the carrier offers there.</p> : null}
         {ready.length > offered.length ? <p class="hint">{ready.filter((x) => !offered.includes(x)).map((x) => `${x.name} gives prices in ${x.currency}`).join('; ')}, and this shop sells in {CURRENCY}. Without an exchange rate to go by, only labels are available.</p> : null}
         <p class="hint">Delivery: <b>Ship to an address</b> asks for a street address. <b>Pickup</b> asks for none: before payment the buyer sees only the area; the pickup address, your instructions and a pickup code for the order appear on their order page and in the payment email once it is paid. <b>Locker or parcel shop</b> asks for the locker or parcel shop id instead of a street address. Pickup and locker rates are offered only when the buyer picks them, and not for subscriptions.</p>
       </div>
