@@ -19,7 +19,7 @@
   <a href="LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-F7931A?style=flat-square"></a>
   <a href="https://github.com/Bitpify/Bitpify/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Bitpify/Bitpify/ci.yml?branch=main&label=CI&style=flat-square"></a>
   <a href="https://github.com/Bitpify/Bitpify/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/Bitpify/Bitpify/codeql.yml?branch=main&label=CodeQL&style=flat-square"></a>
-  <a href="package.json"><img alt="Version 1.6.0" src="https://img.shields.io/badge/version-1.6.0-3f3f46?style=flat-square"></a>
+  <a href="package.json"><img alt="Version 1.7.0" src="https://img.shields.io/badge/version-1.7.0-3f3f46?style=flat-square"></a>
   <a href="#known-limits"><img alt="Status: independent audit pending" src="https://img.shields.io/badge/status-audit_pending-EAB308?style=flat-square"></a>
   <a href="SECURITY.md"><img alt="Security policy" src="https://img.shields.io/badge/security-policy-22C55E?style=flat-square"></a>
   <a href="#how-it-works"><img alt="Runs on Cloudflare Workers" src="https://img.shields.io/badge/runs_on-Cloudflare_Workers-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white"></a>
@@ -122,7 +122,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 | **Payments** | On-chain to your Bitpify Payments or BTCPay Server. Underpaid, overpaid, paid twice or late each have a one-click fix. Refunds from the order page (BTCPay), or from your own wallet (Bitpify Payments). |
 | **Orders** | Tags, saved views, bulk actions, draft orders, partial shipments, packing slips and invoices. [Change a paid order](docs/selling.md#changing-a-paid-order) before it ships. |
 | **Returns** | Returns with restock and refund, and [exchanges](docs/selling.md#exchanges) that invoice the difference for a dearer item. |
-| **Shipping and taxes** | Zones with flat, free-over and weight-based rates, pickup and parcel lockers. Live tracking for Nova Poshta, DHL, InPost and Ukrposhta. [Labels and live prices](docs/carriers.md) (beta) with Nova Poshta and InPost, on your own account. VAT per country with reduced rates, EU reverse charge with VIES checks, and a VAT report. |
+| **Shipping and taxes** | Zones with flat, free-over and weight-based rates, pickup and parcel lockers. Over 140 carriers with tracking links, or add your own. Live tracking for DHL, FedEx, UPS, InPost, Nova Poshta and Ukrposhta. [Labels and live prices](docs/carriers.md) (beta) with FedEx, UPS, DHL Express, InPost and Nova Poshta, on your own account. VAT per country with reduced rates, EU reverse charge with VIES checks, and a VAT report. |
 | **Point of sale** | [A till](docs/point-of-sale.md) for a phone or tablet at a counter, paid in Bitcoin by QR code, with a cashier-only permission. |
 
 ### Reach buyers
@@ -511,19 +511,11 @@ docs/                threat model, settings map, managed hosting, admin design r
 
 ## Roadmap
 
-**1.6.0** is the current release. What each version added is in [CHANGELOG.md](CHANGELOG.md).
+**1.7.0** is the current release: stock in several locations, shipping labels and live carrier prices (beta), VAT for EU businesses, reports, up to 500 variants per product, point of sale, and an importer from another shop. What each version added is in [CHANGELOG.md](CHANGELOG.md).
 
-**Next version** (on `main`, not released yet)
+**Planned**
 
-- [x] Stock in several locations
-- [x] Shipping labels and live carrier rates (beta: Nova Poshta and InPost)
-- [x] Deeper taxes, including VAT reverse charge for businesses
-- [x] Deeper reports, and up to 500 variants per product
-- [x] Point of sale
-- [x] An importer for products, customers and redirects from another shop
-
-**Also planned**
-
+- [ ] Labels and live prices with more carriers
 - [ ] Translated product options, variant names and theme text, then native-speaker reviews of the six beta languages
 - [ ] Product modifiers and pre-order deposits
 - [ ] Cart, checkout and orders in the Universal Commerce Protocol (only the read-only catalog exists)
@@ -546,9 +538,9 @@ docs/                threat model, settings map, managed hosting, admin design r
 - **Refunds are pull payments.** With BTCPay, the admin creates the refund there, but the buyer still has to claim it with a wallet, and BTCPay sends the money. With Bitpify Payments, you send it from your own wallet. Overpayments are flagged on the order; returning the difference is manual. The refund path is tested against BTCPay's documented API and a mock, not yet a live server.
 - **Webhooks are at-least-once.** A receiver can see an event twice; every delivery carries a unique `Bitpify-Delivery` id and the event `id` in the body, so de-duplicate on those.
 - **Resized photos need the optional Images binding.** Without it the original upload is served (up to 8 MB per photo).
-- **Live parcel tracking covers four carriers.** Nova Poshta, DHL, InPost and Ukrposhta. For every other carrier the admin keeps the tracking number and a link, and you mark delivery yourself. DHL's free key allows 250 lookups a day; Ukrposhta needs the status-tracking bearer from a Ukrposhta contract.
+- **Live parcel tracking covers six carriers.** DHL (Express included), FedEx, UPS, InPost, Nova Poshta and Ukrposhta. For every other carrier the admin keeps the tracking number and a link, and you mark delivery yourself. DHL's free key allows 250 lookups a day; Ukrposhta needs the status-tracking bearer from a Ukrposhta contract.
 - **VAT, not every tax.** A standard rate and tax classes per country, inside the listed prices or added at checkout, and reverse charge for EU businesses (Settings → Taxes and duties). Northern Ireland (XI) numbers and US-style sales tax by state are not modelled. None of it is tax advice.
-- **Live carrier prices need the carrier's currency.** Hryvnia for Nova Poshta, zloty for InPost. In any other currency your own price is used; labels work in every currency.
+- **Live carrier prices need the carrier's currency.** Hryvnia for Nova Poshta, zloty for InPost, and for FedEx, UPS and DHL Express the currency they answer in, usually that of your account. In any other currency your own price is used; labels work in every currency.
 - **Weights are per product, not per variant.** Weight-based shipping rates see the product's grams.
 - **Analytics count a visitor once per day.** A visitor is a hash with a salt that is deleted the next day, so a returning visitor counts again, and one person on two devices counts twice. That is the price of no cookies and no stored IP addresses.
 - **Stock from an expired or invalid invoice is released after a grace period** (`payment.expiryGraceMinutes`, default 60). A payment after that is flagged, not marked paid. Set `payment.expiryStock` to `hold` to keep the stock until you decide.

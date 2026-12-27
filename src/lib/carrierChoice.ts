@@ -8,7 +8,7 @@
  * longer offered. Everything is read from the settings passed in: nothing is kept between requests.
  */
 import storeConfig from 'bitpify-store-config';
-import { listedCarrier } from '../core/carrierList';
+import { DIRECTORY, listedCarrier } from '../core/carrierList';
 import type { Settings } from '../types';
 
 export type OwnCarrier = { id: string; name: string; url: string };
@@ -91,4 +91,12 @@ export function offeredIds(list: CarrierList): string[] {
 export function shipChoices(s: S): CarrierInfo[] {
   const list = parseCarrierList(s.carrier_list);
   return [...offeredIds(list), 'other'].map((id) => find(list, id)!);
+}
+
+/** Every other carrier in the built-in list, by name: a parcel can go with one the shop doesn't normally use. */
+export function moreChoices(s: S): CarrierInfo[] {
+  const list = parseCarrierList(s.carrier_list);
+  const shown = new Set(offeredIds(list));
+  const rest = [...storeConfig.carriers.map((c) => c.id), ...DIRECTORY.map((c) => c.id)].filter((id, i, all) => id !== 'other' && !shown.has(id) && all.indexOf(id) === i);
+  return rest.map((id) => find(list, id)!).sort((a, b) => a.name.localeCompare(b.name, 'en'));
 }

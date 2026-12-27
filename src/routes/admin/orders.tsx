@@ -38,7 +38,7 @@ import { creditOn } from '../../lib/credit';
 import { cardsOfOrder } from '../../lib/giftcards';
 import { GiftCardRow } from './giftCards';
 import { centsToInput, chosenAmountText, fmtDate, isEmail, money, now, parseMoney, str } from '../../lib/util';
-import { carrierName, carrierOf, shipChoices, trackingLink } from '../../lib/carrierChoice';
+import { carrierName, carrierOf, moreChoices, shipChoices, trackingLink } from '../../lib/carrierChoice';
 import { AddressBlock, Banner, EmptyState, FulBadge, Icon, PageHeader, Pager, PayBadge, ProductBadge, orderAddress, Amount } from '../../views/ui';
 import { eidx, openOrders, orderSealKeys, sealOrderPii } from '../../lib/pii';
 import { DEFAULT_COUNTRY, OPTIONAL_ACK } from '../../core/store';
@@ -443,8 +443,11 @@ r.get('/:id', async (c) => {
                   </fieldset>
                 ) : null}
                 <div class="row">
-                  <div class="field"><label for="carrier">Carrier</label><select id="carrier" name="carrier">{shipChoices(c.var.settings).map((x) => <option value={x.id}>{x.name}</option>)}</select></div>
-                  <div class="field"><label for="tracking-number-ttn">Tracking number (TTN)</label><input id="tracking-number-ttn" type="text" name="tracking" placeholder="20450000000000" required /></div>
+                  <div class="field"><label for="carrier">Carrier</label><select id="carrier" name="carrier">
+                    <optgroup label="Your carriers">{shipChoices(c.var.settings).map((x) => <option value={x.id}>{x.name}</option>)}</optgroup>
+                    <optgroup label="All other carriers">{moreChoices(c.var.settings).map((x) => <option value={x.id}>{x.name}</option>)}</optgroup>
+                  </select></div>
+                  <div class="field"><label for="tracking-number-ttn">Tracking number</label><input id="tracking-number-ttn" type="text" name="tracking" required /></div>
                 </div>
                 <div class="spread">
                   <label class="check"><input type="checkbox" name="notify" value="1" checked /> Email the buyer the tracking number</label>

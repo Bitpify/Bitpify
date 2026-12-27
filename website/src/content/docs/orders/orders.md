@@ -54,7 +54,7 @@ About an hour after an order closes, its shipping address is erased. The reopen 
 <figcaption>Shipping a paid order. The pictures use example data.</figcaption>
 </figure>
 
-1. Under **Ship this order**, choose the **Carrier** and type the **Tracking number (TTN)**.
+1. Under **Ship this order**, choose the **Carrier** and type the **Tracking number**.
 2. Leave **Email the buyer the tracking number** ticked to send it, or untick it.
 3. Select **Mark as shipped**.
 

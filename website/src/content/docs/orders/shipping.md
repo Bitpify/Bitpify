@@ -37,7 +37,7 @@ Pickup and locker rates appear only when the buyer picks them, and they are not 
 
 ## Choose your carriers
 
-Under **Settings**, **Shipping**, select **Choose carriers**. These are the carriers you can pick when you mark an order shipped.
+Under **Settings**, **Shipping**, select **Choose carriers**. They come first when you mark an order shipped. Every other carrier in the built-in list can still be picked there, below yours.
 
 - Search the built-in list by carrier name or country, and tick the ones you use.
 - Set the **Order** numbers to change the order they appear in.

@@ -16,7 +16,7 @@ import storeConfig from "../store.config.ts";
 import { newMiniflare } from "./miniflare.ts";
 import { applyMigrations } from "./sql.ts";
 import { DIRECTORY, listedCarrier } from "../src/core/carrierList.ts";
-import { carrierName, carrierOf, checkOwnCarrier, offeredIds, parseCarrierList, shipChoices, trackingLink } from "../src/lib/carrierChoice.ts";
+import { carrierName, carrierOf, checkOwnCarrier, offeredIds, moreChoices, parseCarrierList, shipChoices, trackingLink } from "../src/lib/carrierChoice.ts";
 import { PROVIDERS } from "../src/lib/carriers.ts";
 import { orderShippedEmail } from "../src/lib/mail.ts";
 import { allowed, required } from "../src/lib/permissions.ts";
@@ -61,6 +61,13 @@ test("until a choice is saved the shop offers exactly the store.config.ts list, 
   assert.deepEqual(shipChoices(DEFAULT_SETTINGS).map((c) => c.id), [...storeConfig.carriers.map((c) => c.id), "other"]);
   assert.deepEqual(shipChoices(saved(["ukrposhta", "nobody", OWN.id, "other"])).map((c) => c.id), ["ukrposhta", OWN.id, "other"]);
   assert.deepEqual(shipChoices(saved([])).map((c) => c.id), ["other"]);
+  // Any other carrier in the list can be picked for one parcel, and none is there twice.
+  for (const s of [DEFAULT_SETTINGS, saved([]), saved(["ukrposhta", OWN.id])]) {
+    const mine = shipChoices(s).map((c) => c.id), more = moreChoices(s).map((c) => c.id);
+    assert.equal(new Set([...mine, ...more]).size, mine.length + more.length);
+    for (const c of DIRECTORY) assert.ok(mine.includes(c.id) || more.includes(c.id), c.id);
+    assert.ok(!more.includes("other"));
+  }
 });
 
 test("old ids keep their name and link when no longer offered; unknown ones are shown as they are", () => {

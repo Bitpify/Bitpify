@@ -27,7 +27,7 @@ test("refuses a version package.json does not have, and signs off every release"
   assert.match(releaseNotes(log, "1.4.0", "1.4.0").error, /no "## 1.4.0" section/);
   const r = releaseNotes(log, "1.3.0", "1.3.0");
   assert.ok(r.notes.startsWith("Summary.") && r.notes.endsWith(`---\n${SIGN_OFF}\n`));
-  assert.match(SIGN_OFF, /^Author: MrCryptHODL Coding and others\nCo-authored-by: Claude/);
+  assert.match(SIGN_OFF, /^Written by MrCryptHODL, with Claude as co-author\.$/);
 });
 
 test("the current package.json version has its CHANGELOG section", () => {
