@@ -7,6 +7,7 @@
  * out of what can still be refunded on the original order.
  */
 import { allocateDiscount, orderVatAdded, type TaxMode } from './vat.ts';
+import { orderTax, vatOnTop, type TaxLine, type TaxTerms } from './orderTax.ts';
 
 /**
  * SQL: this order_returns row is an exchange that fell through. Its replacement order was cancelled or expired and
@@ -84,4 +85,44 @@ export function priceExchange(input: {
   const dueCents = goodsCents - discountCents + vatAddedCents;
   const creditCents = discountCents >= availableGoods ? available : Math.min(available, discountCents + Math.round((discountCents * added) / 10_000));
   return { returnedCents, goodsCents, discountCents, vatAddedCents, dueCents, creditCents, refundCents: available - creditCents };
+}
+
+/**
+ * The same when lines have different VAT rates, or under reverse charge: `priceExchange` knows one rate only.
+ * `paidLines` is what the buyer paid for each bought line in all (VAT included, or net under reverse charge). The
+ * replacement's discount is the smallest that leaves no more to pay than its own price less the money available, found
+ * by searching, because every line rounds its VAT on its own.
+ */
+export function priceMixedExchange(input: {
+  paidLines: { slug: string; quantity: number; paidCents: number }[];
+  returned: { slug: string; quantity: number }[];
+  terms: TaxTerms;
+  replacement: TaxLine[];
+  refundableCents: number;
+  waive?: boolean;
+}): ExchangeMoney {
+  const { terms, replacement } = input;
+  const returnedCents = input.returned.reduce((n, r) => {
+    const l = input.paidLines.find((x) => x.slug === r.slug);
+    return l && r.quantity > 0 ? n + Math.floor((l.paidCents * Math.min(r.quantity, l.quantity)) / l.quantity) : n;
+  }, 0);
+  const available = Math.max(0, Math.min(returnedCents, input.refundableCents));
+  const goodsCents = replacement.reduce((n, l) => n + l.cents, 0);
+  const pay = (discount: number) => {
+    const tax = orderTax(terms, replacement, discount, 0);
+    return { due: goodsCents - discount - tax.reliefCents + vatOnTop(terms, tax), vatAdded: vatOnTop(terms, tax) };
+  };
+  const full = pay(0).due;
+  const target = Math.max(0, full - available);
+  // pay(hi) <= target always holds, so a rounding step can only ever favour the buyer.
+  let lo = 0, hi = goodsCents;
+  if (!input.waive) {
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (pay(mid).due <= target) hi = mid; else lo = mid + 1;
+    }
+  }
+  const { due: dueCents, vatAdded } = pay(hi);
+  const creditCents = Math.min(available, full - dueCents);
+  return { returnedCents, goodsCents, discountCents: hi, vatAddedCents: vatAdded, dueCents, creditCents, refundCents: available - creditCents };
 }

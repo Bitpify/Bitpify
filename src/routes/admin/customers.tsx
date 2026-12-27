@@ -130,12 +130,13 @@ r.get('/export.csv', async (c) => {
 });
 
 // ── Import ───────────────────────────────────────────────────────────────
-const ImportForm = ({ error }: { error?: string }) => (
+const ImportForm = ({ error, owner }: { error?: string; owner?: boolean }) => (
   <form class="page-narrow" method="post" action="/admin/customers/import" enctype="multipart/form-data">
     <PageHeader title="Import customers" back="/admin/customers" sub="Create customer accounts from a CSV file. You see a preview before anything is saved." />
     {error ? <div class="flash flash-err">{error}</div> : null}
     <div class="card">
       <div class="field"><label for="csv-file">CSV file</label><input id="csv-file" type="file" name="file" accept=".csv,text/csv" required /><span class="hint">Up to {MAX_CUSTOMER_CSV_BYTES / 1000} KB and {MAX_CUSTOMER_ROWS} people, UTF-8. <a href="/admin/customers/import-template.csv">Download a template</a>.</span></div>
+      {owner ? <p class="hint">Moving from another shop? <a href="/admin/import">Import its customer file</a> as it is.</p> : null}
       <ul class="hint">
         <li>Columns: <span class="mono">{CUSTOMER_CSV_COLUMNS.join(', ')}</span>. Only <span class="mono">email</span> is required.</li>
         <li>Each person gets an account with no password. They choose one with “Forgot password” on the sign-in page, which also confirms their email.</li>
@@ -177,7 +178,7 @@ async function customerPlan(c: Context<AppEnv>, csv: string) {
   return { plan, fresh, existing };
 }
 
-r.get('/import', (c) => render(c, 'Import customers', 'customers', <ImportForm />));
+r.get('/import', (c) => render(c, 'Import customers', 'customers', <ImportForm owner={canOpen(c.var.admin!, '/admin/import')} />));
 
 r.get('/import-template.csv', (c) => c.body(`${CUSTOMER_CSV_COLUMNS.join(',')}\r\nada@example.com,Ada,Lovelace,+44 20 7946 0000\r\n`, 200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="customers-template.csv"' }));
 

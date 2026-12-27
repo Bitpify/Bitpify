@@ -27,10 +27,11 @@ import { emitWebhook } from './webhooks';
 import { expiryReleasePolicy, type ExpiryRelease } from '../core/paymentPolicy.ts';
 import { restoreOrder } from './site';
 import { fillStatement } from '../core/backorders';
+import { forOrder, orderDone } from '../core/locations';
 import { restockOrder } from '../core/stock';
 import { orderComponents } from '../core/bundles';
 import { appOfShop } from './paymentApp';
-import { loadTaxRates, orderVatForCountry } from '../core/vat';
+import { orderTax, stampedTerms, taxLinesOf, taxTermsFor } from '../core/orderTax';
 import { IMAGE_REF_RE, keySlugSql, splitKey } from '../core/catalog';
 import { money, now } from './util';
 import { onOrderPaid } from './subscriptions';
@@ -50,7 +51,7 @@ const META_COLS = `m.source, m.shipping_cents, m.invoice_total_cents, m.btcpay_i
   COALESCE(m.tracking_status, '') AS tracking_status, COALESCE(m.tracking_code, '') AS tracking_code, m.tracking_checked_at,
   m.shipped_at, m.delivered_at, m.pii_erased_at, m.shipping_erased_at, (SELECT e.value_cents FROM order_edits e WHERE e.order_id = o.id AND e.status = 'applied' ORDER BY e.rowid DESC LIMIT 1) AS edited_value_cents, m.customer_id, COALESCE(m.preorder_note, '') AS preorder_note, (SELECT COALESCE(SUM(b.backorder_qty), 0) FROM order_lines b WHERE b.order_id = o.id) AS backorder_units, COALESCE(m.delivery, '') AS delivery, COALESCE(m.payment_txids, '') AS payment_txids`;
 
-export const ORDER_SELECT = `SELECT o.id, o.status, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, o.discount_title, o.discount_lines, o.free_shipping, o.shipping_rate, o.shipping_quote_cents, o.vat_rate_bps, o.vat_cents, o.vat_mode, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.shipping_rate_id, COALESCE(o.tip_cents, 0) AS tip_cents, o.tip_max_pct, o.tender_cents, o.buyer_name, o.buyer_email, o.buyer_country,
+export const ORDER_SELECT = `SELECT o.id, o.status, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, o.discount_title, o.discount_lines, o.free_shipping, o.shipping_rate, o.shipping_quote_cents, o.vat_rate_bps, o.vat_cents, o.vat_mode, o.vat_country, o.vat_std_bps, o.vat_reverse, o.vat_relief_cents, o.vat_bands, o.vat_check, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.shipping_rate_id, COALESCE(o.tip_cents, 0) AS tip_cents, o.tip_max_pct, o.tender_cents, o.buyer_name, o.buyer_email, o.buyer_country,
   o.buyer_address, o.buyer_city, o.buyer_postal_code, o.buyer_phone, o.buyer_note, o.buyer_pii, o.buyer_email_idx, o.ack_optional, o.invoice_sent_at, o.lang, o.channel,
   o.created_at, o.updated_at, CAST(strftime('%s', o.created_at) AS INTEGER) * 1000 AS created_ms, (SELECT COUNT(*) FROM order_shipments sh WHERE sh.order_id = o.id) AS parcels, (SELECT group_concat(tag, ',') FROM (SELECT tag FROM order_tags WHERE order_id = o.id ORDER BY tag)) AS tag_list, ${META_COLS}
   FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id`;
@@ -62,7 +63,7 @@ export async function getOrder(db: D1Database, id: string): Promise<OrderView | 
 
 export async function getLines(db: D1Database, id: string): Promise<OrderLine[]> {
   const { results } = await db
-    .prepare(`SELECT l.slug, l.quantity, l.unit_price_cents, l.line_cents, l.variant_title, l.chosen_amount, l.chosen_unit, l.chosen_min, l.chosen_max, l.gift_card, l.break_cents, l.backorder_qty, l.backorder_owed, l.backorder_date, p.name AS pname, p.images AS pimages, p.weight_g AS pweight, p.kind AS pkind, v.image AS vimage, v.sku AS vsku
+    .prepare(`SELECT l.slug, l.quantity, l.unit_price_cents, l.line_cents, l.variant_title, l.chosen_amount, l.chosen_unit, l.chosen_min, l.chosen_max, l.gift_card, l.break_cents, l.vat_rate_bps, l.vat_cents, l.backorder_qty, l.backorder_owed, l.backorder_date, p.name AS pname, p.images AS pimages, p.weight_g AS pweight, p.kind AS pkind, v.image AS vimage, v.sku AS vsku
               FROM order_lines l
               LEFT JOIN products p ON p.slug = ${keySlugSql('l.slug')}
               LEFT JOIN product_variants v ON instr(l.slug, ':') > 0 AND v.product_slug = p.slug AND v.id = substr(l.slug, instr(l.slug, ':') + 1)
@@ -334,14 +335,15 @@ async function onInvoiceApproved(env: Env, s: Settings, o: OrderView, rec: Issue
     // The mode the order was priced with, not today's setting: an order priced without VAT stays without.
     const mode = (o.vat_mode ?? 'off') as 'off' | 'inclusive' | 'exclusive';
     const lines = await getLines(env.DB, o.id);
-    const rates = await loadTaxRates(env.DB);
-    const vatFor = (ship: number) => orderVatForCountry(rates, mode, o.buyer_country, lines.map((l) => (l.giftCard ? 0 : l.line_cents)), o.discount_cents ?? 0, ship);
+    // The rates it was priced with too, and reverse charge if it was sold under it.
+    const terms = stampedTerms(o, lines) ?? await taxTermsFor(env.DB, { mode, country: o.buyer_country, slugs: lines.map((l) => l.slug) });
+    const vatFor = (ship: number) => orderTax(terms, taxLinesOf(lines), o.discount_cents ?? 0, ship);
     let shipping = Math.max(0, approved + tender - o.total_cents);
-    let vat = await vatFor(shipping);
+    let vat = vatFor(shipping);
     if (mode === 'exclusive') {
       for (let i = 0; i < 2; i++) {
         shipping = Math.max(0, approved + tender - o.total_cents - vat.vatCents);
-        vat = await vatFor(shipping);
+        vat = vatFor(shipping);
       }
     }
     // One batch: the recorded amount (only if it still is what the shop recorded), the order's totals and its VAT move together.
@@ -351,9 +353,9 @@ async function onInvoiceApproved(env: Env, s: Settings, o: OrderView, rec: Issue
       env.DB.prepare(`UPDATE cms_order_meta SET invoice_total_cents = ?1, shipping_cents = ?2, updated_at = ?3
         WHERE order_id = ?4 AND EXISTS (SELECT 1 FROM order_invoices WHERE invoice_id = ?5 AND amount_cents = ?1)`)
         .bind(approved, shipping, now(), o.id, inv.id),
-      env.DB.prepare(`UPDATE orders SET vat_rate_bps = ?2, vat_cents = ?3, vat_mode = ?4
+      env.DB.prepare(`UPDATE orders SET vat_rate_bps = ?2, vat_cents = ?3, vat_mode = ?4, vat_bands = CASE WHEN vat_country IS NULL THEN NULL ELSE ?7 END
         WHERE id = ?1 AND EXISTS (SELECT 1 FROM order_invoices WHERE invoice_id = ?5 AND amount_cents = ?6)`)
-        .bind(o.id, vat.rateBps, vat.vatCents, mode === 'off' ? null : mode, inv.id, approved),
+        .bind(o.id, vat.rateBps, vat.vatCents, mode === 'off' ? null : mode, inv.id, approved, JSON.stringify(vat.bands)),
     ]);
     // The second and third statements run for a loser too, but write the same values. A concurrent delivery that lost the race stops here: the one that won finishes the approval, so the buyer is
     // never emailed before the new amount is on the order.
@@ -561,9 +563,9 @@ export async function closeOrder(env: Env, o: OrderView, to: 'cancelled' | 'expi
     // A change waiting for payment holds stock and money of its own: it is cancelled first.
     if (await pendingChange(env.DB, o.id)) return false;
     const iso = new Date().toISOString();
-    const stmts = [env.DB.prepare("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'paid'").bind(iso, o.id)];
+    const stmts = [...(restockPaid ? [forOrder(env.DB, o.id)] : []), env.DB.prepare("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'paid'").bind(iso, o.id)];
     if (restockPaid) {
-      stmts.push(restockOrder(env.DB, o.id, iso, true), htmlCacheBump(env.DB), fillStatement(env.DB));
+      stmts.push(restockOrder(env.DB, o.id, iso, true), orderDone(env.DB), htmlCacheBump(env.DB), fillStatement(env.DB));
     }
     await env.DB.batch(stmts);
     const revoked = await revokeAccess(env.DB, o.id);

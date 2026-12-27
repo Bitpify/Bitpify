@@ -41,6 +41,7 @@ import { issuePendingGiftCards } from './lib/giftcards';
 import { runPos } from './lib/posPaid';
 import { click, resendWebhook, runAutomations } from './lib/email';
 import { sendReviewRequests } from './lib/reviews';
+import { sendScheduledReport } from './lib/reportEmail';
 import { deliverDueWebhooks } from './lib/webhooks';
 import { findRedirect } from './core/redirects';
 import { storefrontLock, upgradeStorefrontPassword } from './lib/storefrontLock';
@@ -319,6 +320,9 @@ async function scheduled(ev: ScheduledController, env: Env) {
     const rq = await sendReviewRequests(env, s).catch((e) => { console.error('review requests', e instanceof Error ? e.name : 'Error'); return null; });
     if (rq && rq.sent + rq.failed > 0) console.log('review requests', JSON.stringify(rq));
   }
+
+  // The scheduled report email (lib/reportEmail.ts), every 10 minutes: off unless the owner turned it on.
+  if (!suspended && minute % 10 === 3) await sendScheduledReport(env, s, t).catch((e) => console.error('report email', e instanceof Error ? e.name : 'Error'));
 
   // Missed-webhook self-heal: each open invoice re-checked at most every 4 min. An invoice held for the owner's
   // decision is checked for as long as it is held (the hold can outlast the three days).

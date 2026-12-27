@@ -28,13 +28,13 @@ export type Report = {
 };
 
 /** Milliseconds the shop's clock is ahead of UTC right now (for SQL day grouping of orders). */
-const tzOffset = (now: number) => Date.parse(`${toTzInput(now)}:00Z`) - Math.floor(now / 60_000) * 60_000;
+export const tzOffset = (now: number) => Date.parse(`${toTzInput(now)}:00Z`) - Math.floor(now / 60_000) * 60_000;
 
 // What a paid order sold. Selling a gift card is not a sale yet: it counts when the card is spent.
-const SALES = 'o.total_cents + COALESCE(m.shipping_cents, 0) - COALESCE((SELECT SUM(g.line_cents) FROM order_lines g WHERE g.order_id = o.id AND g.gift_card = 1), 0)';
-const PAID_AT = "COALESCE(m.paid_at, CAST(strftime('%s', o.updated_at) AS INTEGER) * 1000)";
+export const SALES = 'o.total_cents + COALESCE(m.shipping_cents, 0) - COALESCE((SELECT SUM(g.line_cents) FROM order_lines g WHERE g.order_id = o.id AND g.gift_card = 1), 0)';
+export const PAID_AT = "COALESCE(m.paid_at, CAST(strftime('%s', o.updated_at) AS INTEGER) * 1000)";
 const CREATED = "CAST(strftime('%s', o.created_at) AS INTEGER) * 1000";
-const sqlDay = (msExpr: string) => `date((${msExpr} + ?3) / 1000, 'unixepoch')`;
+export const sqlDay = (msExpr: string) => `date((${msExpr} + ?3) / 1000, 'unixepoch')`;
 
 async function totalsFor(db: D1Database, from: string, to: string, off: number) {
   const [hits, placed, paid] = await db.batch<any>([

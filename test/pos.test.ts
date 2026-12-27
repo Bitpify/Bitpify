@@ -32,6 +32,7 @@ import { runRetention } from "../src/lib/retention.ts";
 import { sendReviewRequests } from "../src/lib/reviews.ts";
 import { DEFAULT_SETTINGS } from "../src/lib/settings.ts";
 import type { Env, OrderView } from "../src/types.ts";
+import { readStockAt } from "../src/core/bundles.ts";
 import { applyMigrations } from "./sql.ts";
 
 const BAR = "silver-bar-1oz"; // 59.00
@@ -260,7 +261,8 @@ test("VAT follows the counter's country, in both price modes, and falls back to 
   assert.deepEqual([exc.vat_cents, exc.invoice_total_cents], [1121, 7021]);
   // store.config.ts names the shop's default country (US), so an empty setting uses that.
   const q = await quoteSale(env(), { ...S, pos_country: "", tax_mode: "inclusive" }, sale());
-  assert.ok(q.ok && q.vat.rateBps === 500);
+  assert.ok(q.ok);
+  assert.deepEqual(q.quote.vat.map((v) => v.label), ["Includes 5% VAT"]);
 });
 
 test("discounts come from the shop: codes work, once-per-customer ones need an email, shipping ones are explained", async () => {
@@ -562,4 +564,47 @@ test("the payment code is the app's own link only when it is for the same addres
   for (const x of [m({ due: "0" }), m({ due: "-0.1" }), m({ destination: "x\"><b" }), m({ paymentMethodId: "BTC-LN" }), m({ paymentMethodId: "LTC-CHAIN" }), null, {}, [null]]) assert.equal(payTarget(x), null, JSON.stringify(x));
   assert.equal(hasPayment([{ payments: [{ status: "Invalid" }] }, { payments: [] }]), false);
   assert.equal(hasPayment([{ payments: [{ status: "Processing" }] }]), true);
+});
+
+// ── With tax classes and stock locations. Last: locations can't be removed again. ────────────────────────────────────
+test("a product with a reduced rate is sold at it, and the till, the invoice and the stored order agree", async () => {
+  await db.prepare("INSERT INTO tax_rates(country, rate_bps, updated_at) VALUES ('DE', 1900, 0)").run();
+  await db.prepare("INSERT INTO tax_classes (id, name, fallback_bps, created_at) VALUES ('red', 'Reduced', NULL, 1)").run();
+  await db.prepare("INSERT INTO tax_class_rates (class_id, country, rate_bps, updated_at) VALUES ('red', 'DE', 700, 0)").run();
+  await db.prepare("UPDATE products SET tax_class = 'red' WHERE slug = ?1").bind(ROUND).run();
+  const lines = [{ slug: BAR, quantity: 1 }, { slug: ROUND, quantity: 1 }];
+  const s = { ...S, tax_mode: "exclusive" };
+  const q = await quoteSale(env(), s, sale({ lines }));
+  assert.ok(q.ok);
+  assert.deepEqual(q.quote.vat, [{ label: "VAT 19%", cents: 1121 }, { label: "VAT 7%", cents: 273 }]);
+  assert.equal(q.quote.dueCents, 5900 + 3900 + 1121 + 273);
+  const o = await charge({ lines, expectCents: q.quote.dueCents }, s);
+  assert.deepEqual([o.vat_cents, o.invoice_total_cents], [1394, q.quote.dueCents]);
+  assert.equal(Number(app.invoices.get(o.btcpay_invoice_id!)!.amount), q.quote.dueCents / 100);
+  await db.prepare("UPDATE products SET tax_class = NULL WHERE slug = ?1").bind(ROUND).run();
+});
+
+test("with locations: a sale takes from the one it is made at, even if it doesn't sell online, and gives back there", async () => {
+  const at = async (id: number, slug = BAR) => (await readStockAt(db as never, id))[slug] ?? 0;
+  await db.prepare("INSERT INTO stock_locations (id, name, country, active, online, position, created_at) VALUES (1, 'Warehouse', 'DE', 1, 1, 0, 0)").run();
+  await db.prepare("INSERT INTO stock_locations (id, name, country, ships_to, active, online, position, created_at) VALUES (2, 'Market stall', 'FR', 'US', 1, 0, 1, 0), (3, 'Closed', 'DE', '', 0, 0, 2, 0)").run();
+  await db.prepare("INSERT INTO stock_levels (slug, location_id, qty) VALUES (?1, 2, 2)").bind(BAR).run();
+  await db.prepare("INSERT INTO tax_rates(country, rate_bps, updated_at) VALUES ('DE', 1900, 0), ('FR', 2000, 0)").run();
+  const s = { ...S, tax_mode: "inclusive" };
+  for (const locationId of [null, 3, 99]) {
+    const r = await chargeSale(env(), s, sale({ locationId }), ANN);
+    assert.ok(!r.ok && r.code === "location", String(locationId));
+  }
+  assert.deepEqual([await at(1), await at(2), await qty()], [5, 2, 5]);
+  const o = await charge({ locationId: 2 }, s);
+  assert.deepEqual([o.vat_rate_bps, o.buyer_country], [2000, "France"], "the stall's own country decides the VAT");
+  assert.deepEqual([await at(1), await at(2), await qty()], [5, 1, 5], "online stock is untouched");
+  // Two tills at the stall, one unit: one of them gets it, though the warehouse has plenty.
+  const both = await Promise.all([chargeSale(env(), s, sale({ locationId: 2 }), ANN), chargeSale(env(), s, sale({ locationId: 2 }), BEN)]);
+  assert.deepEqual(both.map((r) => (r.ok ? "ok" : r.code)).sort(), ["ok", "out_of_stock"]);
+  assert.equal(await at(2), 0);
+  const won = both.find((r) => r.ok) as Charged;
+  assert.ok((await cancelSale(env(), s, await fresh(won.order.id), ANN)).ok);
+  assert.ok((await cancelSale(env(), s, await fresh(o.id), ANN)).ok);
+  assert.deepEqual([await at(1), await at(2), await qty()], [5, 2, 5]);
 });

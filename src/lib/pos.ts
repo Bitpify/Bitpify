@@ -23,7 +23,8 @@ import { counterBlock, isOpenState, payTarget, saleState, stateText, type Sale, 
 import { priceTip, tipSettings } from '../core/pwyw';
 import { createOrderId, isOrderId, reserveOrder, StockError } from '../core/stock';
 import { DEFAULT_COUNTRY } from '../core/store';
-import { formatRate, loadTaxRates, orderVatForCountry, taxMode, type OrderVat, type TaxMode } from '../core/vat';
+import { formatRate, taxMode } from '../core/vat';
+import { orderTax, taxTermsFor, vatOnTop, type OrderTax, type TaxTerms } from '../core/orderTax';
 import type { Env, OrderView, Settings } from '../types';
 import { btcpayReady, ensureInvoice, issueStaffInvoice } from './autoInvoice';
 import { getInvoice, getInvoicePaymentMethods, markInvoiceInvalid } from './btcpay';
@@ -52,10 +53,13 @@ export const shopCountry = (s: Pick<Settings, 'pos_country'>): string | null => 
 /** The goods change hands at the counter, so the counter's country decides the VAT, never the customer's. */
 export const counterCountry = (s: Pick<Settings, 'pos_country'>, at: StockLocation | null): string | null => countryCode(at?.country) ?? shopCountry(s);
 
-/** The one place a counter sale's VAT is worked out. ensureInvoice stamps the same from the order's country. */
-async function counterVat(db: D1Database, s: Settings, country: string, lineCents: number[], discountCents: number): Promise<{ mode: TaxMode; vat: OrderVat }> {
-  const mode = taxMode(s);
-  return { mode, vat: await orderVatForCountry(await loadTaxRates(db), mode, country, lineCents, discountCents, 0) };
+type Picked = Awaited<ReturnType<typeof pickDiscounts>>;
+
+/** The one place a counter sale's VAT is worked out: each product's rate in the counter's country. The order keeps these terms. */
+async function counterVat(db: D1Database, s: Settings, country: string, picked: Picked, discountCents: number): Promise<{ terms: TaxTerms; vat: OrderTax }> {
+  const terms = await taxTermsFor(db, { mode: taxMode(s), country, slugs: picked.lineSlugs });
+  const lines = picked.lineCents.map((cents, i) => ({ slug: picked.lineSlugs[i], cents, breakCents: picked.lineBreaks[picked.lineSlugs[i]] ?? 0 }));
+  return { terms, vat: orderTax(terms, lines, discountCents, 0) };
 }
 
 export const sellingLocations = async (db: D1Database) => (await loadLocations(db)).filter((l) => l.active);
@@ -69,12 +73,15 @@ export type Quote = {
   /** Codes that change nothing, with the reason. A charge is refused while there is one. */
   codeErrors: { code: string; message: string }[];
   tipCents: number;
-  vat: { label: string; cents: number; added: boolean } | null;
+  /** One row per rate. */
+  vat: { label: string; cents: number }[];
+  /** VAT is added on top of the prices, not included in them. */
+  vatAdded: boolean;
   /** What the customer pays. */
   dueCents: number;
 };
 
-type Priced = { ok: true; quote: Quote; at: StockLocation | null; country: string; mode: TaxMode; vat: OrderVat; picked: Awaited<ReturnType<typeof pickDiscounts>>; tip: { cents: number; maxPct: number } | null; totalCents: number };
+type Priced = { ok: true; quote: Quote; at: StockLocation | null; country: string; terms: TaxTerms; picked: Picked; tip: { cents: number; maxPct: number } | null; totalCents: number };
 
 /** Prices a sale from the shop's own data. Writes nothing. */
 export async function quoteSale(env: Env, s: Settings, sale: Sale): Promise<Priced | Refused> {
@@ -112,16 +119,18 @@ export async function quoteSale(env: Env, s: Settings, sale: Sale): Promise<Pric
   const tips = tipSettings(s);
   const tip = priceTip(tips, picked.subtotalCents - discountCents, sale.tip);
   if (!tip.ok) return refuse(400, 'tip', tip.error);
-  const { mode, vat } = await counterVat(db, s, country, picked.lineCents, discountCents);
+  const { terms, vat } = await counterVat(db, s, country, picked, discountCents);
+  const added = terms.mode === 'exclusive';
   const totalCents = picked.subtotalCents - discountCents + tip.cents;
-  const dueCents = totalCents + (mode === 'exclusive' ? vat.vatCents : 0);
+  const dueCents = totalCents + vatOnTop(terms, vat);
   return {
-    ok: true, at, country, mode, vat, picked, totalCents,
+    ok: true, at, country, terms, picked, totalCents,
     tip: tip.cents > 0 ? { cents: tip.cents, maxPct: tips.maxPercent } : null,
     quote: {
       lines, subtotalCents: picked.subtotalCents, codeErrors, tipCents: tip.cents, dueCents,
       discounts: [...picked.breaks.map((b) => ({ title: b.title, cents: b.amountCents })), ...picked.applied.map((a) => ({ title: a.discount.title, cents: a.amountCents }))].filter((d) => d.cents > 0),
-      vat: vat.rateBps > 0 ? { label: mode === 'exclusive' ? `VAT ${formatRate(vat.rateBps)}` : `Includes ${formatRate(vat.rateBps)} VAT`, cents: vat.vatCents, added: mode === 'exclusive' } : null,
+      vat: vat.bands.filter((b) => b.rate > 0).map((b) => ({ label: added ? `VAT ${formatRate(b.rate)}` : `Includes ${formatRate(b.rate)} VAT`, cents: b.vat })),
+      vatAdded: added && vat.vatCents > 0,
     },
   };
 }
@@ -184,7 +193,7 @@ export async function chargeSale(env: Env, s: Settings, sale: Sale, by: Seller, 
         usageLimit: a.discount.usageLimit, oncePerCustomer: a.discount.oncePerCustomer,
       })),
       extraDiscounts: picked.breaks, lineBreaks: picked.lineBreaks,
-      vat: priced.vat, vatMode: priced.vat.rateBps > 0 && priced.mode !== 'off' ? priced.mode : null,
+      taxTerms: priced.terms,
       tip: priced.tip,
       also: [
         // The order is priced again inside reserveOrder. If a price moved in between, none of it happens.

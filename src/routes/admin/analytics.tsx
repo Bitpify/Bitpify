@@ -56,7 +56,7 @@ function buckets(rep: Report, pick: (d: Report['daily'][number]) => number, fmt:
 }
 
 /** A single-series bar chart: thin bars, rounded data ends, recessive grid, hover tooltip. */
-const BarChart = ({ title, points, fmt, id }: { title: string; points: Point[]; fmt: (n: number) => string; id: string }) => {
+export const BarChart = ({ title, points, fmt, id }: { title: string; points: Point[]; fmt: (n: number) => string; id: string }) => {
   const W = 720, H = 200, padL = 52, padB = 26, padT = 10;
   const max = Math.max(...points.map((p) => p.value), 0);
   const step = (() => { if (!max) return 1; const raw = max / 3; const m = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 2.5, 5, 10].map((x) => x * m).find((x) => x >= raw)!; })();
@@ -98,7 +98,7 @@ const BarChart = ({ title, points, fmt, id }: { title: string; points: Point[]; 
 
 
 /** Ranked list with a share bar (the table is the view; the bar is a reading aid). */
-const Ranked = ({ title, rows, unit, empty, labelOf }: { title: string; rows: { label: string; value: number; extra?: number }[]; unit: string; empty: string; labelOf?: (s: string) => string }) => {
+export const Ranked = ({ title, rows, unit, empty, labelOf, fmt = num }: { title: string; rows: { label: string; value: number; extra?: number }[]; unit: string; empty: string; labelOf?: (s: string) => string; fmt?: (n: number) => string }) => {
   const max = Math.max(1, ...rows.map((x) => x.value));
   return (
     <div class="card card-flush">
@@ -108,7 +108,7 @@ const Ranked = ({ title, rows, unit, empty, labelOf }: { title: string; rows: { 
           <tbody>{rows.map((x) => (
             <tr>
               <td><div class="share" style={`width:${Math.max(2, (x.value / max) * 100).toFixed(1)}%`} aria-hidden="true"></div><span class="share-label">{labelOf ? labelOf(x.label) : x.label}</span></td>
-              <td class="num">{num(x.value)}</td>
+              <td class="num">{fmt(x.value)}</td>
             </tr>
           ))}</tbody>
         </table>
@@ -133,6 +133,7 @@ r.get('/', async (c) => {
         <nav class="tabs" aria-label="Date range">
           {RANGES.map((x) => <a href={`/admin/analytics?range=${x.id}`} class={x.id === range ? 'on' : ''} aria-current={x.id === range ? 'page' : undefined}>{x.label}</a>)}
         </nav>
+        <a class="btn" href={`/admin/analytics/reports?range=${range}`}>Reports</a>
       </PageHeader>
       <div class="kpis">
         <Tile label="Visitors" value={num(t.visitors)} delta={rep.changes.visitors} hint="Unique visitors per day, added up" />

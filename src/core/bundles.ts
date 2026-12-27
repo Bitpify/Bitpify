@@ -11,6 +11,7 @@
  */
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import { htmlCacheBump } from './htmlCacheVersion.ts';
+import { clearLevels } from './locations.ts';
 
 export const MAX_BUNDLE_ITEMS = 20;
 export const MAX_BUNDLE_ITEM_QTY = 100;
@@ -42,6 +43,17 @@ export const BUNDLE_STOCK_SQL = `SELECT b.bundle_slug AS slug,
   LEFT JOIN products p ON p.slug = ${productOf('b.slug')}
   LEFT JOIN stock s ON s.slug = b.slug
   GROUP BY b.bundle_slug`;
+
+/** What one location holds, by stock key, whether or not it sells online. A bundle's figure is what its items there allow. */
+export async function readStockAt(db: D1Database, locationId: number): Promise<Record<string, number>> {
+  const [own, bundles] = await db.batch<{ slug: string; qty: number }>([
+    db.prepare('SELECT slug, qty FROM stock_levels WHERE location_id = ?1').bind(locationId),
+    db.prepare(`SELECT b.bundle_slug AS slug, MIN(CASE WHEN ${ITEM_OK_SQL} THEN COALESCE(s.qty, 0) / b.quantity ELSE 0 END) AS qty
+      FROM bundle_items b LEFT JOIN products p ON p.slug = ${productOf('b.slug')}
+      LEFT JOIN stock_levels s ON s.slug = b.slug AND s.location_id = ?1 GROUP BY b.bundle_slug`).bind(locationId),
+  ]);
+  return Object.fromEntries([...own.results, ...bundles.results].map((r) => [r.slug, r.qty]));
+}
 
 /** The bundles among these product slugs (all of them when left out), by slug. */
 export async function loadBundles(db: D1Database, slugs?: readonly string[]): Promise<Map<string, Bundle>> {
@@ -179,6 +191,7 @@ export async function saveBundle(db: D1Database, slug: string, input: readonly {
       ...[...wanted].map(([key, quantity], position) =>
         db.prepare('INSERT INTO bundle_items (bundle_slug, slug, quantity, position) VALUES (?1, ?2, ?3, ?4)').bind(slug, key, quantity, position)),
       db.prepare('UPDATE stock SET qty = 0, updated_at = ?2 WHERE slug = ?1').bind(slug, new Date().toISOString()),
+      clearLevels(db, slug),
       touch,
       htmlCacheBump(db),
     ]);

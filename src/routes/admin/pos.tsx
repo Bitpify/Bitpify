@@ -27,6 +27,7 @@ import { orderLang } from '../../lib/mail';
 import { getLines, invoiceTotal, refreshFromBtcpay } from '../../lib/orders';
 import { cancelSale, chargeSale, listSales, loadSale, payView, posOn, quoteSale, retrySale, saleView, sellingLocations, shopCountry, type Quote, type Refused } from '../../lib/pos';
 import { saveSettings } from '../../lib/settings';
+import { readStockAt } from '../../core/bundles';
 import { loadProducts, productImageUrl, readAllStock } from '../../lib/site';
 import { fmtDate, money, str } from '../../lib/util';
 import type { AppEnv, OrderLine, OrderView } from '../../types';
@@ -153,15 +154,18 @@ r.get('/', async (c) => {
 // ── Data for the page ────────────────────────────────────────────────────
 r.get('/catalog.json', async (c) => {
   const db = c.env.DB;
-  const [products, stock, collections] = await Promise.all([loadProducts(db, { status: 'active' }), readAllStock(db), loadCollections(db, { status: 'active' })]);
+  const [products, stock, collections, locations] = await Promise.all([loadProducts(db, { status: 'active' }), readAllStock(db), loadCollections(db, { status: 'active' }), sellingLocations(db)]);
+  // With locations: what is there, at the one the till sells from. The only location needs no picking.
+  const at = locations.length === 1 ? locations[0] : locations.find((l) => String(l.id) === c.req.query('location'));
+  const here = at ? await readStockAt(db, at.id) : stock;
   const member = new Map<string, string[]>();
   for (const x of collections) for (const p of collectionProducts(x, products, stock)) member.set(p.slug, [...(member.get(p.slug) ?? []), x.handle]);
   return c.json({
     items: products.map((p) => {
       const why = counterBlock(p);
       const units = p.variants.length
-        ? p.variants.map((v) => ({ key: v.key, title: v.title, price: money(v.priceCents), codes: [v.sku, v.barcode].filter(Boolean), left: Math.max(0, stock[v.key] ?? 0) }))
-        : [{ key: p.slug, title: '', price: money(p.priceCents), codes: [p.barcode].filter(Boolean), left: Math.max(0, stock[p.slug] ?? 0) }];
+        ? p.variants.map((v) => ({ key: v.key, title: v.title, price: money(v.priceCents), codes: [v.sku, v.barcode].filter(Boolean), left: Math.max(0, here[v.key] ?? 0) }))
+        : [{ key: p.slug, title: '', price: money(p.priceCents), codes: [p.barcode].filter(Boolean), left: Math.max(0, here[p.slug] ?? 0) }];
       return {
         name: p.name, image: productImageUrl(p.image), collections: member.get(p.slug) ?? [], codes: p.variants.length && p.barcode ? [p.barcode] : [],
         price: `${p.minPriceCents !== p.maxPriceCents ? 'From ' : ''}${money(p.minPriceCents)}`, units: why ? units.map((u) => ({ ...u, price: '' })) : units, why,
@@ -174,10 +178,10 @@ const quoteJson = (q: Quote) => ({
   due: q.dueCents, total: money(q.dueCents),
   lines: q.lines.map((l) => ({ slug: l.slug, name: l.name, qty: l.quantity, each: money(l.unitCents), total: money(l.lineCents) })),
   rows: [
-    ...(q.discounts.length || q.tipCents || q.vat?.added ? [['Subtotal', money(q.subtotalCents)]] : []),
+    ...(q.discounts.length || q.tipCents || q.vatAdded ? [['Subtotal', money(q.subtotalCents)]] : []),
     ...q.discounts.map((d) => [d.title, `−${money(d.cents)}`]),
     ...(q.tipCents ? [['Tip', money(q.tipCents)]] : []),
-    ...(q.vat ? [[q.vat.label, money(q.vat.cents)]] : []),
+    ...q.vat.map((v) => [v.label, money(v.cents)]),
   ],
   codeErrors: q.codeErrors,
 });

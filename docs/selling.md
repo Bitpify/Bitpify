@@ -39,6 +39,19 @@ Give a product or variant a ship date under *Admin → Inventory*, or in the pro
 - **Orders:** staff see which units are waiting. The shop does not hold back shipping, so check the order before you mark it shipped. The items of a paid order with a backorder can't be changed. Staff orders, exchanges and subscription renewals may also backorder.
 - **Programs:** your own checkout must send the date it showed as `lines[].backorder`, otherwise a backorder is refused with `409 backorder_changed`.
 
+## Stock in several locations
+
+A shop has one count per item until you add a location under *Settings → Locations*. The first one takes over all the stock you have. *Admin → Inventory* then shows a count per location and moves units between them.
+
+- **What can be ordered:** the stock at active locations that sell online. A location that is off, or does not sell online, keeps its count, but buyers can't order it. At least one active location must sell online.
+- **Where it ships:** a location ships everywhere, or only to the countries you pick. Checkout refuses a line when no location that ships to the buyer's country has enough of it, also if there is stock elsewhere. The product page shows the count for all countries together. Pickup orders and digital items may use any location that sells online: the shop does not match a pickup rate to a location.
+- **Which location:** the first one in the list that holds everything in the order. If none does, each item is taken from the top of the list down. The order page and the packing slip say where to pick each line. An item that is on a line of its own and inside a bundle in the same order is counted for the whole order.
+- **Coming back:** units of a cancelled, expired, edited, reopened or returned order go back to the location they were taken from, also when it is off by then. Units of orders placed before your first location go to the first location that sells online.
+- **Backorders:** new stock fills a waiting order only from a location that ships to its buyer.
+- **One number:** the product CSV and the Admin API read and set the total buyers can order. An increase goes to the first location that sells online, a decrease is taken from the top of the list. Set exact counts per location in Inventory.
+- **Turning it off:** a location can't be deleted, because orders refer to it. Move its units away and make it inactive.
+- **Programs:** your own checkout gets `409 not_shippable` with the `slug` when an item is in stock but not for that country.
+
 ## Admin API
 
 Off until the owner turns it on under *Settings → API access*. A token can read or write products and inventory and read orders (without any buyer data), expires after at most a year, is shown once and can be revoked. It cannot reach settings, staff, secrets, customers, refunds, store credit or gift cards. See [docs/api.md](api.md).
@@ -62,4 +75,4 @@ Before anything of a paid order has shipped, the owner can add, remove or swap i
 - **Equal or cheaper:** items, stock and totals change at once. The difference is owed to the buyer: the order page shows it and pre-fills *Refunds* with it (to Bitcoin, store credit or a gift card as for any refund). Nothing is sent by itself.
 - **Dearer:** the extra stock is held and the buyer is emailed a second Bitcoin invoice for the difference. The order cannot ship until it is paid, and the items change only then. If the invoice expires, or you cancel the change, the order stays as it was. Money that arrives on a dropped invoice is listed under *Payment issues*.
 
-Not supported, and refused with the reason: shipped or partly shipped orders; orders with a refund, return or open payment issue; pre-orders, subscription orders, exchange replacements; digital items and gift cards; adding pay-what-you-want items; a difference under 1.00; a higher total on an order paid fully with store credit or a gift card, or with a payment app that holds invoices for manual approval. The VAT rate and shipping price are not re-quoted, and no outbound webhook is sent for a change.
+Not supported, and refused with the reason: shipped or partly shipped orders; orders with a refund, return or open payment issue; pre-orders, subscription orders, exchange replacements; digital items and gift cards; adding pay-what-you-want items; a difference under 1.00; a higher total on an order paid fully with store credit or a gift card, or with a payment app that holds invoices for manual approval. The VAT rates and shipping price are not re-quoted (an added product with a tax class has its class's rate, and an order under reverse charge stays without VAT), and no outbound webhook is sent for a change.

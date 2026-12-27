@@ -72,7 +72,7 @@
   if (place) {
     const was = store.get();
     if (was && $$('option', place).some((o) => o.value === was)) place.value = was;
-    place.addEventListener('change', () => { store.set(place.value); changed(); });
+    place.addEventListener('change', () => { store.set(place.value); changed(); loadItems(); });
   }
 
   // ── Products ──────────────────────────────────────────────────────────
@@ -81,8 +81,15 @@
   const q = find.elements.q;
   const MAX_SHOWN = 120;
   async function loadItems() {
-    const r = await ask('/catalog.json');
-    if (r.ok) items = r.body.items;
+    const at = place ? place.value : '';
+    const r = await ask('/catalog.json' + (at ? '?location=' + encodeURIComponent(at) : ''));
+    // Another location was picked meanwhile: its own answer is on the way.
+    if (place && place.value !== at) return;
+    if (r.ok) {
+      items = r.body.items;
+      const now = new Map(items.flatMap((p) => p.units.map((u) => [u.key, u.left])));
+      cart.forEach((l, k) => { l.left = now.get(k) || 0; });
+    }
     else if (!items.length) $('[data-grid-empty]').textContent = r.body.message || 'The products could not be loaded. Reload the page.';
     if (r.ok) draw();
   }
