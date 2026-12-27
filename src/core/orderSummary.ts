@@ -6,7 +6,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { receiptTokenMatches } from "./receipt.ts";
 import { isOrderId } from "./stock.ts";
 import { parseOrderDiscounts } from "./discounts.ts";
-import { formatRate } from "./vat.ts";
+import { parseBands, taxJson, type TaxJson } from "./orderTax.ts";
 
 export type OrderSummaryLine = {
   slug: string;
@@ -32,7 +32,7 @@ export type OrderSummary = {
   /** One row per discount; absent on orders from before they were kept. */
   discounts?: { title: string; amountCents: number; freeShipping: boolean }[];
   /** The VAT this order carries (tax-inclusive prices), when its country has a rate. */
-  tax: { rate: string; vatCents: number; added: boolean } | null;
+  tax: TaxJson | null;
   lines: OrderSummaryLine[];
 };
 
@@ -57,6 +57,9 @@ type SummaryRow = {
   vat_rate_bps: number | null;
   vat_cents: number | null;
   vat_mode: string | null;
+  vat_reverse?: number;
+  vat_relief_cents?: number;
+  vat_bands?: string | null;
   receipt_sha256: string | null;
   receipt_expires_at: string | null;
 };
@@ -101,7 +104,7 @@ export async function readOrderSummary(db: D1Database | null, id: string, token:
   try {
     row = await db
       .prepare(
-        `SELECT id, status, created_at, currency, total_cents, discount_cents, discount_title, discount_lines, tip_cents, tender_cents, vat_rate_bps, vat_cents, vat_mode, receipt_sha256, receipt_expires_at
+        `SELECT id, status, created_at, currency, total_cents, discount_cents, discount_title, discount_lines, tip_cents, tender_cents, vat_rate_bps, vat_cents, vat_mode, vat_reverse, vat_relief_cents, vat_bands, receipt_sha256, receipt_expires_at
          FROM orders WHERE id = ?1`,
       )
       .bind(id)
@@ -134,9 +137,10 @@ export async function readOrderSummary(db: D1Database | null, id: string, token:
     tipCents: row.tip_cents ?? 0,
     // Only when a balance paid towards the order.
     ...(row.tender_cents ? { tenderCents: row.tender_cents } : {}),
-    tax: row.vat_rate_bps
-      ? { rate: formatRate(row.vat_rate_bps), vatCents: row.vat_cents ?? 0, added: row.vat_mode === 'exclusive' }
-      : null,
+    tax: taxJson({
+      rateBps: row.vat_rate_bps ?? 0, vatCents: row.vat_cents ?? 0, added: row.vat_mode === 'exclusive',
+      reverse: row.vat_reverse === 1, reliefCents: row.vat_relief_cents ?? 0, bands: parseBands(row.vat_bands),
+    }),
     lines: lineRows.map((line) => ({
       slug: line.slug,
       name: line.name ?? line.slug,

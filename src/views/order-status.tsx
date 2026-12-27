@@ -5,7 +5,7 @@
 import type { FC } from 'hono/jsx';
 import type { OrderLine, OrderView, Settings } from '../types';
 import { awaitingApproval, bitcoinDue, invoiceTotal, orderValue } from '../lib/orders';
-import { formatRate } from '../core/vat';
+import { reverseNote, vatRows } from '../lib/taxView';
 import { paymentPolicy, productImageUrl } from '../lib/site';
 import { CARRIERS, chosenAmountText, fmtDate, money, relTime, trackingUrl } from '../lib/util';
 import type { ShipmentRow } from '../core/shipments';
@@ -245,15 +245,12 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
             {orderDiscounts(o).map((d) => <><span class="muted">{t('Discount')}{d.title ? ` (${d.title})` : ''}</span><span>{d.freeShipping ? t('Free shipping') : `−${money(d.amountCents)}`}</span></>)}
             {o.tip_cents ? <><span class="muted">{t('Tip')}</span><span>{money(o.tip_cents)}</span></> : null}
             <span class="muted">{t('Shipping')}</span><span>{o.shipping_cents != null ? money(o.shipping_cents) : t('Quoted with the invoice')}</span>
-            {o.vat_rate_bps ? (o.vat_mode === 'exclusive'
-              ? <><span class="muted">{t('VAT ({rate})', { rate: formatRate(o.vat_rate_bps) })}</span><span>{money(o.vat_cents ?? 0)}</span></>
-              : <><span class="muted">{o.tip_cents ? t('Net excl. VAT and tip') : t('Net excl. VAT')}</span><span>{money(orderValue(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0))}</span>
-                 <span class="muted">{t('VAT included ({rate})', { rate: formatRate(o.vat_rate_bps) })}</span><span>{money(o.vat_cents ?? 0)}</span></>
-            ) : null}
+            {vatRows(o).map((v) => <><span class="muted">{v.label}</span><span>{v.minus ? '−' : ''}{money(v.cents)}</span></>)}
             <span class="grand">{t('Total')}</span><span class="grand">{money(orderValue(o))}</span>
             {orderValue(o) !== invoiceTotal(o) ? <><span class="muted">{t('Paid')}</span><span>{money(invoiceTotal(o))}</span></> : null}
             {o.tender_cents ? <><span class="muted">{t('Balance applied')}</span><span>−{money(o.tender_cents)}</span><span class="muted">{t('To pay in Bitcoin')}</span><span>{money(bitcoinDue(o))}</span></> : null}
           </div>
+          {o.vat_reverse ? <p class="muted mb-0" data-reverse>{reverseNote(o)}{s.tax_vat_number ? <> {t('Seller’s VAT number: {number}', { number: s.tax_vat_number })}</> : null}</p> : null}
         </div>
         <div class="card">
           <h2 style="margin-bottom:8px">{digitalOnly || isPickup || isLocker ? t('Delivery') : t('Shipping to')}</h2>

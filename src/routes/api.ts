@@ -24,7 +24,11 @@ import { capDiscounts } from '../core/discounts';
 import { readOrderSummary } from '../core/orderSummary';
 import { defaultRate, quoteShipping, zonePhonePolicy, type QuoteRate, freeShippingValue } from '../core/shipping';
 import { allDigital } from '../core/digital';
-import { formatRate, loadTaxRates, orderVatForCountry, taxMode } from '../core/vat';
+import { taxMode } from '../core/vat';
+import { netShipping, NO_TAX, orderTax, taxJson, taxTermsFor, vatOnTop } from '../core/orderTax';
+import { decideVat, VIES_PER_IP_HOUR, viesKey, type VatDecision } from '../lib/vies';
+import { isEuCountry, parseBuyerVat } from '../core/euVat';
+import { countryCode } from '../core/countries';
 import { cleanHit, recordHit } from '../core/analytics';
 import { shippingZones } from '../lib/shipping';
 import { storeSearch } from './shop';
@@ -239,14 +243,30 @@ api.post('/discounts/preview', async (c) => {
       ? { rates: q.rates, selected: q.rates.find((x) => x.id === want)?.id ?? defaultRate(q.rates)?.id ?? q.rates[0]?.id ?? null, error: null, phone: zonePhonePolicy(PHONE_POLICY, q.zone?.phone) }
       : { rates: [], selected: null, error: q.error, phone: PHONE_POLICY };
   }
-  const shippingCents = shipping?.rates.find((x) => x.id === shipping!.selected)?.priceCents ?? null;
+  const pickedRate = shipping?.rates.find((x) => x.id === shipping!.selected) ?? null;
   // VAT of the buyer's country, under the shop's mode. Inclusive prices
   // contain it (grand total unchanged); exclusive prices have it added on top.
   const mode = taxMode(c.var.settings);
-  const vat = country.trim()
-    ? orderVatForCountry(await loadTaxRates(c.env.DB), mode, country, r.lineCents, r.discountCents, shippingCents ?? 0)
-    : { rateBps: 0, vatCents: 0, netCents: 0 };
-  const grandTotalCents = r.subtotalCents - r.discountCents + tipCents + (shippingCents ?? 0) + (mode === 'exclusive' ? vat.vatCents : 0);
+  // "Buying for a business": the number is checked with VIES here only to show the right total; checkout checks it again.
+  let decision: VatDecision | null = null;
+  let businessError: 'format' | null = null;
+  const vatId = typeof body?.business?.vatId === 'string' ? body.business.vatId.slice(0, 40).trim() : '';
+  if (vatId && country.trim() && c.var.settings.tax_business) {
+    if (isEuCountry(countryCode(country)) && !parseBuyerVat(vatId, country)) businessError = 'format';
+    else {
+      decision = await decideVat(c.env.DB, eidx, c.var.settings, { vatId, country, pickup: pickedRate?.kind === 'pickup' }, {
+        claim: async () => (await claimIpSlot(c.env.DB, await viesKey(eidx, requestIp(c.req.raw)), VIES_PER_IP_HOUR, Date.now())) !== null,
+      });
+    }
+  }
+  const taxTerms = country.trim() ? await taxTermsFor(c.env.DB, { mode, country, slugs: r.lineSlugs, reverse: decision?.reverse }) : NO_TAX;
+  const taxLines = r.lineCents.map((cents, i) => ({ slug: r.lineSlugs[i], cents, breakCents: r.lineBreaks[r.lineSlugs[i]] ?? 0 }));
+  // Under reverse charge the rates are shown at what the buyer pays for them.
+  if (shipping) shipping = { ...shipping, rates: shipping.rates.map((x) => ({ ...x, priceCents: netShipping(taxTerms, taxLines, r.discountCents, x.priceCents) })) };
+  const shippingCents = shipping?.rates.find((x) => x.id === shipping!.selected)?.priceCents ?? null;
+  const vat = orderTax(taxTerms, taxLines, r.discountCents, shippingCents ?? 0);
+  const goodsTotalCents = r.subtotalCents - r.discountCents - vat.reliefCents + tipCents;
+  const grandTotalCents = goodsTotalCents + (shippingCents ?? 0) + vatOnTop(taxTerms, vat);
   // What a gift card, then store credit, would pay of that. Checkout works it all out again. An order that
   // buys a gift card takes no balance (core/placeOrder.ts).
   const buysGiftCard = lines.some((l: { slug: string }) => kindOf(l.slug)?.giftCard);
@@ -269,9 +289,11 @@ api.post('/discounts/preview', async (c) => {
     grandTotalCents,
     ...(giftCents + creditCents > 0 ? { giftCents, creditCents, dueCents: grandTotalCents - giftCents - creditCents } : {}),
     ...(giftError ? { giftError } : {}),
-    subtotalCents: r.subtotalCents, discountCents: r.discountCents, totalCents: r.subtotalCents - r.discountCents + tipCents,
+    subtotalCents: r.subtotalCents, discountCents: r.discountCents, totalCents: goodsTotalCents,
     tipCents, tipError: tipped.ok ? null : tipped.error, lineErrors,
-    tax: vat.rateBps > 0 ? { rate: formatRate(vat.rateBps), vatCents: vat.vatCents, added: mode === 'exclusive' } : null,
+    tax: taxJson({ ...vat, added: mode === 'exclusive', reverse: taxTerms.reverse }),
+    // Why VAT is or is not charged to this business; the page words it (public/js/shop.js).
+    ...(decision || businessError ? { business: { status: businessError ?? decision!.why } } : {}),
     subscriptionCents: subs.cents, subscriptionError: subs.bad ? 'A subscription option in your cart isn’t available any more.' : null,
     title: amounts.map((a) => a.discount.title).join(', ') || null, freeShipping: r.freeShipping,
     shippingTitle: r.applied.find((a) => a.freeShipping)?.discount.title ?? null,

@@ -152,6 +152,13 @@ export interface SiteOrder {
   vat_cents: number | null;
   /** How it was sold: 'inclusive' prices contained the tax, 'exclusive' it was added; NULL untaxed/old. */
   vat_mode: string | null;
+  /** VAT per rate, tax classes and reverse charge (core/orderTax.ts, migrations/0074). NULL or 0 on older orders. */
+  vat_country?: string | null;
+  vat_std_bps?: number | null;
+  vat_reverse?: number;
+  vat_relief_cents?: number;
+  vat_bands?: string | null;
+  vat_check?: string | null;
   /** A tip at checkout (core/pwyw.ts), inside total_cents; 0 for none. tip_max_pct: its cap when placed. */
   tip_cents: number;
   tip_max_pct: number | null;
@@ -231,6 +238,9 @@ export type OrderView = SiteOrder & { [K in Exclude<keyof OrderMeta, 'order_id'>
   /** In memory only, opened from buyer_pii (lib/pii.ts): the locker or parcel shop id, and the pickup code. */
   buyer_locker?: string | null;
   pickup_code?: string | null;
+  /** The same for a business buyer: company name and VAT number. */
+  buyer_company?: string | null;
+  buyer_vat_id?: string | null;
 };
 
 export interface OrderLine {
@@ -252,6 +262,9 @@ export interface OrderLine {
   components?: import('./core/bundles.ts').Component[];
   /** What a price rule took off this line (core/priceRules.ts). */
   break_cents?: number;
+  /** The line's VAT rate and VAT (core/orderTax.ts); NULL on older orders. */
+  vat_rate_bps?: number | null;
+  vat_cents?: number | null;
   /** Backorder (core/backorders.ts): units not in stock when ordered, how many still are not, and the date promised. */
   backorder_qty?: number;
   backorder_owed?: number;
@@ -331,6 +344,10 @@ export interface Settings {
    * in product prices".
    */
   tax_mode: string;
+  /** 1 = checkout offers "Buying for a business", with a company name and VAT number. */
+  tax_business: number;
+  /** The shop's own EU VAT number, with its country prefix; '' = none, and then no reverse charge. */
+  tax_vat_number: string;
   /** IANA zone for admin dates and the analytics day (store.config.ts `store.timeZone` is the default). */
   time_zone: string;
   /** Meta description of the storefront and the fallback for pages without their own. */
