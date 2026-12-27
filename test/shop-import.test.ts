@@ -24,7 +24,7 @@ const plan = (csv: string, choices = off) => {
 const OLD = "Handle,Title,Body (HTML),Vendor,Tags,Published,Status,Option1 Name,Option1 Value,Option2 Name,Option2 Value,Variant SKU,Variant Grams,Variant Price,Variant Compare At Price,Variant Inventory Tracker,Variant Inventory Qty,Image Src,Image Position,SEO Title";
 
 test("a BOM, the older column names, a product over several rows and quoted newlines", () => {
-  const csv = `﻿${OLD}\r\nshirt,Shirt,"<p>Soft <b>cotton</b>.</p>\n<ul><li>One</li></ul>",Acme,"Summer, New",true,active,Size,S,Color,Red,SH-S,200,19.00,25.00,shopify,3,https://img.example.com/1.jpg,1,Buy\r\nshirt,,,,,,,,M,,Red,SH-M,200,21.50,10.00,shopify,-2,https://img.example.com/2.jpg,2,\r\nshirt,,,,,,,,,,,,,,,,,https://img.example.com/3.jpg,3,\r\n`;
+  const csv = `﻿${OLD}\r\nshirt,Shirt,"<p>Soft <b>cotton</b>.</p>\n<ul><li>One</li></ul>",Acme,"Summer, New",true,active,Size,S,Color,Red,SH-S,200,19.00,25.00,tracked,3,https://img.example.com/1.jpg,1,Buy\r\nshirt,,,,,,,,M,,Red,SH-M,200,21.50,10.00,tracked,-2,https://img.example.com/2.jpg,2,\r\nshirt,,,,,,,,,,,,,,,,,https://img.example.com/3.jpg,3,\r\n`;
   assert.equal(detectKind(table(csv).header), "products");
   const [item] = plan(csv);
   assert.equal(item.action, "create", item.reason);
@@ -40,7 +40,7 @@ test("a BOM, the older column names, a product over several rows and quoted newl
 });
 
 test("the newer column names, semicolons, decimal commas and a product without options", () => {
-  const csv = 'Title;URL handle;Description;Price;Inventory tracker;Inventory quantity;Option1 name;Option1 value;Status;Product image URL;SKU\nMug;mug;"Line one\nline two";12,50;shopify;7;Title;Default Title;Draft;http://img.example.com/a.png;M1\n';
+  const csv = 'Title;URL handle;Description;Price;Inventory tracker;Inventory quantity;Option1 name;Option1 value;Status;Product image URL;SKU\nMug;mug;"Line one\nline two";12,50;tracked;7;Title;Default Title;Draft;http://img.example.com/a.png;M1\n';
   assert.equal(detectSeparator(csv), ";");
   assert.equal(detectKind(table(csv).header), "products");
   const [item] = plan(csv);
