@@ -12,7 +12,7 @@ import { b64url } from "../src/core/seal.ts";
 import { seedCatalog } from "../src/core/catalog.ts";
 import { FILE_PAYMENT, paymentPolicy } from "../src/core/paymentPolicy.ts";
 import { counterBlock, hasPayment, parseSale, payTarget, saleState, type Sale } from "../src/core/pos.ts";
-import { createOrderId, ensureStockRows, reserveOrder, StockError } from "../src/core/stock.ts";
+import { createOrderId, editReservedOrder, ensureStockRows, reserveOrder, StockError } from "../src/core/stock.ts";
 import { retryAutoInvoices, releaseInvoicesPastGrace } from "../src/lib/autoInvoice.ts";
 import { sealBacklog } from "../src/lib/backlog.ts";
 import type { Invoice } from "../src/lib/btcpay.ts";
@@ -26,6 +26,7 @@ import { allowed, PERMISSIONS, required } from "../src/lib/permissions.ts";
 import { initPii } from "../src/lib/pii.ts";
 import { cancelSale, chargeSale, listSales, loadSale, payView, quoteSale, retrySale, saleView, type Charged } from "../src/lib/pos.ts";
 import { runPos } from "../src/lib/posPaid.ts";
+import { vatRows } from "../src/lib/taxView.ts";
 import { PEOPLE } from "../src/lib/people.ts";
 import { reopenBlocked } from "../src/lib/reopen.ts";
 import { runRetention } from "../src/lib/retention.ts";
@@ -395,6 +396,42 @@ test("the payment app is down: the sale stands without a code, and trying again 
   assert.equal(buyerMail().length, 0);
 });
 
+test("money on a code that a new one replaced is reported by the webhook, the job or a cancel, once, and never counts as paid", async () => {
+  for (const how of ["webhook", "job", "cancel"] as const) {
+    const a = await charge();
+    const old = a.btcpay_invoice_id!;
+    app.set(old, "Expired"); await sync(a.id);
+    assert.ok((await retrySale(env(), S, await fresh(a.id), ANN)).ok);
+    app.pay(old);
+    if (how === "webhook") await hook(old);
+    if (how === "job") await runPos(env(), S, Date.now() + 60_000, app.fetch);
+    if (how === "cancel") { const r = await cancelSale(env(), S, await fresh(a.id), ANN); assert.ok(!r.ok && r.code === "attention"); }
+    const o = await fresh(a.id);
+    assert.deepEqual([o.status, o.issue, o.issue_invoice, o.flag, saleState(o)], ["awaiting_payment", "late", old, "needs_attention", "attention"], how);
+    await hook(old);
+    await runPos(env(), S, Date.now() + HOUR, app.fetch);
+    assert.equal(await count(`SELECT COUNT(*) AS n FROM cms_order_events WHERE order_id = '${a.id}' AND message LIKE 'Payment issue%'`), 1, how);
+  }
+  // The new code was paid as well: paid once, and the first payment is one to refund.
+  const b = await charge();
+  const first = b.btcpay_invoice_id!;
+  app.set(first, "Expired"); await sync(b.id);
+  const r = await retrySale(env(), S, await fresh(b.id), ANN);
+  assert.ok(r.ok);
+  app.set(r.order.btcpay_invoice_id!, "Settled"); await sync(b.id);
+  app.pay(first); await hook(first);
+  const o = await fresh(b.id);
+  assert.deepEqual([o.status, o.issue, o.issue_invoice], ["shipped", "double", first]);
+});
+
+test("a counter sale can't be edited like an online order", async () => {
+  app.down = true;
+  const r = await chargeSale(env(), S, sale(), ANN);
+  assert.ok(r.ok && r.order.status === "reserved");
+  await assert.rejects(editReservedOrder(db, r.order.id, [{ slug: BAR, quantity: 2 }]), /counter sale/);
+  assert.equal(await qty(), 4);
+});
+
 // ── Cancelling ───────────────────────────────────────────────────────────
 test("cancelling an unpaid sale returns the stock once and voids the invoice", async () => {
   const o = await charge();
@@ -581,6 +618,9 @@ test("a product with a reduced rate is sold at it, and the till, the invoice and
   const o = await charge({ lines, expectCents: q.quote.dueCents }, s);
   assert.deepEqual([o.vat_cents, o.invoice_total_cents], [1394, q.quote.dueCents]);
   assert.equal(Number(app.invoices.get(o.btcpay_invoice_id!)!.amount), q.quote.dueCents / 100);
+  app.set(o.btcpay_invoice_id!, "Settled"); await sync(o.id);
+  // What the printed receipt lists (routes/admin/pos.tsx Receipt).
+  assert.deepEqual(vatRows(await fresh(o.id)).map((v) => [/19%|7%/.exec(v.label)?.[0], v.cents]), [["19%", 1121], ["7%", 273]]);
   await db.prepare("UPDATE products SET tax_class = NULL WHERE slug = ?1").bind(ROUND).run();
 });
 

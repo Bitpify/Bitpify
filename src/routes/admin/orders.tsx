@@ -172,7 +172,7 @@ r.get('/export.csv', async (c) => {
     : c.env.DB.prepare(`${ORDER_SELECT} ORDER BY o.created_at`)).all<OrderView>();
   await openOrders(results);
   const cols = ['id', 'created_at', 'status', 'flag', 'buyer_name', 'buyer_email', 'buyer_country', 'subtotal_cents', 'discount_cents', 'discount_title', 'total_cents', 'shipping_cents',
-    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind', 'tip_cents', 'discounts', 'tender_cents'] as const;
+    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind', 'tip_cents', 'discounts', 'tender_cents', 'vat_relief_cents', 'channel'] as const;
   const q = (v: any) => {
     let s = String(v ?? '');
     if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
@@ -195,7 +195,7 @@ r.get('/export.csv', async (c) => {
  */
 r.get('/drafts', async (c) => {
   const page = pageNum(c);
-  const { results } = await c.env.DB.prepare(`${ORDER_SELECT} WHERE m.source = 'admin' AND o.status = 'reserved' ORDER BY o.created_at DESC LIMIT ? OFFSET ?`)
+  const { results } = await c.env.DB.prepare(`${ORDER_SELECT} WHERE m.source = 'admin' AND o.status = 'reserved' AND o.channel IS NULL ORDER BY o.created_at DESC LIMIT ? OFFSET ?`)
     .bind(PAGE_SIZE + 1, (page - 1) * PAGE_SIZE).all<OrderView>();
   await openOrders(results);
   return render(c, 'Drafts', 'drafts', (
@@ -379,7 +379,7 @@ r.get('/:id', async (c) => {
         <div>
           {/* Items + fulfillment */}
           <div class="card">
-            <div class="card-h"><h2 class="hstack">{o.status === 'paid' ? <span class="badge b-warn">Unfulfilled</span> : null} {qty} item{qty === 1 ? '' : 's'}</h2>{o.status === 'reserved' && !links.replaces ? <a class="btn" href={`/admin/orders/${o.id}/edit`}>Edit</a> : null}{o.status === 'paid' && !change && !links.replaces && isOwner(c.var.admin) ? <a class="btn" href={`/admin/orders/${o.id}/change`}>Change items</a> : null}</div>
+            <div class="card-h"><h2 class="hstack">{o.status === 'paid' ? <span class="badge b-warn">Unfulfilled</span> : null} {qty} item{qty === 1 ? '' : 's'}</h2>{o.status === 'reserved' && !links.replaces && o.channel !== 'pos' ? <a class="btn" href={`/admin/orders/${o.id}/edit`}>Edit</a> : null}{o.status === 'paid' && !change && !links.replaces && isOwner(c.var.admin) ? <a class="btn" href={`/admin/orders/${o.id}/change`}>Change items</a> : null}</div>
             <div class="lines">
               {lines.map((l) => (
                 <div class="line">
@@ -752,6 +752,7 @@ r.post('/:id/invoice', async (c) => {
   const ship = parseMoney(f.shipping);
   if (ship === null) { flash(c, 'err', 'Enter the shipping cost, e.g. 3.00 (0 for free).'); return back(c, o.id); }
   if (!canSendInvoice(o)) { flash(c, 'err', 'This order already has an open invoice.'); return back(c, o.id); }
+  if (o.channel === 'pos' && ship) { flash(c, 'err', 'Nothing ships on a counter sale: the shipping cost must be 0.'); return back(c, o.id); }
   try {
     const fresh = await sendInvoice(c.env, c.var.settings, o, ship, { email: !!f.email, author: who(c) });
     if (fresh.status === 'paid' && !fresh.btcpay_invoice_id) flash(c, 'ok', 'The balance covers this order: it is marked as paid and needs no invoice.');

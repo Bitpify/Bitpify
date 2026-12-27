@@ -19,7 +19,6 @@ import { renderMarkdown } from '../../core/markdown';
 import { paymentPolicy } from '../../core/paymentPolicy';
 import { counterBlock, parseSale } from '../../core/pos';
 import { tipSettings } from '../../core/pwyw';
-import { formatRate } from '../../core/vat';
 import { t, withLang } from '../../i18n/index.ts';
 import { flash } from '../../lib/auth';
 import { btcpayReady } from '../../lib/autoInvoice';
@@ -27,6 +26,7 @@ import { orderLang } from '../../lib/mail';
 import { getLines, invoiceTotal, refreshFromBtcpay } from '../../lib/orders';
 import { cancelSale, chargeSale, listSales, loadSale, payView, posOn, quoteSale, retrySale, saleView, sellingLocations, shopCountry, type Quote, type Refused } from '../../lib/pos';
 import { saveSettings } from '../../lib/settings';
+import { vatRows } from '../../lib/taxView';
 import { readStockAt } from '../../core/bundles';
 import { loadProducts, productImageUrl, readAllStock } from '../../lib/site';
 import { fmtDate, money, str } from '../../lib/util';
@@ -252,12 +252,9 @@ export const Receipt = ({ o, lines, store, url, seller: from }: { o: OrderView; 
       {lines.map((l) => <tr><td>{l.quantity} × {l.name}</td><td class="n">{money(l.line_cents)}</td></tr>)}
       {orderDiscounts(o).map((d) => <tr><td>{t('Discount')}{d.title ? ` (${d.title})` : ''}</td><td class="n">−{money(d.amountCents)}</td></tr>)}
       {o.tip_cents ? <tr><td>{t('Tip')}</td><td class="n">{money(o.tip_cents)}</td></tr> : null}
-      {o.vat_rate_bps && o.vat_mode === 'exclusive' ? <tr><td>{t('VAT ({rate})', { rate: formatRate(o.vat_rate_bps) })}</td><td class="n">{money(o.vat_cents ?? 0)}</td></tr> : null}
+      {o.vat_mode === 'exclusive' ? vatRows(o).map((v) => <tr><td>{v.label}</td><td class="n">{money(v.cents)}</td></tr>) : null}
       <tr class="t"><td>{t('Total')}</td><td class="n">{money(invoiceTotal(o))}</td></tr>
-      {o.vat_rate_bps && o.vat_mode !== 'exclusive' ? <>
-        <tr><td>{o.tip_cents ? t('Net excl. VAT and tip') : t('Net excl. VAT')}</td><td class="n">{money(invoiceTotal(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0))}</td></tr>
-        <tr><td>{t('VAT included ({rate})', { rate: formatRate(o.vat_rate_bps) })}</td><td class="n">{money(o.vat_cents ?? 0)}</td></tr>
-      </> : null}
+      {o.vat_mode !== 'exclusive' ? vatRows(o).map((v) => <tr><td>{v.label}</td><td class="n">{money(v.cents)}</td></tr>) : null}
     </tbody></table>
     <p class="c">{t('Paid in Bitcoin')}</p>
     {o.btcpay_invoice_id ? <p class="c s">{o.btcpay_invoice_id}</p> : null}

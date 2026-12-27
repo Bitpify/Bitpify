@@ -500,7 +500,7 @@ test("race: concurrent checkouts across locations sell each unit once", async ()
   await stockAt(CHIP, 9, 9);
   const before = await checkStock(db);
   const tries = Array.from({ length: 24 }, (_, i) => buy(i % 5 === 4 ? [{ slug: SET, quantity: 1 }] : [{ slug: BAR, quantity: 1 + (i % 2) }], {
-    buyerCountry: i % 3 ? "Germany" : "Portugal", ...(i % 6 === 5 ? { locationId: SHOP as const } : {}),
+    buyerCountry: i % 3 ? "Germany" : "Portugal", ...(i % 6 === 5 ? { locationId: SHOP } : {}),
   }).then((o) => o.id, (e: StockError) => { assert.ok(["unavailable", "unreachable"].includes(e.code), e.message); return null; }));
   const ids = (await Promise.all(tries)).filter(Boolean) as string[];
   assert.ok(ids.length > 3 && ids.length < 24);
@@ -548,7 +548,7 @@ for (const seed of process.env.STOCK_SEED ? [Number(process.env.STOCK_SEED)] : [
   };
   const buyOne = () => {
     const at = d.pick([null, null, null, null, KYIV, SHOP]);
-    return buy(lines(), { buyerCountry: d.pick(["Germany", "Portugal", "Ukraine"]), ...(at ? { locationId: at as const } : d.int(5) ? {} : { shipping: { name: "Pickup", quoteCents: 0, kind: "pickup" as const } }) });
+    return buy(lines(), { buyerCountry: d.pick(["Germany", "Portugal", "Ukraine"]), ...(at ? { locationId: at } : d.int(5) ? {} : { shipping: { name: "Pickup", quoteCents: 0, kind: "pickup" as const } }) });
   };
   const ops: Record<string, () => Promise<unknown>> = {
     buy: () => buyOne().catch(refused),

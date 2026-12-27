@@ -147,12 +147,13 @@ async function timeReport(db: D1Database, p: Period, off: number, by: By): Promi
 }
 
 /** Order lines of the period's paid orders, gift card sales left out. */
-const LINES = `FROM (SELECT o.id ${PAID}) s JOIN order_lines l ON l.order_id = s.id`;
+const LINES = `FROM (SELECT o.id, o.vat_relief_cents AS relief ${PAID}) s JOIN order_lines l ON l.order_id = s.id`;
 
 async function lineReport(db: D1Database, p: Period, off: number, variants: boolean, cost: boolean): Promise<Table> {
   const group = variants ? 'l.slug' : keySlugSql('l.slug');
   const sql = `SELECT g.key, g.units, g.orders, g.sales, g.title, p.slug AS slug, COALESCE(p.name, ${keySlugSql('g.key')}) AS name, COALESCE(v.sku, '') AS sku, p.cost_cents AS cost
-    FROM (SELECT ${group} AS key, SUM(l.quantity) AS units, COUNT(DISTINCT l.order_id) AS orders, SUM(l.line_cents) AS sales, MAX(l.variant_title) AS title
+    FROM (SELECT ${group} AS key, SUM(l.quantity) AS units, COUNT(DISTINCT l.order_id) AS orders,
+        SUM(l.line_cents - CASE WHEN s.relief > 0 THEN COALESCE(l.vat_cents, 0) ELSE 0 END) AS sales, MAX(l.variant_title) AS title
       ${LINES} WHERE l.gift_card = 0 GROUP BY 1) g
     LEFT JOIN products p ON p.slug = ${keySlugSql('g.key')}
     LEFT JOIN product_variants v ON instr(g.key, ':') > 0 AND v.product_slug = p.slug AND v.id = substr(g.key, instr(g.key, ':') + 1)`;

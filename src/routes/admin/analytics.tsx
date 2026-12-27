@@ -139,7 +139,7 @@ r.get('/', async (c) => {
         <Tile label="Visitors" value={num(t.visitors)} delta={rep.changes.visitors} hint="Unique visitors per day, added up" />
         <Tile label="Page views" value={num(t.views)} delta={rep.changes.views} />
         <Tile label="Order requests" value={num(t.orders)} delta={rep.changes.orders} />
-        <Tile label="Conversion rate" value={pct(t.conversion)} delta={rep.changes.conversion} hint="Order requests per visitor" />
+        <Tile label="Conversion rate" value={pct(t.conversion)} delta={rep.changes.conversion} hint="Order requests per visitor, without counter sales" />
         <Tile label="Sales" value={<Amount cents={t.sales} short />} delta={rep.changes.sales} hint="Paid orders, by payment date, shipping included" />
         <Tile label="Average order value" value={<Amount cents={t.aov} short />} delta={rep.changes.aov} />
       </div>
