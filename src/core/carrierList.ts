@@ -10,7 +10,7 @@
  * Add a link only when it is confirmed by the carrier or by one of the sources below. Never guess one.
  *
  * Source (`src`), checked December 2026:
- *   u  the carrier catalog of the open-source `universal-parcel-scraper` package (npm)
+ *   u  the carrier catalog of the open-source `universal-parcel-scraper` package (npm 0.1841.6; the catalog is AGPL-3.0-only)
  *   n  the open-source jkeen/tracking_number_data set
  *   s  the list this shop software shipped before the directory
  *   x  the carrier's own site
