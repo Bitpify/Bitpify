@@ -114,8 +114,13 @@ export const formatBtcShort = (sats: number) => {
   const abs = Math.abs(sats);
   const neg = sats < 0 ? '−' : '';
   if (abs > 0 && abs < 10_000) return `${neg}<0.0001 BTC`;
-  return `${neg}${(abs / 1e8).toLocaleString('en-US', { maximumFractionDigits: 4 })} BTC`;
+  return `${neg}${(abs / 1e8).toLocaleString(numberLocale(), { maximumFractionDigits: 4 })} BTC`;
 };
+/**
+ * Labels for a chart scale of three steps up to at least `maxSats`: short BTC, or sats when the
+ * first step could fall under 0.0001 BTC and the labels would all read the same.
+ */
+export const btcScale = (maxSats: number): ((sats: number) => string) => (maxSats > 0 && maxSats < 30_000 ? formatSats : formatBtcShort);
 /** "0.0042" → 420000 sats; up to 8 decimals, at most 21 million BTC. Null on garbage. */
 export function parseBtc(v: unknown): number | null {
   const s = String(v ?? '').trim().replace(',', '.');

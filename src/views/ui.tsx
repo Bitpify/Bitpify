@@ -73,12 +73,6 @@ export const amountText = (cents: number) => {
   return r ? formatBtc(centsToSats(cents, r.perBtc)) : money(cents);
 };
 
-/** The same for tight spaces: BTC with at most 4 decimals. */
-export const amountTextShort = (cents: number) => {
-  const r = getDisplayRate();
-  return r ? formatBtcShort(centsToSats(cents, r.perBtc)) : money(cents);
-};
-
 /** `short` shows BTC with at most 4 decimals; the exact amount is then in the hover text. */
 export const Amount: FC<{ cents: number; sats?: number | null; prefix?: string; suffix?: string; short?: boolean }> = ({ cents, sats, prefix = '', suffix = '', short = false }) => {
   const r = getDisplayRate();

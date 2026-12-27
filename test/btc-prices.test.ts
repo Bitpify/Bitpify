@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { resolveKey, rowToProduct, satsToCents, withBtcPrices } from "../src/core/catalog.ts";
-import { formatBtc, formatBtcShort, parseBtc, satsToInput } from "../src/lib/btcRate.ts";
+import { btcScale, formatBtc, formatBtcShort, parseBtc, satsToInput } from "../src/lib/btcRate.ts";
 
 const row = (over: Record<string, unknown> = {}) => ({
   slug: "coin", name: "Coin", price_cents: 100_000_000, description: "", status: "active" as const, sort_key: 0, mintage: null, weight_g: null,
@@ -32,6 +32,15 @@ test("short BTC amounts: at most 4 decimals, and a small amount never reads as z
   assert.equal(formatBtcShort(10_000), "0.0001 BTC");
   assert.equal(formatBtcShort(9_999), "<0.0001 BTC");
   assert.equal(formatBtcShort(-413_480), "−0.0041 BTC");
+});
+
+test("a BTC chart scale never repeats a label: tiny amounts are in sats", () => {
+  for (const step of [10, 2_500, 9_999, 10_000, 12_500, 429_969]) {
+    const f = btcScale(step * 3);
+    assert.equal(new Set([0, 1, 2, 3].map((i) => f(step * i))).size, 4, String(step));
+  }
+  assert.equal(btcScale(15_000)(5_000), "5,000 sats");
+  assert.equal(btcScale(0)(0), "0 BTC");
 });
 
 test("a product priced in BTC keeps its BTC price and gets a store-currency price at the rate", async () => {

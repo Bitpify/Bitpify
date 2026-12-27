@@ -8,8 +8,8 @@ import type { AppEnv } from '../../types';
 import { countryName } from '../../core/countries';
 import { analyticsReport, RANGES, type RangeId, type Report } from '../../lib/analytics';
 import { money } from '../../lib/util';
-import { Amount, amountText, amountTextShort, PageHeader } from '../../views/ui';
-import { getDisplayRate } from '../../lib/btcRate';
+import { Amount, amountText, PageHeader } from '../../views/ui';
+import { btcScale, centsToSats, getDisplayRate } from '../../lib/btcRate';
 import type { Child } from 'hono/jsx';
 import { render } from './common';
 
@@ -122,6 +122,10 @@ r.get('/', async (c) => {
   const rep = await analyticsReport(c.env.DB, range);
   const t = rep.totals;
   const f0 = rep.funnel[0].value || 0;
+  const salesPoints = buckets(rep, (d) => d.sales, amountText);
+  const rate = getDisplayRate();
+  const scale = rate ? btcScale(centsToSats(Math.max(0, ...salesPoints.map((p) => p.value)), rate.perBtc)) : null;
+  const salesTick = (n: number) => (rate && scale ? scale(centsToSats(n, rate.perBtc)) : n >= 100_000 ? `${Math.round(n / 100_000)}k` : money(n).replace(/\.00$/, ''));
   const DEVICE: Record<string, string> = { desktop: 'Desktop', mobile: 'Mobile', tablet: 'Tablet', '': 'Unknown' };
   return render(c, 'Analytics', 'analytics', (
     <div class="page">
@@ -140,7 +144,7 @@ r.get('/', async (c) => {
       </div>
       <div class="charts">
         <BarChart id="c-visitors" title="Visitors" points={buckets(rep, (d) => d.visitors, num)} fmt={(n) => num(Math.round(n))} />
-        <BarChart id="c-sales" title="Sales" points={buckets(rep, (d) => d.sales, amountText)} fmt={(n) => (getDisplayRate() ? amountTextShort(Math.round(n)) : n >= 100_000 ? `${Math.round(n / 100_000)}k` : money(n).replace(/\.00$/, ''))} />
+        <BarChart id="c-sales" title="Sales" points={salesPoints} fmt={salesTick} />
       </div>
       <div class="cols-2">
         <div class="card">
