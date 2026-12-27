@@ -85,6 +85,7 @@ r.get('/', (c) => {
         </div>
       </div>
       <WorldCard id="ups" name="UPS" about="Parcels from your address to any country UPS serves." s={s.ups} keys={keyLine(!!c.env.UPS_CLIENT_ID && !!c.env.UPS_CLIENT_SECRET, 'The UPS client id and secret')} account="Account number (6 characters)" />
+      <WorldCard id="dhl_express" name="DHL Express" about="Express parcels from your address to any country. Labels can't be cancelled here: DHL Express offers no way to." s={s.dhlExpress} keys={keyLine(!!c.env.DHL_EXPRESS_USER && !!c.env.DHL_EXPRESS_PASSWORD, 'The DHL Express user name and password')} account="Account number"><FormatField id="dhl_express" value={s.dhlExpress.format} /></WorldCard>
       <div class="card">
         <h2 class="mb-4">Nova Poshta</h2>
         <p class="muted mt-0">Parcels inside Ukraine, to a branch or to the door. You hand them over at a branch and pay for the delivery.</p>
@@ -173,7 +174,9 @@ r.post('/', async (c) => {
   };
   const world = (id: string) => ({ enabled: f[`${id}_enabled`] === '1', test: f[`${id}_test`] === '1', account: one(`${id}_account`, 12).replace(/[\s-]/g, '').toUpperCase() });
   const ups: CarrierSettings['ups'] = world('ups');
-  const next: CarrierSettings = { ...was, sender, parcel, ups, novaPoshta, inpost };
+  const format = (id: string) => (f[`${id}_format`] === 'a4' ? 'a4' as const : 'label' as const);
+  const dhlExpress: CarrierSettings['dhlExpress'] = { ...world('dhl_express'), format: format('dhl_express') };
+  const next: CarrierSettings = { ...was, sender, parcel, ups, dhlExpress, novaPoshta, inpost };
   if (WORLDWIDE.some((x) => next[KEY[x.id]].enabled)) {
     if (sender.email && !isEmail(sender.email)) return no('The sender’s email doesn’t look right.');
     const lack = senderMissing(sender);

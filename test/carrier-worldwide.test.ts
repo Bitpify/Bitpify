@@ -79,7 +79,7 @@ before(async () => {
 let n = 0;
 beforeEach(async () => {
   calls = []; sent = []; on = {}; forgetTokens();
-  upsAnswers();
+  upsAnswers(); dhlAnswers();
   await db.prepare("DELETE FROM carrier_quotes").run();
   await setProductCustoms(db as never, ITEM, "7106.92", "UA");
   globalThis.fetch = (async (input: any, init?: any) => { if (String(input).startsWith("https://api.resend.com/")) { sent.push(JSON.parse(String(init.body))); return new Response("{}"); } return realFetch(input, init); }) as typeof fetch;
@@ -95,7 +95,7 @@ async function paid(quantity = 1, country = "Germany") {
   return id;
 }
 const to: LabelTo = { name: NAME, phone: PHONE, email: EMAIL, street: STREET, line2: "", building: "", flat: "", city: "Berlin", region: "", postalCode: "10115", point: "" };
-const SERVICE: Record<string, string> = { ups: "65" };
+const SERVICE: Record<string, string> = { ups: "65", dhl_express: "worldwide" };
 const buy = async (id: string, carrier: string, over: Partial<NewLabel> = {}, c = ctx()) => buyLabel(c, DEFAULT_SETTINGS, {
   order: (await getOrder(db as never, id))!, formKey: crypto.randomUUID(), carrier, want: null, notify: true, by: "Staff",
   request: { service: SERVICE[carrier], parcel: { weightG: 700, lengthCm: 20, widthCm: 15, heightCm: 8 }, to, valueCents: 0, description: "Collectibles" }, ...over,
@@ -265,6 +265,69 @@ test("UPS: a lost answer is found again by the reference, once; a failed sign-in
     assert.equal((await buy(other, "ups")).ok, false);
     assert.equal((await labelsOf(db as never, other))[0].status, "failed");
   }
+});
+
+// ── DHL Express ────────────────────────────────────────────────────────────
+let dhlNo = 0;
+function dhlAnswers() {
+  const rates = () => Response.json({ products: [
+    { productCode: "D", totalPrice: [{ currencyType: "BILLC", priceCurrency: CURRENCY, price: 1 }] },
+    { productCode: "P", totalPrice: [{ currencyType: "BASEC", priceCurrency: CURRENCY, price: 70.5 }, { currencyType: "BILLC", priceCurrency: "XTS", price: 2000 }, { currencyType: "PULCL", priceCurrency: CURRENCY, price: 61.2 }] },
+    { productCode: "U", totalPrice: [{ currencyType: "BILLC", priceCurrency: CURRENCY, price: 20 }] },
+  ] });
+  const ship = (c: Call) => Response.json({ shipmentTrackingNumber: String(1234567000 + ++dhlNo), documents: [{ typeCode: "label", imageFormat: "PDF", content: b64(PDF) }, ...(c.body.content.isCustomsDeclarable ? [{ typeCode: "invoice", imageFormat: "PDF", content: b64(INVOICE) }] : [])] }, { status: 201 });
+  for (const at of ["/mydhlapi", "/mydhlapi/test"]) { on[`GET ${at}/rates`] = rates; on[`POST ${at}/shipments`] = ship; }
+}
+
+test("DHL Express price: the product for the route, in the shop's currency when DHL gives one", async () => {
+  assert.equal(await ask(2), 6220);
+  const q = Object.fromEntries(calls[0].url.searchParams);
+  assert.deepEqual([q.originCountryCode, q.destinationCountryCode, q.destinationPostalCode, q.destinationCityName, q.isCustomsDeclarable, q.unitOfMeasurement, q.accountNumber], ["UA", "DE", "10115", "Berlin", "true", "metric", "123456789"]);
+  assert.equal(calls[0].headers.get("authorization"), `Basic ${btoa("dhl-user:dhl-password-value")}`);
+  assert.equal(await ask(2, eu()), 2100, "inside the EU: no customs, another product");
+  assert.equal(calls.at(-1)!.url.searchParams.get("isCustomsDeclarable"), "false");
+  on["GET /mydhlapi/rates"] = () => Response.json({ products: [{ productCode: "P", totalPrice: [{ currencyType: "BILLC", priceCurrency: "XTS", price: 50 }] }] });
+  assert.equal(await ask(2, base, { postalCode: "80331" }), FALLBACK);
+});
+
+test("DHL Express label: export declaration, one-time files kept sealed, no cancelling", async () => {
+  const id = await paid(2);
+  const r = await buy(id, "dhl_express", { customs: { reason: "gift", dutiesBy: "buyer", lines: { [ITEM]: { description: "Silver bar", unitCents: 4200 } } } });
+  assert.ok(r.ok, r.message);
+  const [l] = await labelsOf(db as never, id);
+  const b = made("POST /mydhlapi/shipments")[0].body;
+  assert.deepEqual([b.productCode, b.pickup.isRequested, b.customerReferences[0].value, b.content.incoterm, b.content.declaredValue, b.content.declaredValueCurrency, b.valueAddedServices], ["P", false, labelReference(id, l.id), "DAP", 84, CURRENCY, undefined]);
+  const d = b.content.exportDeclaration;
+  assert.deepEqual([d.shipmentType, d.exportReasonType, d.lineItems[0].commodityCodes, d.lineItems[0].manufacturerCountry, d.lineItems[0].quantity.value, d.lineItems[0].price], ["personal", "gift", [{ typeCode: "outbound", value: "710692" }], "UA", 2, 42]);
+  assert.match(b.plannedShippingDateAndTime, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d GMT\+00:00$/);
+  const before = calls.length;
+  assert.deepEqual([(await labelFile(ctx(), l)).bytes, (await labelFile(ctx(), l, "invoice")).bytes], [PDF, INVOICE]);
+  assert.equal(calls.length, before, "from the sealed copy");
+  assert.ok(!(await everything()).includes(b64(PDF)));
+  const no = await cancelLabel(ctx(), id, l.id, "Staff");
+  assert.ok(!no.ok && /customer service/.test(no.message));
+  assert.ok((await dropLabel(db as never, id, l.id, "Staff")).ok);
+  assert.equal(await status(id), "paid");
+});
+
+test("a carrier that gives its file once: found again after a lost answer, the label is not put on the order", async () => {
+  const id = await paid();
+  on["POST /mydhlapi/shipments"] = () => new Response("", { status: 502 });
+  await buy(id, "dhl_express");
+  const [l] = await labelsOf(db as never, id);
+  on["GET /mydhlapi/tracking"] = () => Response.json({ status: 404, title: "Not Found", detail: "No data found" }, { status: 404 });
+  assert.match((await recoverLabel(ctx(), DEFAULT_SETTINGS, id, l.id, "", null)).message, /may not show a new shipment/);
+  assert.equal((await labelOf(db as never, id, l.id))!.status, "unknown");
+  on["GET /mydhlapi/tracking"] = () => Response.json({ shipments: [{ shipmentTrackingNumber: "9876543210" }] });
+  for (let i = 0; i < 2; i++) {
+    const r = await recoverLabel(ctx(), DEFAULT_SETTINGS, id, l.id, "", null);
+    assert.ok(!r.ok && /only once/.test(r.message), r.message);
+  }
+  assert.equal(calls.at(-1)!.url.searchParams.get("shipmentReference"), labelReference(id, l.id));
+  assert.deepEqual([await status(id), sent.length], ["paid", 0]);
+  assert.ok((await dropLabel(db as never, id, l.id, "Staff")).ok);
+  on = {}; dhlAnswers();
+  assert.ok((await buy(id, "dhl_express")).ok);
 });
 
 // ── Shared pieces ──────────────────────────────────────────────────────────

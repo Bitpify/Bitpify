@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 import type { Env } from '../../types';
+import { dhlExpress } from './dhlexpress';
 import { inpost } from './inpost';
 import { novaPoshta } from './novaposhta';
 import { ups } from './ups';
@@ -9,7 +10,7 @@ import type { CarrierSettings } from './settings';
 import type { CarrierApi, CarrierService } from './types';
 
 /** Carriers with prices and labels. Tracking of a number typed by hand is separate (lib/carriers.ts). */
-export const CARRIER_APIS: readonly CarrierApi[] = [novaPoshta, inpost, ups];
+export const CARRIER_APIS: readonly CarrierApi[] = [novaPoshta, inpost, ups, dhlExpress];
 export const carrierApi = (id: string): CarrierApi | null => CARRIER_APIS.find((c) => c.id === id) ?? null;
 export const serviceOf = (c: CarrierApi | null, id: string): CarrierService | null => c?.services.find((s) => s.id === id) ?? null;
 /** Carriers this shop has set up. */
