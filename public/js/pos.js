@@ -41,9 +41,16 @@
     clearTimeout(msgTimer);
     box.replaceChildren();
     if (!text) return;
-    box.append(el('p', 'pos-note' + (ok ? ' is-ok' : ''), text));
-    if (ok) msgTimer = setTimeout(() => box.replaceChildren(), 2500);
-    else if (box.scrollIntoView) box.scrollIntoView({ block: 'nearest' });
+    const p = el('div', 'pos-note' + (ok ? ' is-ok' : ''));
+    p.append(el('span', '', text));
+    if (ok) msgTimer = setTimeout(() => box.replaceChildren(), 1500);
+    else {
+      const x = el('button', 'btn', '×');
+      x.type = 'button'; x.setAttribute('aria-label', 'Dismiss message');
+      x.addEventListener('click', () => box.replaceChildren());
+      p.append(x);
+    }
+    box.append(p);
   }
 
   // ── Views ─────────────────────────────────────────────────────────────

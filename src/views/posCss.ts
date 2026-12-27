@@ -16,6 +16,10 @@ body.pos{background:var(--surface-2);font-size:16px;min-height:100vh;display:fle
 .pos-top h1{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pos-top .btn{background:var(--frame-3);color:#fff;box-shadow:none}
 .pos-top select{width:auto;max-width:38vw;flex:none}
+/* Over the page, not in it: a message must never move the products under a finger. */
+.pos-msg{position:fixed;top:64px;left:0;right:0;z-index:6;pointer-events:none}
+.pos-msg .pos-note{pointer-events:auto;display:flex;align-items:center;gap:8px;max-width:720px;margin:8px auto;width:calc(100% - 20px);box-shadow:0 6px 24px rgba(0,0,0,.18)}
+.pos-msg .pos-note span{flex:1}.pos-msg .btn{flex:none;min-width:48px;padding:0;font-size:22px;background:none;box-shadow:none;color:inherit}
 .pos-note{margin:10px;padding:12px 14px;border-radius:12px;background:var(--bad-soft);color:var(--bad);font-weight:600}
 .pos-note.is-ok{background:var(--ok-soft);color:var(--ok)}
 .pos-main{flex:1;display:grid;grid-template-columns:minmax(0,1fr)}
@@ -33,11 +37,11 @@ body.pos{background:var(--surface-2);font-size:16px;min-height:100vh;display:fle
 .pos-cart fieldset{border:0;margin:0;padding:0;min-width:0}
 .pos-lines{list-style:none;margin:0 0 8px;padding:0}
 .pos-lines li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)}
-.pos-lines .pos-name{overflow-wrap:anywhere;font-weight:600}
+.pos-lines .pos-name{overflow-wrap:anywhere;font-weight:600;text-align:left}
 .pos-qty{display:flex;align-items:center;gap:6px}
 .pos-qty .btn{width:48px;padding:0;font-size:22px}
 .pos-qty output{min-width:34px;text-align:center;font-weight:650;font-size:18px}
-.pos-extra{margin:10px 0}.pos-extra summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:600}
+.pos-extra{margin:10px 0}.pos-extra summary{padding:13px 0;cursor:pointer;font-weight:600}
 .pos-tips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
 .pos-tips .btn[aria-pressed=true]{background:var(--accent-soft);box-shadow:inset 0 0 0 2px var(--accent)}
 .pos-tips input{flex:1 1 120px;width:auto}

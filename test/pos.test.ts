@@ -21,6 +21,7 @@ import { hmacSha256Hex } from "../src/lib/crypto.ts";
 import { acceptUnderpayment } from "../src/lib/issues.ts";
 import { sendOrderEmails } from "../src/lib/orderEmails.ts";
 import { fulfillmentBadge, getOrder, refreshFromBtcpay } from "../src/lib/orders.ts";
+import { visibleNav } from "../src/lib/adminNav.ts";
 import { allowed, PERMISSIONS, required } from "../src/lib/permissions.ts";
 import { initPii } from "../src/lib/pii.ts";
 import { cancelSale, chargeSale, listSales, loadSale, payView, quoteSale, retrySale, saleView, type Charged } from "../src/lib/pos.ts";
@@ -523,6 +524,8 @@ test("a cashier's permission opens the till and nothing else; nobody else gets t
   const rest = { role: "staff" as const, permissions: PERMISSIONS.map(([p]) => p).filter((p) => p !== "pos").join(",") };
   for (const p of ["/pos", "/pos/charge"]) assert.equal(allowed(rest, p, "POST"), false);
   assert.equal(required("/settings/pos"), "owner");
+  const menu = (pos_enabled: number) => visibleNav(cashier, "home", { gift_cards: 0, pos_enabled }).map((n) => n.key);
+  assert.deepEqual([menu(1), menu(0)], [["home", "pos"], ["home"]]);
 });
 
 test("the till lists open sales and today's counter sales, never an online order or an older sale, and shows no buyer", async () => {

@@ -280,7 +280,7 @@ export const ReturnsCard = ({ o, rows, lines, requests = [] }: { o: OrderView; r
   return (
     <div class="card">
       <div class="card-h"><h2>Returns</h2><div class="hstack">
-        {o.status === 'shipped' ? <a class="btn" href={`/admin/orders/${o.id}/exchange`}>Exchange</a> : null}
+        {o.status === 'shipped' && o.channel !== 'pos' ? <a class="btn" href={`/admin/orders/${o.id}/exchange`}>Exchange</a> : null}
         {o.status === 'paid' || o.status === 'shipped' ? <a class="btn" href={`/admin/orders/${o.id}/return`}>Record a return</a> : null}
       </div></div>
       {open.map((x) => (
@@ -412,7 +412,7 @@ const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller }: { o: O
           {doc === 'invoice' && o.paid_at ? <div>Paid {fmtDate(o.paid_at, false)}</div> : null}</div>
       </div>
       <div class="cols">
-        <div><h2>{o.shipping_kind === 'pickup' ? (doc === 'slip' ? 'Pickup for' : 'Bill to') : doc === 'slip' ? 'Ship to' : 'Bill and ship to'}</h2>{o.pii_erased_at ? <p>Shipping details erased</p> : <AddressBlock a={a} />}
+        <div><h2>{o.shipping_kind === 'pickup' ? (doc === 'slip' ? 'Pickup for' : 'Bill to') : o.channel === 'pos' ? 'Sold to' : doc === 'slip' ? 'Ship to' : 'Bill and ship to'}</h2>{o.channel === 'pos' ? <p>Counter sale</p> : o.pii_erased_at ? <p>Shipping details erased</p> : <AddressBlock a={a} />}
           {o.shipping_kind === 'locker' && o.buyer_locker && !o.pii_erased_at ? <p class="m-0">Locker or parcel shop: <span class="mono">{o.buyer_locker}</span></p> : null}
           {doc === 'slip' && o.shipping_kind === 'pickup' && o.pickup_code ? <p class="m-0">Pickup code: <b class="mono">{o.pickup_code}</b></p> : null}</div>
         {doc === 'invoice' && seller ? <div class="seller"><h2>Seller</h2>{raw(seller)}</div> : <div><h2>Shipping</h2><p class="m-0">{o.shipping_rate ?? '—'}{o.tracking_number ? <><br /><span class="mono">{o.tracking_number}</span></> : null}</p></div>}

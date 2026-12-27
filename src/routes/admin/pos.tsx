@@ -71,7 +71,7 @@ r.get('/', async (c) => {
         </header>
         {!btcpayReady(c.env) ? <p class="pos-note">No payment app is connected, so nothing can be charged. The owner connects one in Settings → Payments.</p> : null}
         {!shopCountry(s) && !locations.length ? <p class="pos-note">The shop’s country is not set, so nothing can be charged. The owner sets it in Settings → Point of sale.</p> : null}
-        <div data-msg role="alert"></div>
+        <div class="pos-msg" data-msg role="alert"></div>
 
         <main class="pos-main" data-view="sell">
           <section class="pos-pick" data-pick aria-label="Products">
