@@ -41,7 +41,7 @@ import { ORDER_PREFIX } from "./store.ts";
 import { balanceOf, holdStatements, planTender, releaseStatement, type TenderPart } from "./ledger.ts";
 import { htmlCacheBump } from "./htmlCacheVersion.ts";
 import { countedReturnSql, overReturnedSql } from "./exchange.ts";
-import { canBackorder, fillStatement, returnedSql, shippedSql, today, waitingOf } from "./backorders.ts";
+import { canBackorder, fillStatement, returnedSql, shippedSql, today, waitingOf, waitingSql } from "./backorders.ts";
 import { availableSql, forOrder, orderDone, orderLocation, reachesSql, stockForCountry, takeAt } from "./locations.ts";
 import { countryCode } from "./countries.ts";
 import { BUNDLE_STOCK_SQL, bundleGuard, componentStatements, lineStock, orderComponents, type Component, sameItems } from "./bundles.ts";
@@ -714,15 +714,17 @@ function takeAllStock(db: D1Database, orderId: string, lines: ReadonlyArray<{ sl
 
 /**
  * Gives back all the stock an order's lines hold, bundle items included; backordered units
- * were never taken, so they aren't given back. `onlyAfterChange`: the statement before it
+ * were never taken, so they aren't given back, and neither are units a return already dealt with (put back in stock
+ * then, or left out of it on purpose). `onlyAfterChange`: the statement before it
  * claimed the order (changes() = 1), so this runs once. Put forOrder before (and before that claim) and orderDone after it.
  */
 export function restockOrder(db: D1Database, orderId: string, now: string, onlyAfterChange = false): D1PreparedStatement {
   return db
     .prepare(
       `UPDATE stock
-       SET qty = qty + (SELECT SUM(v.units) FROM order_line_stock v WHERE v.order_id = ?1 AND v.slug = stock.slug)
-             - COALESCE((SELECT l.backorder_owed FROM order_lines l WHERE l.order_id = ?1 AND l.slug = stock.slug), 0),
+       SET qty = qty + (SELECT SUM(v.per_unit * (l.quantity - ${returnedSql("l")})) FROM order_line_stock v JOIN order_lines l ON l.order_id = v.order_id AND l.slug = v.line_slug
+               WHERE v.order_id = ?1 AND v.slug = stock.slug)
+             - COALESCE((SELECT ${waitingSql("l")} FROM order_lines l WHERE l.order_id = ?1 AND l.slug = stock.slug), 0),
            updated_at = ?2
        WHERE ${onlyAfterChange ? "changes() = 1 AND " : ""}slug IN (SELECT slug FROM order_line_stock WHERE order_id = ?1)`,
     )
