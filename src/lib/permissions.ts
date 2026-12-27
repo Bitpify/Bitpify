@@ -94,6 +94,8 @@ export function required(path: string): null | Permission[] | 'owner' {
   // The payment-issues screen moves money too: refunding, and accepting an underpayment (which marks the order paid).
   if (/^\/orders\/issues\/[^/]+\/(refund|accept)$/.test(p)) return 'owner';
   if (p === '/customers/delete') return 'owner';
+  // Import from another shop brings in customer data in bulk and fetches addresses named in a file.
+  if (under('/import')) return 'owner';
   // Changing the items of a paid order charges the buyer or leaves money owed to them (lib/orderEdits.ts).
   if (/^\/orders\/[^/]+\/change(\/cancel)?$/.test(p)) return 'owner';
   if (under('/orders')) return ['orders'];

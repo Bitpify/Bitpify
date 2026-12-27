@@ -15,7 +15,7 @@ import { getBtcRate, isRateExpired, parseBtc, satsToInput } from '../../lib/btcR
 import { readAllStock } from '../../core/stock';
 import { readBackorderDates } from '../../core/backorders';
 import { newVariantId, parseSpecs, parseTags } from '../../core/productFields';
-import { can } from '../../lib/permissions';
+import { can, canOpen } from '../../lib/permissions';
 import { allFieldValues, fieldStatements, fieldValuesOf, loadFieldDefs, parseFieldForm, type FieldDef } from '../../core/customFields';
 import { CustomFieldsCard } from './customFields';
 import { applyPlan, CSV_COLUMNS, fieldColumn, exportCsv, MAX_CSV_BYTES, planImport, type Plan } from '../../core/productCsv';
@@ -424,6 +424,7 @@ r.get('/', async (c) => {
       <PageHeader title="Products" sub="What the shop sells. Quantities are on the Inventory page.">
         <a class="btn" href="/admin/products/import">Import</a>
         <a class="btn" href="/admin/products/export.csv">Export</a>
+        {canOpen(c.var.admin!, '/admin/import') ? <a class="btn" href="/admin/import">Import from another shop</a> : null}
         <a class="btn btn-primary" href="/admin/products/new"><Icon name="plus" />Add product</a>
       </PageHeader>
       <div class="card card-flush">

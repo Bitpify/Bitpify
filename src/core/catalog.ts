@@ -296,9 +296,10 @@ function rowToVariant(r: VariantRow): Variant {
 async function withVariants(db: D1Database, products: Product[]): Promise<Product[]> {
   const withOpts = products.filter((p) => p.options.length);
   if (!withOpts.length) return products;
+  // One JSON parameter: D1 allows 100 bound parameters, and a shop can have more products with options than that.
   const { results } = await db
-    .prepare(`SELECT * FROM product_variants WHERE product_slug IN (${withOpts.map((_, i) => `?${i + 1}`).join(', ')}) ORDER BY position, id`)
-    .bind(...withOpts.map((p) => p.slug))
+    .prepare('SELECT * FROM product_variants WHERE product_slug IN (SELECT value FROM json_each(?1)) ORDER BY position, id')
+    .bind(JSON.stringify(withOpts.map((p) => p.slug)))
     .all<VariantRow>();
   const by = new Map<string, Variant[]>();
   for (const r of results ?? []) {
@@ -390,8 +391,8 @@ export async function getProducts(db: D1Database, slugs: readonly string[]): Pro
   const wanted = [...new Set(slugs.map((s) => splitKey(s).slug))].filter((s) => SLUG_RE.test(s));
   if (!wanted.length) return new Map();
   const { results } = await db
-    .prepare(`SELECT * FROM products WHERE slug IN (${wanted.map((_, i) => `?${i + 1}`).join(', ')})`)
-    .bind(...wanted)
+    .prepare('SELECT * FROM products WHERE slug IN (SELECT value FROM json_each(?1))')
+    .bind(JSON.stringify(wanted))
     .all<ProductRow>();
   const list = await localize(db, 'product', await withBtcPrices(await withBundles(db, await withVariants(db, (results ?? []).map(rowToProduct)))), bySlug);
   return new Map(list.map((p) => [p.slug, p]));

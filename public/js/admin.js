@@ -518,3 +518,5 @@ document.addEventListener('change',function(e){
     form.addEventListener('submit',function(){show(false)});
   });
 })();
+// A long import continues by itself: <form data-autosubmit> sends itself once the page is shown (its button works without this).
+(function(){var f=document.querySelector('form[data-autosubmit]');if(f&&f.requestSubmit)setTimeout(function(){f.requestSubmit()},400)})();

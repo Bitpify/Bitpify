@@ -62,8 +62,8 @@ export const MAX_IMAGES = 12;
 const MAX_QTY = 100_000;
 
 // ── CSV text ────────────────────────────────────────────────────────────
-/** RFC 4180: quoted cells, doubled quotes, CRLF or LF, embedded newlines. Throws on an unterminated quote. */
-export function parseCsv(input: string): string[][] {
+/** RFC 4180: quoted cells, doubled quotes, CRLF or LF, embedded newlines. Throws on an unterminated quote. `sep` is for files other programs wrote. */
+export function parseCsv(input: string, sep: ',' | ';' | '\t' = ','): string[][] {
   const text = input.replace(/^﻿/, '');
   const rows: string[][] = [];
   let row: string[] = [];
@@ -76,7 +76,7 @@ export function parseCsv(input: string): string[][] {
       if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false; }
       else cell += ch;
     } else if (ch === '"' && cell === '') { quoted = true; started = true; }
-    else if (ch === ',') { row.push(cell); cell = ''; started = true; }
+    else if (ch === sep) { row.push(cell); cell = ''; started = true; }
     else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && text[i + 1] === '\n') i++;
       if (started || cell !== '') { row.push(cell); rows.push(row); }

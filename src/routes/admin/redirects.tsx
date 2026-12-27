@@ -5,6 +5,7 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../../types';
 import { flash } from '../../lib/auth';
+import { canOpen } from '../../lib/permissions';
 import { str } from '../../lib/util';
 import { MAX_REDIRECTS, normalizePath, validateRedirect } from '../../core/redirects';
 import { PageHeader } from '../../views/ui';
@@ -19,7 +20,9 @@ r.get('/', async (c) => {
   const rows = (await c.env.DB.prepare('SELECT from_path, to_url, status, created_at FROM redirects ORDER BY created_at DESC LIMIT ?1').bind(MAX_REDIRECTS).all<Row>()).results ?? [];
   return render(c, 'Redirects', 'redirects', (
     <div class="page">
-      <PageHeader title="Redirects" sub="Send visitors from an old URL to a new one, so links and search results keep working." />
+      <PageHeader title="Redirects" sub="Send visitors from an old URL to a new one, so links and search results keep working.">
+        {canOpen(c.var.admin!, '/admin/import') ? <a class="btn" href="/admin/import">Import from another shop</a> : null}
+      </PageHeader>
       <div class="card">
         <form method="post" action="/admin/redirects/new">
           <div class="row">
