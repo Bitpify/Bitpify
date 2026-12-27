@@ -11,7 +11,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   let dialog;
-  const enlarge = (img) => {
+  const enlarge = (img, src) => {
     if (!dialog) {
       dialog = document.createElement('dialog');
       dialog.className = 'walkthrough-dialog';
@@ -24,7 +24,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const big = dialog.querySelector('img');
     big.alt = img.alt;
-    big.src = img.currentSrc || img.src;
+    big.src = src;
     dialog.showModal();
   };
 
@@ -43,7 +43,11 @@ document.addEventListener('DOMContentLoaded', () => {
         b.textContent = isPaused ? 'Pause animation' : 'Play animation';
       }));
     }
-    if (typeof HTMLDialogElement === 'function') bar.append(button('Enlarge', () => enlarge(img)));
+    if (typeof HTMLDialogElement === 'function') {
+      // Always the moving picture, also while the small one is paused; the still one for visitors who prefer reduced motion.
+      const full = still ? source.getAttribute('srcset') : img.getAttribute('src');
+      bar.append(button('Enlarge', () => enlarge(img, full)));
+    }
     if (bar.childElementCount) figure.append(bar);
   }
 });

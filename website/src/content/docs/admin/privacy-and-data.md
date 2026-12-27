@@ -23,7 +23,7 @@ Your Worker holds the key that opens sealed data, so anyone who controls your Cl
 <figcaption>Choosing how long details are kept. The pictures use example data.</figcaption>
 </figure>
 
-An hourly job removes the buyer's details:
+An hourly job removes the buyer's details, including a company name and VAT number. These are the defaults. Change most of them in **Settings → Privacy & data**, under **How long to keep buyer details**:
 
 | Situation | Erased |
 |---|---|
@@ -75,6 +75,7 @@ The **Data access log** under **Settings → Privacy & data** records staff view
 - **Cloudflare:** hosts the shop and runs the bot check.
 - **Webhooks:** no names or addresses. The buyer's email is sent only if you tick it.
 - **Carriers:** tracking numbers, if you set up live tracking. If you make labels, also the buyer's name, address and phone number, and an email address with some carriers. If you use live prices, FedEx, UPS and DHL Express get the country, city and postal code before the order is placed.
+  Label files that the shop keeps are encrypted and deleted after 30 days at most.
 - **VIES, the EU's VAT service:** the VAT number of a business buyer, and your own, if you offer **Buying for a business**.
 
 ## Watch out
