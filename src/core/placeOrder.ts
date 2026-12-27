@@ -256,6 +256,8 @@ export async function pickDiscounts(
   emailIdx: string | null,
   shippingCentsFor: (goodsCents: number) => number | null = () => null,
   customerId: string | null = null,
+  /** Nobody to count a once-per-customer discount against (a counter sale without an email): those are left out. */
+  anonymous = false,
 ): Promise<{ applied: Applied[]; waiting: string[]; codeErrors: CodeError[]; subtotalCents: number; discountCents: number; breaks: Break[]; breakCents: number; lineBreaks: Record<string, number>; freeShipping: boolean; lineCents: number[] }> {
   const bySlug = new Map(products.map((p) => [p.slug, p]));
   const priced = lines.flatMap((l) => {
@@ -266,7 +268,8 @@ export async function pickDiscounts(
   // A gift card is money, not goods: no VAT when it is sold (it is due when the card is spent), and no discount.
   const isGift = (slug: string) => !!bySlug.get(splitKey(slug).slug)?.giftCard;
   const lineCents = priced.map((l) => (isGift(l.slug) ? 0 : l.unitPriceCents * l.quantity));
-  const [live, rules] = await Promise.all([loadLiveDiscounts(db), loadPriceRules(db)]);
+  const [all, rules] = await Promise.all([loadLiveDiscounts(db), loadPriceRules(db)]);
+  const live = anonymous ? all.filter((d) => !d.oncePerCustomer) : all;
   if (!live.length && !rules.length) {
     const codeErrors = codes.map((code) => ({ code, message: "This code isn’t valid." }));
     return { applied: [], waiting: [], codeErrors, subtotalCents, discountCents: 0, breaks: [], breakCents: 0, lineBreaks: {}, freeShipping: false, lineCents };

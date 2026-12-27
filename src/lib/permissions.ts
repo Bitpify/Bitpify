@@ -14,6 +14,7 @@ import type { Admin } from '../types';
 export const PERMISSIONS = [
   ['orders', 'Orders', "View, invoice, ship, edit and print orders. Shows buyers' names and addresses."],
   ['customers', 'Customers', 'Customer accounts, staff notes, password resets and sign-outs.'],
+  ['pos', 'Point of sale', "Sell at the counter and see today's counter sales. Nothing else: no other orders, customers or settings."],
   ['credit', 'Store credit and gift cards', "Remove a customer's store credit (needs Customers too; only the owner adds it), and disable, void or re-send gift cards."],
   ['export', 'Export customer data', 'Download orders, customers or subscribers as CSV, for the areas above they can open.'],
   ['products', 'Products and stock', 'Products, variants, photos, stock and collections.'],
@@ -107,6 +108,8 @@ export function required(path: string): null | Permission[] | 'owner' {
   if (under('/theme')) return ['theme'];
   if (under('/settings/shipping')) return ['shipping'];
   if (under('/analytics')) return ['analytics'];
+  // A cashier with only this sees counter sales, never the Orders area (routes/admin/pos.tsx limits it to today and open ones).
+  if (under('/pos')) return ['pos'];
   if (under('/newsletter')) return ['newsletter'];
   if (['/settings/general', '/settings/limits', '/settings/checkout-text', '/settings/reviews', '/settings/privacy', '/settings/checkout', '/settings/notifications', '/settings/emails', '/settings/taxes'].includes(p)) return ['settings'];
 

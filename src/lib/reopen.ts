@@ -32,6 +32,7 @@ export const needsAddress = (o: OrderView, lines: Pick<OrderLine, 'digital'>[]):
 /** Why this expired order can't be reopened (staff text), or null. */
 export async function reopenBlocked(env: Env, o: OrderView, lines: Pick<OrderLine, 'digital'>[]): Promise<string | null> {
   if (o.status !== 'expired') return 'Only an expired order can be reopened.';
+  if (o.channel === 'pos') return 'A counter sale can’t be reopened: ring it up again at the till.';
   if (o.pii_erased_at || !o.buyer_email || o.buyer_email === ERASED || o.buyer_email === '[sealed]') {
     return `This order can’t be reopened: the buyer’s details were erased. ${NEW_ORDER}`;
   }

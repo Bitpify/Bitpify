@@ -67,6 +67,8 @@ export const mailConfigured = (env: Env) => !!env.RESEND_API_KEY || devMailAllow
  * get ok:false instead of a silent "sent".
  */
 export async function sendMail(env: Env, m: Mail): Promise<{ ok: boolean; error?: string }> {
+  // A counter sale without an email, an erased buyer: nothing leaves the shop.
+  if (!m.to.includes('@')) return { ok: false, error: 'there is no email address' };
   if (!env.RESEND_API_KEY) {
     if (devMailAllowed(env)) {
       console.log(`[mail:dev] to=${m.to} subject=${JSON.stringify(m.subject)}\n${m.text}`);
@@ -157,12 +159,12 @@ function itemsTable(o: OrderView, lines: OrderLine[]) {
     .join('');
   const disc = orderDiscounts(o).map((d) => row(`${esc(t('Discount'))}${d.title ? ` (${esc(d.title)})` : ''}`, d.freeShipping ? esc(t('Free shipping')) : `−${money(d.amountCents)}`)).join('');
   const tip = o.tip_cents ? row(esc(t('Tip')), money(o.tip_cents)) : '';
-  const ship = o.shipping_cents != null ? row(esc(t('Shipping')), money(o.shipping_cents)) : '';
+  const ship = o.shipping_cents != null && o.channel !== 'pos' ? row(esc(t('Shipping')), money(o.shipping_cents)) : '';
   const vat = o.vat_rate_bps
     ? row(th(o.vat_mode === 'exclusive' ? 'VAT ({rate}), added at checkout' : 'Includes {rate} VAT', { rate: esc(formatRate(o.vat_rate_bps)) }), money(o.vat_cents ?? 0))
     : '';
   // Part or all of it paid from a balance: the whole amount, what the balance paid and what is left in Bitcoin.
-  const whole = o.tender_cents ? bitcoinPart(o) + o.tender_cents : o.total_cents + (o.shipping_cents ?? 0);
+  const whole = o.tender_cents ? bitcoinPart(o) + o.tender_cents : o.channel === 'pos' ? bitcoinPart(o) : o.total_cents + (o.shipping_cents ?? 0);
   const paidFrom = o.tender_cents ? `${row(esc(t('Balance applied')), `−${money(o.tender_cents)}`)}${row(esc(t('To pay in Bitcoin')), money(bitcoinPart(o)))}` : '';
   return `<table width="100%" style="font-size:14px;border-collapse:collapse">${rows}${disc}${tip}${ship}${vat}
 <tr><td style="font-weight:700;padding-top:6px">${esc(t('Total'))}</td><td align="right" style="font-weight:700;padding-top:6px">${money(whole)}</td></tr>${paidFrom}</table>${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>${esc(t('Pre-order:'))}</b> ${th('{note}. We ship when it is ready.', { note: esc(o.preorder_note) })}</p>` : ''}`;
@@ -497,6 +499,16 @@ export const downloadsEmail = inOrderLang(function downloadsEmail(s: Settings, o
     subject: t('Your downloads for order {order}', { order: o.id }),
     html: shell(s, '', `${parts.html}${btn(href, t('View order'))}`),
     text: `${t('Downloads for order {order}:', { order: o.id })}\n\n${parts.text}\n\n${t('Order: {link}', { link: href })}`,
+  };
+});
+
+/** The receipt of a counter sale (lib/posPaid.ts), when the customer gave an email. */
+export const posReceiptEmail = inOrderLang(function posReceiptEmail(s: Settings, o: OrderView, lines: OrderLine[], href: string): Omit<Mail, 'to'> {
+  const intro = t('Order {order} is paid. You bought it in person, so nothing ships.', { order: o.id });
+  return {
+    subject: t('Your receipt from {store}', { store: s.store_name }),
+    html: shell(s, t('Thank you'), `<p>${esc(intro)}</p>${itemsTable(o, lines)}${btn(href, t('View order'))}`),
+    text: `${intro}\n${lines.map((l) => `${l.name} × ${l.quantity}: ${money(l.line_cents)}`).join('\n')}\n${t('Total')}: ${money(o.invoice_total_cents ?? o.total_cents)}\n${t('Order: {link}', { link: href })}`,
   };
 });
 

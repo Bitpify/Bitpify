@@ -520,7 +520,7 @@ export async function retryAutoInvoices(
     attempted++;
     try {
       const result = await ensureInvoice(env, settings, o, {
-        email: true, author: 'invoice retry', fetchImpl: opts?.fetchImpl, nowMs, replace: false,
+        email: o.channel !== 'pos', author: 'invoice retry', fetchImpl: opts?.fetchImpl, nowMs, replace: false,
       });
       if (result.ok) invoiced++;
     } catch (error) {
@@ -541,7 +541,7 @@ export async function retryAutoInvoices(
     attempted++;
     try {
       const result = await ensureInvoice(env, settings, o, {
-        email: true, author: 'invoice retry', fetchImpl: opts?.fetchImpl, nowMs, replace: true,
+        email: o.channel !== 'pos', author: 'invoice retry', fetchImpl: opts?.fetchImpl, nowMs, replace: true,
       });
       if (result.ok) invoiced++;
     } catch (error) {
@@ -556,13 +556,13 @@ export async function retryAutoInvoice(env: Env, settings: Settings, order: Orde
   if (!autoInvoiceEnabled() || !btcpayReady(env)) return order;
   const due = order.invoice_next_at != null && order.invoice_next_at <= Date.now() && (order.invoice_attempts ?? 0) < AUTO_INVOICE_MAX_ATTEMPTS;
   if (due && order.status === 'awaiting_payment' && order.invoice_invalidate_id) {
-    await ensureInvoice(env, settings, order, { email: true, author: 'invoice retry', fetchImpl, replace: true });
+    await ensureInvoice(env, settings, order, { email: order.channel !== 'pos', author: 'invoice retry', fetchImpl, replace: true });
     return (await getOrder(env.DB, order.id)) ?? order;
   }
   if (order.status !== 'reserved' || order.btcpay_invoice_id) return order;
   const attempts = order.invoice_attempts ?? 0;
   if (order.invoice_next_at == null || order.invoice_next_at > Date.now() || attempts >= AUTO_INVOICE_MAX_ATTEMPTS) return order;
-  await ensureInvoice(env, settings, order, { email: true, author: 'invoice retry', fetchImpl, replace: false });
+  await ensureInvoice(env, settings, order, { email: order.channel !== 'pos', author: 'invoice retry', fetchImpl, replace: false });
   return (await getOrder(env.DB, order.id)) ?? order;
 }
 

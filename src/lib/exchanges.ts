@@ -66,6 +66,7 @@ export async function exchangeLinks(db: D1Database, orderId: string): Promise<{ 
 
 /** Why this order can't have an exchange, or null. Staff text. */
 export async function exchangeBlocked(db: D1Database, o: OrderView): Promise<string | null> {
+  if (o.channel === 'pos') return 'This was sold at the counter. Record the return here, then sell the replacement at the till.';
   if (o.status !== 'shipped') return 'Exchanges start once the whole order has shipped. Before that, record a return or cancel.';
   if (o.shipping_kind === 'pickup' && !o.delivered_at) return 'This order has not been picked up yet.';
   if (o.pii_erased_at) return 'The buyer’s details were erased, so nothing can be sent. Create a new order with the address they give you.';

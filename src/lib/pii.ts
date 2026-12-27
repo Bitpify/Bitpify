@@ -91,8 +91,8 @@ export async function openOrders<T extends OrderView>(rows: T[]): Promise<T[]> {
   return rows;
 }
 
-export async function sealOrderPii(id: string, p: OrderPii): Promise<{ pii: string; idx: string }> {
-  return { pii: await sealRow('orders', id, p), idx: await eidx(p.email) };
+export async function sealOrderPii(id: string, p: OrderPii): Promise<{ pii: string; idx: string | null }> {
+  return { pii: await sealRow('orders', id, p), idx: p.email ? await eidx(p.email) : null };
 }
 
 // ── Accounts ────────────────────────────────────────────────────────────

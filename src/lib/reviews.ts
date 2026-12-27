@@ -155,7 +155,7 @@ export async function reviewLinks(env: Env, orderId: string): Promise<{ slug: st
  * Asks buyers for a review `review_request_days` after delivery: once per
  * order, never to an email that unsubscribed, never after the order's buyer
  * details are erased. Only orders delivered in the week after the day count
- * qualify, so turning reviews on doesn't email old orders.
+ * qualify, so turning reviews on doesn't email old orders. Counter sales are left out: that email was given for the receipt.
  */
 export async function sendReviewRequests(env: Env, s: Settings, at = now(), limit = 20): Promise<{ sent: number; skipped: number; failed: number }> {
   const out = { sent: 0, skipped: 0, failed: 0 };
@@ -166,7 +166,7 @@ export async function sendReviewRequests(env: Env, s: Settings, at = now(), limi
   const { reviewRequestEmail, sendMail } = await import('./mail');
   const { results } = await env.DB.prepare(
     `SELECT o.id, o.buyer_email_idx AS idx FROM orders o JOIN cms_order_meta m ON m.order_id = o.id
-      WHERE ${DELIVERED} AND m.pii_erased_at IS NULL AND m.delivered_at <= ?1 AND m.delivered_at > ?2
+      WHERE ${DELIVERED} AND COALESCE(o.channel, '') <> 'pos' AND m.pii_erased_at IS NULL AND m.delivered_at <= ?1 AND m.delivered_at > ?2
         AND NOT EXISTS (SELECT 1 FROM review_requests q WHERE q.order_id = o.id)
       ORDER BY m.delivered_at LIMIT ?3`,
   ).bind(due, due - 7 * 86_400_000, limit).all<{ id: string; idx: string | null }>();

@@ -36,6 +36,7 @@ export const navItems: NavItem[] = [
   { href: '/admin/theme', icon: 'store', label: 'Online store', key: 'store', sep: 'Sales channels' },
   { href: '/admin/theme', icon: 'store', label: 'Themes', key: 'theme', sub: 'store' },
   { href: '/admin/theme/preferences', icon: 'store', label: 'Preferences', key: 'preferences', sub: 'store' },
+  { href: '/admin/pos', icon: 'bag', label: 'Point of sale', key: 'pos' },
 ];
 
 const subsOf = (parent: string) => navItems.filter((x) => x.sub === parent);
@@ -45,8 +46,8 @@ const subsOf = (parent: string) => navItems.filter((x) => x.sub === parent);
  * drops out and its children they can open become top-level links, so they
  * can still reach them.
  */
-export const visibleNav = (admin: Pick<Admin, 'role' | 'permissions'>, active: string, settings?: Pick<Settings, 'gift_cards'>): NavItem[] => {
-  const usable = (n: NavItem) => canOpen(admin, n.href) && (n.key !== 'giftcards' || (!!settings && giftCardsOn(settings)));
+export const visibleNav = (admin: Pick<Admin, 'role' | 'permissions'>, active: string, settings?: Pick<Settings, 'gift_cards'> & Partial<Pick<Settings, 'pos_enabled'>>): NavItem[] => {
+  const usable = (n: NavItem) => canOpen(admin, n.href) && (n.key !== 'giftcards' || (!!settings && giftCardsOn(settings))) && (n.key !== 'pos' || settings?.pos_enabled === 1);
   // Content has no page of its own: it exists while one of its pages opens.
   const parentShown = (p: NavItem) => (p.key === 'content' ? subsOf(p.key).some(usable) : usable(p));
   const out: NavItem[] = [];

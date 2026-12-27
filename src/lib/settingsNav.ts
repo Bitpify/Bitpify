@@ -13,6 +13,7 @@ export const SETTINGS_SECTIONS: readonly (readonly [string, string, string])[] =
   ['limits', 'Order limits', 'How much one buyer can hold before paying'],
   ['shipping', 'Shipping and delivery', 'Shipping zones, rates and carriers'],
   ['taxes', 'Taxes and duties', 'VAT rates by country, and whether prices include it'],
+  ['pos', 'Point of sale', 'Sell at a counter, paid in Bitcoin'],
   ['gift-cards', 'Gift cards', 'Sell codes that pay at checkout, and what is outstanding'],
   ['store-credit', 'Store credit', 'Balances customers can pay with, and what is outstanding'],
   ['reviews', 'Product reviews', 'Reviews with verified buyers, and the review request email'],

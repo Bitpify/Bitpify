@@ -416,9 +416,15 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
   if (!HOLDING_STATUSES.includes(status)) {
     throw new StockError("invalid", "A new order can only be reserved or awaiting payment.");
   }
-  const buyerName = cleanField(input.buyerName, "Name", 200);
-  const buyerEmail = cleanField(input.buyerEmail, "Email", 320);
-  if (!buyerEmail.includes("@") || buyerEmail.includes(" ")) {
+  // A counter sale may have no name and no email: they stay empty (sealed like any other), never made up.
+  const counter = input.channel === "pos";
+  if (counter && !input.seal) throw new StockError("invalid", "A counter sale needs the customer-data keys.");
+  const buyerName = counter && !input.buyerName ? "" : cleanField(input.buyerName, "Name", 200);
+  const buyerEmail = counter && !input.buyerEmail ? "" : cleanField(input.buyerEmail, "Email", 320);
+  if (counter && !buyerEmail && (input.discounts ?? []).some((d) => d.oncePerCustomer)) {
+    throw new StockError("discount", "A once-per-customer discount needs the customer's email.");
+  }
+  if (!(counter && !buyerEmail) && (!buyerEmail.includes("@") || buyerEmail.includes(" "))) {
     throw new StockError("invalid", "Email is required.");
   }
   const buyerCountry = cleanField(input.buyerCountry, "Shipping country", 80);
@@ -469,7 +475,8 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
       },
       rowAad("orders", input.id),
     );
-    emailIdx = await input.seal.indexer(buyerEmail);
+    // No email, no index: walk-in buyers must never look like one customer.
+    emailIdx = buyerEmail ? await input.seal.indexer(buyerEmail) : null;
     if (pickupCode) pickupIdx = await input.seal.indexer(`pickup:${pickupCode}`);
     plain = { buyerName: SEALED, buyerEmail: SEALED, buyerAddress: null, buyerCity: null, buyerPostalCode: null, buyerPhone: null, buyerNote: null };
   }

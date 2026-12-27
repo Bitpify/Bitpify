@@ -161,6 +161,8 @@ export interface SiteOrder {
   shipping_rate_id: number | null;
   created_at: string;
   updated_at: string;
+  /** 'pos': sold at the counter (lib/pos.ts). NULL: the online store or staff (source tells which). */
+  channel?: string | null;
 }
 
 export interface OrderMeta {
@@ -383,6 +385,10 @@ export interface Settings {
   store_credit: number;
   /** 1: gift card products can be sold (lib/giftcards.ts). Cards already sold can be spent either way. */
   gift_cards: number;
+  /** 1: staff with the Point of sale permission can sell at the counter (lib/pos.ts). Off by default. */
+  pos_enabled: number;
+  /** ISO code of the country the counter is in, for VAT; empty = store.config.ts shipping.defaultCountry. */
+  pos_country: string;
   /** 1: the admin API answers (routes/adminApi.ts). Off by default. */
   api_enabled: number;
   /** Up to three suggested tip percentages, "5,10,15". */

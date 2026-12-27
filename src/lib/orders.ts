@@ -38,6 +38,7 @@ import { issueGiftCards } from './giftcards';
 import { digitalBlock, onPaidDigital, revokeAccess } from './digital';
 import { htmlCacheBump } from '../core/htmlCacheVersion';
 import { pickupFor } from './pickup';
+import { emailReceipt, handOver } from './posPaid';
 // The cycle (orderEdits imports this file) is safe: only called inside a request.
 import { applyChangeInvoice, changeByInvoice, pendingChange } from './orderEdits';
 
@@ -50,7 +51,7 @@ const META_COLS = `m.source, m.shipping_cents, m.invoice_total_cents, m.btcpay_i
   m.shipped_at, m.delivered_at, m.pii_erased_at, m.shipping_erased_at, (SELECT e.value_cents FROM order_edits e WHERE e.order_id = o.id AND e.status = 'applied' ORDER BY e.rowid DESC LIMIT 1) AS edited_value_cents, m.customer_id, COALESCE(m.preorder_note, '') AS preorder_note, (SELECT COALESCE(SUM(b.backorder_qty), 0) FROM order_lines b WHERE b.order_id = o.id) AS backorder_units, COALESCE(m.delivery, '') AS delivery, COALESCE(m.payment_txids, '') AS payment_txids`;
 
 export const ORDER_SELECT = `SELECT o.id, o.status, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, o.discount_title, o.discount_lines, o.free_shipping, o.shipping_rate, o.shipping_quote_cents, o.vat_rate_bps, o.vat_cents, o.vat_mode, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.shipping_rate_id, COALESCE(o.tip_cents, 0) AS tip_cents, o.tip_max_pct, o.tender_cents, o.buyer_name, o.buyer_email, o.buyer_country,
-  o.buyer_address, o.buyer_city, o.buyer_postal_code, o.buyer_phone, o.buyer_note, o.buyer_pii, o.buyer_email_idx, o.ack_optional, o.invoice_sent_at, o.lang,
+  o.buyer_address, o.buyer_city, o.buyer_postal_code, o.buyer_phone, o.buyer_note, o.buyer_pii, o.buyer_email_idx, o.ack_optional, o.invoice_sent_at, o.lang, o.channel,
   o.created_at, o.updated_at, CAST(strftime('%s', o.created_at) AS INTEGER) * 1000 AS created_ms, (SELECT COUNT(*) FROM order_shipments sh WHERE sh.order_id = o.id) AS parcels, (SELECT group_concat(tag, ',') FROM (SELECT tag FROM order_tags WHERE order_id = o.id ORDER BY tag)) AS tag_list, ${META_COLS}
   FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id`;
 
@@ -144,7 +145,8 @@ export function paymentBadge(o: Pick<OrderView, 'status' | 'flag'> & Partial<Pic
  * Pickup orders reuse the fulfilment states: paid = to prepare, shipped without a delivery = ready for pickup,
  * delivered = picked up. No new status, so retention, reports and webhooks treat them like any other order.
  */
-export function fulfillmentBadge(o: Pick<OrderView, 'status' | 'delivered_at'> & { parcels?: number; shipping_kind?: string | null }): Badge | null {
+export function fulfillmentBadge(o: Pick<OrderView, 'status' | 'delivered_at'> & { parcels?: number; shipping_kind?: string | null; channel?: string | null }): Badge | null {
+  if (o.channel === 'pos' && o.status === 'shipped') return ['Handed over', 'b-ok'];
   if (o.shipping_kind === 'pickup') {
     if (o.status === 'paid') return ['Preparing for pickup', 'b-warn'];
     if (o.status === 'shipped') return o.delivered_at ? ['Picked up', 'b-ok'] : ['Ready for pickup', 'b-info'];
@@ -176,6 +178,7 @@ export { issueStaffInvoice as sendInvoice } from './autoInvoice';
 
 export async function emailInvoice(env: Env, s: Settings, o: OrderView) {
   if (!o.checkout_link || awaitingApproval(o)) return; // a held invoice cannot be paid yet
+  if (!o.buyer_email) return; // a counter sale without an email
   const lines = await getLines(env.DB, o.id);
   const r = await sendMail(env, { to: o.buyer_email, ...invoiceEmail(s, o, lines, o.checkout_link, await orderLink(env, o.id)) });
   await addEvent(env.DB, o.id, 'email', r.ok ? 'Invoice emailed to the buyer' : `Invoice email failed: ${r.error}`);
@@ -362,7 +365,8 @@ async function onInvoiceApproved(env: Env, s: Settings, o: OrderView, rec: Issue
   if (moved.meta.changes === 1) {
     await env.DB.prepare('UPDATE orders SET invoice_sent_at = ?1, updated_at = ?1 WHERE id = ?2').bind(new Date().toISOString(), o.id).run();
     await addEvent(env.DB, o.id, 'payment', `Approved in ${name}: the buyer can pay now`);
-    await emailInvoice(env, s, (await getOrder(env.DB, o.id))!);
+    // At the counter the till shows the code: nobody is waiting for an email.
+    if (o.channel !== 'pos') await emailInvoice(env, s, (await getOrder(env.DB, o.id))!);
   }
   return (await getOrder(env.DB, o.id))!;
 }
@@ -506,11 +510,15 @@ export async function markPaid(env: Env, s: Settings, o: OrderView, note = '', a
   const block = digital.has ? await digitalBlock(env, o.id, 'email').catch(() => null) : null;
   // A pickup order is paid now: its pickup address, instructions and code go in this email (and never in an earlier one).
   const pickup = await pickupFor(env.DB, paid).catch(() => null);
-  const r = await sendMail(env, { to: paid.buyer_email, ...orderPaidEmail(s, paid, lines, await orderLink(env, paid.id), block, digital.digitalOnly, pickup) });
-  await addEvent(env.DB, o.id, 'email', r.ok ? 'Payment confirmation emailed to the buyer' : `Confirmation email failed: ${r.error}`);
+  if (paid.channel === 'pos') await emailReceipt(env, s, paid, lines);
+  else {
+    const r = await sendMail(env, { to: paid.buyer_email, ...orderPaidEmail(s, paid, lines, await orderLink(env, paid.id), block, digital.digitalOnly, pickup) });
+    await addEvent(env.DB, o.id, 'email', r.ok ? 'Payment confirmation emailed to the buyer' : `Confirmation email failed: ${r.error}`);
+  }
   await notifyOwner(env, { title: `🟠 ${paid.id} paid`, body: `${money(invoiceTotal(paid))}\n${itemDesc(lines)}` });
   await emitWebhook(env, 'order.paid', paid.id);
-  return paid;
+  // A counter sale: the goods change hands now.
+  return paid.channel === 'pos' ? handOver(env, paid) : paid;
 }
 
 /** Re-asks BTCPay; never trusts webhook bodies. */
@@ -650,6 +658,8 @@ export async function eraseShippingDetails(db: D1Database, orderId: string, auth
   if (!o || o.pii_erased_at || o.shipping_erased_at || (o.status !== 'cancelled' && o.status !== 'expired')) return;
   const t = now();
   const email = o.buyer_email && o.buyer_email !== ERASED && o.buyer_email !== '[sealed]' ? o.buyer_email : null;
+  // Nobody to write to (a counter sale without an email): there is no contact to keep, so all of it goes now.
+  if (o.buyer_pii && !email) return erasePii(db, orderId, author, reason);
   const stmts: D1PreparedStatement[] = [];
   if (o.buyer_pii && email) {
     const { pii } = await sealOrderPii(o.id, { name: o.buyer_name, email, address: null, city: null, postalCode: null, phone: null, note: null });
