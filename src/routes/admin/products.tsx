@@ -14,6 +14,7 @@ import {
 import { getBtcRate, isRateExpired, parseBtc, satsToInput } from '../../lib/btcRate';
 import { readAllStock } from '../../core/stock';
 import { readBackorderDates } from '../../core/backorders';
+import { clearLevels } from '../../core/locations';
 import { newVariantId, parseSpecs, parseTags } from '../../core/productFields';
 import { can } from '../../lib/permissions';
 import { allFieldValues, fieldStatements, fieldValuesOf, loadFieldDefs, parseFieldForm, type FieldDef } from '../../core/customFields';
@@ -39,6 +40,8 @@ const pwywMaxColumn = (t: PwywTerms | null) => (t && t.max < PWYW_HARD_MAX[t.uni
 import { Amount, Icon, PageHeader, ProductBadge } from '../../views/ui';
 import { TranslateButton } from './translations';
 import { render, who, logActivity } from './common';
+import { TaxClassCard } from './taxSetup';
+import { productTaxClass, setProductTaxClass } from '../../lib/taxClasses';
 
 /**
  * Products: name, price, status, photos, description and specs. The slug is
@@ -679,6 +682,7 @@ r.get('/:slug', async (c) => {
     bundlesUsing(c.env.DB, slug),
   ]);
   if (!p) return c.notFound();
+  const taxClass = await productTaxClass(c.env.DB, slug);
   // A card to bundle items only where one is possible: physical, fixed price, no variants or plans, not itself an item.
   const bundleCard = !!p.bundle || (!p.options.length && p.kind === 'physical' && !p.pwyw && !planRows.results.length && !within.length);
   // Every product is read only when there is a picker to fill.
@@ -712,6 +716,7 @@ r.get('/:slug', async (c) => {
           {p.variants.length ? <VariantsCard p={p} stock={allStock} /> : null}
           {bundleCard ? <BundleCard p={p} all={all} available={stock ?? 0} /> : null}
           <PurchaseOptionsCard p={p} plans={planRows.results} />
+          {p.giftCard ? null : <TaxClassCard slug={p.slug} {...taxClass} />}
           <CustomFieldsCard defs={fieldDefs} stored={fieldValues} formId={FORM} />
           <SearchCard p={form} slug={p.slug} />
         </div>
@@ -854,6 +859,16 @@ const PurchaseOptionsCard = ({ p, plans }: { p: Product; plans: (SubPlan & { sub
   </section>
 );
 
+r.post('/:slug/tax-class', async (c) => {
+  const slug = c.req.param('slug');
+  const f = await c.req.parseBody();
+  if (await setProductTaxClass(c.env.DB, slug, str(f.tax_class, 40))) {
+    await logActivity(c, `tax class changed: ${slug}`);
+    flash(c, 'ok', 'Tax class saved. It applies to new orders.');
+  } else flash(c, 'err', 'That tax class does not exist any more. Reload the page and pick another.');
+  return c.redirect(`/admin/products/${encodeURIComponent(slug)}`, 303);
+});
+
 r.post('/:slug/plans', async (c) => {
   const p = await getProduct(c.env.DB, c.req.param('slug'));
   if (!p) return c.notFound();
@@ -990,6 +1005,7 @@ r.post('/:slug/options', async (c) => {
       db.prepare('DELETE FROM product_variants WHERE product_slug = ?1 AND id = ?2').bind(p.slug, v.id),
       // A stock row that orders refer to stays (at 0); otherwise it goes too.
       db.prepare('UPDATE stock SET qty = 0 WHERE slug = ?1').bind(key),
+      clearLevels(db, key),
       db.prepare('DELETE FROM stock WHERE slug = ?1 AND NOT EXISTS (SELECT 1 FROM order_lines WHERE slug = ?1)').bind(key),
     );
   }

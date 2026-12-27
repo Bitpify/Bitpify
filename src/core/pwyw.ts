@@ -128,7 +128,7 @@ export function priceTip(t: TipSettings, goodsCents: number, choice: TipChoice |
 
 // ── The invariants an invoice is created from ──────────────────────────
 
-export type AmountsOrder = { subtotal_cents: number | null; discount_cents: number | null; total_cents: number; tip_cents?: number | null; tip_max_pct?: number | null };
+export type AmountsOrder = { subtotal_cents: number | null; discount_cents: number | null; total_cents: number; tip_cents?: number | null; tip_max_pct?: number | null; vat_relief_cents?: number | null };
 export type AmountsLine = {
   slug: string; quantity: number; unit_price_cents: number; line_cents: number;
   chosen_amount?: number | null; chosen_unit?: string | null; chosen_min?: number | null; chosen_max?: number | null;
@@ -141,7 +141,7 @@ export const hasChosenAmounts = (o: AmountsOrder, lines: readonly AmountsLine[])
  * Before an invoice is created or re-created: the stored amounts still obey the rules they were accepted under.
  * Every chosen amount is a whole number inside the bounds recorded with it, the store-currency price matches it
  * (exactly, for the store currency), each line is its price times its quantity, the tip is inside its cap, and the
- * order total is goods after discounts plus the tip. Returns the first problem, or null.
+ * order total is goods after discounts (less the VAT taken out under reverse charge) plus the tip. Returns the first problem, or null.
  */
 export function checkOrderAmounts(o: AmountsOrder, lines: readonly AmountsLine[]): string | null {
   let subtotal = 0;
@@ -161,7 +161,8 @@ export function checkOrderAmounts(o: AmountsOrder, lines: readonly AmountsLine[]
     subtotal += l.line_cents;
   }
   if (!Number.isSafeInteger(subtotal)) return 'subtotal too large';
-  const recorded = o.subtotal_cents ?? o.total_cents - (o.tip_cents ?? 0) + (o.discount_cents ?? 0);
+  const relief = o.vat_relief_cents ?? 0;
+  const recorded = o.subtotal_cents ?? o.total_cents + relief - (o.tip_cents ?? 0) + (o.discount_cents ?? 0);
   if (recorded !== subtotal) return 'the subtotal does not match the lines';
   const discount = o.discount_cents ?? 0;
   if (!isWhole(discount) || discount < 0 || discount > subtotal) return 'bad discount';
@@ -172,6 +173,7 @@ export function checkOrderAmounts(o: AmountsOrder, lines: readonly AmountsLine[]
     if (!isWhole(pct) || pct < TIP_PERCENT_RANGE[0] || pct > TIP_PERCENT_RANGE[1]) return 'a tip without a cap';
     if (tip > tipCap(subtotal - discount, pct)) return 'the tip is above its cap';
   }
-  if (o.total_cents !== subtotal - discount + tip) return 'the total does not match';
+  if (!isWhole(relief) || relief < 0 || relief > subtotal - discount) return 'bad VAT reduction';
+  if (o.total_cents !== subtotal - discount - relief + tip) return 'the total does not match';
   return null;
 }

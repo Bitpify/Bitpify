@@ -8,9 +8,11 @@
  * - A new line is priced at today's price.
  * - The order's discount is spread over its lines by value (as for VAT and exchanges): removed items take their share
  *   with them, so what comes off is what was paid for them; added items get no discount.
- * - The shipping charge and the tip stay. VAT uses the order's own rate and mode, not today's.
+ * - The shipping charge and the tip stay. VAT uses the order's own rates and mode, not today's, and an order sold under
+ *   reverse charge stays under it (`taxedTotals`).
  */
 import { allocateDiscount, orderVat, orderVatAdded, type TaxMode } from './vat.ts';
+import { orderTax, vatOnTop, type OrderTax, type TaxLine, type TaxTerms } from './orderTax.ts';
 
 export type EditLine = { slug: string; quantity: number; unit_price_cents: number };
 
@@ -39,6 +41,14 @@ export function orderTotals(lineCents: number[], discountCents: number, terms: E
     ? orderVatAdded(lineCents, discount, terms.shippingCents, terms.rateBps)
     : orderVat(lineCents, discount, terms.shippingCents, terms.rateBps);
   return { subtotalCents, discountCents: discount, totalCents, vatCents: vat.vatCents, valueCents: totalCents + terms.shippingCents + (terms.vatMode === 'exclusive' ? vat.vatCents : 0) };
+}
+
+/** The same for an order whose rates are stored on it (core/orderTax.ts): lines at their own rates, or reverse charge. */
+export function taxedTotals(tt: TaxTerms, lines: TaxLine[], subtotalCents: number, discountCents: number, shippingCents: number, tipCents: number): EditTotals & { tax: OrderTax } {
+  const discount = Math.max(0, Math.min(discountCents, subtotalCents));
+  const tax = orderTax(tt, lines, discount, shippingCents);
+  const totalCents = subtotalCents - discount - tax.reliefCents + tipCents;
+  return { subtotalCents, discountCents: discount, totalCents, vatCents: tax.vatCents, valueCents: totalCents + shippingCents + vatOnTop(tt, tax), tax };
 }
 
 /** The discount left once the removed items have taken their share of it. */
