@@ -111,9 +111,9 @@ A bundle has no count of its own: `available` is what its items allow, and `PATC
 | `GET /orders?status=&before=&limit=` | `orders:read` |
 | `GET /orders/{id}` | `orders:read` |
 
-`status` is `reserved`, `awaiting_payment`, `paid`, `shipped`, `cancelled` or `expired`. An order has `id`, `status`, `currency`, `subtotal_cents`, `discount_cents`, `tip_cents`, `total_cents` (goods after discounts, plus tip), `shipping_cents`, `shipping_kind`, `vat_cents`, `vat_rate_bps`, `vat_mode`, `amount_total_cents` (what the buyer pays in all), `tender_cents` (the part paid from a balance), `country`, `created_at`, `updated_at` and `items` (`key`, `sku`, `title`, `quantity`, `unit_price_cents`, `line_cents`; a backordered line also has `backorder_quantity` and `backorder_date`; a bundle line also has `components` (`key`, `quantity` per bundle) as ordered). Refunds are not included.
+`status` is `reserved`, `awaiting_payment`, `paid`, `shipped`, `cancelled` or `expired`. An order has `id`, `status`, `currency`, `subtotal_cents`, `discount_cents`, `tip_cents`, `total_cents` (goods after discounts, plus tip; under reverse charge less `vat_relief_cents`), `shipping_cents`, `shipping_kind`, `vat_cents`, `vat_rate_bps` (the highest rate on the order), `vat_mode`, `vat_rates` (`rate_bps`, `net_cents`, `vat_cents` per rate, shipping included; null on older orders), `reverse_charge`, `vat_relief_cents` (VAT taken out of the listed prices under reverse charge), `amount_total_cents` (what the buyer pays in all), `tender_cents` (the part paid from a balance), `country`, `created_at`, `updated_at` and `items` (`key`, `sku`, `title`, `quantity`, `unit_price_cents`, `line_cents`; a backordered line also has `backorder_quantity` and `backorder_date`; a bundle line also has `components` (`key`, `quantity` per bundle) as ordered). Refunds are not included.
 
-**No buyer data.** Names, email addresses, street addresses, phone numbers, notes, tracking numbers and receipt links are not in the API. They stay sealed; use the admin, where each view is logged.
+**No buyer data.** Names, email addresses, street addresses, phone numbers, company names, VAT numbers, notes, tracking numbers and receipt links are not in the API. They stay sealed; use the admin, where each view is logged.
 
 ## The log
 

@@ -24,7 +24,9 @@ export const countryLock = (o: OrderView, country: string): string | null => (mo
  */
 export async function retaxForCountry(db: D1Database, s: Settings, orderId: string): Promise<string | null> {
   const o = await getOrder(db, orderId);
-  if (!o || o.status !== 'reserved' || !moved(o, o.buyer_country)) return null;
+  if (!o || !moved(o, o.buyer_country)) return null;
+  // Its invoice was made in the same moment as the change (countryLock refuses it a moment later).
+  if (o.status !== 'reserved') return 'The delivery country changed while an invoice without VAT was being made. Cancel this order and create a new one.';
   const lines = await getLines(db, orderId);
   // The stored shipping price is net; with VAT included in prices it becomes a price with VAT again.
   const grossUp = (cents: number, bps: number, inclusive: boolean) => (inclusive ? Math.round((cents * (10_000 + bps)) / 10_000) : cents);

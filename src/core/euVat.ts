@@ -40,10 +40,13 @@ export function parseEuVat(raw: unknown): EuVatNumber | null {
   return isEuCountry(country) && FORMATS[country].test(number) ? { country, number, full: `${prefix}${number}` } : null;
 }
 
-/** The same, for a buyer in `country`: a number typed without its prefix gets that country's. */
+/**
+ * The same, for a buyer in `country`: a number typed without its prefix gets that country's. One that starts with two
+ * other letters keeps them: it is a number from somewhere else (GB, CH), not a French one without its prefix.
+ */
 export function parseBuyerVat(raw: unknown, country: string | null | undefined): EuVatNumber | null {
-  const code = countryCode(country);
-  return parseEuVat(raw) ?? (code && isEuCountry(code) ? parseEuVat(vatPrefix(code) + cleanVatNumber(raw)) : null);
+  const code = countryCode(country), typed = cleanVatNumber(raw);
+  return parseEuVat(typed) ?? (code && isEuCountry(code) && !/^[A-Z]{2}/.test(typed) ? parseEuVat(vatPrefix(code) + typed) : null);
 }
 
 /**

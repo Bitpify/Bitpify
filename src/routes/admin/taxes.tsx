@@ -14,7 +14,8 @@ import { loadTaxClasses } from '../../core/orderTax';
 import { canOpen } from '../../lib/permissions';
 import { render } from './common';
 import report from './taxReport';
-import setup, { BusinessCard, ClassesCard, classUse } from './taxSetup';
+import setup, { BusinessCard, ClassesCard } from './taxSetup';
+import { classUse } from '../../lib/taxClasses';
 
 const r = new Hono<AppEnv>();
 r.route('/', report);

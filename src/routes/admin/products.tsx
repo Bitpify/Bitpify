@@ -39,7 +39,8 @@ const pwywMaxColumn = (t: PwywTerms | null) => (t && t.max < PWYW_HARD_MAX[t.uni
 import { Amount, Icon, PageHeader, ProductBadge } from '../../views/ui';
 import { TranslateButton } from './translations';
 import { render, who, logActivity } from './common';
-import { productTaxClass, setProductTaxClass, TaxClassCard } from './taxSetup';
+import { TaxClassCard } from './taxSetup';
+import { productTaxClass, setProductTaxClass } from '../../lib/taxClasses';
 
 /**
  * Products: name, price, status, photos, description and specs. The slug is
