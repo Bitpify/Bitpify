@@ -7,7 +7,6 @@ Each person has their own sign-in. The owner can do everything. Staff open only 
 
 ## Add a staff member
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/staff-add-still.webp" />
@@ -15,6 +14,7 @@ Each person has their own sign-in. The owner can do everything. Staff open only 
 </picture>
 <figcaption>Adding a staff member. The pictures use example data.</figcaption>
 </figure>
+
 1. Enter their **Name**, **Email** and a **Temporary password** of at least 12 characters.
 2. Under **What they can open**, choose the areas. New staff start with **Orders** and **Products and stock**.
 3. Choose **Add staff member**.
@@ -34,7 +34,6 @@ These stay with the owner: managing staff, refunds, **Mark as paid**, changing t
 
 ## Two-step sign-in
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/two-step-still.webp" />
@@ -42,6 +41,7 @@ These stay with the owner: managing staff, refunds, **Mark as paid**, changing t
 </picture>
 <figcaption>Setting up an authenticator app. The code belongs to a throwaway shop. The pictures use example data.</figcaption>
 </figure>
+
 With a passkey or an authenticator app, a password alone no longer signs you in.
 
 - **Passkey:** under **Your passkeys**, choose **Add a passkey**. Add two devices if you can.

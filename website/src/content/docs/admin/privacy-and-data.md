@@ -15,7 +15,6 @@ Your Worker holds the key that opens sealed data, so anyone who controls your Cl
 
 ## When order data is erased
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/privacy-settings-still.webp" />
@@ -23,6 +22,7 @@ Your Worker holds the key that opens sealed data, so anyone who controls your Cl
 </picture>
 <figcaption>Choosing how long details are kept. The pictures use example data.</figcaption>
 </figure>
+
 An hourly job removes the buyer's details:
 
 | Situation | Erased |
@@ -58,7 +58,6 @@ For an order, the owner can open it and choose **Erase shipping details (privacy
 
 ## Access and activity logs
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/data-log-still.webp" />
@@ -66,6 +65,7 @@ For an order, the owner can open it and choose **Erase shipping details (privacy
 </picture>
 <figcaption>The two logs. The pictures use example data.</figcaption>
 </figure>
+
 The **Data access log** under **Settings → Privacy & data** records staff views, edits, exports and erasures of customer data. It also records sign-ins. The **Activity log** lists changes such as products, discounts, shipping and the theme, and only the owner sees it. Both are kept for 12 months.
 
 ## Services that may receive data
@@ -74,7 +74,8 @@ The **Data access log** under **Settings → Privacy & data** records staff view
 - **Resend:** the emails you send, with their addresses and content.
 - **Cloudflare:** hosts the shop and runs the bot check.
 - **Webhooks:** no names or addresses. The buyer's email is sent only if you tick it.
-- **Carriers:** tracking numbers, if you set up live tracking.
+- **Carriers:** tracking numbers, if you set up live tracking. If you make labels, also the buyer's name, address and phone number, and an email address with some carriers. If you use live prices, FedEx, UPS and DHL Express get the country, city and postal code before the order is placed.
+- **VIES, the EU's VAT service:** the VAT number of a business buyer, and your own, if you offer **Buying for a business**.
 
 ## Watch out
 

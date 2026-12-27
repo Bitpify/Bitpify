@@ -7,7 +7,6 @@ A return and a refund are two separate steps. **Record a return** notes which it
 
 ## Record a return
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/return-record-still.webp" />
@@ -15,6 +14,7 @@ A return and a refund are two separate steps. **Record a return** notes which it
 </picture>
 <figcaption>Recording a return. The pictures use example data.</figcaption>
 </figure>
+
 1. Open a paid or shipped order.
 2. In the **Returns** card, select **Record a return**.
 3. Enter how many of each item came back. Items already returned are shown, and you cannot return more than the buyer bought.
@@ -29,7 +29,6 @@ If the buyer asked for a return, a banner shows their request on the order. Sele
 
 ## Send a refund through your payment app
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/refund-still.webp" />
@@ -37,6 +36,7 @@ If the buyer asked for a return, a banner shows their request on the order. Sele
 </picture>
 <figcaption>Creating a refund. The pictures use example data.</figcaption>
 </figure>
+
 Only the owner sees the refund forms.
 
 1. Open the order and go to the **Refunds** card.
@@ -53,7 +53,6 @@ Sometimes the refund is counted but the answer from BTCPay is never recorded. Th
 
 ## Refund to store credit or a gift card
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/store-credit-still.webp" />
@@ -61,6 +60,7 @@ Sometimes the refund is counted but the answer from BTCPay is never recorded. Th
 </picture>
 <figcaption>Turning store credit on. The pictures use example data.</figcaption>
 </figure>
+
 These options appear only when the feature is on. Both are off by default.
 
 - **Refund to store credit** appears when store credit is on. The owner adds the amount to the customer's balance. It is not sent in bitcoin.

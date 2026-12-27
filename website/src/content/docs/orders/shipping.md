@@ -7,7 +7,6 @@ Shipping is set up in **Settings**, under **Shipping and delivery**. You group c
 
 ## Set up a zone
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/shipping-zone-still.webp" />
@@ -15,6 +14,7 @@ Shipping is set up in **Settings**, under **Shipping and delivery**. You group c
 </picture>
 <figcaption>A zone with a paid rate and a free one. The pictures use example data.</figcaption>
 </figure>
+
 1. Open **Settings**, then **Shipping and delivery**.
 2. Select **Add zone**.
 3. Give the zone a name. Only you see it.
@@ -45,7 +45,6 @@ Pickup and locker rates appear only when the buyer picks them, and they are not 
 
 ## Choose your carriers
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/carriers-choose-still.webp" />
@@ -53,6 +52,7 @@ Pickup and locker rates appear only when the buyer picks them, and they are not 
 </picture>
 <figcaption>Picking the carriers you use. The pictures use example data.</figcaption>
 </figure>
+
 Under **Settings → Shipping and delivery**, select **Choose carriers**. They come first when you mark an order shipped. Every other carrier in the built-in list can still be picked there, below yours.
 
 - Search the built-in list by carrier name or country, and tick the ones you use.

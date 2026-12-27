@@ -7,7 +7,6 @@ A product is what the shop sells. It has a title, a price, photos, a description
 
 ## Add a product
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/product-add-still.webp" />
@@ -15,6 +14,7 @@ A product is what the shop sells. It has a title, a price, photos, a description
 </picture>
 <figcaption>Adding a product, then its stock. The pictures use example data.</figcaption>
 </figure>
+
 1. Go to **Products** and choose **Add product**. The product is saved as a draft unless you set its status to Active.
 2. Enter a **Title**, up to 120 characters.
 3. Enter a **URL handle**. Use lowercase letters, digits and single hyphens, up to 80 characters. The handle cannot be changed later, because stock rows and order lines refer to it.
@@ -27,7 +27,6 @@ A product is what the shop sells. It has a title, a price, photos, a description
 
 ## Pricing fields
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/product-price-still.webp" />
@@ -35,12 +34,12 @@ A product is what the shop sells. It has a title, a price, photos, a description
 </picture>
 <figcaption>Showing a sale price. The pictures use example data.</figcaption>
 </figure>
+
 - **Compare-at price** is the old price. It is shown struck through beside the price, with a Sale badge. It must be higher than the price.
 - **Pay what you want** lets the buyer enter an amount. The price becomes the minimum. The suggested price and the maximum are optional. A pay-what-you-want product has no compare-at price, and it cannot be a bundle.
 - **Cost per item** is what the item costs you. Customers never see it. Only staff with the cost permission can see the field.
 
 ## Variants and options
-
 
 <figure class="walkthrough">
 <picture>
@@ -49,6 +48,7 @@ A product is what the shop sells. It has a title, a price, photos, a description
 </picture>
 <figcaption>Two options become six variants. The pictures use example data.</figcaption>
 </figure>
+
 A product can have up to three options, such as Finish or Size, each with up to 100 values, and up to 500 variants. Each variant has its own price, SKU, barcode, photo and stock. The variants table on the product page shows 50 at a time, filters by option value or SKU, and can change the price, compare-at price, SKU or stock of every matching variant at once. Stock is also set on the [Inventory](/sell/inventory/) page.
 
 ## Other fields
@@ -79,7 +79,6 @@ A product can have up to three options, such as Finish or Size, each with up to 
 
 ## Archive or delete
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/product-archive-still.webp" />
@@ -87,10 +86,10 @@ A product can have up to three options, such as Finish or Size, each with up to 
 </picture>
 <figcaption>Archiving a product. The pictures use example data.</figcaption>
 </figure>
+
 Only a product that was never ordered can be deleted. Archive any other product instead. An archived product leaves the shop, and old orders keep its name.
 
 ## Import and export
-
 
 <figure class="walkthrough">
 <picture>
@@ -99,6 +98,7 @@ Only a product that was never ordered can be deleted. Archive any other product 
 </picture>
 <figcaption>Changing many products with a file. The pictures use example data.</figcaption>
 </figure>
+
 Use **Import** to add or update products from a CSV file. You see a preview before anything is saved. The file must be UTF-8 and up to 1 MB. Use **Export** to get your products in the same format. For a file from another shop, see [Move from another shop](/start/move-from-another-shop/).
 
 ## Watch out for

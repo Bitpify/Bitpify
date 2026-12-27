@@ -7,7 +7,6 @@ Open **Settings** in the admin menu. You see only the pages you are allowed to o
 
 ## Change a setting
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/store-details-still.webp" />
@@ -15,6 +14,7 @@ Open **Settings** in the admin menu. You see only the pages you are allowed to o
 </picture>
 <figcaption>Changing the store details. The pictures use example data.</figcaption>
 </figure>
+
 1. Open **Settings** and choose a page.
 2. Edit the fields.
 3. Choose the page's save button.
@@ -50,7 +50,6 @@ Keys, the email sender and the payment connection also ask for your password.
 
 ## Off until you turn it on
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/reviews-on-still.webp" />
@@ -58,6 +57,7 @@ Keys, the email sender and the payment connection also ask for your password.
 </picture>
 <figcaption>Turning product reviews on. The pictures use example data.</figcaption>
 </figure>
+
 Point of sale, business buyers, carrier labels, store credit, gift cards, product reviews, tips and API access start off. Abandoned checkouts start **on**: once a shopper types an email at checkout, the cart is saved. Untick **Save checkouts that aren't completed** under **Checkout** to stop this.
 
 ## Order limits

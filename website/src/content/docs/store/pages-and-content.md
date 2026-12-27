@@ -7,7 +7,6 @@ Pages, blog posts and policies are the written content of your storefront. You a
 
 ## Add a page
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/page-add-still.webp" />
@@ -15,6 +14,7 @@ Pages, blog posts and policies are the written content of your storefront. You a
 </picture>
 <figcaption>Writing a page. The pictures use example data.</figcaption>
 </figure>
+
 1. Open **Content**, then **Pages**.
 2. Select **Add page**.
 3. Type a **Title**, for example "About us" or "FAQ".
@@ -26,7 +26,6 @@ Hidden pages do not appear on the shop.
 
 ## Add a blog post
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/blog-add-still.webp" />
@@ -34,13 +33,13 @@ Hidden pages do not appear on the shop.
 </picture>
 <figcaption>Publishing a post. The pictures use example data.</figcaption>
 </figure>
+
 1. Open **Content**, then **Blog posts**, and select **Create blog post**. Blogs group posts. Each blog has its own page and feed, and you can add blogs under **Blogs**.
 2. Type the **Title**, an **Excerpt** if you want one, and pick the **Blog**.
 3. Add an **Author** and **Tags**. Shoppers can filter posts by tag.
 4. Choose **Visible** or **Hidden**. A future **Publish date** schedules the post, using the store's time zone.
 
 ## Policies
-
 
 <figure class="walkthrough">
 <picture>
@@ -49,10 +48,10 @@ Hidden pages do not appear on the shop.
 </picture>
 <figcaption>Starting a policy from the template. The pictures use example data.</figcaption>
 </figure>
+
 Policies are the store's terms, such as refund or privacy text. Each policy with text gets a page at `/policies/`. It also gets a link at the bottom of the checkout and the store. Edit them on the **Policies** page, which you reach from **Settings**.
 
 ## Redirects
-
 
 <figure class="walkthrough">
 <picture>
@@ -61,6 +60,7 @@ Policies are the store's terms, such as refund or privacy text. Each policy with
 </picture>
 <figcaption>Adding a redirect. The pictures use example data.</figcaption>
 </figure>
+
 When you rename or remove a page that other sites link to, add a redirect so those links still work.
 
 1. Open **Content**, then **Redirects**.

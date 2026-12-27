@@ -14,7 +14,6 @@ Bitpify takes on-chain Bitcoin only. Your payment app creates the invoices, and 
 
 ## Connect the app
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/payment-settings-still.webp" />
@@ -22,6 +21,7 @@ Bitpify takes on-chain Bitcoin only. Your payment app creates the invoices, and 
 </picture>
 <figcaption>The Payments page in Settings. The pictures use example data.</figcaption>
 </figure>
+
 Only the owner can do this.
 
 1. In your payment app, create an API key for this store only, with permission to view, create and modify invoices.
@@ -62,7 +62,6 @@ If the app cannot create an invoice at checkout, the order stays reserved. Bitpi
 
 ## Payment issues
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/payment-issues-still.webp" />
@@ -70,6 +69,7 @@ If the app cannot create an invoice at checkout, the order stays reserved. Bitpi
 </picture>
 <figcaption>Dealing with a payment that needs a decision. The pictures use example data.</figcaption>
 </figure>
+
 **Orders → Payment issues** lists underpaid, overpaid, late, double and unrecognised payments. The owner can **Accept and mark paid** an underpayment or create a refund. Staff with access to orders can **Mark as resolved**.
 
 Overpayments are not sent back automatically. Your shop's Pay with Bitcoin page tells buyers you will get in touch to return overpayments from the amount you set, so do that yourself. A late payment does not mark a closed order as paid.

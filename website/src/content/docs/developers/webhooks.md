@@ -7,7 +7,6 @@ Webhooks send events from the shop to a server you run. The shop sends an HTTPS 
 
 ## Add a webhook
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/webhook-add-still.webp" />
@@ -15,6 +14,7 @@ Webhooks send events from the shop to a server you run. The shop sends an HTTPS 
 </picture>
 <figcaption>Adding a webhook. The secret belongs to a throwaway shop. The pictures use example data.</figcaption>
 </figure>
+
 1. Open Settings → Webhooks and select **Add a webhook**.
 2. Enter the address. It must start with `https://`, use a public host name, and use the default port 443. It may not hold credentials, an IP address or an internal name such as `.local`. It may be up to 500 characters.
 3. Tick the events you want. Tick none to receive all of them.

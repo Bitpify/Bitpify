@@ -22,7 +22,7 @@ Bitpify works out VAT from the rates you enter. It is not tax advice: check your
    - **Add VAT at checkout**: your listed prices are without VAT, and it is added for the buyer's country.
 3. Under **VAT rates**, pick a country, enter the rate and choose **Add rate**. Repeat for each country.
 
-The country the order is shipped to decides the rate. A country without a rate is not taxed. A change applies to new orders only. An order keeps the terms it was placed with.
+The country the order is shipped to decides the rate. A country without a rate is not taxed. A change applies to new orders only. An order keeps the terms it was placed with, except one placed while VAT was off: it gets the settings of the day you invoice it.
 
 At the [point of sale](/sell/point-of-sale/), the country of the counter decides.
 

@@ -45,7 +45,7 @@ After the products, the import page links to **Images waiting to be copied**. Bi
 
 - Passwords can't be moved. Each customer picks a new one with **Forgot password** on the sign-in page.
 - The import sends no email, so tell your customers yourself.
-- Only a `yes` in the consent column subscribes someone to your newsletter. Import it only if they really agreed.
+- Only a `yes` in the consent column subscribes someone to your newsletter. They are subscribed at once, with no confirmation email, so import it only if they really agreed and you can show it. Someone who already unsubscribed stays unsubscribed.
 
 ## 3. Redirects
 

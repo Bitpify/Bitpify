@@ -7,7 +7,6 @@ Email to your customers is sent from **Marketing** in the admin. The page is tit
 
 ## Send a campaign
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/campaign-still.webp" />
@@ -15,15 +14,15 @@ Email to your customers is sent from **Marketing** in the admin. The page is tit
 </picture>
 <figcaption>Preparing a campaign. The pictures use example data.</figcaption>
 </figure>
+
 1. Open **Marketing** and select **Create campaign**.
 2. Pick a starting point from the templates. You can change every block afterwards.
 3. Add your text and products, and choose the audience. **All confirmed subscribers** is the default. Or pick a segment you saved under **Customers**.
 4. Send it now or schedule it. The campaign shows its status and how many people it reached.
 
-Only confirmed subscribers receive campaigns.
+Only confirmed subscribers receive campaigns. People [imported from another shop](/start/move-from-another-shop/#2-customers) with their consent count as confirmed.
 
 ## Run automatic emails
-
 
 <figure class="walkthrough">
 <picture>
@@ -32,6 +31,7 @@ Only confirmed subscribers receive campaigns.
 </picture>
 <figcaption>Turning an automatic email on. The pictures use example data.</figcaption>
 </figure>
+
 The **Automations** tab holds three emails. Each one shows **Off** until you turn it on.
 
 - **Welcome new subscribers** is sent once, right after someone confirms their subscription.

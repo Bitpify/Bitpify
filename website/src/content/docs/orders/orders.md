@@ -7,7 +7,6 @@ Every sale becomes an order. A buyer at the shop checkout sends an order request
 
 ## Find an order
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/order-find-still.webp" />
@@ -15,6 +14,7 @@ Every sale becomes an order. A buyer at the shop checkout sends an order request
 </picture>
 <figcaption>Tabs and search. The pictures use example data.</figcaption>
 </figure>
+
 1. Open **Orders** in the admin.
 2. Pick a tab:
    - **All** shows every order.
@@ -91,16 +91,6 @@ To sell face to face, use the [point of sale](/sell/point-of-sale/) instead.
 
 ## Cancel, edit and change
 
-
-<figure class="walkthrough">
-<picture>
-<source media="(prefers-reduced-motion: reduce)" srcset="/media/order-edit-still.webp" />
-<img src="/media/order-edit.webp" alt="The quantity on an order request is changed and saved." width="1200" height="808" loading="lazy" decoding="async" />
-</picture>
-<figcaption>Changing an order request. The pictures use example data.</figcaption>
-</figure>
-- **Cancel order** and **Expire (unpaid)** apply to unpaid orders and put the stock back.
-- **Cancel paid order** puts the stock back if you tick **Put the items back in stock**. It does not refund anything. Refund the buyer yourself, as described in [Returns and refunds](/orders/returns-and-refunds/).
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/order-cancel-still.webp" />
@@ -109,6 +99,16 @@ To sell face to face, use the [point of sale](/sell/point-of-sale/) instead.
 <figcaption>Cancelling an unpaid order. The pictures use example data.</figcaption>
 </figure>
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/order-edit-still.webp" />
+<img src="/media/order-edit.webp" alt="The quantity on an order request is changed and saved." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Changing an order request. The pictures use example data.</figcaption>
+</figure>
+
+- **Cancel order** and **Expire (unpaid)** apply to unpaid orders and put the stock back.
+- **Cancel paid order** puts the stock back if you tick **Put the items back in stock**. It does not refund anything. Refund the buyer yourself, as described in [Returns and refunds](/orders/returns-and-refunds/).
 - **Edit** is shown on order requests that are not invoiced yet. You can change quantities and add products.
 - **Change items** is shown on paid orders, to the owner only. The change waits for its own payment. While it waits, the order cannot ship, be refunded or take a return.
 

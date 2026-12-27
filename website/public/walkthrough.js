@@ -17,7 +17,7 @@ document.addEventListener('DOMContentLoaded', () => {
       dialog.className = 'walkthrough-dialog';
       dialog.setAttribute('aria-label', 'Enlarged picture');
       dialog.append(document.createElement('img'), button('Close', () => dialog.close()));
-      // A click beside the picture closes it too.
+      // A click outside the picture (the frame around it, or the backdrop) closes it too.
       dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
       dialog.addEventListener('close', () => dialog.querySelector('img').removeAttribute('src'));
       document.body.append(dialog);

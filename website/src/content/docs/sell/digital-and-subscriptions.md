@@ -7,7 +7,6 @@ Digital products are files buyers download after they pay. They weigh nothing an
 
 ## Sell a digital product
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/digital-product-still.webp" />
@@ -15,6 +14,7 @@ Digital products are files buyers download after they pay. They weigh nothing an
 </picture>
 <figcaption>Setting up a download with license keys. The pictures use example data.</figcaption>
 </figure>
+
 1. Go to **Products**, open the product, or add one, and set **Delivery** to **Digital**.
 2. In the **Digital delivery** card, set the **Download period (days)**. The default is 30 days, counted from payment. Enter 0 for links that never expire. The maximum is 3650.
 3. Set **Downloads per order**. The default is 5, and it applies to all files of the product together. Enter 0 for no limit. The maximum is 1000.
@@ -34,7 +34,6 @@ A refund or a cancelled order revokes the download access for that order. Staff 
 
 ## Offer a subscription
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/subscription-plan-still.webp" />
@@ -42,6 +41,7 @@ A refund or a cancelled order revokes the download access for that order. Staff 
 </picture>
 <figcaption>Adding a monthly plan. The pictures use example data.</figcaption>
 </figure>
+
 1. Open the product in **Products**.
 2. Find the **Purchase options** card. A one-time purchase is always offered.
 3. Enter **Deliver every** and choose **Weeks** or **Months**. The interval can be 1 to 12.

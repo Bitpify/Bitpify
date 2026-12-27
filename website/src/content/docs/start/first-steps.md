@@ -15,7 +15,6 @@ Start here once you have created the owner account. You find the admin at `/admi
 
 ## 1. Secure your sign-in
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/two-step-still.webp" />
@@ -23,6 +22,7 @@ Start here once you have created the owner account. You find the admin at `/admi
 </picture>
 <figcaption>Setting up an authenticator app. The code belongs to a throwaway shop. The pictures use example data.</figcaption>
 </figure>
+
 1. Open **Settings → Users and permissions**.
 2. Under **Your passkeys**, choose **Add a passkey**. Or choose **Set up an authenticator app** and save the recovery codes.
 3. Set up the authenticator app even if you use a passkey. You need it to move payments to another server or store later.
@@ -31,7 +31,6 @@ See [Staff and sign-in](/admin/staff-and-sign-in/).
 
 ## 2. Set up email
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/email-setup-still.webp" />
@@ -39,6 +38,7 @@ See [Staff and sign-in](/admin/staff-and-sign-in/).
 </picture>
 <figcaption>Setting up email. The pictures use example data.</figcaption>
 </figure>
+
 1. Open **Settings → Notifications**.
 2. Under **Integration keys**, paste your Resend API key and choose **Save keys**.
 3. Under **Email sender**, enter an address such as `Example Mint <shop@example.com>` and choose **Save sender**. Its domain must be verified in Resend.
@@ -47,7 +47,6 @@ Without email, the shop cannot send invoices, confirmations or password resets. 
 
 ## 3. Enter your store details
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/store-details-still.webp" />
@@ -55,6 +54,7 @@ Without email, the shop cannot send invoices, confirmations or password resets. 
 </picture>
 <figcaption>Filling in the store details. The pictures use example data.</figcaption>
 </figure>
+
 Open **Settings → Store details**. Set the **Store name**, **Contact email**, **Search engine description** and **Time zone**. Replace any placeholder email address.
 
 ## 4. Connect payments
@@ -75,7 +75,7 @@ See [Shipping](/orders/shipping/) and [VAT and taxes](/orders/taxes/).
 ## 6. Add products
 
 1. Open **Products** and add your products and photos. Edit or remove any example products.
-2. Open **Inventory** and set the quantities.
+2. Open **Products**, then **Inventory**, and set the quantities.
 
 See [Products](/sell/products/) and [Inventory](/sell/inventory/). To bring products from an old shop, see [Move from another shop](/start/move-from-another-shop/).
 
@@ -87,7 +87,6 @@ See [Products](/sell/products/) and [Inventory](/sell/inventory/). To bring prod
 
 ## 8. Place a test order
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/buyer-order-still.webp" />
@@ -95,6 +94,7 @@ See [Products](/sell/products/) and [Inventory](/sell/inventory/). To bring prod
 </picture>
 <figcaption>An order from the buyer's side. The pictures use example data.</figcaption>
 </figure>
+
 1. Buy a low-priced product from your own shop.
 2. Pay the invoice with a small real amount.
 3. In **Orders**, check that the order turns **Paid** after the confirmations you chose.

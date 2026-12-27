@@ -15,7 +15,6 @@ Each row shows the newsletter status, whether there is an account, the number of
 
 ## Open a customer
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/customer-open-still.webp" />
@@ -23,6 +22,7 @@ Each row shows the newsletter status, whether there is an account, the number of
 </picture>
 <figcaption>A customer's page. The pictures use example data.</figcaption>
 </figure>
+
 The customer page shows the amount spent, the paid orders, the average order and the order list. From there you can:
 
 - Save a private **Note** and **Tags**. The customer never sees them.
@@ -34,6 +34,8 @@ The customer page shows the amount spent, the paid orders, the average order and
 - **Delete account**. Their login, saved addresses, sessions and reviews are removed. Their orders stay, with their shipping details, until you erase them or the retention period ends.
 
 ## Import customers from a CSV file
+
+This import takes this shop's own file format. For a file from another shop, use [Move from another shop](/start/move-from-another-shop/#2-customers).
 
 1. Select **Import** on the Customers page.
 2. Download the template if you want one.
@@ -47,7 +49,6 @@ Import only people whose data you are allowed to hold. The import is written to 
 
 ## Segments
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/customer-segment-still.webp" />
@@ -55,6 +56,7 @@ Import only people whose data you are allowed to hold. The import is written to 
 </picture>
 <figcaption>Making a segment. The pictures use example data.</figcaption>
 </figure>
+
 **Segments** are saved groups, for example "repeat buyers in the last 90 days". A person must match every filter you fill in. Orders and spending count only paid and shipped orders. You can send an email campaign to a segment. See [Marketing](/store/marketing/).
 
 ## Watch out for

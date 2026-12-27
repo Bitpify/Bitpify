@@ -30,7 +30,6 @@ In the editor you can upload pictures and fonts. A picture can be up to 8 MB and
 
 ## Load a theme from the library
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/theme-library-still.webp" />
@@ -38,6 +37,7 @@ In the editor you can upload pictures and fonts. A picture can be up to 8 MB and
 </picture>
 <figcaption>Loading a theme into the draft. The pictures use example data.</figcaption>
 </figure>
+
 The **Theme library** offers complete starting points. Select **Load into draft** on one. It replaces your draft, not the live store.
 
 Two checkboxes appear for themes that come with pages:
@@ -49,7 +49,6 @@ Your other pages are not touched.
 
 ## Go back to an earlier version
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/theme-versions-still.webp" />
@@ -57,10 +56,10 @@ Your other pages are not touched.
 </picture>
 <figcaption>Going back to an older version. The pictures use example data.</figcaption>
 </figure>
+
 Every publish is kept in **Version history**. Select **Restore to draft** on an older version, then publish it to make it live. The Live label marks the current version.
 
 ## Preferences that affect the storefront
-
 
 <figure class="walkthrough">
 <picture>
@@ -69,6 +68,7 @@ Every publish is kept in **Version history**. Select **Restore to draft** on an 
 </picture>
 <figcaption>Hiding the shop while you build it. The pictures use example data.</figcaption>
 </figure>
+
 Under **Online store**, **Preferences** holds settings for the whole store:
 
 - **Password protection** hides the store behind a password page while you build it. Staff can still open the store from the admin. It is off by default.

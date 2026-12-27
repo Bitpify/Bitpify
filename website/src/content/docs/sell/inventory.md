@@ -17,7 +17,6 @@ Stock never goes below zero. An order cannot take more units than are available,
 
 ## Set stock
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/stock-set-still.webp" />
@@ -25,6 +24,7 @@ Stock never goes below zero. An order cannot take more units than are available,
 </picture>
 <figcaption>Setting stock. The pictures use example data.</figcaption>
 </figure>
+
 1. In the admin, open **Products**, then **Inventory**.
 2. Find the product, or the variant row under it. Variants show their SKU.
 3. Change the **Available** number.
@@ -36,7 +36,6 @@ If a checkout reserves units while you are editing, that row is not saved. The p
 
 ## Backorders
 
-
 <figure class="walkthrough">
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="/media/backorder-still.webp" />
@@ -44,6 +43,7 @@ If a checkout reserves units while you are editing, that row is not saved. The p
 </picture>
 <figcaption>Taking orders for an item that ships later. The pictures use example data.</figcaption>
 </figure>
+
 A backorder lets buyers keep ordering an item after its stock runs out, until the ship date you set.
 
 1. On **Inventory**, find a physical product or variant. Products that are digital, gift cards or bundles do not show the date field.
