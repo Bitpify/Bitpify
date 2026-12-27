@@ -7,6 +7,14 @@ Each person has their own sign-in. The owner can do everything. Staff open only 
 
 ## Add a staff member
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/staff-add-still.webp" />
+<img src="/media/staff-add.webp" alt="A staff member is added with a name, email, temporary password and chosen areas." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Adding a staff member. The pictures use example data.</figcaption>
+</figure>
+
 1. Enter their **Name**, **Email** and a **Temporary password** of at least 12 characters.
 2. Under **What they can open**, choose the areas. New staff start with **Orders** and **Products and stock**.
 3. Choose **Add staff member**.
@@ -20,11 +28,19 @@ To change their access, choose **Edit access**, then **Save access**.
 
 Orders, Customers, Products and stock, Discounts, Pages, blog and policies, Shipping, Newsletter and Store settings can be **View only** or **Can edit**.
 
-Store credit and gift cards, Export customer data, Cost per item, Theme and Analytics are tick boxes. An export needs both **Export customer data** and the matching area.
+Point of sale, Store credit and gift cards, Export customer data, Cost per item, Theme and Analytics are tick boxes. Someone with only **Point of sale** can use [the till](/sell/point-of-sale/#give-a-cashier-access) and nothing else. An export needs both **Export customer data** and the matching area.
 
 These stay with the owner: managing staff, refunds, **Mark as paid**, changing the items of a paid order, erasing and deleting customer data, adding store credit, the payment connection and terms, integration keys, API access, webhooks, the activity log and custom CSS.
 
 ## Two-step sign-in
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/two-step-still.webp" />
+<img src="/media/two-step.webp" alt="The authenticator setup page shows a code to scan, then the six digits and the password are asked for." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Setting up an authenticator app. The code belongs to a throwaway shop. The pictures use example data.</figcaption>
+</figure>
 
 With a passkey or an authenticator app, a password alone no longer signs you in.
 

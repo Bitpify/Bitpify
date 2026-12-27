@@ -7,6 +7,14 @@ Bitpify makes a sitemap and a `robots.txt` file for you. You control the words s
 
 ## Titles and descriptions
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/seo-listing-still.webp" />
+<img src="/media/seo-listing.webp" alt="A page title and a description are typed in while the preview follows." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Writing a search listing. The pictures use example data.</figcaption>
+</figure>
+
 Pages, blog posts and products each have a search listing:
 
 - **Page title** is up to 70 characters. If empty, the title is used.
@@ -22,6 +30,14 @@ On a product, the **Search engine listing** card shows a preview as you type.
 - The password page and a password-protected store ask search engines not to index them.
 
 ## Optional settings
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/feed-on-still.webp" />
+<img src="/media/feed-on.webp" alt="AI shopping agents and the product feed are ticked and saved in Preferences." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Turning the optional settings on. The pictures use example data.</figcaption>
+</figure>
 
 These are off by default. Find them under **Online store**, then **Preferences**.
 

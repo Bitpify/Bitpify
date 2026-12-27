@@ -2,6 +2,10 @@
 
 All notable changes to Bitpify. Versions follow [Semantic Versioning](https://semver.org/): from 1.0, a database migration that needs anything beyond `wrangler d1 migrations apply` only comes with a new major version.
 
+## Unreleased
+
+- **Docs: help pages for what 1.7.0 added.** Point of sale, stock in several locations, VAT and taxes, reports, shipping labels and live prices, and moving from another shop. Most how-to sections now show an animated walkthrough with numbered steps, which can be paused or enlarged. Menu names and limits that had changed since the pages were written are corrected.
+
 ## 1.7.0 — 2026-12-27
 
 Sell from more places and to more buyers: stock in several locations, a point of sale for the counter, VAT for businesses in the EU, labels and live prices from parcel carriers, reports, up to 500 variants per product, and an importer for moving from another shop. Everything new is off, or changes nothing, until you set it up.

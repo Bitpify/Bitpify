@@ -71,6 +71,17 @@ git push
 
 The push builds, applies migrations and deploys. This has not been fully tested in a copy made by the button. If git says "refusing to merge unrelated histories", copy the changed files across by hand. See [Deploy button](/start/deploy-button/).
 
+## Coming from 1.6.0
+
+- 1.7.0 adds migrations `0072` to `0079`. Apply them before you deploy.
+- If you use Bitpify Payments, open **Settings → Payments** and check that the number of confirmations matches its dashboard. You can now choose 1 to 6.
+- The example `store.config.ts` now lists international carriers. If you used the old list, tick your carriers in **Settings → Shipping and delivery → Choose carriers**.
+- The orders CSV has two more columns at the end.
+- An order now keeps the VAT rate and price mode it was placed with.
+- The new features stay off until you set them up: [point of sale](/sell/point-of-sale/), [locations](/sell/locations/), [VAT for businesses](/orders/taxes/) and [labels](/orders/labels-and-live-prices/).
+
+The [changelog](https://github.com/Bitpify/Bitpify/blob/main/CHANGELOG.md) has the full list.
+
 ## Coming from 1.5.0
 
 - 1.6.0 adds migration `0071`. Apply it before you deploy.

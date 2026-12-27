@@ -7,6 +7,14 @@ Every sale becomes an order. A buyer at the shop checkout sends an order request
 
 ## Find an order
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/order-find-still.webp" />
+<img src="/media/order-find.webp" alt="The order tabs are opened one by one, then an order is found by its buyer's email." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Tabs and search. The pictures use example data.</figcaption>
+</figure>
+
 1. Open **Orders** in the admin.
 2. Pick a tab:
    - **All** shows every order.
@@ -58,11 +66,46 @@ About an hour after an order closes, its shipping address is erased. The reopen 
 2. Leave **Email the buyer the tracking number** ticked to send it, or untick it.
 3. Select **Mark as shipped**.
 
+To print a carrier label instead of typing a number, see [Labels and live prices](/orders/labels-and-live-prices/).
+
 To send part of an order now, lower the quantity under **Items in this parcel**. The rest stays **to ship** and gets its own tracking number later.
 
 Pickup orders use **Ready for pickup** instead. Then select **Mark as picked up** when the buyer collects the order.
 
+## Create an order yourself
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/order-create-still.webp" />
+<img src="/media/order-create.webp" alt="Two items and the buyer's details are entered, and the order is saved as a request." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>An order agreed by email or message. The pictures use example data.</figcaption>
+</figure>
+
+1. Open **Orders** and choose **Create order**.
+2. Enter how many of each item, then the buyer's details.
+3. Choose **Save as order request** to quote shipping and send an invoice next. Choose **Already paid** if the money came another way.
+4. Choose **Create order**.
+
+To sell face to face, use the [point of sale](/sell/point-of-sale/) instead.
+
 ## Cancel, edit and change
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/order-cancel-still.webp" />
+<img src="/media/order-cancel.webp" alt="An unpaid order is cancelled from More actions, after a confirmation, and its stock goes back." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Cancelling an unpaid order. The pictures use example data.</figcaption>
+</figure>
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/order-edit-still.webp" />
+<img src="/media/order-edit.webp" alt="The quantity on an order request is changed and saved." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Changing an order request. The pictures use example data.</figcaption>
+</figure>
 
 - **Cancel order** and **Expire (unpaid)** apply to unpaid orders and put the stock back.
 - **Cancel paid order** puts the stock back if you tick **Put the items back in stock**. It does not refund anything. Refund the buyer yourself, as described in [Returns and refunds](/orders/returns-and-refunds/).

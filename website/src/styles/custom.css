@@ -133,6 +133,20 @@
   font-size: var(--sl-text-sm);
   color: var(--sl-color-gray-3);
 }
+.walkthrough-phone img {
+  width: auto;
+  max-width: min(100%, 20rem);
+  margin-inline: auto;
+}
+.walkthrough-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.sl-markdown-content .walkthrough-buttons .walkthrough-toggle {
+  margin-top: 0;
+}
 .walkthrough-toggle {
   margin-top: 0.5rem;
   padding: 0.25rem 0.75rem;
@@ -142,4 +156,27 @@
   color: var(--sl-color-text);
   font-size: var(--sl-text-sm);
   cursor: pointer;
+}
+.walkthrough-toggle:hover {
+  border-color: var(--sl-color-accent);
+}
+.walkthrough-dialog {
+  max-width: 96vw;
+  max-height: 96vh;
+  margin: auto;
+  padding: 1rem;
+  border: 1px solid var(--sl-color-hairline);
+  border-radius: 0.75rem;
+  background: var(--sl-color-bg);
+  text-align: center;
+}
+.walkthrough-dialog::backdrop {
+  background: rgb(0 0 0 / 0.7);
+}
+.walkthrough-dialog img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(96vh - 6rem);
+  height: auto;
+  border-radius: 0.5rem;
 }

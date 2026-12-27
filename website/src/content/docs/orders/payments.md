@@ -14,6 +14,14 @@ Bitpify takes on-chain Bitcoin only. Your payment app creates the invoices, and 
 
 ## Connect the app
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/payment-settings-still.webp" />
+<img src="/media/payment-settings.webp" alt="The payment terms are reviewed and saved, a payment app is chosen and its fields are shown." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>The Payments page in Settings. The pictures use example data.</figcaption>
+</figure>
+
 Only the owner can do this.
 
 1. In your payment app, create an API key for this store only, with permission to view, create and modify invoices.
@@ -53,6 +61,14 @@ With **Create the invoice at checkout** off, you approve each order in **Orders*
 If the app cannot create an invoice at checkout, the order stays reserved. Bitpify tries up to five times in total and then you send the invoice by hand. When you approve orders by hand, nothing is retried: open the order and approve it again. The shop also re-checks open invoices in case a webhook is missed.
 
 ## Payment issues
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/payment-issues-still.webp" />
+<img src="/media/payment-issues.webp" alt="The list of payment issues is opened, and one issue shows what happened and what can be done." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Dealing with a payment that needs a decision. The pictures use example data.</figcaption>
+</figure>
 
 **Orders → Payment issues** lists underpaid, overpaid, late, double and unrecognised payments. The owner can **Accept and mark paid** an underpayment or create a refund. Staff with access to orders can **Mark as resolved**.
 

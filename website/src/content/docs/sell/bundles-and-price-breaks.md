@@ -11,6 +11,14 @@ A bundle is one product with its own price and no stock of its own. Selling one 
 
 ### Make a bundle
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/bundle-still.webp" />
+<img src="/media/bundle.webp" alt="Two items and their quantities are picked in the Bundle card, and the shop lists what is in the bundle." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Making a bundle. The pictures use example data.</figcaption>
+</figure>
+
 1. Go to **Products** and open the product you want to be the bundle.
 2. Find the **Bundle** card and open **Make this product a bundle**.
 3. Choose an item in each row, and enter its quantity from 1 to 100.

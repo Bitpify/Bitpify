@@ -9,6 +9,14 @@ It is off by default. The owner turns it on under Settings → API access.
 
 ## Turn it on and make a token
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/api-token-still.webp" />
+<img src="/media/api-token.webp" alt="The API is turned on, and a token is made with read access to products and write access to inventory." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Making a token. It belongs to a throwaway shop. The pictures use example data.</figcaption>
+</figure>
+
 1. Open Settings → API access and select **Turn the API on**. This asks for the owner's password, and for a code from the authenticator app if one is set up.
 2. Select **New token**. Give it a name of up to 60 characters. Choose **No access**, **Read** or **Read and write** for each area. Orders can only be read.
 3. Choose how long the token lasts: 7, 30, 90, 180 or 365 days. Every token expires.
@@ -62,6 +70,7 @@ Send `if_updated_at` with the value you read. If the product changed since, the 
 
 - `{"adjust": -2}` adds or removes units. The value is a whole number from -100000 to 100000, not zero. The count may not go below 0.
 - `{"available": 15, "expected": 18}` sets the count, but only while it is still 18. Otherwise the answer is `409`.
+- With [several locations](/sell/locations/), these numbers are the total buyers can order. An increase goes to the first location that sells online, and a decrease is taken from the top of the list. Set the count of one location in the admin.
 
 Gift cards and bundles get `403`. A bundle has no stock of its own, so change the stock of its items.
 
@@ -84,7 +93,7 @@ Every error body is `{"error": "code", "message": "what happened"}`.
 
 - 120 requests a minute per token, and 60 of them may be changes.
 - After 30 refused sign-ins from one address in 15 minutes, that address gets `429` instead of `401`.
-- Request bodies are at most 64 KB.
+- Request bodies are at most 256 KB.
 - `limit` defaults to 50. Values above 100 are cut to 100, and anything that is not a whole number of 1 or more gets 50. Products and stock return `next_after`. Pass it as `after`. Orders return `next_before`. Pass it as `before`. `null` means there is nothing more.
 
 ## What orders contain
