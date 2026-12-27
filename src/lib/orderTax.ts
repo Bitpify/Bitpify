@@ -7,7 +7,7 @@
  */
 import type { D1Database } from '@cloudflare/workers-types';
 import { countryCode } from '../core/countries';
-import { invoiceTax, taxStatements } from '../core/orderTax';
+import { invoiceTax, netShipping, stampedTerms, taxLinesOf, taxStatements } from '../core/orderTax';
 import { taxMode } from '../core/vat';
 import type { OrderView, Settings } from '../types';
 import { getLines, getOrder } from './orders';
@@ -28,10 +28,16 @@ export async function retaxForCountry(db: D1Database, s: Settings, orderId: stri
   // Its invoice was made in the same moment as the change (countryLock refuses it a moment later).
   if (o.status !== 'reserved') return 'The delivery country changed while an invoice without VAT was being made. Cancel this order and create a new one.';
   const lines = await getLines(db, orderId);
-  // The stored shipping price is net; with VAT included in prices it becomes a price with VAT again.
-  const grossUp = (cents: number, bps: number, inclusive: boolean) => (inclusive ? Math.round((cents * (10_000 + bps)) / 10_000) : cents);
-  const first = await invoiceTax(db, taxMode(s), o, lines, 0);
-  const ship = o.shipping_quote_cents == null ? null : grossUp(o.shipping_quote_cents, first.tax.rateBps, o.vat_mode === 'inclusive');
+  // The stored shipping price has the VAT taken out, by the terms the order was sold with: put the listed price back, as
+  // for the goods. A listed price is the same in every country.
+  const was = stampedTerms(o, lines)!;
+  const net = (cents: number) => netShipping(was, taxLinesOf(lines), o.discount_cents ?? 0, cents);
+  const listed = (cents: number) => {
+    const near = Math.round((cents * 1_000_000) / net(1_000_000));
+    // Two listed prices a cent apart can round to the same net price: the lower one, so nobody pays more than was listed.
+    return [near - 2, near - 1, near, near + 1].find((c) => c >= 0 && net(c) === cents) ?? near;
+  };
+  const ship = o.shipping_quote_cents == null ? null : listed(o.shipping_quote_cents);
   const { terms, tax } = await invoiceTax(db, taxMode(s), o, lines, ship ?? 0);
   await db.batch([
     ...taxStatements(db, orderId, terms, tax, true),

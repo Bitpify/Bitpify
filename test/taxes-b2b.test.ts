@@ -10,7 +10,7 @@ import { newMiniflare } from "./miniflare.ts";
 import { seedCatalog } from "../src/core/catalog.ts";
 import { adjustBalance, balanceOf, creditAccount } from "../src/core/ledger.ts";
 import { readOrderSummary } from "../src/core/orderSummary.ts";
-import { orderTax, stampedTerms, taxLinesOf, taxTermsFor } from "../src/core/orderTax.ts";
+import { netShipping, orderTax, stampedTerms, taxLinesOf, taxTermsFor } from "../src/core/orderTax.ts";
 import { placeOrder } from "../src/core/placeOrder.ts";
 import { b64url } from "../src/core/seal.ts";
 import { createOrderId, editReservedOrder, ensureStockRows, reserveOrder } from "../src/core/stock.ts";
@@ -323,8 +323,8 @@ test("a new delivery country puts VAT back before the invoice, and is refused af
   await db.prepare("UPDATE orders SET buyer_country = 'Italy' WHERE id = ?1").bind(o.id).run();
   assert.match((await retaxForCountry(db as never, await settings(), o.id))!, /VAT is charged/);
   const n = await order(o.id);
-  assert.deepEqual([n.vat_reverse, n.vat_relief_cents, n.total_cents, n.vat_rate_bps, n.shipping_quote_cents], [0, 0, 5900, 2200, 1220]);
-  assert.equal(n.vat_cents, 5900 - Math.round(5900 / 1.22) + 1220 - 1000);
+  assert.deepEqual([n.vat_reverse, n.vat_relief_cents, n.total_cents, n.vat_rate_bps, n.shipping_quote_cents], [0, 0, 5900, 2200, 1200], "the listed prices, shipping too");
+  assert.equal(n.vat_cents, 5900 - Math.round(5900 / 1.22) + 1200 - Math.round(1200 / 1.22));
   assert.equal(await retaxForCountry(db as never, await settings(), o.id), null, "once");
   // Even if that step was missed, the invoice sees the new country.
   const p = await buy({ autoInvoice: false });
@@ -338,6 +338,25 @@ test("a new delivery country puts VAT back before the invoice, and is refused af
   assert.match((await retaxForCountry(db as never, await settings(), out.id))!, /Cancel this order/, "both at once: staff are told");
   assert.equal(countryLock(out, "FR"), null);
   assert.equal(countryLock(await buy({ business: null }), "Italy"), null);
+});
+
+test("a new delivery country with goods at two rates puts back the listed shipping price", async () => {
+  await db.prepare("INSERT OR IGNORE INTO tax_classes (id, name, fallback_bps, created_at) VALUES ('low', 'Low', NULL, 1)").run();
+  await db.prepare("INSERT OR REPLACE INTO tax_class_rates (class_id, country, rate_bps, updated_at) VALUES ('low', 'FR', 550, 0), ('low', 'IT', 400, 0)").run();
+  await setProductTaxClass(db as never, BOOK, "low");
+  try {
+    const o = await buy({ autoInvoice: false });
+    await editReservedOrder(db as never, o.id, [{ slug: MUG, quantity: 1 }, { slug: BOOK, quantity: 3 }]);
+    const before = await order(o.id);
+    const lines = await getLines(db as never, o.id);
+    const net = netShipping(stampedTerms(before, lines)!, taxLinesOf(lines), 0, 1200);
+    assert.ok(net > 1000 && net < 1138, "between all at 20% and all at 5.5%");
+    await db.prepare("UPDATE orders SET buyer_country = 'Italy', shipping_quote_cents = ?2 WHERE id = ?1").bind(o.id, net).run();
+    await retaxForCountry(db as never, await settings(), o.id);
+    const n = await order(o.id);
+    assert.ok(n.shipping_quote_cents === 1200 || n.shipping_quote_cents === 1199, "what was listed; a cent less when both round to the same net price");
+    assert.deepEqual([n.total_cents, n.vat_reverse], [5900 + 3 * 1070, 0]);
+  } finally { await setProductTaxClass(db as never, BOOK, ""); }
 });
 
 test("editing a request: added and removed items stay at the order's terms", async () => {
