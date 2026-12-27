@@ -40,17 +40,19 @@ async function totalsFor(db: D1Database, from: string, to: string, off: number) 
   const [hits, placed, paid] = await db.batch<any>([
     db.prepare(`SELECT COALESCE(SUM(v), 0) AS visitors, COALESCE(SUM(n), 0) AS views FROM
       (SELECT COUNT(DISTINCT visitor) AS v, SUM(kind = 'view') AS n FROM analytics_hits WHERE day BETWEEN ?1 AND ?2 GROUP BY day)`).bind(from, to),
-    db.prepare(`SELECT COUNT(*) AS n FROM orders o WHERE ${sqlDay(CREATED)} BETWEEN ?1 AND ?2`).bind(from, to, off),
+    db.prepare(`SELECT COUNT(*) AS n, COUNT(CASE WHEN o.channel = 'pos' THEN 1 END) AS counter FROM orders o WHERE ${sqlDay(CREATED)} BETWEEN ?1 AND ?2`).bind(from, to, off),
     db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(${SALES}), 0) AS cents
       FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id
       WHERE o.status IN ('paid', 'shipped') AND ${sqlDay(PAID_AT)} BETWEEN ?1 AND ?2`).bind(from, to, off),
   ]);
   const h = hits.results[0] ?? {}, p = paid.results[0] ?? {};
   const visitors = h.visitors ?? 0, orders = placed.results[0]?.n ?? 0;
+  // Counter sales have no visit behind them.
+  const online = orders - (placed.results[0]?.counter ?? 0);
   return {
     visitors, views: h.views ?? 0, orders, paid: p.n ?? 0, sales: p.cents ?? 0,
     aov: p.n ? Math.round(p.cents / p.n) : 0,
-    conversion: visitors ? Math.round((orders / visitors) * 10000) / 100 : 0,
+    conversion: visitors ? Math.round((online / visitors) * 10000) / 100 : 0,
   };
 }
 

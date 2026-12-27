@@ -32,7 +32,7 @@ import { sha256Hex } from './crypto';
 import { storeSuspended } from './managed';
 import { addEvent, applyInvoice, bitcoinDue, canSendInvoice, closeOrder, fromOtherConnection, getLines, getOrder, issuedInvoice, ORDER_SELECT, refreshFromBtcpay } from './orders';
 import { eidx, orderSealKeys } from './pii';
-import { lateOnClosedSale, SALE_WINDOW_MS } from './posPaid';
+import { checkReplaced, lateOnClosedSale, SALE_WINDOW_MS } from './posPaid';
 import { qrSvg } from './qr';
 import { fromTzInput, money, toTzInput } from './util';
 import { emitWebhook } from './webhooks';
@@ -341,6 +341,8 @@ export async function cancelSale(env: Env, s: Settings, sale: OrderView, by: Sel
     try { inv = await getInvoice(env, invoice, fetchImpl); } catch { return refuse(502, 'app_unreachable', 'The payment app did not answer, so it isn’t known whether the customer has paid. Try again in a moment.'); }
     if (!inv) return refuse(409, 'attention', 'The payment app does not know this invoice. The owner has to check it.');
     o = await applyInvoice(env, s, o, inv);
+    // The customer may have paid a code that a new one replaced.
+    try { if (await checkReplaced(env, o, fetchImpl)) o = await again(); } catch { console.error('replaced codes', o.id); }
   }
   const state = saleState(o);
   if (o.status === 'cancelled' || o.status === 'expired') return { ok: true, order: o };

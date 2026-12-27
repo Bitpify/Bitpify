@@ -889,10 +889,12 @@ export async function editReservedOrder(
 ): Promise<{ subtotalCents: number; discountCents: number; totalCents: number; lines: ReservedOrder["lines"] }> {
   if (!isOrderId(orderId)) throw new StockError("invalid", "Unknown order.");
   const current = await db
-    .prepare("SELECT status, discount_cents, discount_lines, shipping_quote_cents, vat_rate_bps, vat_mode, tip_cents, tip_max_pct, tender_cents, vat_country, vat_std_bps, vat_reverse, stock_location_id FROM orders WHERE id = ?1")
+    .prepare("SELECT status, discount_cents, discount_lines, shipping_quote_cents, vat_rate_bps, vat_mode, tip_cents, tip_max_pct, tender_cents, vat_country, vat_std_bps, vat_reverse, stock_location_id, channel FROM orders WHERE id = ?1")
     .bind(orderId)
-    .first<{ status: string; discount_cents: number | null; discount_lines: string | null; shipping_quote_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; tip_cents: number | null; tip_max_pct: number | null; tender_cents: number; vat_country: string | null; vat_std_bps: number | null; vat_reverse: number; stock_location_id: number | null }>();
+    .first<{ status: string; discount_cents: number | null; discount_lines: string | null; shipping_quote_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; tip_cents: number | null; tip_max_pct: number | null; tender_cents: number; vat_country: string | null; vat_std_bps: number | null; vat_reverse: number; stock_location_id: number | null; channel: string | null }>();
   if (!current || current.status !== "reserved") throw new StockError("invalid", "Only order requests that haven't been invoiced can be edited.");
+  // The till only sells what can be handed over, at the prices it showed (core/pos.ts).
+  if (current.channel === "pos") throw new StockError("invalid", "A counter sale can't be edited. Cancel it at the till and ring it up again.");
   // A replacement's discount is money the buyer paid on another order: it is priced once (lib/exchanges.ts).
   if (await db.prepare("SELECT 1 FROM order_returns WHERE exchange_order_id = ?1").bind(orderId).first()) {
     throw new StockError("invalid", "This order replaces returned items. To change it, cancel it and set up the exchange again.");

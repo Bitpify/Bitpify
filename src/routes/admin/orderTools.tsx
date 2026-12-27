@@ -48,6 +48,7 @@ r.get('/:id/edit', async (c) => {
   const o = await load(c);
   if (!o) return c.notFound();
   if (o.status !== 'reserved') { flash(c, 'err', 'Only order requests that haven’t been invoiced can be edited.'); return back(c, o.id); }
+  if (o.channel === 'pos') { flash(c, 'err', 'A counter sale can’t be edited. Cancel it at the till and ring it up again.'); return back(c, o.id); }
   const [lines, products, stock, backorder] = await Promise.all([getLines(c.env.DB, o.id), loadProducts(c.env.DB), readAllStock(c.env.DB), readBackorderDates(c.env.DB)]);
   const inOrder = new Set(lines.map((l) => l.slug));
   const addable = products.filter((p) => p.status !== 'archived').flatMap((p) => purchaseKeys(p).flatMap((key) => {

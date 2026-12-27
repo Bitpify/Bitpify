@@ -1347,6 +1347,8 @@ r.post('/:slug/delete', async (c) => {
   if (used) { flash(c, 'err', 'This product has orders, so it can only be archived.'); return c.redirect(`/admin/products/${p.slug}`, 303); }
   await c.env.DB.batch([
     c.env.DB.prepare('DELETE FROM bundle_items WHERE bundle_slug = ?1').bind(p.slug),
+    // Images an import found for it, copied or not: importing it again starts over.
+    c.env.DB.prepare('DELETE FROM import_images WHERE product_slug = ?1').bind(p.slug),
     c.env.DB.prepare("DELETE FROM stock WHERE slug = ?1 OR slug LIKE ?1 || ':%'").bind(p.slug),
     c.env.DB.prepare('DELETE FROM product_variants WHERE product_slug = ?1').bind(p.slug),
     c.env.DB.prepare('DELETE FROM products WHERE slug = ?1').bind(p.slug),

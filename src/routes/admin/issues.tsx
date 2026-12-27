@@ -26,7 +26,7 @@ const PER_PAGE = 50;
 const EXPLAIN: Record<string, string> = {
   underpaid: 'The invoice expired after the buyer paid only part of it. The money is in your wallet and the stock is still reserved. Accept it and ship, or refund what was paid and cancel the order.',
   overpaid: 'The buyer paid more than the invoice. The order went ahead as paid. Nothing is sent back by itself: refund only the extra, or keep it if you agreed that with the buyer.',
-  late: 'A payment arrived after the order, or a change to its items, was cancelled or had expired, and the stock may have gone back. Refund it, or ship by hand after checking stock.',
+  late: 'A payment arrived after the order, a change to its items, or the code it was sent to was cancelled or had expired, and the stock may have gone back. Refund it, or ship by hand after checking stock.',
   double: 'An earlier invoice of this order was paid too, after the order was already paid. Refund that second payment.',
   unknown_invoice: 'Money arrived on an invoice that names this order but that this shop did not create, so it does not count as payment. Check it in your payment app.',
   invalid: 'The payment app marked the invoice Invalid after the order was paid. Check the payment in your payment app before shipping.',
