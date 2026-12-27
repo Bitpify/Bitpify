@@ -1,3 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
+
 -- Product images waiting to be copied from the web after an import (Admin → Import). One row per product and image
 -- address; a copied row stays, so importing the same file again downloads nothing. No personal data.
 CREATE TABLE import_images (
