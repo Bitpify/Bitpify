@@ -20,6 +20,9 @@ import { render, who, logActivity } from './common';
  */
 const r = new Hono<AppEnv>();
 
+/** Items per page: a product can have hundreds of variants. */
+const PER_PAGE = 250;
+
 r.get('/', async (c) => {
   const db = c.env.DB;
   await seedCatalog(db);
@@ -41,6 +44,9 @@ r.get('/', async (c) => {
   ]);
   const n = (rows: { slug: string; n: number }[], slug: string) => rows.reduce((sum, x) => (x.slug === slug ? sum + x.n : sum), 0);
   const s = c.var.settings;
+  const items = products.flatMap((p) => (p.variants.length ? p.variants.map((v) => ({ p, key: v.key, title: v.title as string | null, price: v.priceCents, sku: v.sku, image: v.image ?? p.image })) : [{ p, key: p.slug, title: null as string | null, price: p.priceCents, sku: '', image: p.image }]));
+  const pages = Math.max(1, Math.ceil(items.length / PER_PAGE));
+  const pg = Math.min(pages, Math.max(1, Number(c.req.query('page')) || 1));
   return render(c, 'Inventory', 'stock', (
     <form class="page" method="post" action="/admin/stock">
       <PageHeader title="Inventory" sub="Available is what buyers can order. Committed is held by unpaid order requests and invoices; it returns to Available if they expire." />
@@ -49,7 +55,7 @@ r.get('/', async (c) => {
         <table class="tbl">
           <thead><tr><th></th><th>Product</th><th class="num">Price</th><th class="num">Committed</th><th class="num">Sold</th><th class="num">Waiting</th><th style="width:130px">Available</th><th style="width:170px">Backorder: ships by</th></tr></thead>
           <tbody>
-            {products.flatMap((p) => (p.variants.length ? p.variants.map((v) => ({ p, key: v.key, title: v.title, price: v.priceCents, sku: v.sku, image: v.image ?? p.image })) : [{ p, key: p.slug, title: null as string | null, price: p.priceCents, sku: '', image: p.image }]).map(({ p, key, title, price, sku, image }) => {
+            {items.slice((pg - 1) * PER_PAGE, pg * PER_PAGE).map(({ p, key, title, price, sku, image }) => {
               const qty = stock[key];
               return (
                 <tr>
@@ -83,10 +89,17 @@ r.get('/', async (c) => {
                   </td>
                 </tr>
               );
-            }))}
+            })}
           </tbody>
         </table>
       </div>
+      {pages > 1 ? (
+        <nav class="hstack mt-12" aria-label="Inventory pages">
+          {pg > 1 ? <a class="btn btn-plain" href={`/admin/stock?page=${pg - 1}`}>Previous</a> : null}
+          <span class="muted">Page {pg} of {pages} · {items.length} items. Save before changing page.</span>
+          {pg < pages ? <a class="btn btn-plain" href={`/admin/stock?page=${pg + 1}`}>Next</a> : null}
+        </nav>
+      ) : null}
       <p class="hint mt-12">Names, prices and photos are edited in <a href="/admin/products">Products</a>.</p>
       <div class="save-bar"><button class="btn btn-primary" type="submit">Save</button></div>
     </form>

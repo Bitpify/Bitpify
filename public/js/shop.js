@@ -21,6 +21,27 @@ function safeUrl(u) {
   var DATA = { currency: 'EUR', maxPerPiece: 10, rate: null, invoiceHours: 6, products: {} };
   try { if (dataEl) DATA = JSON.parse(dataEl.textContent); } catch (e) { /* keep defaults */ }
 
+  // Products with hundreds of variants arrive packed (views/shop.tsx): one short array per variant.
+  function unpack(d) {
+    Object.keys(d.packed || {}).forEach(function (slug) {
+      var g = d.packed[slug];
+      g.rows.forEach(function (r) {
+        var x = r[4] || {};
+        var options = r[1].map(function (at, i) { return g.values[i][at]; });
+        var item = { name: g.name, variant: options.join(' / '), options: options, product: slug, priceCents: r[2], image: x.i || g.image, stock: r[3] };
+        if (x.s !== undefined) item.priceSats = x.s;
+        if (x.w !== undefined) item.wasCents = x.w;
+        if (x.ws !== undefined) item.wasSats = x.ws;
+        if (x.b) item.backorder = x.b;
+        if (g.preorder) item.preorder = g.preorder;
+        var key = slug + ':' + r[0];
+        if (!d.products[key]) d.products[key] = item;
+      });
+    });
+    return d;
+  }
+  unpack(DATA);
+
   // Text in the page language (src/i18n): the English sentence is the key, {name} placeholders are filled in.
   // #bp-i18n is only on pages in another language than English; links keep the page's language prefix.
   var I18N = {};
@@ -709,9 +730,9 @@ function safeUrl(u) {
           var c = fs.querySelector('input:checked'); return c ? c.value : null;
         });
       };
-      var find = function (opts) {
-        return variants.find(function (k) { return DATA.products[k].options.every(function (v, i) { return v === opts[i]; }); }) || null;
-      };
+      // Looked up by the chosen values: every pill asks on each change, which a search through hundreds of variants would slow.
+      var byOptions = new Map(variants.map(function (k) { return [JSON.stringify(DATA.products[k].options), k]; }));
+      var find = function (opts) { return byOptions.get(JSON.stringify(opts)) || null; };
       var stockText = function (q) { return q === null || q === undefined ? tr('Ask') : q <= 0 ? tr('Sold out') : q === 1 ? tr('1 unit remaining') : tr('{n} units available', { n: q }); };
       var applyVariant = function (moveImage) {
         var opts = selected();
@@ -1003,7 +1024,7 @@ function safeUrl(u) {
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j) {
         if (!j || !j.products) return;
-        Object.keys(j.products).forEach(function (k) { if (!DATA.products[k]) DATA.products[k] = j.products[k]; });
+        Object.keys(unpack(j).products).forEach(function (k) { if (!DATA.products[k]) DATA.products[k] = j.products[k]; });
         if (!DATA.rate && j.rate) DATA.rate = j.rate;
       })
       .catch(function () { /* the lines we know are still shown */ });

@@ -11,7 +11,7 @@
  */
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../types';
-import { CURRENCY, getProduct, loadProducts, purchaseKeys, SLUG_RE, splitKey, STOCK_KEY_RE, PRODUCT_STATUSES, type Product, type ProductStatus } from '../core/catalog';
+import { CURRENCY, getProduct, loadProducts, MAX_VARIANTS, purchaseKeys, SLUG_RE, splitKey, STOCK_KEY_RE, PRODUCT_STATUSES, type Product, type ProductStatus } from '../core/catalog';
 import { fieldStatements, fieldValuesOf, allFieldValues, loadFieldDefs, parseFieldValue, type FieldDef } from '../core/customFields';
 import { htmlCacheBump } from '../core/htmlCacheVersion';
 import { readCapped } from '../core/http';
@@ -28,7 +28,7 @@ export const API_WRITES_PER_MIN = 60;
 /** Refused sign-ins per address in 15 minutes before it gets 429 instead of 401. */
 export const API_FAILS = 30;
 const FAIL_WINDOW = 15 * 60_000;
-const MAX_BODY = 64 * 1024;
+const MAX_BODY = 256 * 1024;
 const MAX_PRICE_CENTS = 100_000_000;
 const MAX_STOCK = 100_000;
 const MAX_PAGE = 100;
@@ -254,7 +254,7 @@ function planProduct(p: Product, body: Record<string, unknown>, defs: readonly F
 
   const variants: { id: string; sets: Sets }[] = [];
   if (has(body, 'variants')) {
-    if (!Array.isArray(body.variants) || body.variants.length > 100) return bad('variants is a list of up to 100.');
+    if (!Array.isArray(body.variants) || body.variants.length > MAX_VARIANTS) return bad(`variants is a list of up to ${MAX_VARIANTS}.`);
     const seen = new Set<string>();
     for (const raw of body.variants as unknown[]) {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad('Each variant is an object with an id.');

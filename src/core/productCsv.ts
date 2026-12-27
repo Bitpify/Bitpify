@@ -41,7 +41,7 @@
  *   problem by line first.
  */
 import { canBackorder, fillStatement, isShipDate } from './backorders.ts';
-import { IMAGE_REF_RE, isValidSlug, MAX_OPTIONS, MAX_VARIANTS, PRODUCT_STATUSES, type Product, type ProductOption, type ProductStatus } from './catalog.ts';
+import { IMAGE_REF_RE, isValidSlug, MAX_OPTION_VALUES, MAX_OPTIONS, MAX_VARIANTS, PRODUCT_STATUSES, type Product, type ProductOption, type ProductStatus } from './catalog.ts';
 import { newVariantId, parseSpecs, parseTags } from './productFields.ts';
 import { fieldInputValue, fieldStatements, parseFieldValue, type FieldDef } from './customFields.ts';
 import { cleanBarcode } from './pricing.ts';
@@ -372,8 +372,8 @@ export function planImport(text: string, existing: ReadonlyMap<string, Product>,
       }
       if (variants.length > MAX_VARIANTS) err(first.line, `At most ${MAX_VARIANTS} variants per product (this has ${variants.length}).`);
       if (names.length > MAX_OPTIONS) err(first.line, `At most ${MAX_OPTIONS} options.`);
-      p.options = names.map((name, i) => ({ name, values: optionValues[i].slice(0, 20) }));
-      if (optionValues.some((v) => v.length > 20)) err(first.line, 'At most 20 values per option.');
+      p.options = names.map((name, i) => ({ name, values: optionValues[i].slice(0, MAX_OPTION_VALUES) }));
+      if (optionValues.some((v) => v.length > MAX_OPTION_VALUES)) err(first.line, `At most ${MAX_OPTION_VALUES} values per option.`);
       // Keep the ids of variants that already exist (same option values).
       const oldByTuple = new Map((old?.variants ?? []).map((v) => [JSON.stringify(v.options), v.id]));
       for (const v of variants) v.id = oldByTuple.get(JSON.stringify(v.options)) ?? null;

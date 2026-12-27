@@ -29,6 +29,7 @@ import { PWYW_HARD_MAX, type PwywTerms, type TipSettings } from '../core/pwyw';
 import { Icon } from './ui';
 import type { SearchResult } from '../core/search';
 import { MAX_QUERY } from '../core/search';
+import { COMPACT_ABOVE, packedOf, type PackedProduct } from '../core/packedVariants';
 import { plainText } from '../core/markdown';
 import { dateLocale, numberLocale, t, tj } from '../i18n/index.ts';
 import { formatShipDate } from '../core/backorders';
@@ -39,12 +40,16 @@ import { formatShipDate } from '../core/backorders';
  * prices shown in the browser are the server's, never recomputed from input.
  */
 
+export { COMPACT_ABOVE };
+
 export type ShopData = {
   currency: string;
   maxPerPiece: number;
   rate: BtcRate | null;
   invoiceHours: number;
   /** By stock key: a slug, or `<slug>:<variant id>` for each variant. */
+  /** Products with more than COMPACT_ABOVE variants, packed (shop.js unpacks them into `products`). */
+  packed?: Record<string, PackedProduct>;
   products: Record<string, { name: string; variant: string | null; options: string[] | null; product: string; priceCents: number; wasCents?: number; /** Exact price in sats when the product is priced in BTC. */ priceSats?: number; wasSats?: number; image: string; stock: number | null; /** Ship date when the item can be backordered (core/backorders.ts). */ backorder?: string; preorder?: string; /** Pay what you want (core/pwyw.ts): the bounds and suggestion, in the product's price unit. The server checks them again. */ pwyw?: PwywTerms }>;
 };
 
@@ -56,9 +61,11 @@ export function shopData(products: readonly Product[], stock: Record<string, num
     rate: rate && !isRateExpired(rate) ? rate : null,
     invoiceHours: paymentPolicy.invoiceExpiryHours,
     // A BTC-priced product without a rate can't be bought, so the browser doesn't get it.
-    products: Object.fromEntries(products.filter((p) => !p.unpriced).flatMap((p): [string, ShopData['products'][string]][] => (p.variants.length
+    products: Object.fromEntries(products.filter((p) => !p.unpriced && p.variants.length <= COMPACT_ABOVE).flatMap((p): [string, ShopData['products'][string]][] => (p.variants.length
       ? p.variants.map((v) => [v.key, { name: p.name, variant: v.title, options: v.options, product: p.slug, priceCents: v.priceCents, ...(v.priceSats !== null ? { priceSats: v.priceSats } : {}), ...(saleOf(v.priceCents, v.compareAtCents) ? { wasCents: v.compareAtCents!, ...(v.compareAtSats !== null ? { wasSats: v.compareAtSats } : {}) } : {}), image: productImageUrl(v.image ?? p.image), stock: stock[v.key] ?? null, ...bo(v.key), ...(p.preorderNote ? { preorder: p.preorderNote } : {}) }])
       : [[p.slug, { name: p.name, variant: null, options: null, product: p.slug, priceCents: p.priceCents, ...(p.priceSats !== null ? { priceSats: p.priceSats } : {}), ...(saleOf(p.priceCents, p.compareAtCents) ? { wasCents: p.compareAtCents!, ...(p.compareAtSats !== null ? { wasSats: p.compareAtSats } : {}) } : {}), image: productImageUrl(p.image), stock: stock[p.slug] ?? null, ...bo(p.slug), ...(p.preorderNote ? { preorder: p.preorderNote } : {}), ...(p.pwyw ? { pwyw: p.pwyw } : {}) }]]))),
+ 
+    ...packedOf(products.filter((p) => !p.unpriced && p.variants.length > COMPACT_ABOVE), stock, backorder),
   };
 }
 

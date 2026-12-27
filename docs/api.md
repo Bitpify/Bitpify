@@ -46,7 +46,7 @@ Answers are JSON. Amounts are whole numbers of the minor unit (`5900` is 59.00);
 
 ### Limits
 
-120 requests a minute per token, of which 60 may be changes. After 30 refused sign-ins in 15 minutes an address gets 429 instead of 401. Bodies are at most 64 KB. You can add a Cloudflare rate-limit rule for `/api/admin/*` in front of this.
+120 requests a minute per token, of which 60 may be changes. After 30 refused sign-ins in 15 minutes an address gets 429 instead of 401. Bodies are at most 256 KB. You can add a Cloudflare rate-limit rule for `/api/admin/*` in front of this.
 
 ### Paging
 
