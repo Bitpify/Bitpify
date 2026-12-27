@@ -51,6 +51,8 @@ export interface Env {
   DHL_API_KEY?: string;
   /** Ukrposhta StatusTracking bearer (lib/carriers.ts). */
   UKRPOSHTA_BEARER?: string;
+  /** InPost ShipX organisation token (lib/parcels/inpost.ts), usually saved in Settings rather than set here. */
+  INPOST_TOKEN?: string;
   NTFY_TOPIC_URL?: string;
   /** Who gets order alerts by email: addresses, or "off". Empty = every owner account (core/notify.ts). */
   ALERT_EMAIL?: string;
@@ -307,6 +309,8 @@ export interface Settings {
   contact_email: string;
   ship_domestic_cents: number; // default shipping quote, store.config shipping.domesticCountries
   ship_intl_cents: number;     // default shipping quote, elsewhere
+  /** JSON of the carriers set up for labels and live prices (lib/parcels/settings.ts); empty = none. */
+  carrier_settings: string;
   low_stock_threshold: number;
   /** Product reviews (core/reviews.ts): 1 = on. Off by default. */
   reviews_enabled: number;

@@ -51,6 +51,8 @@ import discounts from './discounts';
 import priceRules from './priceRules';
 import giftCards from './giftCards';
 import shipping from './shipping';
+import carriersAdmin from './carriers';
+import labelsAdmin from './labels';
 import taxes from './taxes';
 import analytics from './analytics';
 import orderTools from './orderTools';
@@ -730,6 +732,7 @@ admin.get('/search', async (c) => {
 
 admin.route('/orders/abandoned', checkoutsAdmin);
 admin.route('/orders/issues', issuesAdmin);
+admin.route('/orders', labelsAdmin);
 admin.route('/orders', exchangesAdmin);
 admin.route('/orders', orderChangeAdmin);
 admin.route('/orders', orderTools);
@@ -760,6 +763,7 @@ admin.route('/redirects', redirects);
 admin.route('/settings/webhooks', webhooks);
 admin.route('/content', contentApi);
 admin.route('/settings/policies', policiesAdmin);
+admin.route('/settings/shipping/carriers', carriersAdmin);
 admin.route('/settings/shipping', shipping);
 admin.route('/settings/taxes', taxes);
 admin.route('/analytics', analytics);

@@ -764,7 +764,7 @@ r.post('/checkout-text', async (c) => {
 const KEY_CATEGORIES: { title: string; about: string; groups: string[] }[] = [
   { title: 'Email', about: 'Invoices, payment and shipping notices, account emails and the newsletter.', groups: ['email'] },
   { title: 'Order alerts', about: 'Emails to you when an order request arrives, is paid or has a payment problem. They go out once Email (Resend) is connected; ntfy and Telegram are optional extra channels.', groups: ['alerts', 'ntfy', 'telegram'] },
-  { title: 'Parcel tracking', about: 'Bitpify checks the carrier and records delivery. A parcel is tracked when it ships with that carrier id. InPost needs no key: use the carrier id inpost.', groups: ['tracking', 'dhl', 'ukrposhta'] },
+  { title: 'Parcel tracking', about: 'Bitpify checks the carrier and records delivery. A parcel is tracked when it ships with that carrier id. Tracking InPost needs no key: use the carrier id inpost.', groups: ['tracking', 'dhl', 'ukrposhta', 'inpost'] },
   { title: 'Translation', about: 'Drafts of your products, pages and policies in the other languages the shop sells in. Each draft is marked as a machine translation until someone checks it.', groups: ['translate'] },
 ];
 
@@ -792,7 +792,7 @@ const IntegrationForms = ({ c, saved }: { c: Context<AppEnv>; saved: string[] })
                 {g.fields.map((f) => (
                   <div class="field mt-12">
                     <label for={`k-${f.name}`}>{f.label}</label>
-                    <input id={`k-${f.name}`} name={f.name} type="password" autocomplete="off" spellcheck={false} maxlength={300}
+                    <input id={`k-${f.name}`} name={f.name} type="password" autocomplete="off" spellcheck={false} maxlength={f.max ?? 300}
                       placeholder={set(f.name) ? 'Saved here — type to replace' : have(f.name) ? 'Set in the Worker config — type to override' : ''} disabled={!sealed} />
                     <div class="hint">{f.hint}</div>
                     {set(f.name) ? <label class="check"><input type="checkbox" name={`clear_${f.name}`} value="1" /> Remove the saved value{env[f.name] ? ' (falls back to the Worker config)' : ''}</label> : null}

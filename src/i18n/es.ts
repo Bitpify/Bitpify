@@ -546,6 +546,7 @@ export const es: Record<string, string> = {
   "The order was not sent. Please check your details.": "El pedido no se ha enviado. Revisa tus datos.",
   "The order was not sent. Please try again.": "El pedido no se ha enviado. Inténtalo de nuevo.",
   "The pickup address and your pickup code appear here, and in the payment email, once the order is paid.": "La dirección de recogida y tu código de recogida aparecen aquí y en el correo de pago, una vez pagado el pedido.",
+  "The delivery price changed. Check the new total and send again.": "El precio del envío ha cambiado. Revisa el nuevo total y envía de nuevo.",
   "The price of an item changed. Check your cart and send again.": "El precio de un artículo ha cambiado. Revisa tu carrito y envía de nuevo.",
   "The shop did not confirm this order in time and nothing was charged. Write to {email} if you still want the items.": "La tienda no confirmó este pedido a tiempo y no se cobró nada. Escribe a {email} si todavía quieres los artículos.",
   "The shop did not confirm this order in time and nothing was charged. Your items stay reserved until {date}. Write to {email} if you still want them.": "La tienda no confirmó este pedido a tiempo y no se cobró nada. Tus artículos siguen reservados hasta el {date}. Escribe a {email} si todavía los quieres.",

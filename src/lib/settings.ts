@@ -23,6 +23,7 @@ export const DEFAULT_SETTINGS: Settings = {
   contact_email: storeConfig.store.contactEmail,
   ship_domestic_cents: storeConfig.shipping.domesticCents,
   ship_intl_cents: storeConfig.shipping.internationalCents,
+  carrier_settings: '',
   low_stock_threshold: 5,
   announcement: '',
   reserved_expiry_hours: DEFAULT_RESERVED_EXPIRY_HOURS,

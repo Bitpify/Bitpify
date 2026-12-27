@@ -867,7 +867,7 @@ function safeUrl(u) {
   function previewDiscount(lines, codes, extra) {
     var seq = ++previewSeq;
     var body = { lines: lines, codes: codes.length ? codes : undefined };
-    if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; if (extra.tip) body.tip = extra.tip; if (extra.useCredit) body.useCredit = true; if (extra.giftCard) body.giftCard = extra.giftCard; }
+    if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; if (extra.city) body.city = extra.city; if (extra.tip) body.tip = extra.tip; if (extra.useCredit) body.useCredit = true; if (extra.giftCard) body.giftCard = extra.giftCard; }
     return fetch('/api/cms/discounts/preview', {
       method: 'POST',
       credentials: 'same-origin',
@@ -1259,6 +1259,9 @@ function safeUrl(u) {
       if (appliedCodes.length) payload.discountCodes = appliedCodes;
       var rate = selectedRate();
       if (rate) payload.shippingRate = rate;
+      // A price from a carrier can change: the server takes the order only at the price shown here.
+      var shown = lastShipping && (lastShipping.rates || []).find(function (x) { return x.id === rate; });
+      if (shown && shown.live) payload.shippingCents = shown.priceCents;
       if (checked('use-credit')) payload.useCredit = true;
       if (appliedGift) payload.giftCard = appliedGift;
       return { payload: payload };
@@ -1342,6 +1345,7 @@ function safeUrl(u) {
         if (r.status === 400 && r.body.field === 'giftCard') { setGift(''); show(giftError, tr('This gift card code can’t be used.')); refreshTotals(); return; }
         if (r.status === 400 && r.body.field === 'balance') { show(formError, tr('Store credit and gift cards can’t pay for a gift card. Remove them to send this order.')); return; }
         if (r.status === 409 && r.body.error === 'balance_changed') { show(formError, tr('Your balance changed. Check the new total and send again.')); refreshTotals(); return; }
+        if (r.status === 409 && r.body.error === 'shipping_changed') { show(formError, tr('The delivery price changed. Check the new total and send again.')); refreshTotals(); return; }
         if (r.status === 409 && r.body.error === 'price_changed') { show(formError, r.body.message || tr('The price of an item changed. Check your cart and send again.')); refreshTotals(); return; }
         if (r.status === 409 && r.body.error === 'backorder_changed') {
           // Show what is true now; sending again then accepts that date.
@@ -1410,7 +1414,8 @@ function safeUrl(u) {
       var codes = tryCodes || appliedCodes;
       var tip = selectedTip();
       show(document.getElementById('tip-error'), tip === 'bad' ? 'Enter the tip as an amount, like 2.00.' : '');
-      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate(), tip: tip === 'bad' ? null : tip, useCredit: checked('use-credit'), giftCard: tryGift || appliedGift }).then(function (r) {
+      var sentCity = hasLiveRate() ? clean(val('f-city')) : '';
+      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate(), city: sentCity, tip: tip === 'bad' ? null : tip, useCredit: checked('use-credit'), giftCard: tryGift || appliedGift }).then(function (r) {
         if (!r) return;
         if (r.balanceError) show(formError, tr('Store credit and gift cards can’t pay for a gift card. Remove them to send this order.'));
         if (r.giftError) { setGift(''); show(giftError, r.giftError === 'rate' ? tr('Too many tries. Wait a few minutes.') : tr('This gift card code can’t be used.')); }
@@ -1422,6 +1427,8 @@ function safeUrl(u) {
         if (r.subtotalCents === undefined) return;
         setDigitalOnly(r.digitalOnly);
         renderShipping(r.shipping);
+        // The first answer says whether a carrier prices the delivery; only then is the city needed, and sent.
+        if (hasLiveRate() && clean(val('f-city')) !== sentCity) return refreshTotals(tryCodes, tryGift);
         var on = r.discountCents > 0, ship = r.shippingCents !== null && r.shippingCents !== undefined, tipOn = r.tipCents > 0;
         var creditOn = r.creditCents > 0, giftOn = r.giftCents > 0, paidOn = creditOn || giftOn;
         if (dLines) dLines.hidden = !on && !ship && !tipOn && !paidOn;
@@ -1458,6 +1465,8 @@ function safeUrl(u) {
         showFreeShipping(r);
       });
     };
+    /** True when a delivery price comes from a carrier, which can depend on the city. */
+    function hasLiveRate() { return !!lastShipping && (lastShipping.rates || []).some(function (x) { return x.live; }); }
     function selectedRate() {
       var el = document.querySelector('#shipping-options input[name="shipping-rate"]:checked');
       return el ? Number(el.value) : null;
@@ -1498,6 +1507,8 @@ function safeUrl(u) {
     if (useCredit) useCredit.addEventListener('change', function () { refreshTotals(); });
     var countryEl = document.getElementById('f-country');
     if (countryEl) countryEl.addEventListener('change', function () { setError('f-country', ''); refreshTotals(); });
+    var cityEl = document.getElementById('f-city');
+    if (cityEl) cityEl.addEventListener('change', function () { if (hasLiveRate()) refreshTotals(); });
     var shipOpts = document.getElementById('shipping-options');
     if (shipOpts) shipOpts.addEventListener('change', function () { show(document.getElementById('shipping-error'), ''); applyKind(); refreshTotals(); });
     var tipBox = document.getElementById('tip-box');

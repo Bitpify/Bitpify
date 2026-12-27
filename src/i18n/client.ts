@@ -76,6 +76,7 @@ export const CLIENT_KEYS: readonly string[] = [
   "The most this item takes is {amount}.",
   "The order was not sent. Please check your details.",
   "The order was not sent. Please try again.",
+  "The delivery price changed. Check the new total and send again.",
   "The price of an item changed. Check your cart and send again.",
   "This code can’t be used on this cart.",
   "This code can’t be used on this order.",

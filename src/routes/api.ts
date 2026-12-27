@@ -27,6 +27,7 @@ import { allDigital } from '../core/digital';
 import { formatRate, loadTaxRates, orderVatForCountry, taxMode } from '../core/vat';
 import { cleanHit, recordHit } from '../core/analytics';
 import { shippingZones } from '../lib/shipping';
+import { withLiveRates } from '../lib/parcels/rates';
 import { storeSearch } from './shop';
 import { readShopStock } from '../core/stock';
 import { getBtcRate } from '../lib/btcRate';
@@ -51,6 +52,8 @@ const BEACON_PER_MIN = 60;
 const SEARCH_PER_MIN = 60;
 const PREVIEW_PER_MIN = 60;
 const CART_LINES_PER_MIN = 60;
+/** Questions to a parcel carrier that aren't answered from the kept prices (lib/parcels/rates.ts). */
+const CARRIER_ASKS_PER_10_MIN = 30;
 
 /**
  * For the storefront checkout: who is signed in and their default shipping
@@ -202,7 +205,11 @@ api.post('/discounts/preview', async (c) => {
   // Shipping options, when the checkout knows the country.
   const country = typeof body?.country === 'string' ? body.country.slice(0, 80) : '';
   const want = Number.isInteger(body?.shippingRate) ? body.shippingRate : null;
-  const zones = country.trim() && !digitalOnly ? await shippingZones(c.env.DB, c.var.settings) : null;
+  const zones = country.trim() && !digitalOnly ? await withLiveRates({
+    db: c.env.DB, env: c.env, zones: await shippingZones(c.env.DB, c.var.settings), settings: c.var.settings.carrier_settings, country,
+    city: typeof body?.city === 'string' ? body.city.slice(0, 80) : '', products, lines,
+    mayAsk: async () => (await claimIpSlot(c.env.DB, await ipKey(c, 'carrier'), CARRIER_ASKS_PER_10_MIN, Date.now(), 10 * 60_000)) !== null,
+  }) : null;
   const picked = await pickDiscounts(c.env.DB, products, lines, codes, null, (goodsCents) =>
     digitalOnly ? 0 : zones ? freeShippingValue(zones, country, goodsCents - subs.cents, weightG, want, lines.some((l) => l.plan != null)) : null,
     // Segment prices only for a signed-in customer with a verified email, as at checkout (core/placeOrder.ts).

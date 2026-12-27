@@ -546,6 +546,7 @@ export const uk: Record<string, string> = {
   "The order was not sent. Please check your details.": "Замовлення не надіслано. Перевірте свої дані.",
   "The order was not sent. Please try again.": "Замовлення не надіслано. Спробуйте ще раз.",
   "The pickup address and your pickup code appear here, and in the payment email, once the order is paid.": "Адреса самовивозу та код для самовивозу з’являються тут і в листі про оплату після оплати замовлення.",
+  "The delivery price changed. Check the new total and send again.": "Вартість доставки змінилася. Перевірте нову суму і надішліть запит ще раз.",
   "The price of an item changed. Check your cart and send again.": "Ціна одного з товарів змінилася. Перевірте кошик і надішліть запит ще раз.",
   "The shop did not confirm this order in time and nothing was charged. Write to {email} if you still want the items.": "Магазин не підтвердив це замовлення вчасно, і нічого не списано. Напишіть на {email}, якщо товари вам ще потрібні.",
   "The shop did not confirm this order in time and nothing was charged. Your items stay reserved until {date}. Write to {email} if you still want them.": "Магазин не підтвердив це замовлення вчасно, і нічого не списано. Ваші товари залишаються зарезервованими до {date}. Напишіть на {email}, якщо вони вам ще потрібні.",

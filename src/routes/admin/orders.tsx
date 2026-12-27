@@ -46,6 +46,8 @@ import { explorerUrl, txidList } from '../../lib/txid';
 import { addOrderTags, allOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags';
 import { parseOrderTags } from '../../core/orderTags';
 import { orderDiscounts } from '../../core/discounts';
+import { labelOpen } from '../../lib/parcels/labels';
+import { LabelSection, loadLabels } from './labels';
 
 const r = new Hono<AppEnv>();
 
@@ -322,6 +324,7 @@ r.get('/:id', async (c) => {
   const holding = o.status === 'reserved' || o.status === 'awaiting_payment';
   const qty = lines.reduce((a, l) => a + l.quantity, 0);
   const shipments = await listShipments(c.env.DB, o.id);
+  const labels = await loadLabels(c, o);
   // Digital lines never ship: parcels hold the physical ones (all lines, if an order somehow has only digital ones left unfulfilled).
   const shipLines = physicalLines(lines);
   const left = remaining(shipLines, o.status === 'shipped' ? Object.fromEntries(shipLines.map((l) => [l.slug, l.quantity])) : await shippedQuantities(c.env.DB, o.id));
@@ -430,6 +433,7 @@ r.get('/:id', async (c) => {
                 </div>
               </form>
             ) : null}
+            <LabelSection o={o} d={labels} blocked={!!change} />
             {shipments.length > 1 || (o.status === 'paid' && shipments.length) ? (
               <div class="card-section">
                 <h3 class="mb-8">Shipments</h3>
@@ -801,6 +805,7 @@ r.post('/:id/ship', async (c) => {
   if (o.status !== 'paid') { flash(c, 'err', 'Only paid orders can be shipped.'); return back(c, o.id); }
   if (o.shipping_kind === 'pickup') { flash(c, 'err', 'A pickup order is not shipped: use Ready for pickup.'); return back(c, o.id); }
   if (await pendingChange(c.env.DB, o.id)) { flash(c, 'err', CHANGE_WAITS); return back(c, o.id); }
+  if (await labelOpen(c.env.DB, o.id)) { flash(c, 'err', 'A label for this order is unfinished. Finish or close it first.'); return back(c, o.id); }
   const db = c.env.DB;
   const lines = physicalLines(await getLines(db, o.id));
   // `qty_<n>` fields (n = the line's position among the lines that ship) put only some items in this parcel; none means everything that is left.

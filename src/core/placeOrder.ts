@@ -17,6 +17,7 @@ import { sendReceivedEmail } from "../lib/orderEmails.ts";
 import { getOrder, orderLink } from "../lib/orders.ts";
 import { creditOn } from "../lib/credit.ts";
 import { giftCardsOn, redeemableGiftCard } from "../lib/giftcards.ts";
+import { withLiveRates } from "../lib/parcels/rates.ts";
 import { creditAccount } from "./ledger.ts";
 import { autoInvoiceEnabled } from "./paymentPolicy.ts";
 import type { Env } from "../types";
@@ -97,6 +98,8 @@ export type ParsedOrder = {
   discountCodes: string[];
   /** The shipping rate the buyer picked (core/shipping.ts), or null for the cheapest. */
   shippingRate: number | null;
+  /** The delivery price the page showed. Only ever compared with the shop's own, for a rate priced by a carrier. */
+  shippingSeenCents: number | null;
   /** The signed-in buyer asked to pay from their store credit (lib/credit.ts). */
   useCredit: boolean;
   /** A gift card code to pay with (lib/giftcards.ts), as typed. */
@@ -125,6 +128,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
       turnstileToken: "",
       discountCodes: [],
       shippingRate: null,
+      shippingSeenCents: null,
       tip: null,
       useCredit: false,
       giftCode: null,
@@ -214,6 +218,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
     turnstileToken,
     discountCodes,
     shippingRate,
+    shippingSeenCents: Number.isSafeInteger(record.shippingCents) ? (record.shippingCents as number) : null,
     tip,
   };
 }
@@ -460,7 +465,12 @@ export async function placeOrder(input: {
   // Shipping weights count the products' weight; an unweighed product is 0 g.
   // Digital products weigh nothing; a digital-only order has no shipping at all.
   const weightG = parsed.lines.reduce((n, l) => { const p = products.get(splitKey(l.slug).slug); return n + l.quantity * (p?.kind === "digital" ? 0 : p?.weightG ?? p?.bundle?.weightG ?? 0); }, 0);
-  const [zones, taxRates, taxSettings] = await Promise.all([loadZones(db), loadTaxRates(db), loadSettings(db)]);
+  const [savedZones, taxRates, taxSettings] = await Promise.all([loadZones(db), loadTaxRates(db), loadSettings(db)]);
+  // Rates priced by a carrier get its price here, the same way the checkout preview does (lib/parcels/rates.ts).
+  const zones = digitalOnly ? savedZones : await withLiveRates({
+    db, env: input.env as unknown as Env, zones: savedZones, settings: taxSettings.carrier_settings, country: parsed.buyerCountry, city: parsed.buyerCity ?? "",
+    products: products.values(), lines: parsed.lines, fetchImpl: input.fetchImpl,
+  });
 
   // Discounts: computed here from the products table, never sent by the browser.
   const emailIdx = await sealKeys.indexer(parsed.buyerEmail);
@@ -486,6 +496,10 @@ export async function placeOrder(input: {
     const pickedRate = parsed.shippingRate === null ? (quote.rates.length ? defaultRate(quote.rates) ?? undefined : null) : quote.rates.find((r) => r.id === parsed.shippingRate);
     if (pickedRate === undefined) return json(400, { error: "invalid", field: "shippingRate", message: "That shipping option isn’t available for this order. Pick another." });
     rate = pickedRate;
+    // A carrier's price can move between the page and the order. The buyer agrees to a price they saw, or sends again.
+    if (rate?.live && parsed.shippingSeenCents !== rate.priceCents) {
+      return json(409, { error: "shipping_changed", shippingRate: rate.id, shippingCents: rate.priceCents, message: "The delivery price changed. Check the new total and send again." });
+    }
     if (rate && rate.kind !== "ship" && planLines.length) {
       return json(400, { error: "invalid", field: "shippingRate", message: "Pickup and parcel locker options can’t be used for a subscription yet. Pick a delivery to your address." });
     }
