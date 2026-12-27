@@ -15,7 +15,7 @@ import { shippingZones } from '../../lib/shipping';
 import { CARRIER_APIS, carrierApi, readyCarriers, serviceOf } from '../../lib/parcels';
 import { parseCarrierSettings } from '../../lib/parcels/settings';
 import { centsToInput, money, parseMoney, str } from '../../lib/util';
-import storeConfig from 'bitpify-store-config';
+import { shipChoices } from '../../lib/carrierChoice';
 import { Banner, Icon, PageHeader } from '../../views/ui';
 import { render, who, logActivity } from './common';
 
@@ -59,7 +59,10 @@ r.get('/', async (c) => {
         </div>
       ))}
       <div class="card">
-        <p class="muted m-0">Carriers and their tracking links are set in <code>store.config.ts</code>: {storeConfig.carriers.map((x) => x.name).join(', ') || 'none'}. Labels and live prices from Nova Poshta or InPost: <a href="/admin/settings/shipping/carriers">set up carriers</a>.</p>
+        <h2 class="mb-4">Carriers you ship with</h2>
+        <p class="muted mt-0">{shipChoices(c.var.settings).slice(0, -1).map((x) => x.name).join(', ') || 'None'}</p>
+        <p class="m-0"><a class="btn" href="/admin/settings/shipping/carrier-list">Choose carriers</a></p>
+        <p class="muted mb-0">Labels and live prices from Nova Poshta or InPost: <a href="/admin/settings/shipping/carriers">set up carriers</a>.</p>
       </div>
     </div>
   ));

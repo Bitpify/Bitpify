@@ -75,12 +75,14 @@ export default defineConfig({
     maxOrdersPerIpPerHour: 10,
   },
   carriers: [
-    { id: 'usps', name: 'USPS', trackingUrl: 'https://tools.usps.com/go/TrackConfirmAction?tLabels={n}' },
-    { id: 'ups', name: 'UPS', trackingUrl: 'https://www.ups.com/track?tracknum={n}' },
     { id: 'dhl', name: 'DHL', trackingUrl: 'https://www.dhl.com/en/express/tracking.html?AWB={n}' },
-    // Carriers below also get live status and delivery from their API (see README → Parcel tracking).
-    { id: 'nova_poshta', name: 'Nova Poshta', trackingUrl: 'https://novaposhta.ua/tracking/?cargo_number={n}' },
-    { id: 'ukrposhta', name: 'Ukrposhta', trackingUrl: 'https://track.ukrposhta.ua/tracking_UA.html?barcode={n}' },
-    { id: 'inpost', name: 'InPost', trackingUrl: 'https://inpost.pl/sledzenie-przesylek?number={n}' },
+    { id: 'fedex', name: 'FedEx', trackingUrl: 'https://www.fedex.com/fedextrack/?trknbr={n}' },
+    { id: 'ups', name: 'UPS', trackingUrl: 'https://www.ups.com/track?tracknum={n}' },
+    { id: 'usps', name: 'USPS', trackingUrl: 'https://tools.usps.com/go/TrackConfirmAction?tLabels={n}' },
+    { id: 'dpd', name: 'DPD', trackingUrl: 'https://www.dpdgroup.com/nl/mydpd/my-parcels/track?lang=en&parcelNumber={n}' },
+    { id: 'gls', name: 'GLS', trackingUrl: 'https://gls-group.eu/EU/en/parcel-tracking?match={n}' },
+    { id: 'royal_mail', name: 'Royal Mail', trackingUrl: 'https://www.royalmail.com/track-your-item#/tracking-results/{n}' },
+    { id: 'postnl', name: 'PostNL', trackingUrl: 'https://postnl.post/track?barcodes={n}' },
+    { id: 'deutsche_post', name: 'Deutsche Post', trackingUrl: 'https://www.dhl.de/en/privatkunden/dhl-sendungsverfolgung.html?piececode={n}' },
   ],
 });

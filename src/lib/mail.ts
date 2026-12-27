@@ -4,7 +4,8 @@
 import type { Env, OrderLine, OrderView, Settings } from '../types';
 import { paymentPolicy } from './site';
 import { devMailAllowed } from './devmode';
-import { chosenAmountText, money, trackingUrl, CARRIERS } from './util';
+import { chosenAmountText, money } from './util';
+import { carrierOf, trackingLink } from './carrierChoice';
 import { formatRate } from '../core/vat';
 import { parseBands } from '../core/orderTax';
 import { reverseNote, vatRows } from './taxView';
@@ -549,8 +550,8 @@ export const licenseKeysEmail = inOrderLang(function licenseKeysEmail(s: Setting
 });
 
 export const orderShippedEmail = inOrderLang(function orderShippedEmail(s: Settings, o: OrderView, href: string, kind?: 'part'): Omit<Mail, 'to'> {
-  const tUrl = trackingUrl(o.tracking_carrier ?? '', o.tracking_number ?? '');
-  const carrier = CARRIERS[o.tracking_carrier ?? ''] || t('Carrier');
+  const tUrl = trackingLink(s, o.tracking_carrier, o.tracking_number);
+  const carrier = carrierOf(s, o.tracking_carrier)?.name ?? t('Carrier');
   const tp = tpl(s, 'shipped', { ...vOrder(s, o), carrier, tracking: o.tracking_number ?? '' });
   const part = kind === 'part';
   return {

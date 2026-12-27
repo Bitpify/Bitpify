@@ -24,6 +24,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ship_domestic_cents: storeConfig.shipping.domesticCents,
   ship_intl_cents: storeConfig.shipping.internationalCents,
   carrier_settings: '',
+  carrier_list: '',
   low_stock_threshold: 5,
   announcement: '',
   reserved_expiry_hours: DEFAULT_RESERVED_EXPIRY_HOURS,

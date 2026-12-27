@@ -324,6 +324,8 @@ export interface Settings {
   contact_email: string;
   ship_domestic_cents: number; // default shipping quote, store.config shipping.domesticCountries
   ship_intl_cents: number;     // default shipping quote, elsewhere
+  /** JSON of the carriers offered when shipping, and the merchant's own (lib/carrierChoice.ts); empty = the store.config.ts list. */
+  carrier_list: string;
   /** JSON of the carriers set up for labels and live prices (lib/parcels/settings.ts); empty = none. */
   carrier_settings: string;
   low_stock_threshold: number;

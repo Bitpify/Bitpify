@@ -22,7 +22,8 @@ The rule: the owner edits business settings in the admin; platform and security 
 | Machine translation monthly limit (characters a month, default 500,000; 0 = no limit; see [i18n.md](i18n.md)) | Online store → Preferences → Languages → Translate missing text (owner only) | In the admin |
 | Custom fields for products and collections (which exist; their values are on each product and collection) | Settings → Custom fields (owner) | In the admin |
 | Abandoned checkouts (save carts that get an email but no order) | Settings → Checkout text | In the admin |
-| Shipping zones, rates, carriers | Settings → Shipping | In the admin |
+| Shipping zones and rates | Settings → Shipping | In the admin |
+| Carriers you ship with: tick and order them from a built-in international list, or add your own with its https tracking address (`{n}` = the number). Until saved, the `carriers` list in `store.config.ts` is offered | Settings → Shipping → Choose carriers | In the admin |
 | Carriers for labels and live prices: sender details, usual parcel, default product weight (all off by default, see [carriers.md](carriers.md)) | Settings → Shipping → Carriers | In the admin |
 | A rate's price from a carrier, with an extra percentage or amount and a price for when the carrier gives none (see [carriers.md](carriers.md)) | Settings → Shipping → a zone's rates | In the admin |
 | A rate's delivery: to an address, pickup (area shown before payment; address and instructions shown once paid) or locker / parcel shop | Settings → Shipping → a zone's rates | In the admin |

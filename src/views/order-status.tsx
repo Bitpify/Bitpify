@@ -7,7 +7,8 @@ import type { OrderLine, OrderView, Settings } from '../types';
 import { awaitingApproval, bitcoinDue, invoiceTotal, orderValue } from '../lib/orders';
 import { reverseNote, vatRows } from '../lib/taxView';
 import { paymentPolicy, productImageUrl } from '../lib/site';
-import { CARRIERS, chosenAmountText, fmtDate, money, relTime, trackingUrl } from '../lib/util';
+import { chosenAmountText, fmtDate, money, relTime } from '../lib/util';
+import { carrierName, carrierOf, trackingLink } from '../lib/carrierChoice';
 import type { ShipmentRow } from '../core/shipments';
 import { AddressBlock, FulBadge, Icon, orderAddress, PayBadge } from './ui';
 import type { DigitalBlock } from '../lib/mail';
@@ -105,7 +106,8 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
   const shipped = o.status === 'shipped';
   const delivered = shipped && !!o.delivered_at;
   const closed = o.status === 'cancelled' || o.status === 'expired';
-  const tUrl = trackingUrl(o.tracking_carrier ?? '', o.tracking_number ?? '');
+  const tUrl = trackingLink(s, o.tracking_carrier, o.tracking_number);
+  const tName = carrierOf(s, o.tracking_carrier)?.name;
   const txids = txidList(o.payment_txids);
   const digitalOnly = o.delivery === 'digital' || (lines.length > 0 && lines.every((l) => l.digital));
   const atCounter = o.channel === 'pos';
@@ -202,11 +204,11 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
         <div class="card">
           <div class="card-h"><h2 class="hstack"><Icon name="truck" /> {t('Shipments ({n})', { n: parcels.length })}</h2></div>
           {parcels.map((pc, i) => {
-            const u = trackingUrl(pc.carrier, pc.tracking_number);
+            const u = trackingLink(s, pc.carrier, pc.tracking_number);
             return (
               <dl class="kv" style={i ? 'margin-top:12px' : ''}>
                 <dt>{t('Parcel {n}', { n: i + 1 })}</dt><dd>{pc.items.map((it) => `${it.quantity} × ${lines.find((l) => l.slug === it.slug)?.name ?? it.slug}`).join(', ')}</dd>
-                <dt>{t('Carrier')}</dt><dd>{CARRIERS[pc.carrier] || pc.carrier}</dd>
+                <dt>{t('Carrier')}</dt><dd>{carrierName(s, pc.carrier)}</dd>
                 <dt>{t('Tracking no.')}</dt><dd class="mono">{pc.tracking_number}{u ? <> · <a href={u} target="_blank" rel="noopener">{t('Track ↗')}</a></> : null}</dd>
                 <dt>{t('Shipped')}</dt><dd class="muted">{fmtDate(pc.shipped_at)}</dd>
               </dl>
@@ -217,9 +219,9 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
 
       {o.tracking_number && parcels.length <= 1 ? (
         <div class="card">
-          <div class="card-h"><h2 class="hstack"><Icon name="truck" /> {t('Shipment')}</h2>{tUrl ? <a class="btn" href={tUrl} target="_blank" rel="noopener">{CARRIERS[o.tracking_carrier ?? ''] ? t('Track on {carrier} ↗', { carrier: CARRIERS[o.tracking_carrier ?? ''] }) : t('Track on the carrier’s site ↗')}</a> : null}</div>
+          <div class="card-h"><h2 class="hstack"><Icon name="truck" /> {t('Shipment')}</h2>{tUrl ? <a class="btn" href={tUrl} target="_blank" rel="noopener">{tName ? t('Track on {carrier} ↗', { carrier: tName }) : t('Track on the carrier’s site ↗')}</a> : null}</div>
           <dl class="kv">
-            <dt>{t('Carrier')}</dt><dd>{CARRIERS[o.tracking_carrier ?? ''] || o.tracking_carrier}</dd>
+            <dt>{t('Carrier')}</dt><dd>{tName || o.tracking_carrier}</dd>
             <dt>{t('Tracking no.')}</dt><dd class="mono">{o.tracking_number}</dd>
             {o.tracking_status ? <><dt>{t('Status')}</dt><dd>{o.tracking_status}</dd></> : null}
             {o.tracking_checked_at ? <><dt>{t('Updated')}</dt><dd class="muted">{relTime(o.tracking_checked_at)}</dd></> : null}

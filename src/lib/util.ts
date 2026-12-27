@@ -4,7 +4,6 @@
 import type { Context } from 'hono';
 import type { AppEnv } from '../types';
 import { isLocalDev } from './devmode';
-import storeConfig from 'bitpify-store-config';
 import { CURRENCY } from '../core/catalog';
 import { SHOP_TZ } from '../core/store';
 import { fromTzInput as fromTz, toTzInput as toTz } from '../core/time';
@@ -101,16 +100,4 @@ export function clientIp(c: Context<AppEnv>): string {
 export function publicUrl(c: Context<AppEnv>, path = ''): string {
   const base = (c.env.PUBLIC_URL || new URL(c.req.url).origin).replace(/\/$/, '');
   return base + path;
-}
-
-/** Carrier id → display name, from store.config.ts, plus a catch-all. */
-export const CARRIERS: Record<string, string> = {
-  ...Object.fromEntries(storeConfig.carriers.map((c) => [c.id, c.name])),
-  other: 'Other',
-};
-
-export function trackingUrl(carrier: string, number: string): string | null {
-  if (!number) return null;
-  const c = storeConfig.carriers.find((x) => x.id === carrier);
-  return c ? c.trackingUrl.replace('{n}', encodeURIComponent(number)) : null;
 }

@@ -37,7 +37,8 @@ import { hasLiveTracking, refreshTracking } from '../../lib/tracking';
 import { creditOn } from '../../lib/credit';
 import { cardsOfOrder } from '../../lib/giftcards';
 import { GiftCardRow } from './giftCards';
-import { CARRIERS, centsToInput, chosenAmountText, fmtDate, isEmail, money, now, parseMoney, str, trackingUrl } from '../../lib/util';
+import { centsToInput, chosenAmountText, fmtDate, isEmail, money, now, parseMoney, str } from '../../lib/util';
+import { carrierName, carrierOf, shipChoices, trackingLink } from '../../lib/carrierChoice';
 import { AddressBlock, Banner, EmptyState, FulBadge, Icon, PageHeader, Pager, PayBadge, ProductBadge, orderAddress, Amount } from '../../views/ui';
 import { eidx, openOrders, orderSealKeys, sealOrderPii } from '../../lib/pii';
 import { DEFAULT_COUNTRY, OPTIONAL_ACK } from '../../core/store';
@@ -334,7 +335,7 @@ r.get('/:id', async (c) => {
   const key = o.buyer_email_idx ?? '-';
   const account = await c.env.DB.prepare('SELECT id, email_verified_at FROM cms_customers WHERE email = ?').bind(key).first<any>();
   const prior = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE buyer_email_idx = ? AND status IN ('paid','shipped')").bind(key).first<{ n: number }>();
-  const tUrl = trackingUrl(o.tracking_carrier ?? '', o.tracking_number ?? '');
+  const tUrl = trackingLink(s, o.tracking_carrier, o.tracking_number);
   const holding = o.status === 'reserved' || o.status === 'awaiting_payment';
   const qty = lines.reduce((a, l) => a + l.quantity, 0);
   const shipments = await listShipments(c.env.DB, o.id);
@@ -442,7 +443,7 @@ r.get('/:id', async (c) => {
                   </fieldset>
                 ) : null}
                 <div class="row">
-                  <div class="field"><label for="carrier">Carrier</label><select id="carrier" name="carrier">{Object.entries(CARRIERS).map(([k, v]) => <option value={k}>{v}</option>)}</select></div>
+                  <div class="field"><label for="carrier">Carrier</label><select id="carrier" name="carrier">{shipChoices(c.var.settings).map((x) => <option value={x.id}>{x.name}</option>)}</select></div>
                   <div class="field"><label for="tracking-number-ttn">Tracking number (TTN)</label><input id="tracking-number-ttn" type="text" name="tracking" placeholder="20450000000000" required /></div>
                 </div>
                 <div class="spread">
@@ -456,10 +457,10 @@ r.get('/:id', async (c) => {
               <div class="card-section">
                 <h3 class="mb-8">Shipments</h3>
                 {shipments.map((s) => {
-                  const u = trackingUrl(s.carrier, s.tracking_number);
+                  const u = trackingLink(c.var.settings, s.carrier, s.tracking_number);
                   return (
                     <div class="parcel-line">
-                      <div><span class="muted">{CARRIERS[s.carrier] || s.carrier}</span> <span class="mono">{u ? <a href={u} target="_blank" rel="noopener">{s.tracking_number} ↗</a> : s.tracking_number}</span> <span class="subtle fs-12">{fmtDate(s.shipped_at)}</span></div>
+                      <div><span class="muted">{carrierName(c.var.settings, s.carrier)}</span> <span class="mono">{u ? <a href={u} target="_blank" rel="noopener">{s.tracking_number} ↗</a> : s.tracking_number}</span> <span class="subtle fs-12">{fmtDate(s.shipped_at)}</span></div>
                       <div class="muted">{s.items.map((i) => `${i.quantity} × ${nameOf(i.slug)}`).join(', ')}</div>
                     </div>
                   );
@@ -470,7 +471,7 @@ r.get('/:id', async (c) => {
             {o.tracking_number ? (
               <div class="card-section spread">
                 <div>
-                  <div class="muted">{CARRIERS[o.tracking_carrier ?? ''] || o.tracking_carrier}</div>
+                  <div class="muted">{carrierName(s, o.tracking_carrier)}</div>
                   <div class="mono" style="font-size:14px">{tUrl ? <a href={tUrl} target="_blank" rel="noopener">{o.tracking_number} ↗</a> : o.tracking_number}</div>
                   {o.tracking_status ? <div style="margin-top:4px">{o.tracking_status}</div> : null}
                   {o.tracking_checked_at ? <div class="subtle fs-12">checked {fmtDate(o.tracking_checked_at)}</div> : null}
@@ -814,7 +815,8 @@ r.post('/:id/mark-paid', async (c) => {
 r.post('/:id/ship', async (c) => {
   const o = await load(c); if (!o) return c.notFound();
   const f = await c.req.parseBody();
-  const carrier = Object.keys(CARRIERS).includes(String(f.carrier)) ? String(f.carrier) : 'other';
+  // Any carrier the shop knows: the list on the page may be older than the saved choice.
+  const carrier = carrierOf(c.var.settings, String(f.carrier))?.id ?? 'other';
   const tracking = str(f.tracking, 40).replace(/\s+/g, '');
   if (!tracking) { flash(c, 'err', 'Enter a tracking number.'); return back(c, o.id); }
   if (o.status !== 'paid') { flash(c, 'err', 'Only paid orders can be shipped.'); return back(c, o.id); }
@@ -831,7 +833,7 @@ r.post('/:id/ship', async (c) => {
   await addShipment(db, { orderId: o.id, carrier, tracking, at: now(), by: who(c), parcel: plan.parcel });
   const count = plan.parcel.reduce((a, p) => a + p.quantity, 0);
   const what = plan.completes && !partial ? '' : ` (${count} item${count === 1 ? '' : 's'})`;
-  await addEvent(db, o.id, 'fulfillment', `${plan.completes ? 'Shipped' : 'Part shipped'} with ${CARRIERS[carrier]} · ${tracking}${what}`, who(c));
+  await addEvent(db, o.id, 'fulfillment', `${plan.completes ? 'Shipped' : 'Part shipped'} with ${carrierName(c.var.settings, carrier)} · ${tracking}${what}`, who(c));
   if (plan.completes) {
     // The "shipped" transition; the order's own tracking fields follow the last parcel.
     const res = await db.prepare("UPDATE orders SET status = 'shipped', updated_at = ? WHERE id = ? AND status = 'paid'").bind(new Date().toISOString(), o.id).run();
