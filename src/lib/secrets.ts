@@ -29,6 +29,8 @@ export interface SecretField {
   hint: string;
   /** Optional fields don't hold back the group's "Connected" badge. */
   optional?: boolean;
+  /** Longest value accepted; 300 when left out. */
+  max?: number;
   /** Returns an error message, or null when `v` is acceptable. */
   check: (v: string) => string | null;
 }
@@ -75,8 +77,12 @@ export const SECRET_GROUPS: SecretGroup[] = [
     ],
   },
   {
-    id: 'tracking', title: 'Parcel tracking: Nova Poshta', about: 'Refreshes the status of parcels shipped with the carrier id nova_poshta every 3 hours and records delivery.',
+    id: 'tracking', title: 'Parcel tracking: Nova Poshta', about: 'Refreshes the status of parcels shipped with the carrier id nova_poshta every 3 hours and records delivery. The same key makes waybills and asks for prices once you set the carrier up under Shipping and delivery → Carriers.',
     fields: [{ name: 'NP_API_KEY', label: 'Nova Poshta API key', hint: 'From your Nova Poshta business account → Settings → Security.', check: re(/^[A-Za-z0-9]{16,100}$/, 'A Nova Poshta key is letters and digits only.') }],
+  },
+  {
+    id: 'inpost', title: 'Shipping labels: InPost', about: 'For labels and live prices with InPost in Poland. Tracking InPost parcels needs no key. Set the carrier up under Shipping and delivery → Carriers.',
+    fields: [{ name: 'INPOST_TOKEN', label: 'InPost ShipX token', hint: 'In InPost Manager (manager.paczkomaty.pl): My account → API. The organization id next to it goes under Shipping and delivery → Carriers.', max: 4000, check: re(/^[A-Za-z0-9._-]{30,4000}$/, 'A ShipX token is a long string of letters, digits, dots, dashes and underscores.') }],
   },
   {
     id: 'dhl', title: 'Parcel tracking: DHL', about: 'For parcels shipped with the carrier id dhl. DHL allows 250 lookups a day on a new key, so Bitpify asks about a few parcels every 30 minutes.',
@@ -130,7 +136,7 @@ export async function checkSecret(name: string, value: string): Promise<string |
   const f = SECRET_FIELDS.get(name);
   if (!f) return 'Unknown setting.';
   if (value !== value.trim() || /[\s\u0000-\u001f]/.test(value)) return 'Remove spaces and line breaks.';
-  if (value.length > 300) return 'That is too long.';
+  if (value.length > (f.max ?? 300)) return 'That is too long.';
   const bad = f.check(value);
   if (bad) return bad;
   const digest = PUBLISHED_PLACEHOLDER_SHA256[name];

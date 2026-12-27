@@ -6,6 +6,8 @@ import { paymentPolicy } from './site';
 import { devMailAllowed } from './devmode';
 import { chosenAmountText, money, trackingUrl, CARRIERS } from './util';
 import { formatRate } from '../core/vat';
+import { parseBands } from '../core/orderTax';
+import { reverseNote, vatRows } from './taxView';
 import { MAIL } from '../core/liveMail';
 import { parseCustom, templateBody, templateSubject, type TemplateKey } from '../core/emailTemplates';
 import { PAYMENT_INFO_URL } from '../core/store';
@@ -152,6 +154,15 @@ function backorderText(status: string, lines: OrderLine[]): string {
     .map((l) => `\n${l.name}: ${t('On backorder: {n}, ships by {date}', { n: l.backorder_qty!, date: formatShipDate(l.backorder_date!, dateLocale()) })}`).join('');
 }
 
+/** VAT added on top of the prices: part of what the buyer pays, in total_cents only as an amount of its own. */
+const vatAdded = (o: OrderView) => (o.vat_mode === 'exclusive' ? o.vat_cents ?? 0 : 0);
+
+/** A business buyer's company and VAT number, and the reverse charge note, under the items of an order email. */
+function businessBlock(o: OrderView): string {
+  const parts = [o.buyer_company ?? '', o.buyer_vat_id ? t('VAT number: {number}', { number: o.buyer_vat_id }) : '', reverseNote(o)].filter(Boolean);
+  return parts.length ? `<p style="margin:12px 0 0;font-size:14px;color:#71717a">${parts.map((x) => esc(x)).join('<br>')}</p>` : '';
+}
+
 function itemsTable(o: OrderView, lines: OrderLine[]) {
   const row = (label: string, value: string) => `<tr><td style="padding-top:10px;color:#71717a">${label}</td><td align="right" style="padding-top:10px">${value}</td></tr>`;
   const rows = lines
@@ -160,14 +171,17 @@ function itemsTable(o: OrderView, lines: OrderLine[]) {
   const disc = orderDiscounts(o).map((d) => row(`${esc(t('Discount'))}${d.title ? ` (${esc(d.title)})` : ''}`, d.freeShipping ? esc(t('Free shipping')) : `−${money(d.amountCents)}`)).join('');
   const tip = o.tip_cents ? row(esc(t('Tip')), money(o.tip_cents)) : '';
   const ship = o.shipping_cents != null ? row(esc(t('Shipping')), money(o.shipping_cents)) : '';
-  const vat = o.vat_rate_bps
+  const bands = parseBands(o.vat_bands) ?? [];
+  const vat = o.vat_reverse || bands.length > 1
+    ? vatRows(o).map((v) => row(esc(v.label), `${v.minus ? '−' : ''}${money(v.cents)}`)).join('')
+    : o.vat_rate_bps
     ? row(th(o.vat_mode === 'exclusive' ? 'VAT ({rate}), added at checkout' : 'Includes {rate} VAT', { rate: esc(formatRate(o.vat_rate_bps)) }), money(o.vat_cents ?? 0))
     : '';
   // Part or all of it paid from a balance: the whole amount, what the balance paid and what is left in Bitcoin.
-  const whole = o.tender_cents ? bitcoinPart(o) + o.tender_cents : o.total_cents + (o.shipping_cents ?? 0);
+  const whole = o.tender_cents ? bitcoinPart(o) + o.tender_cents : o.total_cents + (o.shipping_cents ?? 0) + vatAdded(o);
   const paidFrom = o.tender_cents ? `${row(esc(t('Balance applied')), `−${money(o.tender_cents)}`)}${row(esc(t('To pay in Bitcoin')), money(bitcoinPart(o)))}` : '';
   return `<table width="100%" style="font-size:14px;border-collapse:collapse">${rows}${disc}${tip}${ship}${vat}
-<tr><td style="font-weight:700;padding-top:6px">${esc(t('Total'))}</td><td align="right" style="font-weight:700;padding-top:6px">${money(whole)}</td></tr>${paidFrom}</table>${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>${esc(t('Pre-order:'))}</b> ${th('{note}. We ship when it is ready.', { note: esc(o.preorder_note) })}</p>` : ''}`;
+<tr><td style="font-weight:700;padding-top:6px">${esc(t('Total'))}</td><td align="right" style="font-weight:700;padding-top:6px">${money(whole)}</td></tr>${paidFrom}</table>${businessBlock(o)}${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>${esc(t('Pre-order:'))}</b> ${th('{note}. We ship when it is ready.', { note: esc(o.preorder_note) })}</p>` : ''}`;
 }
 
 export function verifyEmail(s: Settings, href: string): Omit<Mail, 'to'> {
@@ -239,8 +253,8 @@ export const staffResetEmail = english(function staffResetEmail(s: Settings, hre
 });
 
 /** The Bitcoin part of an order a balance paid towards: what was invoiced, or what is left before an invoice exists. */
-const bitcoinPart = (o: OrderView) => o.invoice_total_cents ?? Math.max(0, o.total_cents + (o.shipping_cents ?? 0) - (o.tender_cents ?? 0));
-const total = (o: OrderView) => money(o.tender_cents ? bitcoinPart(o) : o.total_cents + (o.shipping_cents ?? 0));
+const bitcoinPart = (o: OrderView) => o.invoice_total_cents ?? Math.max(0, o.total_cents + (o.shipping_cents ?? 0) + vatAdded(o) - (o.tender_cents ?? 0));
+const total = (o: OrderView) => money(o.tender_cents ? bitcoinPart(o) : o.total_cents + (o.shipping_cents ?? 0) + vatAdded(o));
 
 export const invoiceEmail = inOrderLang(function invoiceEmail(s: Settings, o: OrderView, lines: OrderLine[], checkout: string, statusLink: string): Omit<Mail, 'to'> {
   const n = paymentPolicy.confirmationsBeforeShipment;

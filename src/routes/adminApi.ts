@@ -21,6 +21,7 @@ import { ensureStockRows, isOrderId, readAllStock } from '../core/stock';
 import { fillStatement, readBackorderDates, today } from '../core/backorders';
 import { API_BASE, findToken, hasScope, logPath, logStatement, TOKEN_RE, type ApiScope, type ApiToken } from '../lib/apiTokens';
 import { ipKey } from '../lib/auth';
+import { parseBands } from '../core/orderTax';
 
 /** Requests a minute per token, and of those, changes. */
 export const API_PER_MIN = 120;
@@ -421,14 +422,14 @@ api.patch('/inventory/:key', need('inventory:write'), async (c) => {
 // ── Orders (read only) ───────────────────────────────────────────────────
 // Named columns only. Buyer name, email, address, phone, note, tracking and receipt data are never selected.
 const ORDER_SQL = `SELECT o.id, o.status, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, COALESCE(o.tip_cents, 0) AS tip_cents, o.tender_cents,
-    o.vat_cents, o.vat_rate_bps, o.vat_mode, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.buyer_country, o.created_at, o.updated_at,
+    o.vat_cents, o.vat_rate_bps, o.vat_mode, o.vat_reverse, o.vat_relief_cents, o.vat_bands, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.buyer_country, o.created_at, o.updated_at,
     m.shipping_cents, m.invoice_total_cents
   FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id`;
 const ORDER_STATUSES = ['reserved', 'awaiting_payment', 'paid', 'shipped', 'cancelled', 'expired'];
 
 type OrderRow = {
   id: string; status: string; currency: string; total_cents: number; subtotal_cents: number | null; discount_cents: number | null; tip_cents: number; tender_cents: number | null;
-  vat_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; shipping_kind: string; buyer_country: string | null; created_at: string; updated_at: string;
+  vat_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; vat_reverse: number; vat_relief_cents: number; vat_bands: string | null; shipping_kind: string; buyer_country: string | null; created_at: string; updated_at: string;
   shipping_cents: number | null; invoice_total_cents: number | null;
 };
 type LineRow = { order_id: string; slug: string; quantity: number; unit_price_cents: number; line_cents: number; variant_title: string | null; sku: string | null; backorder_qty: number; backorder_date: string | null };
@@ -452,10 +453,13 @@ async function orderJson(db: D1Database, rows: OrderRow[]) {
   return rows.map((o) => ({
     id: o.id, status: o.status, currency: o.currency,
     subtotal_cents: o.subtotal_cents ?? o.total_cents, discount_cents: o.discount_cents ?? 0, tip_cents: o.tip_cents,
-    // The goods after discounts, plus the tip.
+    // The goods after discounts, plus the tip; less the VAT taken out of the prices under reverse charge.
     total_cents: o.total_cents,
     shipping_cents: o.shipping_cents, shipping_kind: o.shipping_kind,
     vat_cents: o.vat_cents, vat_rate_bps: o.vat_rate_bps, vat_mode: o.vat_mode,
+    reverse_charge: o.vat_reverse === 1, vat_relief_cents: o.vat_relief_cents,
+    // Net and VAT per rate; null on orders from before they were stored.
+    vat_rates: parseBands(o.vat_bands)?.map((b) => ({ rate_bps: b.rate, net_cents: b.net, vat_cents: b.vat })) ?? null,
     // What the buyer pays in all (as lib/orders.ts invoiceTotal), and the part of it paid from a balance.
     amount_total_cents: o.invoice_total_cents != null ? o.invoice_total_cents + (o.tender_cents ?? 0) : o.total_cents + (o.shipping_cents ?? 0),
     tender_cents: o.tender_cents ?? 0,

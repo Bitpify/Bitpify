@@ -14,6 +14,8 @@
  * The rate is resolved from the buyer's shipping country at order time and
  * stamped on the row (rate + cents), so later rate changes never rewrite
  * past receipts. A country with no row, or rate 0, is untaxed.
+ *
+ * This is the arithmetic of one rate. Orders with several, reverse charge and what is stamped: core/orderTax.ts.
  */
 import type { D1Database } from '@cloudflare/workers-types';
 import { countryCode } from './countries.ts';
@@ -141,18 +143,4 @@ export function orderVatAdded(lineCents: number[], discountCents: number, shippi
   });
   vat += Math.round((Math.max(0, shippingCents) * rateBps) / 10_000);
   return { rateBps, vatCents: vat, netCents: net };
-}
-
-/**
- * Stamp the rate, VAT and mode of an order's current shape onto its row, so a
- * receipt always renders the way the order was sold. mode '' = untaxed.
- */
-export async function stampOrderVat(
-  db: D1Database,
-  orderId: string,
-  vat: OrderVat,
-  mode: TaxMode,
-): Promise<void> {
-  await db.prepare('UPDATE orders SET vat_rate_bps = ?2, vat_cents = ?3, vat_mode = ?4 WHERE id = ?1')
-    .bind(orderId, vat.rateBps, vat.vatCents, mode === 'off' ? null : mode).run();
 }

@@ -86,6 +86,10 @@ export function required(path: string): null | Permission[] | 'owner' {
   if (p === '/orders/export.csv') return ['orders', 'export'];
   if (p === '/customers/export.csv') return ['customers', 'export'];
   if (p === '/newsletter/export.csv') return ['newsletter', 'export'];
+  // The tax report lists orders with buyers' company names and VAT numbers. Changing how VAT is charged is the owner's.
+  if (p === '/settings/taxes/report.csv') return ['settings', 'orders', 'export'];
+  if (p === '/settings/taxes/report') return ['settings', 'orders'];
+  if (p === '/settings/taxes/business' || under('/settings/taxes/classes')) return 'owner';
 
   // Money, and data that can't be brought back: the owner only, whatever the area permission says.
   // Marking paid without a BTCPay payment lets goods leave for nothing; erasing and deleting are final.
@@ -110,7 +114,7 @@ export function required(path: string): null | Permission[] | 'owner' {
   if (p === '/analytics/reports/email') return 'owner';
   if (under('/analytics')) return ['analytics'];
   if (under('/newsletter')) return ['newsletter'];
-  if (['/settings/general', '/settings/limits', '/settings/checkout-text', '/settings/reviews', '/settings/privacy', '/settings/checkout', '/settings/notifications', '/settings/emails', '/settings/taxes'].includes(p)) return ['settings'];
+  if (['/settings/general', '/settings/limits', '/settings/checkout-text', '/settings/reviews', '/settings/privacy', '/settings/checkout', '/settings/notifications', '/settings/emails', '/settings/taxes'].includes(p) || under('/settings/locations')) return ['settings'];
 
   // Staff management (/settings/staff/add, /settings/staff/<id>…) and anything new.
   return 'owner';

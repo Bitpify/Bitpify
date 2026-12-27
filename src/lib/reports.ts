@@ -234,11 +234,11 @@ async function buyersReport(db: D1Database, p: Period, off: number): Promise<Tab
   };
 }
 
-/** What is in stock now, and how long it lasts at the rate it sold during the period. */
+/** What is in stock now (at every location, also those that don't sell online), and how long it lasts at the rate it sold during the period. */
 async function stockReport(db: D1Database, p: Period, off: number, cost: boolean, perBtc: number | null): Promise<Table> {
   const [items, sold] = await Promise.all([
     all<{ key: string; name: string; variant: string; sku: string; price: number; unit: string; cost: number | null; units: number }>(db,
-      `SELECT i.*, COALESCE(s.qty, 0) AS units FROM (
+      `SELECT i.*, COALESCE((SELECT SUM(l.qty) FROM stock_levels l WHERE l.slug = i.key), s.qty, 0) AS units FROM (
          SELECT p.slug AS key, p.name, '' AS variant, '' AS sku, p.price_cents AS price, p.price_unit AS unit, p.cost_cents AS cost
            FROM products p WHERE p.options = '[]' AND p.status <> 'archived' AND p.gift_card = 0 AND p.slug NOT IN (SELECT bundle_slug FROM bundle_items)
          UNION ALL

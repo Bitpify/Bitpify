@@ -9,6 +9,8 @@ import { loadProducts, productImageUrl, readAllStock, seedCatalog } from '../../
 import { ensureStockRows } from '../../core/stock';
 import { canBackorder, fillStatement, isShipDate, readBackorderDates, today, waitingSql } from '../../core/backorders';
 import { purchaseKeys } from '../../core/catalog';
+import { loadLocations, readLevels } from '../../core/locations';
+import { levelEdits, MAX_LEVEL, moveStock, setLevel } from '../../lib/locations';
 import { money, str } from '../../lib/util';
 import { PageHeader, ProductBadge } from '../../views/ui';
 import { render, who, logActivity } from './common';
@@ -16,7 +18,8 @@ import { render, who, logActivity } from './common';
 /**
  * Stock only. Names, prices and photos are edited in Products; quantities
  * live in the D1 `stock` table, which the storefront reads and the checkout
- * decrements.
+ * decrements. With several locations (core/locations.ts) there is one count per location, and Available is what
+ * buyers can order: the sum at active locations that sell online.
  */
 const r = new Hono<AppEnv>();
 
@@ -47,7 +50,11 @@ r.get('/', async (c) => {
   const items = products.flatMap((p) => (p.variants.length ? p.variants.map((v) => ({ p, key: v.key, title: v.title as string | null, price: v.priceCents, sku: v.sku, image: v.image ?? p.image })) : [{ p, key: p.slug, title: null as string | null, price: p.priceCents, sku: '', image: p.image }]));
   const pages = Math.max(1, Math.ceil(items.length / PER_PAGE));
   const pg = Math.min(pages, Math.max(1, Number(c.req.query('page')) || 1));
-  return render(c, 'Inventory', 'stock', (
+  const locations = await loadLocations(db);
+  const levels = locations.length ? await readLevels(db) : {};
+  // An inactive location shows only where it still holds units.
+  const placesOf = (key: string) => locations.filter((l) => l.active || levels[key]?.[l.id]);
+  return render(c, 'Inventory', 'stock', (<>
     <form class="page" method="post" action="/admin/stock">
       <PageHeader title="Inventory" sub="Available is what buyers can order. Committed is held by unpaid order requests and invoices; it returns to Available if they expire." />
       <p class="muted">To keep selling an item once its stock is used up, give it a date under “Backorder: ships by”. Buyers see the date before they order. Available never goes below 0: the units still owed are counted under Waiting, and new stock goes to them first (paid orders, then oldest). Clear the date to stop; orders already placed keep theirs.</p>
@@ -75,8 +82,20 @@ r.get('/', async (c) => {
                       ? <><b>{qty ?? 0}</b><div class="subtle fs-12">Bundle: from its items</div></>
                       : qty === undefined
                       ? <span class="badge b-bad">no stock row</span>
-                      : <input type="number" name={`qty_${key}`} value={String(qty)} min="0" max="100000"
-                          style={qty <= s.low_stock_threshold ? 'border-color:var(--warn)' : ''} aria-label={`${p.name}${title ? ` ${title}` : ''} available`} />}
+                      : locations.length
+                      ? <><b>{qty}</b>{placesOf(key).map((l) => {
+                          const n = levels[key]?.[l.id] ?? 0;
+                          const id = `lv_${l.id}_${key}`;
+                          return (
+                            <div class="mt-8">
+                              <label class="subtle fs-12" for={id}>{l.name}{!l.active ? ' (inactive)' : l.online ? '' : ' (not sold online)'}</label>
+                              <input type="hidden" name={`was_${id}`} value={String(n)} />
+                              <input type="number" id={id} name={id} value={String(n)} min="0" max={MAX_LEVEL} aria-label={`${p.name}${title ? ` ${title}` : ''} at ${l.name}`} />
+                            </div>
+                          );
+                        })}</>
+                      : <><input type="hidden" name={`was_qty_${key}`} value={String(qty)} /><input type="number" name={`qty_${key}`} value={String(qty)} min="0" max="100000"
+                          style={qty <= s.low_stock_threshold ? 'border-color:var(--warn)' : ''} aria-label={`${p.name}${title ? ` ${title}` : ''} available`} /></>}
                   </td>
                   <td>
                     {qty === undefined || !canBackorder(p) ? <span class="subtle">—</span> : (
@@ -103,7 +122,25 @@ r.get('/', async (c) => {
       <p class="hint mt-12">Names, prices and photos are edited in <a href="/admin/products">Products</a>.</p>
       <div class="save-bar"><button class="btn btn-primary" type="submit">Save</button></div>
     </form>
-  ));
+    {locations.length > 1 ? (
+      <form class="page" method="post" action="/admin/stock/move" data-nosavebar style="padding-top:0">
+        <div class="card">
+          <h2 class="mb-4">Move units between locations</h2>
+          <p class="muted mt-0">All of the units move, or none if the first location doesn’t hold that many.</p>
+          <div class="field"><label for="mv-key">Item</label>
+            <select id="mv-key" name="key" required>
+              {products.filter((p) => !p.bundle).flatMap((p) => purchaseKeys(p).map((key) => <option value={key}>{p.name}{p.variants.length ? ` — ${p.variants.find((v) => v.key === key)?.title ?? ''}` : ''}</option>))}
+            </select></div>
+          <div class="row3">
+            <div class="field"><label for="mv-from">From</label><select id="mv-from" name="from">{locations.map((l) => <option value={String(l.id)}>{l.name}{l.active ? '' : ' (inactive)'}</option>)}</select></div>
+            <div class="field"><label for="mv-to">To</label><select id="mv-to" name="to">{locations.map((l, i) => <option value={String(l.id)} selected={i === 1}>{l.name}{l.active ? '' : ' (inactive)'}</option>)}</select></div>
+            <div class="field"><label for="mv-units">Units</label><input id="mv-units" type="number" name="units" min="1" max={MAX_LEVEL} required /></div>
+          </div>
+          <button class="btn" type="submit">Move units</button>
+        </div>
+      </form>
+    ) : null}
+  </>));
 });
 
 r.post('/', async (c) => {
@@ -126,19 +163,28 @@ r.post('/', async (c) => {
     dates.push(c.env.DB.prepare('UPDATE stock SET backorder_date = ?1 WHERE slug = ?2').bind(date || null, slug));
     dated.push(`${slug}: ${date ? `backorder, ships by ${date}` : 'backorder off'}`);
   }
+  const locations = await loadLocations(c.env.DB);
   const changes: string[] = [];
   const iso = new Date().toISOString();
   const stmts: D1PreparedStatement[] = [];
   for (const [k, v] of Object.entries(f)) {
-    if (!k.startsWith('qty_')) continue;
+    // The one count of a page opened before the first location was added: not a count at any location.
+    if (!k.startsWith('qty_') || locations.length) continue;
     const slug = k.slice(4);
     const qty = Number(str(v, 10));
     if (!known.has(slug) || !Number.isInteger(qty) || qty < 0 || qty > 100_000 || before[slug] === undefined) continue;
-    if (before[slug] === qty) continue;
-    // Conditional on the value we showed, so a checkout that reserved in the
-    // meantime isn't silently overwritten.
-    stmts.push(c.env.DB.prepare('UPDATE stock SET qty = ?1, updated_at = ?2 WHERE slug = ?3 AND qty = ?4').bind(qty, iso, slug, before[slug]));
-    changes.push(`${slug}: ${before[slug]} → ${qty}`);
+    // Conditional on the value the page showed, so a checkout that reserved since it was opened isn't silently overwritten.
+    const was = /^\d{1,6}$/.test(str(f[`was_qty_${slug}`], 10)) ? Number(str(f[`was_qty_${slug}`], 10)) : before[slug];
+    if (was === qty) continue;
+    stmts.push(c.env.DB.prepare('UPDATE stock SET qty = ?1, updated_at = ?2 WHERE slug = ?3 AND qty = ?4').bind(qty, iso, slug, was));
+    changes.push(`${slug}: ${was} → ${qty}`);
+  }
+  if (locations.length) {
+    const nameOf = new Map(locations.map((l) => [l.id, l.name]));
+    for (const e of levelEdits(f, locations, known)) {
+      stmts.push(setLevel(c.env.DB, e.slug, e.locationId, e.qty, e.was));
+      changes.push(`${e.slug} at ${nameOf.get(e.locationId)}: ${e.was} → ${e.qty}`);
+    }
   }
   const refused = badDates.length ? ` Ship date not saved for ${badDates.join(', ')}: pick today or a later day.` : '';
   if (!stmts.length && !dates.length) { flash(c, refused ? 'err' : 'ok', refused.trim() || 'No changes.'); return c.redirect('/admin/stock', 303); }
@@ -150,6 +196,24 @@ r.post('/', async (c) => {
   const note = filled ? ` ${filled} unit${filled === 1 ? '' : 's'} set aside for waiting backorders.` : '';
   flash(c, missed || refused ? 'err' : 'ok', (missed ? `${missed} row(s) changed by a checkout while you edited — reload and try again.` : `Stock saved (${[...changes, ...dated].join(', ')}).`) + note + refused);
   return c.redirect('/admin/stock', 303);
+});
+
+/** Moves units from one location to another (lib/locations.ts moveStock). */
+r.post('/move', async (c) => {
+  const f = await c.req.parseBody();
+  const back = (tone: 'ok' | 'err', text: string) => { flash(c, tone, text); return c.redirect('/admin/stock', 303); };
+  const locations = await loadLocations(c.env.DB);
+  const at = (k: string) => locations.find((l) => String(l.id) === str(f[k], 10));
+  const from = at('from'), to = at('to');
+  const key = str(f.key, 120);
+  const units = Number(str(f.units, 10));
+  if (!from || !to || from.id === to.id) return back('err', 'Pick two different locations.');
+  if (!Number.isInteger(units) || units < 1 || units > MAX_LEVEL) return back('err', `Units must be a whole number from 1 to ${MAX_LEVEL}.`);
+  if (!(await loadProducts(c.env.DB)).some((p) => !p.bundle && purchaseKeys(p).includes(key))) return back('err', 'Pick an item.');
+  const done = await moveStock(c.env.DB, key, from.id, to.id, units);
+  if (!done) return back('err', `${from.name} doesn’t hold ${units} of ${key}. Nothing was moved.`);
+  await logActivity(c, `stock moved: ${units} × ${key}, ${from.name} → ${to.name}`);
+  return back('ok', `${units} × ${key} moved from ${from.name} to ${to.name}.${done.filled ? ` ${done.filled} unit${done.filled === 1 ? '' : 's'} set aside for waiting backorders.` : ''}`);
 });
 
 export default r;

@@ -11,6 +11,7 @@
  */
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import { htmlCacheBump } from './htmlCacheVersion.ts';
+import { clearLevels } from './locations.ts';
 
 export const MAX_BUNDLE_ITEMS = 20;
 export const MAX_BUNDLE_ITEM_QTY = 100;
@@ -179,6 +180,7 @@ export async function saveBundle(db: D1Database, slug: string, input: readonly {
       ...[...wanted].map(([key, quantity], position) =>
         db.prepare('INSERT INTO bundle_items (bundle_slug, slug, quantity, position) VALUES (?1, ?2, ?3, ?4)').bind(slug, key, quantity, position)),
       db.prepare('UPDATE stock SET qty = 0, updated_at = ?2 WHERE slug = ?1').bind(slug, new Date().toISOString()),
+      clearLevels(db, slug),
       touch,
       htmlCacheBump(db),
     ]);

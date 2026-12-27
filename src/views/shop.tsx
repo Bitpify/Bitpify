@@ -590,7 +590,7 @@ const TipBox: FC<{ t: TipSettings }> = ({ t: tips }) => (
   </fieldset>
 );
 
-export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paymentsReady?: boolean; saveCheckout?: boolean; reminder?: boolean; contact: string; policies?: { path: string; title: string }[]; countries?: { code: string; name: string }[] | null; tips?: TipSettings | null; credit?: number; giftCard?: boolean }> = ({ siteKey, turnstileSkipped, paymentsReady = true, saveCheckout = false, reminder = false, contact, policies = [], countries = null, tips = null, credit = 0, giftCard = false }) => (
+export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paymentsReady?: boolean; saveCheckout?: boolean; reminder?: boolean; contact: string; policies?: { path: string; title: string }[]; countries?: { code: string; name: string }[] | null; tips?: TipSettings | null; credit?: number; giftCard?: boolean; business?: boolean }> = ({ siteKey, turnstileSkipped, paymentsReady = true, saveCheckout = false, reminder = false, contact, policies = [], countries = null, tips = null, credit = 0, giftCard = false, business = false }) => (
   <section class="section" data-page="checkout" data-turnstile={siteKey ? 'on' : turnstileSkipped ? 'skip' : 'off'} data-payments={paymentsReady ? 'on' : 'off'} data-abandoned={saveCheckout ? 'on' : 'off'} data-phone={PHONE_POLICY}>
     <header class="sf-head">
       <p class="kicker">{STORE_NAME}</p>
@@ -636,6 +636,8 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
             <div class="spread" id="tip-row" hidden><span class="muted">{t('Tip')}</span><span id="tip-fiat"></span></div>
             <div class="spread" id="shipping-row" hidden><span class="muted" id="shipping-label">{t('Shipping')}</span><span id="shipping-fiat"></span></div>
             <div class="spread" id="tax-row" hidden><span class="muted" id="tax-label">{t('Includes VAT')}</span><span id="tax-fiat"></span></div>
+            {/* One row per VAT rate, or what reverse charge takes off (shop.js). */}
+            <div id="tax-rows"></div>
             {giftCard ? <div class="spread" id="gift-row" hidden><span class="muted">{t('Gift card')}</span><span id="gift-fiat"></span></div> : null}
             {credit > 0 ? <div class="spread" id="credit-row" hidden><span class="muted">{t('Store credit')}</span><span id="credit-fiat"></span></div> : null}
             {giftCard || credit > 0 ? <div class="spread" id="due-row" hidden><span class="muted">{t('To pay in Bitcoin')}</span><span id="due-fiat"></span></div> : null}
@@ -658,6 +660,16 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
           <Field id="f-email" label={t('Email')} name="email" type="email" auto="email" mode="email" />
           {saveCheckout ? <p class="hint" id="f-email-saved" style="margin-top:-8px">{reminder ? t('We save your cart with this email for 30 days, so you can come back to it, and may send you one reminder.') : t('We save your cart with this email for 30 days, so you can come back to it.')}</p> : null}
           {countries ? <CountrySelect countries={countries} /> : <Field id="f-country" label={t('Country')} name="country" auto="country-name" />}
+          {business ? (
+            <div id="business-box" class="fields">
+              <label class="check"><input type="checkbox" id="f-business" /> {t('Buying for a business')}</label>
+              <div id="business-fields" class="fields" hidden>
+                <Field id="f-company" label={t('Company name')} name="company" auto="organization" />
+                <Field id="f-vat" label={t('VAT number (optional)')} name="vatId" auto="off" optional />
+                <p class="hint" id="vat-note" role="status" style="margin-top:-8px">{t('With its country letters, like DE123456789.')}</p>
+              </div>
+            </div>
+          ) : null}
           {/* Hidden by shop.js when every item is digital: nothing ships, so no address or phone is asked for. */}
           <div id="ship-fields" class="fields">
             {/* The shipping option picks which of these are asked (shop.js): an address, a locker id, or nothing for a pickup. */}

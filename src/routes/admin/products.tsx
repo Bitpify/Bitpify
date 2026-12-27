@@ -42,6 +42,8 @@ const pwywMaxColumn = (t: PwywTerms | null) => (t && t.max < PWYW_HARD_MAX[t.uni
 import { Amount, Icon, PageHeader, ProductBadge } from '../../views/ui';
 import { TranslateButton } from './translations';
 import { render, who, logActivity } from './common';
+import { TaxClassCard } from './taxSetup';
+import { productTaxClass, setProductTaxClass } from '../../lib/taxClasses';
 
 /**
  * Products: name, price, status, photos, description and specs. The slug is
@@ -684,6 +686,7 @@ r.get('/:slug', async (c) => {
   ]);
   if (!p) return c.notFound();
   const locations = await loadLocations(c.env.DB);
+  const taxClass = await productTaxClass(c.env.DB, slug);
   // A card to bundle items only where one is possible: physical, fixed price, no variants or plans, not itself an item.
   const bundleCard = !!p.bundle || (!p.options.length && p.kind === 'physical' && !p.pwyw && !planRows.results.length && !within.length);
   // Every product is read only when there is a picker to fill.
@@ -717,6 +720,7 @@ r.get('/:slug', async (c) => {
           {p.variants.length ? <VariantsCard p={p} stock={allStock} q={(c.req.query('vq') ?? '').slice(0, 100)} page={Number(c.req.query('vpage')) || 1} stockHere={!locations.length} /> : null}
           {bundleCard ? <BundleCard p={p} all={all} available={stock ?? 0} /> : null}
           <PurchaseOptionsCard p={p} plans={planRows.results} />
+          {p.giftCard ? null : <TaxClassCard slug={p.slug} {...taxClass} />}
           <CustomFieldsCard defs={fieldDefs} stored={fieldValues} formId={FORM} />
           <SearchCard p={form} slug={p.slug} />
         </div>
@@ -858,6 +862,16 @@ const PurchaseOptionsCard = ({ p, plans }: { p: Product; plans: (SubPlan & { sub
     ) : <p class="hint">Up to {MAX_PLANS_PER_PRODUCT} plans per product.</p>}
   </section>
 );
+
+r.post('/:slug/tax-class', async (c) => {
+  const slug = c.req.param('slug');
+  const f = await c.req.parseBody();
+  if (await setProductTaxClass(c.env.DB, slug, str(f.tax_class, 40))) {
+    await logActivity(c, `tax class changed: ${slug}`);
+    flash(c, 'ok', 'Tax class saved. It applies to new orders.');
+  } else flash(c, 'err', 'That tax class does not exist any more. Reload the page and pick another.');
+  return c.redirect(`/admin/products/${encodeURIComponent(slug)}`, 303);
+});
 
 r.post('/:slug/plans', async (c) => {
   const p = await getProduct(c.env.DB, c.req.param('slug'));

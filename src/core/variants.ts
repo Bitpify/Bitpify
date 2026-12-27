@@ -70,6 +70,8 @@ export function optionStatements(db: D1Database, slug: string, options: readonly
       db.prepare('DELETE FROM product_variants WHERE product_slug = ?1 AND id IN (SELECT value FROM json_each(?2))').bind(slug, ids),
       // A stock row that orders refer to stays (at 0); otherwise it goes too.
       db.prepare('UPDATE stock SET qty = 0 WHERE slug IN (SELECT value FROM json_each(?1))').bind(keys),
+      // Also at locations that don't sell online, which stock.qty doesn't count (core/locations.ts).
+      db.prepare('UPDATE stock_levels SET qty = 0 WHERE qty > 0 AND slug IN (SELECT value FROM json_each(?1))').bind(keys),
       db.prepare('DELETE FROM stock WHERE slug IN (SELECT value FROM json_each(?1)) AND NOT EXISTS (SELECT 1 FROM order_lines l WHERE l.slug = stock.slug)').bind(keys),
     );
   }
