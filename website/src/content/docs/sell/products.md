@@ -7,6 +7,14 @@ A product is what the shop sells. It has a title, a price, photos, a description
 
 ## Add a product
 
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/product-add-still.webp" />
+<img src="/media/product-add.webp" alt="A product is added with a title, handle, description, photo and price, set to Active and given stock." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Adding a product, then its stock. The pictures use example data.</figcaption>
+</figure>
 1. Go to **Products** and choose **Add product**. The product is saved as a draft unless you set its status to Active.
 2. Enter a **Title**, up to 120 characters.
 3. Enter a **URL handle**. Use lowercase letters, digits and single hyphens, up to 80 characters. The handle cannot be changed later, because stock rows and order lines refer to it.
@@ -19,12 +27,28 @@ A product is what the shop sells. It has a title, a price, photos, a description
 
 ## Pricing fields
 
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/product-price-still.webp" />
+<img src="/media/product-price.webp" alt="A compare-at price is added, and the shop shows the old price struck through." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Showing a sale price. The pictures use example data.</figcaption>
+</figure>
 - **Compare-at price** is the old price. It is shown struck through beside the price, with a Sale badge. It must be higher than the price.
 - **Pay what you want** lets the buyer enter an amount. The price becomes the minimum. The suggested price and the maximum are optional. A pay-what-you-want product has no compare-at price, and it cannot be a bundle.
 - **Cost per item** is what the item costs you. Customers never see it. Only staff with the cost permission can see the field.
 
 ## Variants and options
 
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/product-variants-still.webp" />
+<img src="/media/product-variants.webp" alt="Two options with their values are typed in, and six variants are made from them." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Two options become six variants. The pictures use example data.</figcaption>
+</figure>
 A product can have up to three options, such as Finish or Size, each with up to 100 values, and up to 500 variants. Each variant has its own price, SKU, barcode, photo and stock. The variants table on the product page shows 50 at a time, filters by option value or SKU, and can change the price, compare-at price, SKU or stock of every matching variant at once. Stock is also set on the [Inventory](/sell/inventory/) page.
 
 ## Other fields
@@ -35,14 +59,47 @@ A product can have up to three options, such as Finish or Size, each with up to 
 - **Pre-order** adds a note such as a ship date. The button then says Pre-order. Stock still limits how many can be ordered, unless the item takes backorders.
 - **Search engine listing** sets the page title and meta description. Leave them empty to use the product's own title and description.
 - **Product type**, **Vendor**, **Collections** and **Tags** help you organise products and feed search.
+- **Tax class** gives the product another VAT rate. See [VAT and taxes](/orders/taxes/#reduced-and-zero-rates).
+- **HS code** and **country of origin** are for customs papers. They show once a worldwide carrier is set up. See [Labels and live prices](/orders/labels-and-live-prices/).
+
+## Group products in collections
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/collection-add-still.webp" />
+<img src="/media/collection-add.webp" alt="A collection is given a title, set to Automated with a price condition and saved, and the matching products join it." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>A collection that fills itself. The pictures use example data.</figcaption>
+</figure>
+
+1. Open **Products**, then **Collections**, and choose **Create collection**.
+2. Enter a title.
+3. Choose **Manual** to add products one by one, or **Automated** to set conditions, such as a price below 60. Matching products then join on their own, now and later.
+4. Save.
 
 ## Archive or delete
 
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/product-archive-still.webp" />
+<img src="/media/product-archive.webp" alt="A product is set to Archived, saved, and shown in the Archived list." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Archiving a product. The pictures use example data.</figcaption>
+</figure>
 Only a product that was never ordered can be deleted. Archive any other product instead. An archived product leaves the shop, and old orders keep its name.
 
 ## Import and export
 
-Use **Import** to add or update products from a CSV file. You see a preview before anything is saved. The file must be UTF-8 and up to 1 MB. Use **Export** to get your products in the same format.
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/product-csv-still.webp" />
+<img src="/media/product-csv.webp" alt="The product file is chosen on the Import page and the preview lists what will change." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Changing many products with a file. The pictures use example data.</figcaption>
+</figure>
+Use **Import** to add or update products from a CSV file. You see a preview before anything is saved. The file must be UTF-8 and up to 1 MB. Use **Export** to get your products in the same format. For a file from another shop, see [Move from another shop](/start/move-from-another-shop/).
 
 ## Watch out for
 

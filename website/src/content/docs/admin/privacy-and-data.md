@@ -15,6 +15,14 @@ Your Worker holds the key that opens sealed data, so anyone who controls your Cl
 
 ## When order data is erased
 
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/privacy-settings-still.webp" />
+<img src="/media/privacy-settings.webp" alt="The number of days to keep buyer details after delivery is changed and saved." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Choosing how long details are kept. The pictures use example data.</figcaption>
+</figure>
 An hourly job removes the buyer's details:
 
 | Situation | Erased |
@@ -50,6 +58,14 @@ For an order, the owner can open it and choose **Erase shipping details (privacy
 
 ## Access and activity logs
 
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/data-log-still.webp" />
+<img src="/media/data-log.webp" alt="The data access log and the activity log are opened." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>The two logs. The pictures use example data.</figcaption>
+</figure>
 The **Data access log** under **Settings → Privacy & data** records staff views, edits, exports and erasures of customer data. It also records sign-ins. The **Activity log** lists changes such as products, discounts, shipping and the theme, and only the owner sees it. Both are kept for 12 months.
 
 ## Services that may receive data

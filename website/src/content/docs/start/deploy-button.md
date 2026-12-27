@@ -30,6 +30,14 @@ The new shop is called "My Shop", has no products and uses the currency EUR. To 
 
 ## After the deploy
 
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/create-owner-still.webp" />
+<img src="/media/create-owner.webp" alt="The setup token, a name, an email and a password are entered on the setup page, and the admin opens." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Creating the owner account. The pictures use example data.</figcaption>
+</figure>
 1. Right away, open `https://bitpify.<your-account>.workers.dev/admin/setup`. Enter the setup token, your email and a password of at least 12 characters. The shop saves this address and uses it in links, emails and passkeys.
 2. Add a passkey or an authenticator app. The rest of the admin stays closed until you do.
 3. Delete the `ADMIN_SETUP_TOKEN` secret in the Worker's settings.

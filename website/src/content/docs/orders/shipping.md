@@ -3,11 +3,19 @@ title: Shipping
 description: How to set up shipping zones, rates, pickup and lockers in the Bitpify admin, and how the buyer's rate reaches the invoice.
 ---
 
-Shipping is set up in **Settings**, under **Shipping**. You group countries into zones, and each zone has its own rates. At checkout the buyer picks one rate. That rate fills in the shipping cost on the invoice, and you can still change it for each order.
+Shipping is set up in **Settings**, under **Shipping and delivery**. You group countries into zones, and each zone has its own rates. At checkout the buyer picks one rate. That rate fills in the shipping cost on the invoice, and you can still change it for each order.
 
 ## Set up a zone
 
-1. Open **Settings**, then **Shipping**.
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/shipping-zone-still.webp" />
+<img src="/media/shipping-zone.webp" alt="A zone is named, two countries are ticked, two rates are entered and the zone is saved." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>A zone with a paid rate and a free one. The pictures use example data.</figcaption>
+</figure>
+1. Open **Settings**, then **Shipping and delivery**.
 2. Select **Add zone**.
 3. Give the zone a name. Only you see it.
 4. Choose **Specific countries** and tick the countries, or choose **Rest of the world** for every country that no other zone covers.
@@ -37,7 +45,15 @@ Pickup and locker rates appear only when the buyer picks them, and they are not 
 
 ## Choose your carriers
 
-Under **Settings**, **Shipping**, select **Choose carriers**. They come first when you mark an order shipped. Every other carrier in the built-in list can still be picked there, below yours.
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/carriers-choose-still.webp" />
+<img src="/media/carriers-choose.webp" alt="Carriers are searched and ticked, and they come first in the list on an order." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Picking the carriers you use. The pictures use example data.</figcaption>
+</figure>
+Under **Settings → Shipping and delivery**, select **Choose carriers**. They come first when you mark an order shipped. Every other carrier in the built-in list can still be picked there, below yours.
 
 - Search the built-in list by carrier name or country, and tick the ones you use.
 - Set the **Order** numbers to change the order they appear in.
@@ -53,4 +69,4 @@ Until you save a choice, the shop offers the default list from `store.config.ts`
 - The buyer's rate fills in the invoice, but you can change it for each order before you send the invoice.
 - Tracking numbers are entered by hand when you ship. Live tracking works only for carriers that support it.
 
-Orders that use these rates are described in [Orders](/orders/orders/). Settings for the whole store are in [Settings](/admin/settings/).
+To let a carrier set the price, or to print labels, see [Labels and live prices](/orders/labels-and-live-prices/). Orders that use these rates are described in [Orders](/orders/orders/). Settings for the whole store are in [Settings](/admin/settings/).

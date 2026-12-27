@@ -7,6 +7,14 @@ A discount lowers what a buyer pays. It is either a **code** the buyer types at 
 
 ## Create a discount
 
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/discount-code-still.webp" />
+<img src="/media/discount-code.webp" alt="A code for ten percent off the order is made, with a minimum purchase and one use per customer." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Making a discount code. The pictures use example data.</figcaption>
+</figure>
 1. Go to **Discounts** and choose **Create discount**.
 2. Choose a type:
    - **Amount off products**: a percent or fixed amount off some or all products.
@@ -25,12 +33,28 @@ Discounts show as Active, Scheduled, Expired or Disabled in the list. You can di
 
 ## Decide what combines
 
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/discount-checkout-still.webp" />
+<img src="/media/discount-checkout.webp" alt="A buyer types the code at checkout and the total goes down." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>The code at checkout. The pictures use example data.</figcaption>
+</figure>
 Two discounts apply together only when each one allows the other. Otherwise the buyer gets the set that saves the most. A free shipping discount cannot combine with another free shipping discount. A buyer can enter up to 5 codes on one order.
 
 Automatic discounts take part in the same choice as codes. A code that cannot be used with the discount that saves more is shown with a message. A code that depends on a shipping price waits until the buyer has picked a country.
 
 ## Turn on gift cards
 
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/gift-cards-still.webp" />
+<img src="/media/gift-cards.webp" alt="Gift cards are turned on in Settings, then a gift card product is added." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Turning gift cards on and adding one to sell. The pictures use example data.</figcaption>
+</figure>
 Gift cards are off until you turn them on.
 
 1. Go to **Settings** and choose **Gift cards**.

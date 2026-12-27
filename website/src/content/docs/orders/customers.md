@@ -15,6 +15,14 @@ Each row shows the newsletter status, whether there is an account, the number of
 
 ## Open a customer
 
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/customer-open-still.webp" />
+<img src="/media/customer-open.webp" alt="A customer is opened from the list, and a note and a tag are saved." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>A customer's page. The pictures use example data.</figcaption>
+</figure>
 The customer page shows the amount spent, the paid orders, the average order and the order list. From there you can:
 
 - Save a private **Note** and **Tags**. The customer never sees them.
@@ -39,6 +47,14 @@ Import only people whose data you are allowed to hold. The import is written to 
 
 ## Segments
 
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/customer-segment-still.webp" />
+<img src="/media/customer-segment.webp" alt="A segment of people who bought in the last 90 days is made, and its members are listed." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Making a segment. The pictures use example data.</figcaption>
+</figure>
 **Segments** are saved groups, for example "repeat buyers in the last 90 days". A person must match every filter you fill in. Orders and spending count only paid and shipped orders. You can send an email campaign to a segment. See [Marketing](/store/marketing/).
 
 ## Watch out for

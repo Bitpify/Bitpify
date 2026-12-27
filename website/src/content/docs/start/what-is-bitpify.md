@@ -9,7 +9,8 @@ Buyers pay on-chain to your own BTCPay Server or Bitpify Payments. Payments go t
 
 ## What you can sell
 
-- Physical products with variants, photos, collections and stock.
+- Physical products with variants, photos, collections and stock, in one place or several.
+- Face to face, with a [till](/sell/point-of-sale/) on a phone or tablet.
 - Bundles, quantity price breaks and wholesale prices.
 - Subscriptions, digital downloads and license keys.
 - Gift cards, once you turn them on.

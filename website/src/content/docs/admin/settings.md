@@ -7,6 +7,14 @@ Open **Settings** in the admin menu. You see only the pages you are allowed to o
 
 ## Change a setting
 
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/store-details-still.webp" />
+<img src="/media/store-details.webp" alt="The contact email, the description and the time zone are filled in and saved." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Changing the store details. The pictures use example data.</figcaption>
+</figure>
 1. Open **Settings** and choose a page.
 2. Edit the fields.
 3. Choose the page's save button.
@@ -19,9 +27,10 @@ Keys, the email sender and the payment connection also ask for your password.
 |---|---|---|
 | Store details | Store name, contact email, search description, time zone, low-stock alert | Settings |
 | Order limits | Items per order, unpaid orders per email, orders per IP per hour | Settings |
-| Shipping and delivery | Zones, rates and carriers | Shipping |
-| Locations | Where you keep stock, which places sell online and where they ship | Settings |
-| Taxes and duties | VAT mode and rates | Settings |
+| Shipping and delivery | [Zones, rates and carriers](/orders/shipping/), and [labels](/orders/labels-and-live-prices/) | Shipping |
+| Locations | [Where you keep stock](/sell/locations/), which places sell online and where they ship | Settings |
+| Taxes and duties | [VAT, reduced rates, business buyers and the tax report](/orders/taxes/) | Settings |
+| Point of sale | [The till for a counter or market stall](/sell/point-of-sale/) | Settings |
 | Payments | [Payment app and terms](/orders/payments/) | Owner saves |
 | Checkout | Abandoned checkouts, phone number, tips, optional checkbox, "Why shop with us" points | Settings |
 | Product reviews | Show reviews and send review requests | Settings |
@@ -41,7 +50,15 @@ Keys, the email sender and the payment connection also ask for your password.
 
 ## Off until you turn it on
 
-Store credit, gift cards, product reviews, tips and API access start off. Abandoned checkouts start **on**: once a shopper types an email at checkout, the cart is saved. Untick **Save checkouts that aren't completed** under **Checkout** to stop this.
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/reviews-on-still.webp" />
+<img src="/media/reviews-on.webp" alt="Product reviews are turned on and the days before asking are set." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Turning product reviews on. The pictures use example data.</figcaption>
+</figure>
+Point of sale, business buyers, carrier labels, store credit, gift cards, product reviews, tips and API access start off. Abandoned checkouts start **on**: once a shopper types an email at checkout, the cart is saved. Untick **Save checkouts that aren't completed** under **Checkout** to stop this.
 
 ## Order limits
 

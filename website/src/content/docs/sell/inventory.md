@@ -17,7 +17,15 @@ Stock never goes below zero. An order cannot take more units than are available,
 
 ## Set stock
 
-1. Go to **Inventory** in the admin.
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/stock-set-still.webp" />
+<img src="/media/stock-set.webp" alt="The available numbers of two products are changed and saved." width="1200" height="798" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Setting stock. The pictures use example data.</figcaption>
+</figure>
+1. In the admin, open **Products**, then **Inventory**.
 2. Find the product, or the variant row under it. Variants show their SKU.
 3. Change the **Available** number.
 4. Choose **Save**.
@@ -28,6 +36,14 @@ If a checkout reserves units while you are editing, that row is not saved. The p
 
 ## Backorders
 
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/backorder-still.webp" />
+<img src="/media/backorder.webp" alt="A ship date is set for a product with no stock, and the shop shows the date to buyers." width="1200" height="798" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Taking orders for an item that ships later. The pictures use example data.</figcaption>
+</figure>
 A backorder lets buyers keep ordering an item after its stock runs out, until the ship date you set.
 
 1. On **Inventory**, find a physical product or variant. Products that are digital, gift cards or bundles do not show the date field.
@@ -38,19 +54,7 @@ Buyers see the ship date before they order. New stock goes first to waiting back
 
 ## Stock in several locations
 
-Your shop keeps one count per item until you add a location. Add locations when you store items in more than one place.
-
-1. Go to **Settings**, then **Locations**, and choose **Add location**. The first location takes over all the stock you have now.
-2. Give it a name and a country. Leave **Active** and **Sells online** ticked if buyers can order from it.
-3. Under **Ships to**, keep **Everywhere** or pick the countries it can ship to.
-4. Add your other locations. Use the arrows to set the order they are used in.
-5. On **Inventory**, set the count at each location. To move units, use **Move units between locations** at the bottom of the page.
-
-Buyers can order what active locations that sell online hold. At checkout, an item is refused if no location that ships to the buyer's country has enough of it.
-
-An order ships from the first location that holds everything in it. If none does, it is split. The order page and the packing slip show where to pick each line. If an order is cancelled, expires or is returned to stock, its units go back to the location they came from.
-
-You can't delete a location. Move its units away and untick **Active**.
+Your shop keeps one count per item until you add a location. If you store items in more than one place, see [Stock in several locations](/sell/locations/).
 
 ## Unpaid order requests
 
