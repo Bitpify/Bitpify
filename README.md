@@ -110,8 +110,8 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 
 | | |
 |---|---|
-| **Catalog** | Up to 3 options per product, each variant with its own price, stock, SKU and photo. Digital downloads and licence keys. Collections by hand or by rule. [Custom fields](docs/selling.md#custom-fields). CSV import and export. |
-| **Stock** | Held while an invoice is open and never below zero. [Bundles](docs/selling.md#bundles) share their items' stock. [Backorders](docs/selling.md#backorders) with a ship date, and pre-order notes. |
+| **Catalog** | Up to 3 options per product, up to 500 variants, each with its own price, stock, SKU and photo. Digital downloads and licence keys. Collections by hand or by rule. [Custom fields](docs/selling.md#custom-fields). CSV import and export, and an [importer](docs/importing.md) for products, images, customers and redirects from another shop. |
+| **Stock** | Held while an invoice is open and never below zero. [Bundles](docs/selling.md#bundles) share their items' stock. [Backorders](docs/selling.md#backorders) with a ship date, and pre-order notes. [Several locations](docs/settings.md), each with its own count and the countries it ships to. |
 | **Prices** | BTC first with your currency underneath, or fixed BTC prices. Pay what you want, compare-at price, cost per item. [Price breaks and wholesale](docs/selling.md#price-rules) for everyone or a customer segment. |
 | **Discounts and balances** | Codes and automatic discounts: amount off, buy X get Y, free shipping, and [combinations you allow](docs/selling.md#combining-discounts). [Store credit and gift cards](docs/selling.md#store-credit-and-gift-cards). Subscribe and save, one Bitcoin invoice per renewal. |
 
@@ -122,7 +122,8 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 | **Payments** | On-chain to your Bitpify Payments or BTCPay Server. Underpaid, overpaid, paid twice or late each have a one-click fix. Refunds from the order page (BTCPay), or from your own wallet (Bitpify Payments). |
 | **Orders** | Tags, saved views, bulk actions, draft orders, partial shipments, packing slips and invoices. [Change a paid order](docs/selling.md#changing-a-paid-order) before it ships. |
 | **Returns** | Returns with restock and refund, and [exchanges](docs/selling.md#exchanges) that invoice the difference for a dearer item. |
-| **Shipping and taxes** | Zones with flat, free-over and weight-based rates, pickup and parcel lockers. Live tracking for Nova Poshta, DHL, InPost and Ukrposhta. VAT per country. |
+| **Shipping and taxes** | Zones with flat, free-over and weight-based rates, pickup and parcel lockers. Live tracking for Nova Poshta, DHL, InPost and Ukrposhta. [Labels and live prices](docs/carriers.md) (beta) with Nova Poshta and InPost, on your own account. VAT per country with reduced rates, EU reverse charge with VIES checks, and a VAT report. |
+| **Point of sale** | [A till](docs/point-of-sale.md) for a phone or tablet at a counter, paid in Bitcoin by QR code, with a cashier-only permission. |
 
 ### Reach buyers
 
@@ -140,7 +141,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 |---|---|
 | **Accounts** | Password or emailed code with optional two-step; order history, returns, saved addresses; shoppers can download or delete their data. |
 | **Privacy and security** | Buyer details sealed and erased on schedule, a strict content security policy, passkeys, breach-checked passwords, order limits. [More](#security-and-privacy). |
-| **Team and operations** | Staff access per area, owner-only refunds and activity log, cookie-free analytics, signed webhooks, order alerts by email (with optional ntfy and Telegram). |
+| **Team and operations** | Staff access per area, owner-only refunds and activity log, cookie-free analytics, reports by product, variant, country, discount and channel with CSV and a scheduled email, signed webhooks, order alerts by email (with optional ntfy and Telegram). |
 | **Your own programs** | Optional [admin API](docs/api.md) with scoped tokens that expire. |
 
 ## Screenshots
@@ -434,6 +435,9 @@ Route only `/admin*`, `/account*` and `/api/cms/*` to the Worker. Your checkout 
 | `403 turnstile_failed` | The bot check failed |
 | `409 out_of_stock` + `slug` | Not enough stock; nothing was reserved |
 | `409 backorder_changed` + `slug`, `stock`, `backorder` | Part of the order would be [backordered](docs/selling.md#backorders) and `lines[].backorder` did not carry that date; show `backorder` to the buyer and send it again. Nothing was reserved |
+| `409 not_shippable` + `slug` | The item is in stock, but at no location that ships to this country |
+| `409 shipping_changed` + `shippingRate`, `shippingCents` | The rate's price comes from a carrier and `shippingCents` was missing or is no longer right; show the new price and send again |
+| `409 vat_changed` + `why` | The page showed the total without VAT, but VAT is due; show the new total and send again |
 | `429 too_many_open_orders` | This email already has the maximum number of unpaid orders |
 | `429 rate_limited` | This IP placed the maximum number of orders in the last hour |
 | `503 not_configured` | The encryption keys, Turnstile or the database aren't set up |
@@ -497,7 +501,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0070_bundles)
+migrations/          D1 schema (0001_shop … 0078_point_of_sale)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules
@@ -509,14 +513,14 @@ docs/                threat model, settings map, managed hosting, admin design r
 
 **1.6.0** is the current release. What each version added is in [CHANGELOG.md](CHANGELOG.md).
 
-**Next**
+**Next version** (on `main`, not released yet)
 
-- [ ] Stock in several locations
-- [ ] Shipping labels and live carrier rates
-- [ ] Deeper taxes, including VAT reverse charge for businesses
-- [ ] Deeper reports, and more than 100 variants per product
-- [ ] Point of sale
-- [ ] An importer for products, customers and redirects from another shop
+- [x] Stock in several locations
+- [x] Shipping labels and live carrier rates (beta: Nova Poshta and InPost)
+- [x] Deeper taxes, including VAT reverse charge for businesses
+- [x] Deeper reports, and up to 500 variants per product
+- [x] Point of sale
+- [x] An importer for products, customers and redirects from another shop
 
 **Also planned**
 
@@ -543,7 +547,8 @@ docs/                threat model, settings map, managed hosting, admin design r
 - **Webhooks are at-least-once.** A receiver can see an event twice; every delivery carries a unique `Bitpify-Delivery` id and the event `id` in the body, so de-duplicate on those.
 - **Resized photos need the optional Images binding.** Without it the original upload is served (up to 8 MB per photo).
 - **Live parcel tracking covers four carriers.** Nova Poshta, DHL, InPost and Ukrposhta. For every other carrier the admin keeps the tracking number and a link, and you mark delivery yourself. DHL's free key allows 250 lookups a day; Ukrposhta needs the status-tracking bearer from a Ukrposhta contract.
-- **Simple VAT.** One rate per country, inside the listed prices or added at checkout (Settings → Taxes and duties). Product tax classes, reverse charge and US-style sales tax by state are not modelled yet.
+- **VAT, not every tax.** A standard rate and tax classes per country, inside the listed prices or added at checkout, and reverse charge for EU businesses (Settings → Taxes and duties). Northern Ireland (XI) numbers and US-style sales tax by state are not modelled. None of it is tax advice.
+- **Live carrier prices need the carrier's currency.** Hryvnia for Nova Poshta, zloty for InPost. In any other currency your own price is used; labels work in every currency.
 - **Weights are per product, not per variant.** Weight-based shipping rates see the product's grams.
 - **Analytics count a visitor once per day.** A visitor is a hash with a salt that is deleted the next day, so a returning visitor counts again, and one person on two devices counts twice. That is the price of no cookies and no stored IP addresses.
 - **Stock from an expired or invalid invoice is released after a grace period** (`payment.expiryGraceMinutes`, default 60). A payment after that is flagged, not marked paid. Set `payment.expiryStock` to `hold` to keep the stock until you decide.
