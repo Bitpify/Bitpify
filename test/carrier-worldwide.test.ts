@@ -21,6 +21,7 @@ import { setProductCustoms } from "../src/lib/parcels/customs.ts";
 import { keptFile, LABEL_FILE_DAYS, pruneLabelFiles, toBase64 } from "../src/lib/parcels/files.ts";
 import { buyLabel, cancelLabel, dropLabel, labelFile, labelOf, labelReference, labelsOf, recoverLabel, type NewLabel } from "../src/lib/parcels/labels.ts";
 import { withLiveRates, type LiveQuestion } from "../src/lib/parcels/rates.ts";
+import { plainText } from "../src/lib/parcels/fedex.ts";
 import { fitLines, forgetTokens, shipDay } from "../src/lib/parcels/rest.ts";
 import { CARRIER_DEFAULTS, parseCarrierSettings, type CarrierSettings } from "../src/lib/parcels/settings.ts";
 import type { CarrierCtx, LabelTo } from "../src/lib/parcels/types.ts";
@@ -79,7 +80,7 @@ before(async () => {
 let n = 0;
 beforeEach(async () => {
   calls = []; sent = []; on = {}; forgetTokens();
-  upsAnswers(); dhlAnswers();
+  upsAnswers(); dhlAnswers(); fedexAnswers();
   await db.prepare("DELETE FROM carrier_quotes").run();
   await setProductCustoms(db as never, ITEM, "7106.92", "UA");
   globalThis.fetch = (async (input: any, init?: any) => { if (String(input).startsWith("https://api.resend.com/")) { sent.push(JSON.parse(String(init.body))); return new Response("{}"); } return realFetch(input, init); }) as typeof fetch;
@@ -95,7 +96,7 @@ async function paid(quantity = 1, country = "Germany") {
   return id;
 }
 const to: LabelTo = { name: NAME, phone: PHONE, email: EMAIL, street: STREET, line2: "", building: "", flat: "", city: "Berlin", region: "", postalCode: "10115", point: "" };
-const SERVICE: Record<string, string> = { ups: "65", dhl_express: "worldwide" };
+const SERVICE: Record<string, string> = { ups: "65", dhl_express: "worldwide", fedex: "FEDEX_INTERNATIONAL_PRIORITY" };
 const buy = async (id: string, carrier: string, over: Partial<NewLabel> = {}, c = ctx()) => buyLabel(c, DEFAULT_SETTINGS, {
   order: (await getOrder(db as never, id))!, formKey: crypto.randomUUID(), carrier, want: null, notify: true, by: "Staff",
   request: { service: SERVICE[carrier], parcel: { weightG: 700, lengthCm: 20, widthCm: 15, heightCm: 8 }, to, valueCents: 0, description: "Collectibles" }, ...over,
@@ -328,6 +329,67 @@ test("a carrier that gives its file once: found again after a lost answer, the l
   assert.ok((await dropLabel(db as never, id, l.id, "Staff")).ok);
   on = {}; dhlAnswers();
   assert.ok((await buy(id, "dhl_express")).ok);
+});
+
+// ── FedEx ──────────────────────────────────────────────────────────────────
+let fedexNo = 0;
+const FX = { token: "POST /oauth/token", rate: "POST /rate/v1/rates/quotes", ship: "POST /ship/v1/shipments", cancel: "PUT /ship/v1/shipments/cancel" };
+function fedexAnswers() {
+  on[FX.token] = () => Response.json({ access_token: "fedex-access-token-1", token_type: "bearer", expires_in: 3599 });
+  on[FX.rate] = () => Response.json({ output: { rateReplyDetails: [{ serviceType: "FEDEX_INTERNATIONAL_PRIORITY", ratedShipmentDetails: [
+    { rateType: "LIST", totalNetCharge: 10, currency: CURRENCY }, { rateType: "ACCOUNT", totalNetCharge: 999, currency: "XTS" }, { rateType: "PREFERRED_CURRENCY", totalNetCharge: { amount: 55.5, currency: CURRENCY } },
+  ] }] } });
+  on[FX.ship] = (c) => { const t = String(794900000000 + ++fedexNo); return Response.json({ output: { transactionShipments: [{ masterTrackingNumber: t, pieceResponses: [{ trackingNumber: t, netChargeAmount: 21.45, packageDocuments: [{ contentType: "LABEL", docType: "PDF", encodedLabel: b64(PDF) }] }], shipmentDocuments: c.body.requestedShipment.customsClearanceDetail ? [{ contentType: "COMMERCIAL_INVOICE", docType: "PDF", encodedLabel: b64(INVOICE) }] : [] }] } }); };
+  on[FX.cancel] = () => Response.json({ output: { cancelledShipment: true } });
+}
+
+test("FedEx price: the account's own rate in the shop's currency, never the list price", async () => {
+  assert.equal(await ask(3), 5650);
+  const b = made(FX.rate)[0].body;
+  assert.deepEqual([b.accountNumber.value, b.requestedShipment.preferredCurrency, b.requestedShipment.serviceType], ["123456789", CURRENCY, "FEDEX_INTERNATIONAL_PRIORITY"]);
+  assert.deepEqual(b.requestedShipment.recipient.address, { city: "Berlin", postalCode: "10115", countryCode: "DE", residential: true });
+  assert.equal(new URLSearchParams(made(FX.token)[0].body).get("client_secret"), "fedex-secret-value");
+  on[FX.rate] = () => Response.json({ output: { rateReplyDetails: [{ serviceType: "FEDEX_INTERNATIONAL_PRIORITY", ratedShipmentDetails: [{ rateType: "LIST", totalNetCharge: 10, currency: CURRENCY }] }] } });
+  assert.equal(await ask(3, base, { postalCode: "80331" }), FALLBACK);
+  // FedEx writes some currencies its own way.
+  on[FX.rate] = () => Response.json({ output: { rateReplyDetails: [{ serviceType: "FEDEX_INTERNATIONAL_PRIORITY", ratedShipmentDetails: [{ rateType: "ACCOUNT", totalNetCharge: 10, currency: "UKL" }] }] } });
+  assert.equal(await ask(3, base, { postalCode: "50667", currency: "GBP" }), 1100);
+  assert.deepEqual([made(FX.rate).at(-1)!.body.requestedShipment.preferredCurrency, made(FX.rate).at(-1)!.body.requestedShipment.customsClearanceDetail.commodities[0].customsValue.currency], ["GBP", "UKL"]);
+});
+
+test("FedEx label: plain letters, customs lines, duties billed to the shop, cancelled with the sender's country", async () => {
+  assert.deepEqual([plainText("Łódź, Straße Ærø"), plainText("Київ")], ["Lodz, Strasse AEro", null]);
+  const id = await paid(2);
+  const request = { service: "FEDEX_INTERNATIONAL_PRIORITY", parcel: { weightG: 700, lengthCm: 20, widthCm: 15, heightCm: 8 }, valueCents: 0, description: "" };
+  const cyr = await buy(id, "fedex", { request: { ...request, to: { ...to, city: "Берлін" } } });
+  assert.ok(!cyr.ok && /Latin letters/.test(cyr.message));
+  assert.equal(calls.length, 0);
+  const r = await buy(id, "fedex", { request: { ...request, to: { ...to, name: "Jörg Müller" } }, customs: { reason: "sale", dutiesBy: "buyer", lines: { [ITEM]: { description: "Silver bar", unitCents: 4200 } } } });
+  assert.ok(r.ok, r.message);
+  const s = made(FX.ship)[0].body.requestedShipment;
+  assert.equal(s.recipients[0].contact.personName, "Jorg Muller");
+  assert.deepEqual([s.customsClearanceDetail.dutiesPayment.paymentType, s.customsClearanceDetail.commercialInvoice.termsOfSale, s.customsClearanceDetail.commodities[0].harmonizedCode, s.customsClearanceDetail.commodities[0].customsValue.amount, s.customsClearanceDetail.totalCustomsValue.amount], ["SENDER", "DDP", "710692", 84, 84]);
+  const l = (await labelsOf(db as never, id))[0];
+  assert.equal(s.requestedPackageLineItems[0].customerReferences[0].value, labelReference(id, l.id));
+  assert.deepEqual([(await labelFile(ctx(), l)).bytes, (await labelFile(ctx(), l, "invoice")).bytes], [PDF, INVOICE]);
+  on[FX.cancel] = () => Response.json({ output: { cancelledShipment: false } });
+  assert.equal((await cancelLabel(ctx(), id, l.id, "Staff")).ok, false);
+  assert.equal(await status(id), "shipped");
+  fedexAnswers();
+  assert.ok((await cancelLabel(ctx(), id, l.id, "Staff")).ok);
+  assert.deepEqual(made(FX.cancel).at(-1)!.body, { accountNumber: { value: "123456789" }, senderCountryCode: "UA", deletionControl: "DELETE_ALL_PACKAGES", trackingNumber: l.tracking_number });
+  assert.equal(await status(id), "paid");
+});
+
+test("FedEx: an answer without its label file doesn't ship the order", async () => {
+  const id = await paid();
+  on[FX.ship] = () => Response.json({ output: { transactionShipments: [{ masterTrackingNumber: "794911111111", pieceResponses: [{}] }] } });
+  const r = await buy(id, "fedex");
+  assert.ok(!r.ok && /its file is lost/.test(r.message), r.message);
+  assert.equal(await status(id), "paid");
+  const [l] = await labelsOf(db as never, id);
+  assert.ok((await cancelLabel(ctx(), id, l.id, "Staff")).ok);
+  assert.ok(!(await everything()).includes("fedex-access-token"));
 });
 
 // ── Shared pieces ──────────────────────────────────────────────────────────

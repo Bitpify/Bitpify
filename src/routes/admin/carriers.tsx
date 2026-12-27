@@ -84,6 +84,10 @@ r.get('/', (c) => {
           <Text id="from_state" label="State or province code" value={s.sender.state} max={2} hint="Two letters. Only for the US, Canada and Puerto Rico." />
         </div>
       </div>
+      <WorldCard id="fedex" name="FedEx" about="Parcels from your address to any country FedEx serves. Import duties are billed to your FedEx account." s={s.fedex} keys={keyLine(!!c.env.FEDEX_CLIENT_ID && !!c.env.FEDEX_CLIENT_SECRET, 'The FedEx API key and secret key')} account="Account number (9 digits)">
+        <div class="field"><label for="fedex_handover">You hand parcels over</label><select id="fedex_handover" name="fedex_handover"><option value="dropoff" selected={s.fedex.handover === 'dropoff'}>At a FedEx location</option><option value="pickup" selected={s.fedex.handover === 'pickup'}>To the courier of your regular pickup</option></select></div>
+        <FormatField id="fedex" value={s.fedex.format} />
+      </WorldCard>
       <WorldCard id="ups" name="UPS" about="Parcels from your address to any country UPS serves." s={s.ups} keys={keyLine(!!c.env.UPS_CLIENT_ID && !!c.env.UPS_CLIENT_SECRET, 'The UPS client id and secret')} account="Account number (6 characters)" />
       <WorldCard id="dhl_express" name="DHL Express" about="Express parcels from your address to any country. Labels can't be cancelled here: DHL Express offers no way to." s={s.dhlExpress} keys={keyLine(!!c.env.DHL_EXPRESS_USER && !!c.env.DHL_EXPRESS_PASSWORD, 'The DHL Express user name and password')} account="Account number"><FormatField id="dhl_express" value={s.dhlExpress.format} /></WorldCard>
       <div class="card">
@@ -176,7 +180,8 @@ r.post('/', async (c) => {
   const ups: CarrierSettings['ups'] = world('ups');
   const format = (id: string) => (f[`${id}_format`] === 'a4' ? 'a4' as const : 'label' as const);
   const dhlExpress: CarrierSettings['dhlExpress'] = { ...world('dhl_express'), format: format('dhl_express') };
-  const next: CarrierSettings = { ...was, sender, parcel, ups, dhlExpress, novaPoshta, inpost };
+  const fedex: CarrierSettings['fedex'] = { ...world('fedex'), handover: f.fedex_handover === 'pickup' ? 'pickup' : 'dropoff', format: format('fedex') };
+  const next: CarrierSettings = { sender, parcel, fedex, ups, dhlExpress, novaPoshta, inpost };
   if (WORLDWIDE.some((x) => next[KEY[x.id]].enabled)) {
     if (sender.email && !isEmail(sender.email)) return no('The sender’s email doesn’t look right.');
     const lack = senderMissing(sender);
