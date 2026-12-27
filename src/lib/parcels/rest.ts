@@ -14,7 +14,7 @@ import { CarrierRefused, CarrierUnsure, type LabelTo } from './types';
 /** The reasons a carrier gave, from its own error format. */
 export type Why = (j: any) => (string | undefined)[];
 
-const reason = (bytes: Uint8Array, why: Why) => { try { return carrierText(why(JSON.parse(new TextDecoder().decode(bytes))).filter(Boolean).join('; '), 240); } catch { return ''; } };
+const reason = (bytes: Uint8Array, why: Why) => { try { return carrierText(why(JSON.parse(new TextDecoder().decode(bytes))).filter(Boolean).join('; '), 130); } catch { return ''; } };
 
 export interface Ask { name: string; fetchImpl: typeof fetch; url: string; init: RequestInit; ms: number; why: Why }
 

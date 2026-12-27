@@ -152,7 +152,7 @@ async function worldForm(c: Context<AppEnv>, o: OrderView, api: CarrierApi) {
           {field('city', 'City', o.buyer_city ?? '', 35)}
           {field('postcode', 'Postal code', o.buyer_postal_code ?? '', 10, { required: false, hint: 'Leave empty only where there are none.' })}
           {needsState(country) ? field('region', 'State or province code', '', 2, { hint: 'Two letters, like CA.' }) : null}
-          {field('email', 'Email (optional)', o.buyer_email, 80, { type: 'email', required: false, hint: `${api.name} may write to it about the delivery and import charges.` })}
+          {field('email', 'Email (optional)', o.buyer_email, 80, { type: 'email', required: false, hint: `Passed on to ${api.name} for the delivery.` })}
         </div>
       </div>
       <div class="card">
@@ -180,7 +180,7 @@ async function worldForm(c: Context<AppEnv>, o: OrderView, api: CarrierApi) {
       {papers ? (
         <div class="card">
           <h2 class="mb-4">Customs</h2>
-          <p class="muted mt-0">This parcel crosses a customs border. {api.name} returns a commercial invoice made from this: print it, sign it and hand it over with the parcel. It is not sent to customs electronically.</p>
+          <p class="muted mt-0">This parcel crosses a customs border. {api.name} returns a commercial invoice made from this: print it, sign it and hand it over with the parcel. The shop doesn't use {api.name}'s paperless customs service.</p>
           <input type="hidden" name="customs" value="1" />
           {lines.map((l, i) => {
             if (left[l.slug] <= 0) return null;

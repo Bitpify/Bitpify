@@ -74,13 +74,13 @@ export async function buildCustoms(db: D1Database, q: { order: OrderView; lines:
     const slug = splitKey(p.slug).slug;
     const c = known.get(slug);
     const lack = [c?.hsCode ? '' : 'its HS code', c?.origin ? '' : 'its country of origin'].filter(Boolean);
-    if (lack.length) { missing.push(`“${l.name}”: ${lack.join(' and ')}`); continue; }
+    if (lack.length) { missing.push(`“${l.name.slice(0, 50)}”: ${lack.join(' and ')}`); continue; }
     const typed = q.input.lines[p.slug];
     const unitCents = typed?.unitCents ?? values[p.slug];
     if (!(unitCents > 0)) return { ok: false, error: `Customs needs the value of one “${l.name}”, also for a gift. Enter it on the label form.` };
     lines.push({ description: (typed?.description || l.name).trim(), quantity: p.quantity, unitCents, weightG: l.weightG || q.itemWeightG, hsCode: c!.hsCode, origin: c!.origin, part: (l.sku || slug).slice(0, 35) });
   }
-  if (missing.length) return { ok: false, error: `This parcel crosses a customs border. Fill in under Products, in the Customs card: ${missing.slice(0, 5).join('; ')}${missing.length > 5 ? `; and ${missing.length - 5} more` : ''}. No label was asked for.` };
+  if (missing.length) return { ok: false, error: `No label was made. Customs needs, in the product’s Customs card: ${missing.slice(0, 2).map((m) => m.slice(0, 100)).join('; ')}${missing.length > 2 ? `; and ${missing.length - 2} more products` : ''}.` };
   // The contents can't weigh more than the parcel.
   const total = lines.reduce((a, l) => a + l.weightG * l.quantity, 0);
   if (total > q.parcelWeightG) for (const l of lines) l.weightG = Math.max(1, Math.floor((l.weightG * q.parcelWeightG) / total));

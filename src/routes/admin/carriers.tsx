@@ -10,7 +10,7 @@ import { COUNTRIES, countryCode } from '../../core/countries';
 import { CARRIER_APIS } from '../../lib/parcels';
 import { plPhone, plPostcode } from '../../lib/parcels/inpost';
 import { lookUpSender, uaPhone } from '../../lib/parcels/novaposhta';
-import { senderMissing } from '../../lib/parcels/rest';
+import { needsState, senderMissing } from '../../lib/parcels/rest';
 import { inParcelRange, PARCEL_RANGES, parseCarrierSettings, type CarrierSettings } from '../../lib/parcels/settings';
 import { isOwner } from '../../lib/permissions';
 import { saveSettings } from '../../lib/settings';
@@ -176,6 +176,7 @@ r.post('/', async (c) => {
     company: one('from_company', 35), name: one('from_name', 35), phone: one('from_phone', 20), email: one('from_email', 50), line1: one('from_line1', 35), line2: one('from_line2', 35),
     city: one('from_city', 30), state: one('from_state', 2).toUpperCase(), postalCode: one('from_post', 9).toUpperCase(), country: one('from_country', 2) ? countryCode(one('from_country', 2)) ?? '' : '',
   };
+  if (!needsState(sender.country)) sender.state = '';
   const world = (id: string) => ({ enabled: f[`${id}_enabled`] === '1', test: f[`${id}_test`] === '1', account: one(`${id}_account`, 12).replace(/[\s-]/g, '').toUpperCase() });
   const ups: CarrierSettings['ups'] = world('ups');
   const format = (id: string) => (f[`${id}_format`] === 'a4' ? 'a4' as const : 'label' as const);

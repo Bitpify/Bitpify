@@ -10,6 +10,7 @@ import { newMiniflare } from "./miniflare.ts";
 import { applyMigrations } from "./sql.ts";
 import { b64url } from "../src/core/seal.ts";
 import { CURRENCY, getProducts, seedCatalog } from "../src/core/catalog.ts";
+import { placeOrder } from "../src/core/placeOrder.ts";
 import { listShipments } from "../src/core/shipments.ts";
 import { loadZones } from "../src/core/shipping.ts";
 import { createOrderId, ensureStockRows, reserveOrder } from "../src/core/stock.ts";
@@ -390,6 +391,23 @@ test("FedEx: an answer without its label file doesn't ship the order", async () 
   const [l] = await labelsOf(db as never, id);
   assert.ok((await cancelLabel(ctx(), id, l.id, "Staff")).ok);
   assert.ok(!(await everything()).includes("fedex-access-token"));
+});
+
+test("checkout: preview and order ask the same question, postal code included", async () => {
+  const shown = await ask(1);
+  await db.prepare("INSERT OR REPLACE INTO cms_settings (key, value) VALUES ('carrier_settings', ?1)").bind(JSON.stringify(base)).run();
+  const before = made(UPS.rate).length;
+  const res = await placeOrder({
+    request: new Request("http://shop.test/api/orders", { method: "POST", headers: { Origin: "http://shop.test", "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.9" }, body: JSON.stringify({
+      lines: [{ slug: ITEM, qty: 1 }], acks: { payInvoicedAmount: true, readPayPage: true }, turnstileToken: "", website: "", shippingRate: 1, shippingCents: shown,
+      buyer: { name: NAME, email: EMAIL, country: "Germany", address: STREET, city: "Berlin", postalCode: "10115", phone: PHONE },
+    }) }),
+    env: env() as never, skipTurnstile: true, ipLimitPerHour: 1000, autoInvoice: false, fetchImpl: fake,
+  });
+  const r = { status: res.status, body: (await res.json()) as any };
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(made(UPS.rate).length, before, "answered from the kept price");
+  assert.equal((await db.prepare("SELECT shipping_quote_cents AS c FROM orders WHERE id = ?1").bind(r.body.orderId).first<{ c: number }>())!.c, shown);
 });
 
 // ── Shared pieces ──────────────────────────────────────────────────────────
