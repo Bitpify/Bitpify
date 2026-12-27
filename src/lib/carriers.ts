@@ -11,6 +11,10 @@
  * talks only to its carrier's fixed https endpoint.
  */
 import type { Env } from '../types';
+import { dhlExpressCall } from './parcels/dhlexpress';
+import { fedexCall } from './parcels/fedex';
+import { CarrierNotFound } from './parcels/rest';
+import { upsCall } from './parcels/ups';
 import { NP_DELIVERED, NP_ENDPOINT, NP_RETURNED, npTrack } from './novaposhta';
 
 export interface TrackResult {
@@ -43,6 +47,12 @@ export interface Provider {
 const HOUR = 3600_000;
 const words = (s: string) => { const t = s.replace(/[_-]+/g, ' ').trim(); return t ? t[0].toUpperCase() + t.slice(1) : ''; };
 const clean = (s: unknown, max = 160) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
+
+/** The buyer's order page can wait for this. */
+const ASK_MS = 8000;
+const TRACKING_NUMBER = /^[A-Za-z0-9]{8,40}$/;
+/** The answer, or null for a number the carrier doesn't know (yet). */
+const known = (p: Promise<any>) => p.catch((e) => { if (e instanceof CarrierNotFound) return null; throw e; });
 
 // ── Nova Poshta ─────────────────────────────────────────────────────────
 const novaPoshta: Provider = {
@@ -81,6 +91,70 @@ const dhl: Provider = {
         delivered: code === 'delivered', returned: false,
         scheduled: sh.estimatedTimeOfDelivery ? clean(sh.estimatedTimeOfDelivery, 10) : undefined,
       });
+    }
+    return out;
+  },
+};
+
+// ── DHL Express (MyDHL API, else the DHL key above) ─────────────────────
+// GET /tracking?shipmentTrackingNumber=…: the last event's typeCode is OK once it is delivered. Without MyDHL keys the
+// parcel is looked up like any other DHL one. That key's 250 calls a day are shared, so fewer parcels a run.
+const dhlExpress: Provider = {
+  id: 'dhl_express', name: 'DHL Express', maxPerRun: 2, minAgeMs: 3 * HOUR, spacingMs: 5200,
+  configured: (env) => !!(env.DHL_EXPRESS_USER && env.DHL_EXPRESS_PASSWORD) || dhl.configured(env),
+  async track(env, docs, fetchImpl) {
+    if (!env.DHL_EXPRESS_USER || !env.DHL_EXPRESS_PASSWORD) return dhl.track(env, docs, fetchImpl);
+    const out: TrackResult[] = [];
+    for (const d of docs) {
+      if (!TRACKING_NUMBER.test(d.number)) continue;
+      const j = await known(dhlExpressCall({ env, fetchImpl, timeoutMs: ASK_MS }, 'GET', '/tracking', { shipmentTrackingNumber: d.number, trackingView: 'last-checkpoint', levelOfDetail: 'shipment' }));
+      const events = j?.shipments?.[0]?.events;
+      const last = Array.isArray(events) ? events.reduce((a: any, b: any) => (!a || `${b?.date}T${b?.time}` >= `${a.date}T${a.time}` ? b : a), null) : null;
+      const code = clean(last?.typeCode, 40);
+      if (code) out.push({ number: d.number, code, status: clean(last.description) || code, delivered: code === 'OK', returned: false });
+    }
+    return out;
+  },
+};
+
+// ── FedEx (Track API) ───────────────────────────────────────────────────
+// POST /track/v1/trackingnumbers with up to 30 numbers. latestStatusDetail.code: DL delivered, RS returned to the shipper.
+const fedex: Provider = {
+  id: 'fedex', name: 'FedEx', maxPerRun: 30, minAgeMs: HOUR, spacingMs: 0,
+  configured: (env) => !!(env.FEDEX_CLIENT_ID && env.FEDEX_CLIENT_SECRET),
+  async track(env, docs, fetchImpl) {
+    const numbers = docs.map((d) => d.number).filter((n) => TRACKING_NUMBER.test(n)).slice(0, 30);
+    if (!numbers.length) return [];
+    const j = await fedexCall({ env, fetchImpl, timeoutMs: ASK_MS }, 'POST', '/track/v1/trackingnumbers', { includeDetailedScans: false, trackingInfo: numbers.map((n) => ({ trackingNumberInfo: { trackingNumber: n } })) });
+    const out: TrackResult[] = [];
+    for (const r of Array.isArray(j?.output?.completeTrackResults) ? j.output.completeTrackResults : []) {
+      const t = (Array.isArray(r?.trackResults) ? r.trackResults : []).find((x: any) => !x?.error && x?.latestStatusDetail);
+      const code = clean(t?.latestStatusDetail?.code, 40);
+      if (!code) continue;
+      const due = (Array.isArray(t.dateAndTimes) ? t.dateAndTimes : []).find((x: any) => x?.type === 'ESTIMATED_DELIVERY')?.dateTime;
+      out.push({ number: String(r.trackingNumber ?? ''), code, status: clean(t.latestStatusDetail.statusByLocale || t.latestStatusDetail.description) || code, delivered: code === 'DL', returned: code === 'RS', scheduled: due ? clean(due, 10) : undefined });
+    }
+    return out;
+  },
+};
+
+// ── UPS (Tracking API) ──────────────────────────────────────────────────
+// GET /api/track/v1/details/<number>. A deliveryDate of type DEL is the day it was delivered; SDD and RDD are planned days.
+const ups: Provider = {
+  id: 'ups', name: 'UPS', maxPerRun: 20, minAgeMs: HOUR, spacingMs: 0,
+  configured: (env) => !!(env.UPS_CLIENT_ID && env.UPS_CLIENT_SECRET),
+  async track(env, docs, fetchImpl) {
+    const out: TrackResult[] = [];
+    for (const d of docs) {
+      if (!TRACKING_NUMBER.test(d.number)) continue;
+      const j = await known(upsCall({ env, fetchImpl, timeoutMs: ASK_MS }, 'GET', `/track/v1/details/${encodeURIComponent(d.number)}?locale=en_US`));
+      const p = j?.trackResponse?.shipment?.[0]?.package?.[0];
+      const s = p?.activity?.[0]?.status;
+      const code = clean(s?.statusCode || s?.code, 40);
+      if (!code) continue;
+      const dates: any[] = Array.isArray(p.deliveryDate) ? p.deliveryDate : [];
+      const due = dates.find((x) => x?.type === 'RDD' || x?.type === 'SDD')?.date;
+      out.push({ number: d.number, code, status: clean(s.description) || code, delivered: dates.some((x) => x?.type === 'DEL' && x.date), returned: false, scheduled: /^\d{8}$/.test(String(due)) ? String(due).replace(/^(\d{4})(\d\d)(\d\d)$/, '$1-$2-$3') : undefined });
     }
     return out;
   },
@@ -145,5 +219,5 @@ const ukrposhta: Provider = {
   },
 };
 
-export const PROVIDERS: Readonly<Record<string, Provider>> = Object.fromEntries([novaPoshta, dhl, inpost, ukrposhta].map((p) => [p.id, p]));
+export const PROVIDERS: Readonly<Record<string, Provider>> = Object.fromEntries([novaPoshta, dhl, dhlExpress, fedex, ups, inpost, ukrposhta].map((p) => [p.id, p]));
 export const providerFor = (carrier: string | null | undefined): Provider | null => (carrier && Object.hasOwn(PROVIDERS, carrier) ? PROVIDERS[carrier] : null);

@@ -10,9 +10,16 @@ import { now } from '../../lib/util';
 import { PageHeader, Annotated } from '../../views/ui';
 import { COUNTRIES, countryCode, countryName } from '../../core/countries';
 import { formatRate, loadTaxRates, taxMode } from '../../core/vat';
+import { loadTaxClasses } from '../../core/orderTax';
+import { canOpen } from '../../lib/permissions';
 import { render } from './common';
+import report from './taxReport';
+import setup, { BusinessCard, ClassesCard } from './taxSetup';
+import { classUse } from '../../lib/taxClasses';
 
 const r = new Hono<AppEnv>();
+r.route('/', report);
+r.route('/', setup);
 
 /** "19" or "5,5" → 1900/550. Anything a rate cannot be: null. */
 const bpsOf = (v: string): number | null => {
@@ -29,14 +36,16 @@ const MODES: Array<[TaxModeValue, string, string]> = [
 type TaxModeValue = 'off' | 'inclusive' | 'exclusive';
 
 r.get('/', async (c) => {
-  const rates = await loadTaxRates(c.env.DB);
+  const [rates, classes, used] = await Promise.all([loadTaxRates(c.env.DB), loadTaxClasses(c.env.DB), classUse(c.env.DB)]);
   const byCode = new Map(rates.map((x) => [x.country, x]));
   const mode = taxMode(c.var.settings);
   const rows = rates.map((x) => ({ ...x, name: countryName(x.country) ?? x.country }));
   const pickable = COUNTRIES.filter((x) => !byCode.has(x.code));
   return render(c, 'Taxes and duties', 'settings', (
     <div class="page">
-      <PageHeader title="Taxes and duties" back="/admin/settings" sub="How VAT is charged and shown at checkout, on receipts and on invoices." />
+      <PageHeader title="Taxes and duties" back="/admin/settings" sub="How VAT is charged and shown at checkout, on receipts and on invoices.">
+        {canOpen(c.var.admin!, '/admin/settings/taxes/report') ? <a class="btn" href="/admin/settings/taxes/report">Report</a> : null}
+      </PageHeader>
       <Annotated id="tax-calc" title="Tax calculations" about="Choose how prices and VAT work in this shop. A change applies to new orders; existing receipts keep their VAT.">
       <form class="card" method="post" action="/admin/settings/taxes/mode">
         <fieldset class="choice-list">
@@ -93,6 +102,9 @@ r.get('/', async (c) => {
         ) : null}
       </div>
       </Annotated>
+      <ClassesCard classes={classes} rates={rates} used={used} />
+      <BusinessCard s={c.var.settings} />
+      <p class="hint">Bitpify works out VAT from what you enter here. It is not tax advice: check your rates and settings with an accountant.</p>
     </div>
   ));
 });

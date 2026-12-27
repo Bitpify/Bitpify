@@ -29,6 +29,7 @@ import { PWYW_HARD_MAX, type PwywTerms, type TipSettings } from '../core/pwyw';
 import { Icon } from './ui';
 import type { SearchResult } from '../core/search';
 import { MAX_QUERY } from '../core/search';
+import { COMPACT_ABOVE, packedOf, type PackedProduct } from '../core/packedVariants';
 import { plainText } from '../core/markdown';
 import { dateLocale, numberLocale, t, tj } from '../i18n/index.ts';
 import { formatShipDate } from '../core/backorders';
@@ -39,12 +40,16 @@ import { formatShipDate } from '../core/backorders';
  * prices shown in the browser are the server's, never recomputed from input.
  */
 
+export { COMPACT_ABOVE };
+
 export type ShopData = {
   currency: string;
   maxPerPiece: number;
   rate: BtcRate | null;
   invoiceHours: number;
   /** By stock key: a slug, or `<slug>:<variant id>` for each variant. */
+  /** Products with more than COMPACT_ABOVE variants, packed (shop.js unpacks them into `products`). */
+  packed?: Record<string, PackedProduct>;
   products: Record<string, { name: string; variant: string | null; options: string[] | null; product: string; priceCents: number; wasCents?: number; /** Exact price in sats when the product is priced in BTC. */ priceSats?: number; wasSats?: number; image: string; stock: number | null; /** Ship date when the item can be backordered (core/backorders.ts). */ backorder?: string; preorder?: string; /** Pay what you want (core/pwyw.ts): the bounds and suggestion, in the product's price unit. The server checks them again. */ pwyw?: PwywTerms }>;
 };
 
@@ -56,9 +61,11 @@ export function shopData(products: readonly Product[], stock: Record<string, num
     rate: rate && !isRateExpired(rate) ? rate : null,
     invoiceHours: paymentPolicy.invoiceExpiryHours,
     // A BTC-priced product without a rate can't be bought, so the browser doesn't get it.
-    products: Object.fromEntries(products.filter((p) => !p.unpriced).flatMap((p): [string, ShopData['products'][string]][] => (p.variants.length
+    products: Object.fromEntries(products.filter((p) => !p.unpriced && p.variants.length <= COMPACT_ABOVE).flatMap((p): [string, ShopData['products'][string]][] => (p.variants.length
       ? p.variants.map((v) => [v.key, { name: p.name, variant: v.title, options: v.options, product: p.slug, priceCents: v.priceCents, ...(v.priceSats !== null ? { priceSats: v.priceSats } : {}), ...(saleOf(v.priceCents, v.compareAtCents) ? { wasCents: v.compareAtCents!, ...(v.compareAtSats !== null ? { wasSats: v.compareAtSats } : {}) } : {}), image: productImageUrl(v.image ?? p.image), stock: stock[v.key] ?? null, ...bo(v.key), ...(p.preorderNote ? { preorder: p.preorderNote } : {}) }])
       : [[p.slug, { name: p.name, variant: null, options: null, product: p.slug, priceCents: p.priceCents, ...(p.priceSats !== null ? { priceSats: p.priceSats } : {}), ...(saleOf(p.priceCents, p.compareAtCents) ? { wasCents: p.compareAtCents!, ...(p.compareAtSats !== null ? { wasSats: p.compareAtSats } : {}) } : {}), image: productImageUrl(p.image), stock: stock[p.slug] ?? null, ...bo(p.slug), ...(p.preorderNote ? { preorder: p.preorderNote } : {}), ...(p.pwyw ? { pwyw: p.pwyw } : {}) }]]))),
+ 
+    ...packedOf(products.filter((p) => !p.unpriced && p.variants.length > COMPACT_ABOVE), stock, backorder),
   };
 }
 
@@ -583,7 +590,7 @@ const TipBox: FC<{ t: TipSettings }> = ({ t: tips }) => (
   </fieldset>
 );
 
-export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paymentsReady?: boolean; saveCheckout?: boolean; reminder?: boolean; contact: string; policies?: { path: string; title: string }[]; countries?: { code: string; name: string }[] | null; tips?: TipSettings | null; credit?: number; giftCard?: boolean }> = ({ siteKey, turnstileSkipped, paymentsReady = true, saveCheckout = false, reminder = false, contact, policies = [], countries = null, tips = null, credit = 0, giftCard = false }) => (
+export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paymentsReady?: boolean; saveCheckout?: boolean; reminder?: boolean; contact: string; policies?: { path: string; title: string }[]; countries?: { code: string; name: string }[] | null; tips?: TipSettings | null; credit?: number; giftCard?: boolean; business?: boolean }> = ({ siteKey, turnstileSkipped, paymentsReady = true, saveCheckout = false, reminder = false, contact, policies = [], countries = null, tips = null, credit = 0, giftCard = false, business = false }) => (
   <section class="section" data-page="checkout" data-turnstile={siteKey ? 'on' : turnstileSkipped ? 'skip' : 'off'} data-payments={paymentsReady ? 'on' : 'off'} data-abandoned={saveCheckout ? 'on' : 'off'} data-phone={PHONE_POLICY}>
     <header class="sf-head">
       <p class="kicker">{STORE_NAME}</p>
@@ -629,6 +636,8 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
             <div class="spread" id="tip-row" hidden><span class="muted">{t('Tip')}</span><span id="tip-fiat"></span></div>
             <div class="spread" id="shipping-row" hidden><span class="muted" id="shipping-label">{t('Shipping')}</span><span id="shipping-fiat"></span></div>
             <div class="spread" id="tax-row" hidden><span class="muted" id="tax-label">{t('Includes VAT')}</span><span id="tax-fiat"></span></div>
+            {/* One row per VAT rate, or what reverse charge takes off (shop.js). */}
+            <div id="tax-rows"></div>
             {giftCard ? <div class="spread" id="gift-row" hidden><span class="muted">{t('Gift card')}</span><span id="gift-fiat"></span></div> : null}
             {credit > 0 ? <div class="spread" id="credit-row" hidden><span class="muted">{t('Store credit')}</span><span id="credit-fiat"></span></div> : null}
             {giftCard || credit > 0 ? <div class="spread" id="due-row" hidden><span class="muted">{t('To pay in Bitcoin')}</span><span id="due-fiat"></span></div> : null}
@@ -651,6 +660,16 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
           <Field id="f-email" label={t('Email')} name="email" type="email" auto="email" mode="email" />
           {saveCheckout ? <p class="hint" id="f-email-saved" style="margin-top:-8px">{reminder ? t('We save your cart with this email for 30 days, so you can come back to it, and may send you one reminder.') : t('We save your cart with this email for 30 days, so you can come back to it.')}</p> : null}
           {countries ? <CountrySelect countries={countries} /> : <Field id="f-country" label={t('Country')} name="country" auto="country-name" />}
+          {business ? (
+            <div id="business-box" class="fields">
+              <label class="check"><input type="checkbox" id="f-business" /> {t('Buying for a business')}</label>
+              <div id="business-fields" class="fields" hidden>
+                <Field id="f-company" label={t('Company name')} name="company" auto="organization" />
+                <Field id="f-vat" label={t('VAT number (optional)')} name="vatId" auto="off" optional />
+                <p class="hint" id="vat-note" role="status" style="margin-top:-8px">{t('With its country letters, like DE123456789.')}</p>
+              </div>
+            </div>
+          ) : null}
           {/* Hidden by shop.js when every item is digital: nothing ships, so no address or phone is asked for. */}
           <div id="ship-fields" class="fields">
             {/* The shipping option picks which of these are asked (shop.js): an address, a locker id, or nothing for a pickup. */}

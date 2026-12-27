@@ -6,7 +6,11 @@ import { parseTipChoice, priceTip, tipSettings, type TipChoice } from "./pwyw.ts
 import { applyPriceRules, customerSegments, loadPriceRules, type Break } from "./priceRules.ts";
 import { cartLines, chooseDiscounts, CODE_RE, loadLiveDiscounts, loadUsage, MAX_CODES, normalizeCode, type Applied, type CodeError } from "./discounts.ts";
 import { defaultRate, freeShippingValue, loadZones, newPickupCode, quoteShipping, zonePhonePolicy, type QuoteRate } from "./shipping.ts";
-import { loadTaxRates, orderVatForCountry, taxMode, type OrderVat } from "./vat.ts";
+import { taxMode } from "./vat.ts";
+import { netShipping, orderTax, taxTermsFor, vatOnTop } from "./orderTax.ts";
+import { decideVat, VIES_PER_IP_HOUR, viesKey } from "../lib/vies.ts";
+import { isEuCountry, parseBuyerVat } from "./euVat.ts";
+import { countryCode } from "./countries.ts";
 import { loadSettings } from "../lib/settings.ts";
 import { LIMITS } from "./orderLimits.ts";
 import { PHONE_POLICY } from "./store.ts";
@@ -17,6 +21,7 @@ import { sendReceivedEmail } from "../lib/orderEmails.ts";
 import { getOrder, orderLink } from "../lib/orders.ts";
 import { creditOn } from "../lib/credit.ts";
 import { giftCardsOn, redeemableGiftCard } from "../lib/giftcards.ts";
+import { withLiveRates } from "../lib/parcels/rates.ts";
 import { creditAccount } from "./ledger.ts";
 import { autoInvoiceEnabled } from "./paymentPolicy.ts";
 import type { Env } from "../types";
@@ -25,6 +30,7 @@ import { notifyOwner, orderReservedNotice, type WaitUntilCtx } from "./notify.ts
 import { createReceiptToken, receiptExpiresAt, sha256Hex } from "./receipt.ts";
 import { isShipDate } from "./backorders.ts";
 import { createOrderId, getDb, reserveOrder, StockError } from "./stock.ts";
+import { stockForCountry } from "./locations.ts";
 import { AVAILABLE, isLang, type Lang } from "../i18n/index.ts";
 import { createSubscriptionId, planDiscountCents, type Plan } from "./subscriptions.ts";
 import { allDigital } from "./digital.ts";
@@ -97,10 +103,17 @@ export type ParsedOrder = {
   discountCodes: string[];
   /** The shipping rate the buyer picked (core/shipping.ts), or null for the cheapest. */
   shippingRate: number | null;
+  /** The delivery price the page showed. Only ever compared with the shop's own, for a rate priced by a carrier. */
+  shippingSeenCents: number | null;
   /** The signed-in buyer asked to pay from their store credit (lib/credit.ts). */
   useCredit: boolean;
   /** A gift card code to pay with (lib/giftcards.ts), as typed. */
   giftCode: string | null;
+  /**
+   * "Buying for a business" (Settings → Taxes): company and VAT number as typed. `sawReverse`: the page showed prices
+   * without VAT. It never takes VAT off; it only stops an order that would cost more than the page said.
+   */
+  business: { company: string; vatId: string | null; sawReverse: boolean } | null;
 };
 
 export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
@@ -125,9 +138,11 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
       turnstileToken: "",
       discountCodes: [],
       shippingRate: null,
+      shippingSeenCents: null,
       tip: null,
       useCredit: false,
       giftCode: null,
+      business: null,
     };
   }
 
@@ -149,6 +164,17 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
   }
   if (typeof buyerEmail !== "string" || !EMAIL_RE.test(buyerEmail) || buyerEmail.split("@")[1]?.split(".").pop()!.length < 2) {
     return invalid("buyer.email");
+  }
+
+  let business: ParsedOrder["business"] = null;
+  if (record.business != null) {
+    if (typeof record.business !== "object" || Array.isArray(record.business)) return invalid("business");
+    const b = record.business as Record<string, unknown>;
+    const company = textField(b.company, "business.company", 200, true);
+    const vatId = textField(b.vatId, "business.vatId", 40, false);
+    if (isFieldError(company)) return company;
+    if (isFieldError(vatId)) return vatId;
+    business = { company: company as string, vatId, sawReverse: b.reverse === true };
   }
 
   const acks = record.acks;
@@ -214,7 +240,9 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
     turnstileToken,
     discountCodes,
     shippingRate,
+    shippingSeenCents: Number.isSafeInteger(record.shippingCents) ? (record.shippingCents as number) : null,
     tip,
+    business,
   };
 }
 
@@ -244,7 +272,8 @@ export function unitPriceOf(p: Product | undefined, l: { slug: string; amount?: 
  * lines get. Shared by checkout and the cart/checkout preview, so the buyer sees
  * exactly what the order gets. `subtotalCents` is at normal prices; `breakCents`
  * comes off it first, then `discountCents`. `lineCents` is each priced line's
- * gross at normal prices, for per-line VAT extraction: the breaks reach VAT through the order's discount total. `shippingCentsFor` is what free shipping
+ * gross at normal prices, for per-line VAT extraction: the breaks reach VAT through the order's discount total.
+ * `lineSlugs` names those lines, in the same order. `shippingCentsFor` is what free shipping
  * would save on goods of this value (null: not known yet). `customerId` is a
  * signed-in customer with a verified email: only they get segment prices.
  */
@@ -256,7 +285,9 @@ export async function pickDiscounts(
   emailIdx: string | null,
   shippingCentsFor: (goodsCents: number) => number | null = () => null,
   customerId: string | null = null,
-): Promise<{ applied: Applied[]; waiting: string[]; codeErrors: CodeError[]; subtotalCents: number; discountCents: number; breaks: Break[]; breakCents: number; lineBreaks: Record<string, number>; freeShipping: boolean; lineCents: number[] }> {
+  /** Nobody to count a once-per-customer discount against (a counter sale without an email): those are left out. */
+  anonymous = false,
+): Promise<{ applied: Applied[]; waiting: string[]; codeErrors: CodeError[]; subtotalCents: number; discountCents: number; breaks: Break[]; breakCents: number; lineBreaks: Record<string, number>; freeShipping: boolean; lineCents: number[]; lineSlugs: string[] }> {
   const bySlug = new Map(products.map((p) => [p.slug, p]));
   const priced = lines.flatMap((l) => {
     const price = unitPriceOf(bySlug.get(splitKey(l.slug).slug), l);
@@ -266,10 +297,12 @@ export async function pickDiscounts(
   // A gift card is money, not goods: no VAT when it is sold (it is due when the card is spent), and no discount.
   const isGift = (slug: string) => !!bySlug.get(splitKey(slug).slug)?.giftCard;
   const lineCents = priced.map((l) => (isGift(l.slug) ? 0 : l.unitPriceCents * l.quantity));
-  const [live, rules] = await Promise.all([loadLiveDiscounts(db), loadPriceRules(db)]);
+  const lineSlugs = priced.map((l) => l.slug);
+  const [all, rules] = await Promise.all([loadLiveDiscounts(db), loadPriceRules(db)]);
+  const live = anonymous ? all.filter((d) => !d.oncePerCustomer) : all;
   if (!live.length && !rules.length) {
     const codeErrors = codes.map((code) => ({ code, message: "This code isn’t valid." }));
-    return { applied: [], waiting: [], codeErrors, subtotalCents, discountCents: 0, breaks: [], breakCents: 0, lineBreaks: {}, freeShipping: false, lineCents };
+    return { applied: [], waiting: [], codeErrors, subtotalCents, discountCents: 0, breaks: [], breakCents: 0, lineBreaks: {}, freeShipping: false, lineCents, lineSlugs };
   }
   // A price the buyer named is not lowered again: those lines neither count towards a discount nor receive one.
   // Free shipping still applies to the order.
@@ -286,7 +319,7 @@ export async function pickDiscounts(
   const forDiscounts = cart.map((l) => soldAt.get(l.key) ?? l).filter((l) => !breaks.noDiscount.has(l.key));
   const r = chooseDiscounts(live, codes, forDiscounts, Date.now(), usage, shippingCentsFor(subtotalCents - breaks.breakCents));
   const discountCents = Math.min(subtotalCents - breaks.breakCents, r.applied.reduce((n, a) => n + a.amountCents, 0));
-  return { applied: r.applied, waiting: r.waiting, codeErrors: r.errors, subtotalCents, discountCents, breaks: breaks.breaks, breakCents: breaks.breakCents, lineBreaks: breaks.lineBreaks, freeShipping: r.applied.some((a) => a.freeShipping), lineCents };
+  return { applied: r.applied, waiting: r.waiting, codeErrors: r.errors, subtotalCents, discountCents, breaks: breaks.breaks, breakCents: breaks.breakCents, lineBreaks: breaks.lineBreaks, freeShipping: r.applied.some((a) => a.freeShipping), lineCents, lineSlugs };
 }
 
 /**
@@ -460,7 +493,12 @@ export async function placeOrder(input: {
   // Shipping weights count the products' weight; an unweighed product is 0 g.
   // Digital products weigh nothing; a digital-only order has no shipping at all.
   const weightG = parsed.lines.reduce((n, l) => { const p = products.get(splitKey(l.slug).slug); return n + l.quantity * (p?.kind === "digital" ? 0 : p?.weightG ?? p?.bundle?.weightG ?? 0); }, 0);
-  const [zones, taxRates, taxSettings] = await Promise.all([loadZones(db), loadTaxRates(db), loadSettings(db)]);
+  const [savedZones, taxSettings] = await Promise.all([loadZones(db), loadSettings(db)]);
+  // Rates priced by a carrier get its price here, the same way the checkout preview does (lib/parcels/rates.ts).
+  const zones = digitalOnly ? savedZones : await withLiveRates({
+    db, env: input.env as unknown as Env, zones: savedZones, settings: taxSettings.carrier_settings, country: parsed.buyerCountry, city: parsed.buyerCity ?? "", postalCode: parsed.buyerPostalCode ?? "",
+    products: products.values(), lines: parsed.lines, fetchImpl: input.fetchImpl,
+  });
 
   // Discounts: computed here from the products table, never sent by the browser.
   const emailIdx = await sealKeys.indexer(parsed.buyerEmail);
@@ -506,8 +544,28 @@ export async function placeOrder(input: {
   // VAT: the buyer's country's rate under the shop's mode. Inclusive prices
   // contain the tax (it changes no total); exclusive prices are pre-tax and
   // the invoice adds it on top (lib/autoInvoice adds it to the total).
+  // A business buyer's VAT number is checked here, whatever the page said (lib/vies.ts). Reverse charge takes the VAT
+  // out; every doubt leaves it in.
   const mode = taxMode(taxSettings);
-  const vat: OrderVat = orderVatForCountry(taxRates, mode, parsed.buyerCountry, picked.lineCents, discountCents, rate?.priceCents ?? 0);
+  const business = taxSettings.tax_business ? parsed.business : null;
+  if (business?.vatId && isEuCountry(countryCode(parsed.buyerCountry)) && !parseBuyerVat(business.vatId, parsed.buyerCountry)) {
+    return json(400, { error: "invalid", field: "business.vatId" });
+  }
+  const decision = business ? await decideVat(db, sealKeys.indexer, taxSettings, { vatId: business.vatId, country: parsed.buyerCountry, pickup: rate?.kind === "pickup" }, {
+    fetchImpl: input.fetchImpl,
+    claim: async () => (await claimIpSlot(db, await viesKey(sealKeys.indexer, ip), VIES_PER_IP_HOUR, Date.now())) !== null,
+  }) : null;
+  // The page showed prices without VAT, and VAT is due after all: the buyer sees the new total before anything is ordered.
+  if (parsed.business?.sawReverse && !decision?.reverse) return json(409, { error: "vat_changed", why: decision?.why ?? "off" });
+  const taxTerms = await taxTermsFor(db, { mode, country: parsed.buyerCountry, slugs: picked.lineSlugs, reverse: decision?.reverse });
+  const taxLines = picked.lineCents.map((cents, i) => ({ slug: picked.lineSlugs[i], cents, breakCents: picked.lineBreaks[picked.lineSlugs[i]] ?? 0 }));
+  const shippingCents = netShipping(taxTerms, taxLines, discountCents, rate?.priceCents ?? 0);
+  // A carrier's price can move between the page and the order. The buyer agrees to a price they saw, or sends again.
+  // Compared after VAT: a reverse-charge buyer was shown the price without it.
+  if (rate?.live && parsed.shippingSeenCents !== shippingCents) {
+    return json(409, { error: "shipping_changed", shippingRate: rate.id, shippingCents, message: "The delivery price changed. Check the new total and send again." });
+  }
+  const vat = orderTax(taxTerms, taxLines, discountCents, shippingCents);
 
   // Store credit, when the buyer ticked it. Refused rather than ignored when it can't be used: they were shown a
   // smaller amount to pay. The server decides how much (core/ledger.ts); the browser sends no figure.
@@ -577,13 +635,17 @@ export async function placeOrder(input: {
     lineBreaks: picked.lineBreaks,
     extraDiscounts: [...picked.breaks, ...(planCents > 0 ? [{ title: "Subscribe and save", amountCents: planCents }] : [])],
     emailIdx,
-    shipping: rate ? { name: rate.name, quoteCents: rate.priceCents, kind: rate.kind, rateId: rate.id } : null,
+    shipping: rate ? { name: rate.name, quoteCents: shippingCents, kind: rate.kind, rateId: rate.id } : null,
     locker: parsed.buyerLocker,
     pickupCode: rate?.kind === "pickup" ? pickupCode() : null,
     vat,
     vatMode: vat.rateBps > 0 && mode !== 'off' ? mode : null,
+    taxTerms,
+    vatCheck: decision?.check ?? null,
+    company: business?.company ?? null,
+    vatId: decision?.vatId ?? null,
     tip: tip.cents > 0 ? { cents: tip.cents, maxPct: tips.maxPercent } : null,
-    tender: tenderAccounts.length ? { accounts: tenderAccounts, extraDueCents: (rate?.priceCents ?? 0) + (mode === 'exclusive' ? vat.vatCents : 0) } : null,
+    tender: tenderAccounts.length ? { accounts: tenderAccounts, extraDueCents: shippingCents + vatOnTop(taxTerms, vat) } : null,
   });
   try {
     for (let attempt = 1; ; attempt++) {
@@ -599,10 +661,17 @@ export async function placeOrder(input: {
     if (error instanceof StockError && error.code === "backorder") {
       // The page is out of date: say what is true now, so it can show it and the buyer can send again.
       const row = await db.prepare("SELECT qty, backorder_date FROM stock WHERE slug = ?1").bind(error.slug ?? "").first<{ qty: number; backorder_date: string | null }>();
-      return json(409, { error: "backorder_changed", slug: error.slug, stock: row?.qty ?? 0, backorder: row?.backorder_date ?? null });
+      // With several locations, "in stock" means where it can ship to this buyer: the rest is what waits.
+      const near = await stockForCountry(db, parsed.buyerCountry, rate?.kind === "pickup");
+      const stock = near ? near[error.slug ?? ""] ?? 0 : row?.qty ?? 0;
+      return json(409, { error: "backorder_changed", slug: error.slug, stock, backorder: row?.backorder_date ?? null });
     }
     if (error instanceof StockError && error.code === "unavailable") {
       return json(409, { error: "out_of_stock", slug: error.slug ?? parsed.lines[0]?.slug });
+    }
+    // In stock, but only at locations that don't ship to this buyer (core/locations.ts).
+    if (error instanceof StockError && error.code === "unreachable") {
+      return json(409, { error: "not_shippable", slug: error.slug });
     }
     if (error instanceof StockError && error.code === "invalid") {
       return json(400, { error: "invalid" });
@@ -634,6 +703,8 @@ export async function placeOrder(input: {
       const pii = await seal(sealKeys.sealer, {
         name: parsed.buyerName, address: parsed.buyerAddress || null, city: parsed.buyerCity || null,
         postalCode: parsed.buyerPostalCode || null, phone: parsed.buyerPhone,
+        // Each renewal is priced for the business again (lib/subscriptions.ts).
+        ...(business ? { company: business.company, vatId: decision!.vatId } : {}),
       }, rowAad("subscriptions", id));
       return { id, l, p: plans.get(l.plan as number)!, pii };
     }));
@@ -663,7 +734,7 @@ export async function placeOrder(input: {
       db,
       env: input.env,
       orderId: reserved.id,
-      shippingCents: rate?.priceCents ?? 0,
+      shippingCents,
       fetchImpl: input.fetchImpl,
       enabled: input.autoInvoice,
     });

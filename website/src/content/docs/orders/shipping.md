@@ -35,11 +35,21 @@ A pickup needs an area of up to 80 characters, an address of up to 300 character
 
 Pickup and locker rates appear only when the buyer picks them, and they are not offered for subscriptions.
 
+## Choose your carriers
+
+Under **Settings**, **Shipping**, select **Choose carriers**. They come first when you mark an order shipped. Every other carrier in the built-in list can still be picked there, below yours.
+
+- Search the built-in list by carrier name or country, and tick the ones you use.
+- Set the **Order** numbers to change the order they appear in.
+- For a carrier that is not listed, use **Another carrier**: give its name and an `https` tracking address with `{n}` where the tracking number goes.
+
+Until you save a choice, the shop offers the default list from `store.config.ts`. An order keeps the name and link of its carrier even if you stop offering it. A few carriers have no link that takes the tracking number; buyers then see the number and, where there is one, a link to the carrier's tracking page.
+
 ## Watch out for
 
 - Only countries in a zone can check out. A zone with no rates blocks its buyers.
 - If you delete a zone, its countries cannot check out until they are in another zone.
-- Carriers and their tracking links are set in `store.config.ts`, not in the admin. The Shipping page lists the carriers it found there.
+- Check a carrier's tracking link with a real number once. Carriers change their sites.
 - The buyer's rate fills in the invoice, but you can change it for each order before you send the invoice.
 - Tracking numbers are entered by hand when you ship. Live tracking works only for carriers that support it.
 

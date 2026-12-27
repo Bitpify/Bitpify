@@ -8,6 +8,7 @@
  * that wait (lib/backorders.ts). Only shipped items: a digital product or gift card never backorders.
  */
 import { countedReturnSql } from './exchange.ts';
+import { availableSql } from './locations.ts';
 
 /** Which products can be backordered: shipped ones with stock of their own. Never a digital product, gift card or bundle. */
 export const canBackorder = (p: { kind?: string; bundle?: unknown }) => p.kind === 'physical' && !p.bundle;
@@ -57,17 +58,20 @@ export async function readBackorderDates(db: D1Database): Promise<Record<string,
  * Sets free stock aside for the lines that wait for it: paid orders first, then unpaid ones, oldest first. One
  * statement, so it goes last in every batch that puts stock back or adds it: no checkout can take those units first.
  * backorder_fills (migrations/0069) moves the units and notes it on the order. Returns one row per line filled.
+ *
+ * `free` is what the line's order may take: with several locations (migrations/0073), only units that can reach its
+ * buyer. `ahead` counts every unit the lines before it could take, wherever they are, so a fill is never too large; what
+ * that leaves over is filled by the next run.
  */
 export const fillStatement = (db: D1Database, at = Date.now()) => db.prepare(
   `INSERT INTO backorder_fills (order_id, slug, quantity, created_at)
-   SELECT order_id, slug, MIN(waiting, qty - ahead), ?1 FROM (
-     SELECT w.order_id, w.slug, w.waiting, s.qty,
-            SUM(w.waiting) OVER (PARTITION BY w.slug ORDER BY w.paid DESC, w.created_at, w.order_id ROWS UNBOUNDED PRECEDING) - w.waiting AS ahead
-       FROM (SELECT l.order_id, l.slug, o.status = 'paid' AS paid, o.created_at, ${waitingSql('l')} AS waiting
+   SELECT order_id, slug, MIN(waiting, free - ahead), ?1 FROM (
+     SELECT w.order_id, w.slug, w.waiting, w.free,
+            SUM(MIN(w.waiting, w.free)) OVER (PARTITION BY w.slug ORDER BY w.paid DESC, w.created_at, w.order_id ROWS UNBOUNDED PRECEDING) - MIN(w.waiting, w.free) AS ahead
+       FROM (SELECT l.order_id, l.slug, o.status = 'paid' AS paid, o.created_at, ${waitingSql('l')} AS waiting, ${availableSql('l.order_id', 'l.slug')} AS free
                FROM order_lines l JOIN orders o ON o.id = l.order_id
               WHERE l.backorder_owed > 0 AND o.status IN ('reserved', 'awaiting_payment', 'paid')) w
-       JOIN stock s ON s.slug = w.slug
-      WHERE w.waiting > 0 AND s.qty > 0)
-    WHERE qty > ahead
+      WHERE w.waiting > 0 AND w.free > 0)
+    WHERE free > ahead
    RETURNING slug, quantity`,
 ).bind(at);

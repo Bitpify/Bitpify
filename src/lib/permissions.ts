@@ -14,6 +14,7 @@ import type { Admin } from '../types';
 export const PERMISSIONS = [
   ['orders', 'Orders', "View, invoice, ship, edit and print orders. Shows buyers' names and addresses."],
   ['customers', 'Customers', 'Customer accounts, staff notes, password resets and sign-outs.'],
+  ['pos', 'Point of sale', "Sell at the counter and see today's counter sales. Nothing else: no other orders, customers or settings."],
   ['credit', 'Store credit and gift cards', "Remove a customer's store credit (needs Customers too; only the owner adds it), and disable, void or re-send gift cards."],
   ['export', 'Export customer data', 'Download orders, customers or subscribers as CSV, for the areas above they can open.'],
   ['products', 'Products and stock', 'Products, variants, photos, stock and collections.'],
@@ -86,6 +87,10 @@ export function required(path: string): null | Permission[] | 'owner' {
   if (p === '/orders/export.csv') return ['orders', 'export'];
   if (p === '/customers/export.csv') return ['customers', 'export'];
   if (p === '/newsletter/export.csv') return ['newsletter', 'export'];
+  // The tax report lists orders with buyers' company names and VAT numbers. Changing how VAT is charged is the owner's.
+  if (p === '/settings/taxes/report.csv') return ['settings', 'orders', 'export'];
+  if (p === '/settings/taxes/report') return ['settings', 'orders'];
+  if (p === '/settings/taxes/business' || under('/settings/taxes/classes')) return 'owner';
 
   // Money, and data that can't be brought back: the owner only, whatever the area permission says.
   // Marking paid without a BTCPay payment lets goods leave for nothing; erasing and deleting are final.
@@ -94,6 +99,8 @@ export function required(path: string): null | Permission[] | 'owner' {
   // The payment-issues screen moves money too: refunding, and accepting an underpayment (which marks the order paid).
   if (/^\/orders\/issues\/[^/]+\/(refund|accept)$/.test(p)) return 'owner';
   if (p === '/customers/delete') return 'owner';
+  // Import from another shop brings in customer data in bulk and fetches addresses named in a file.
+  if (under('/import')) return 'owner';
   // Changing the items of a paid order charges the buyer or leaves money owed to them (lib/orderEdits.ts).
   if (/^\/orders\/[^/]+\/change(\/cancel)?$/.test(p)) return 'owner';
   if (under('/orders')) return ['orders'];
@@ -106,9 +113,13 @@ export function required(path: string): null | Permission[] | 'owner' {
   if (under('/pages') || under('/blog') || under('/content') || under('/redirects') || under('/settings/policies')) return ['content'];
   if (under('/theme')) return ['theme'];
   if (under('/settings/shipping')) return ['shipping'];
+  // The report email goes to the owner accounts, so only the owner turns it on.
+  if (p === '/analytics/reports/email') return 'owner';
   if (under('/analytics')) return ['analytics'];
+  // A cashier with only this sees counter sales, never the Orders area (routes/admin/pos.tsx limits it to today and open ones).
+  if (under('/pos')) return ['pos'];
   if (under('/newsletter')) return ['newsletter'];
-  if (['/settings/general', '/settings/limits', '/settings/checkout-text', '/settings/reviews', '/settings/privacy', '/settings/checkout', '/settings/notifications', '/settings/emails', '/settings/taxes'].includes(p)) return ['settings'];
+  if (['/settings/general', '/settings/limits', '/settings/checkout-text', '/settings/reviews', '/settings/privacy', '/settings/checkout', '/settings/notifications', '/settings/emails', '/settings/taxes'].includes(p) || under('/settings/locations')) return ['settings'];
 
   // Staff management (/settings/staff/add, /settings/staff/<id>…) and anything new.
   return 'owner';

@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-export const SIGN_OFF = 'Author: MrCryptHODL Coding and others\nCo-authored-by: Claude (Anthropic)';
+export const SIGN_OFF = 'Written by MrCryptHODL, with Claude as co-author.';
 
 /** The body of the `## <version>` section (heading line dropped), or null when there is none or it is empty. */
 export function sectionFor(changelog, version) {

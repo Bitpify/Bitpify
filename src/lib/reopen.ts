@@ -32,11 +32,15 @@ export const needsAddress = (o: OrderView, lines: Pick<OrderLine, 'digital'>[]):
 /** Why this expired order can't be reopened (staff text), or null. */
 export async function reopenBlocked(env: Env, o: OrderView, lines: Pick<OrderLine, 'digital'>[]): Promise<string | null> {
   if (o.status !== 'expired') return 'Only an expired order can be reopened.';
+  if (o.channel === 'pos') return 'A counter sale can’t be reopened: ring it up again at the till.';
   if (o.pii_erased_at || !o.buyer_email || o.buyer_email === ERASED || o.buyer_email === '[sealed]') {
     return `This order can’t be reopened: the buyer’s details were erased. ${NEW_ORDER}`;
   }
   if (o.flag === 'needs_attention' || (o.issue && !o.issue_resolved_at) || o.invoice_status === 'Settled' || o.invoice_status === 'Processing') {
     return 'This order can’t be reopened: a payment arrived for it. See Orders → Payment issues.';
+  }
+  if (o.vat_reverse && o.shipping_erased_at) {
+    return `This order can’t be reopened: it was sold without VAT (reverse charge), and the buyer’s VAT number was erased. ${NEW_ORDER}`;
   }
   if (o.tender_cents) return `This order can’t be reopened: the part paid from a balance went back to that balance. ${NEW_ORDER}`;
   if (o.shipping_kind === 'pickup' && o.shipping_erased_at && lines.some((l) => !l.digital)) {

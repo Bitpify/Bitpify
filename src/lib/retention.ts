@@ -9,6 +9,7 @@ import { now } from './util';
 import { RETENTION_DEFAULTS, retentionPolicy } from '../core/retentionPolicy';
 import { pruneCheckouts } from './checkouts';
 import { LOG_READ_DAYS } from './apiTokens';
+import { pruneLabelFiles } from './parcels/files';
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -120,6 +121,12 @@ export async function runRetention(env: Env, s: Settings, t = now()): Promise<Re
 
   // Abandoned checkouts: 30 days after their last change (lib/checkouts.ts).
   done.checkouts = await pruneCheckouts(db, t).catch(() => 0);
+
+  // Kept label and invoice files (lib/parcels/files.ts).
+  await pruneLabelFiles(db, t);
+
+  // Answers of the EU's VAT number service (lib/vies.ts): reused for an hour at most.
+  await db.prepare('DELETE FROM vies_checks WHERE checked_at < ?').bind(t - DAY).run();
 
   // Pending email changes that were never confirmed.
   await db.prepare('DELETE FROM cms_email_change WHERE created_at < ?').bind(t - 2 * DAY).run();

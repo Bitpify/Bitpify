@@ -5,6 +5,7 @@ import type { Env, Settings } from '../types';
 import { getInvoice, verifyWebhook } from './btcpay';
 import { changeByInvoice } from './orderEdits';
 import { applyInvoice, getOrder, issuedInvoice } from './orders';
+import { lateOnClosedSale } from './posPaid';
 import { isOrderId } from './site';
 import { now } from './util';
 
@@ -50,6 +51,8 @@ export async function handleBtcpayWebhook(input: {
   const orderId = issued?.order_id ?? change?.order_id ?? (typeof inv.metadata?.orderId === 'string' && isOrderId(inv.metadata.orderId) ? inv.metadata.orderId : null);
   const o = orderId ? await getOrder(env.DB, orderId) : null;
   if (!o) return new Response('no order');
-  await applyInvoice(env, settings, o, inv);
+  const after = await applyInvoice(env, settings, o, inv);
+  // A voided invoice never says it was paid: look at its payments (counter sales only). Missed here, the job finds it.
+  await lateOnClosedSale(env, after, inv, fetchImpl).catch((e) => console.error('closed counter sale', after.id, e instanceof Error ? e.name : 'Error'));
   return new Response('ok');
 }

@@ -8,14 +8,17 @@ import type { Context } from 'hono';
 import type { AppEnv } from '../../types';
 import { flash } from '../../lib/auth';
 import {
-  getProduct, IMAGE_REF_RE, isValidSlug, loadProducts, MAX_OPTIONS, MAX_VARIANTS, PRODUCT_STATUSES, RESERVED_SLUGS, seedCatalog, SLUG_RE,
+  getProduct, IMAGE_REF_RE, isValidSlug, loadProducts, MAX_OPTION_VALUES, MAX_OPTIONS, MAX_VARIANTS, PRODUCT_STATUSES, RESERVED_SLUGS, seedCatalog, SLUG_RE,
   CURRENCY, type PriceUnit, type Product, type ProductOption, type ProductStatus,
 } from '../../core/catalog';
 import { getBtcRate, isRateExpired, parseBtc, satsToInput } from '../../lib/btcRate';
 import { readAllStock } from '../../core/stock';
 import { readBackorderDates } from '../../core/backorders';
-import { newVariantId, parseSpecs, parseTags } from '../../core/productFields';
-import { can } from '../../lib/permissions';
+import { parseSpecs, parseTags } from '../../core/productFields';
+import { comboCount, filterVariants, optionStatements, planOptions, skuFrom, stockSet, variantUpdate, VARIANTS_PER_PAGE, type VariantEdit } from '../../core/variants';
+import { loadLocations } from '../../core/locations';
+import { fillStatement } from '../../core/backorders';
+import { can, canOpen } from '../../lib/permissions';
 import { allFieldValues, fieldStatements, fieldValuesOf, loadFieldDefs, parseFieldForm, type FieldDef } from '../../core/customFields';
 import { CustomFieldsCard } from './customFields';
 import { applyPlan, CSV_COLUMNS, fieldColumn, exportCsv, MAX_CSV_BYTES, planImport, type Plan } from '../../core/productCsv';
@@ -39,6 +42,12 @@ const pwywMaxColumn = (t: PwywTerms | null) => (t && t.max < PWYW_HARD_MAX[t.uni
 import { Amount, Icon, PageHeader, ProductBadge } from '../../views/ui';
 import { TranslateButton } from './translations';
 import { render, who, logActivity } from './common';
+import { TaxClassCard } from './taxSetup';
+import { COUNTRIES } from '../../core/countries';
+import { readyCarriers } from '../../lib/parcels';
+import { productCustoms, setProductCustoms, type ProductCustoms } from '../../lib/parcels/customs';
+import { parseCarrierSettings } from '../../lib/parcels/settings';
+import { productTaxClass, setProductTaxClass } from '../../lib/taxClasses';
 
 /**
  * Products: name, price, status, photos, description and specs. The slug is
@@ -47,6 +56,7 @@ import { render, who, logActivity } from './common';
  */
 const r = new Hono<AppEnv>();
 
+const MAX_QTY = 100_000;
 const STATUS_LABEL: Record<ProductStatus, string> = { active: 'Active', draft: 'Draft', archived: 'Archived' };
 
 /** Price column for a product priced in BTC: its exact BTC price (or range). */
@@ -424,6 +434,7 @@ r.get('/', async (c) => {
       <PageHeader title="Products" sub="What the shop sells. Quantities are on the Inventory page.">
         <a class="btn" href="/admin/products/import">Import</a>
         <a class="btn" href="/admin/products/export.csv">Export</a>
+        {canOpen(c.var.admin!, '/admin/import') ? <a class="btn" href="/admin/import">Import from another shop</a> : null}
         <a class="btn btn-primary" href="/admin/products/new"><Icon name="plus" />Add product</a>
       </PageHeader>
       <div class="card card-flush">
@@ -679,6 +690,11 @@ r.get('/:slug', async (c) => {
     bundlesUsing(c.env.DB, slug),
   ]);
   if (!p) return c.notFound();
+  const locations = await loadLocations(c.env.DB);
+  const taxClass = await productTaxClass(c.env.DB, slug);
+  // Only a shop with a worldwide carrier, or with something already saved, sees the customs card.
+  const customs = p.kind === 'digital' ? null : (await productCustoms(c.env.DB, [slug])).get(slug) ?? null;
+  const customsCard = customs && (customs.hsCode || customs.origin || readyCarriers(c.env, parseCarrierSettings(c.var.settings.carrier_settings)).some((x) => !x.country));
   // A card to bundle items only where one is possible: physical, fixed price, no variants or plans, not itself an item.
   const bundleCard = !!p.bundle || (!p.options.length && p.kind === 'physical' && !p.pwyw && !planRows.results.length && !within.length);
   // Every product is read only when there is a picker to fill.
@@ -709,9 +725,11 @@ r.get('/:slug', async (c) => {
           <InventoryCard p={form} hasVariants={p.variants.length > 0} gift={giftCardsOn(c.var.settings)} />
           {p.kind === 'digital' && !p.giftCard ? <DigitalCard p={p} form={form} files={files} pool={pool} freeKeys={freeKeys} media={media} stock={stock ?? 0} /> : null}
           <OptionsCard p={p} />
-          {p.variants.length ? <VariantsCard p={p} stock={allStock} /> : null}
+          {p.variants.length ? <VariantsCard p={p} stock={allStock} q={(c.req.query('vq') ?? '').slice(0, 100)} page={Number(c.req.query('vpage')) || 1} stockHere={!locations.length} /> : null}
           {bundleCard ? <BundleCard p={p} all={all} available={stock ?? 0} /> : null}
           <PurchaseOptionsCard p={p} plans={planRows.results} />
+          {p.giftCard ? null : <TaxClassCard slug={p.slug} {...taxClass} />}
+          {customs && customsCard ? <CustomsCard slug={p.slug} v={customs} bundle={!!p.bundle} /> : null}
           <CustomFieldsCard defs={fieldDefs} stored={fieldValues} formId={FORM} />
           <SearchCard p={form} slug={p.slug} />
         </div>
@@ -854,6 +872,37 @@ const PurchaseOptionsCard = ({ p, plans }: { p: Product; plans: (SubPlan & { sub
   </section>
 );
 
+const CustomsCard = ({ slug, v, bundle }: { slug: string; v: ProductCustoms; bundle: boolean }) => (
+  <form class="card" method="post" action={`/admin/products/${slug}/customs`} style="margin-top:16px">
+    <h2 class="mb-8">Customs</h2>
+    <p class="muted mt-0">For the customs papers of parcels sent abroad. Not shown in the shop.{bundle ? ' A bundle goes on them as one item, with the code given here.' : ''}</p>
+    <div class="row">
+      <div class="field"><label for="p-hs">HS code</label><input id="p-hs" type="text" name="hs_code" maxlength={20} value={v.hsCode} placeholder="6109.10" autocomplete="off" /><span class="hint">6 to 12 digits. You are responsible for the right code.</span></div>
+      <div class="field"><label for="p-origin">Country of origin</label><select id="p-origin" name="origin_country"><option value="">Not set</option>{COUNTRIES.map((x) => <option value={x.code} selected={x.code === v.origin}>{x.name}</option>)}</select><span class="hint">Where it was made, not where you send it from.</span></div>
+    </div>
+    <button class="btn" type="submit">Save customs details</button>
+  </form>
+);
+
+r.post('/:slug/customs', async (c) => {
+  const slug = c.req.param('slug');
+  const f = await c.req.parseBody();
+  const error = await setProductCustoms(c.env.DB, slug, str(f.hs_code, 20), str(f.origin_country, 2));
+  if (!error) await logActivity(c, `customs details changed: ${slug}`);
+  flash(c, error ? 'err' : 'ok', error ?? 'Customs details saved.');
+  return c.redirect(`/admin/products/${encodeURIComponent(slug)}`, 303);
+});
+
+r.post('/:slug/tax-class', async (c) => {
+  const slug = c.req.param('slug');
+  const f = await c.req.parseBody();
+  if (await setProductTaxClass(c.env.DB, slug, str(f.tax_class, 40))) {
+    await logActivity(c, `tax class changed: ${slug}`);
+    flash(c, 'ok', 'Tax class saved. It applies to new orders.');
+  } else flash(c, 'err', 'That tax class does not exist any more. Reload the page and pick another.');
+  return c.redirect(`/admin/products/${encodeURIComponent(slug)}`, 303);
+});
+
 r.post('/:slug/plans', async (c) => {
   const p = await getProduct(c.env.DB, c.req.param('slug'));
   if (!p) return c.notFound();
@@ -889,7 +938,7 @@ const OptionsCard = ({ p }: { p: Product }) => {
       {rows.map((o, i) => (
         <div class="row" style="grid-template-columns:1fr 2fr">
           <div class="field"><label for={`o-name-${i}`}>Option {i + 1}</label><input id={`o-name-${i}`} type="text" name={`name_${i}`} value={o.name} maxlength={40} placeholder={i === 0 ? 'Finish' : ''} /></div>
-          <div class="field"><label for={`o-values-${i}`}>Values</label><input id={`o-values-${i}`} type="text" name={`values_${i}`} value={o.values.join(', ')} maxlength={600} placeholder={i === 0 ? 'Proof, Matte' : ''} /></div>
+          <div class="field"><label for={`o-values-${i}`}>Values</label><input id={`o-values-${i}`} type="text" name={`values_${i}`} value={o.values.join(', ')} maxlength={4200} placeholder={i === 0 ? 'Proof, Matte' : ''} /></div>
         </div>
       ))}
       <p class="hint" style="margin:-4px 0 12px">Separate values with commas. Each combination becomes a variant with its own price, stock, SKU and photo (up to {MAX_VARIANTS}). Renaming a value creates a new variant, so set its stock again. Leave every option empty to sell the product without variants.</p>
@@ -898,33 +947,90 @@ const OptionsCard = ({ p }: { p: Product }) => {
   );
 };
 
-const VariantsCard = ({ p, stock }: { p: Product; stock: Record<string, number> }) => (
-  <form class="card card-flush" method="post" action={`/admin/products/${p.slug}/variants`} style="margin-top:16px">
-    <div class="card-h" style="padding:16px 16px 10px"><h2>Variants</h2><span class="muted">{p.variants.length} · stock on the <a href="/admin/stock">Stock</a> page</span></div>
-    <table class="tbl">
-      <thead><tr><th>Variant</th><th style="width:100px">Price</th><th style="width:100px">Compare-at</th><th style="width:120px">SKU</th><th style="width:130px">Barcode</th><th style="width:150px">Photo</th><th class="num">Stock</th></tr></thead>
-      <tbody>
-        {p.variants.map((v) => (
-          <tr>
-            <td class="nowrap strong">{v.title}</td>
-            <td><input type="text" inputmode="decimal" name={`price_${v.id}`} value={p.priceUnit === 'btc' ? satsToInput(v.priceSats) : centsToInput(v.priceCents)} aria-label={`${v.title} price${p.priceUnit === 'btc' ? ' in BTC' : ''}`} required /></td>
-            <td><input type="text" inputmode="decimal" name={`compare_${v.id}`} value={p.priceUnit === 'btc' ? satsToInput(v.compareAtSats) : v.compareAtCents === null ? '' : centsToInput(v.compareAtCents)} aria-label={`${v.title} compare-at price`} placeholder="—" /></td>
-            <td><input type="text" name={`sku_${v.id}`} value={v.sku} maxlength={60} aria-label={`${v.title} SKU`} /></td>
-            <td><input type="text" name={`barcode_${v.id}`} value={v.barcode} maxlength={40} aria-label={`${v.title} barcode`} /></td>
-            <td>
-              <select name={`image_${v.id}`} aria-label={`${v.title} photo`}>
-                <option value="">Main photo</option>
-                {p.images.map((ref, i) => <option value={ref} selected={v.image === ref}>Photo {i + 1}</option>)}
-              </select>
-            </td>
-            <td class="num">{stock[v.key] ?? 0}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-    <div style="padding:12px 16px"><button class="btn btn-primary" type="submit">Save variants</button></div>
-  </form>
-);
+const pageHref = (slug: string, q: string, page: number) => `/admin/products/${slug}?${new URLSearchParams({ ...(q ? { vq: q } : {}), ...(page > 1 ? { vpage: String(page) } : {}) })}#variants`;
+
+/**
+ * The variants table, a page at a time, with a filter. Saving writes only the rows on the page. "Change many" applies
+ * one change to every variant the filter matches. `stockHere` is off when stock is kept by location: the Inventory page has it.
+ */
+const VariantsCard = ({ p, stock, q, page, stockHere }: { p: Product; stock: Record<string, number>; q: string; page: number; stockHere: boolean }) => {
+  const matching = filterVariants(p.variants, q);
+  const pages = Math.max(1, Math.ceil(matching.length / VARIANTS_PER_PAGE));
+  const at = Math.min(Math.max(1, page), pages);
+  const rows = matching.slice((at - 1) * VARIANTS_PER_PAGE, at * VARIANTS_PER_PAGE);
+  const long = p.variants.length > VARIANTS_PER_PAGE;
+  const btc = p.priceUnit === 'btc';
+  return (
+    <section class="card card-flush" id="variants" style="margin-top:16px" aria-labelledby="variants-h">
+      <div class="card-h" style="padding:16px 16px 10px"><h2 id="variants-h">Variants</h2><span class="muted">{p.variants.length}{stockHere ? null : <> · stock on the <a href="/admin/stock">Stock</a> page</>}</span></div>
+      {long ? (
+        <form method="get" action={`/admin/products/${p.slug}`} class="hstack" data-nosavebar style="padding:0 16px 10px">
+          <label class="sr-only" for="vq">Filter variants</label>
+          <input id="vq" type="search" name="vq" value={q} placeholder="Filter by option or SKU" data-no-dirty />
+          <button class="btn" type="submit">Filter</button>
+          <span class="muted">{matching.length ? `${(at - 1) * VARIANTS_PER_PAGE + 1}–${(at - 1) * VARIANTS_PER_PAGE + rows.length} of ${matching.length}` : 'No variants match'}{q ? <> · <a href={pageHref(p.slug, '', 1)}>Show all</a></> : null}</span>
+        </form>
+      ) : null}
+      <form method="post" action={`/admin/products/${p.slug}/variants`}>
+        <input type="hidden" name="vq" value={q} /><input type="hidden" name="vpage" value={String(at)} />
+        <table class="tbl">
+          <thead><tr><th>Variant</th><th style="width:100px">Price</th><th style="width:100px">Compare-at</th><th style="width:120px">SKU</th><th style="width:130px">Barcode</th><th style="width:150px">Photo</th><th class="num">Stock</th></tr></thead>
+          <tbody>
+            {rows.map((v) => (
+              <tr>
+                <td class="nowrap strong">{v.title}</td>
+                <td><input type="text" inputmode="decimal" name={`price_${v.id}`} value={btc ? satsToInput(v.priceSats) : centsToInput(v.priceCents)} aria-label={`${v.title} price${btc ? ' in BTC' : ''}`} required /></td>
+                <td><input type="text" inputmode="decimal" name={`compare_${v.id}`} value={btc ? satsToInput(v.compareAtSats) : v.compareAtCents === null ? '' : centsToInput(v.compareAtCents)} aria-label={`${v.title} compare-at price`} placeholder="—" /></td>
+                <td><input type="text" name={`sku_${v.id}`} value={v.sku} maxlength={60} aria-label={`${v.title} SKU`} /></td>
+                <td><input type="text" name={`barcode_${v.id}`} value={v.barcode} maxlength={40} aria-label={`${v.title} barcode`} /></td>
+                <td>
+                  <select name={`image_${v.id}`} aria-label={`${v.title} photo`}>
+                    <option value="">Main photo</option>
+                    {p.images.map((ref, i) => <option value={ref} selected={v.image === ref}>Photo {i + 1}</option>)}
+                  </select>
+                </td>
+                <td class="num">{stockHere ? (
+                  <><input type="hidden" name={`was_${v.id}`} value={String(stock[v.key] ?? 0)} /><input type="number" name={`qty_${v.id}`} value={String(stock[v.key] ?? 0)} min="0" max={MAX_QTY} style="width:90px" aria-label={`${v.title} stock`} /></>
+                ) : stock[v.key] ?? 0}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div class="hstack" style="padding:12px 16px">
+          <button class="btn" type="submit">Save variants</button>
+          {pages > 1 ? (
+            <nav class="hstack" aria-label="Variant pages">
+              {at > 1 ? <a class="btn btn-plain" href={pageHref(p.slug, q, at - 1)}>Previous</a> : null}
+              <span class="muted">Page {at} of {pages}</span>
+              {at < pages ? <a class="btn btn-plain" href={pageHref(p.slug, q, at + 1)}>Next</a> : null}
+            </nav>
+          ) : null}
+        </div>
+      </form>
+      {matching.length > 1 ? (
+        <details class="card-section" style="padding:0 16px 14px">
+          <summary>Change many variants at once</summary>
+          <form method="post" action={`/admin/products/${p.slug}/variants/bulk`} data-nosavebar data-confirm={`Change ${matching.length} variants? Every variant ${q ? 'the filter matches' : 'of this product'} gets the new value.`}>
+            <input type="hidden" name="vq" value={q} />
+            <div class="row">
+              <div class="field"><label for="bulk-what">Change</label>
+                <select id="bulk-what" name="what" data-no-dirty>
+                  <option value="price">Price</option>
+                  <option value="percent">Price by percent</option>
+                  <option value="compare">Compare-at price</option>
+                  <option value="sku">SKU</option>
+                  {stockHere ? <option value="stock">Stock</option> : null}
+                </select>
+              </div>
+              <div class="field"><label for="bulk-value">New value</label><input id="bulk-value" type="text" name="value" maxlength={60} data-no-dirty /><span class="hint">Percent: -10 takes a tenth off. Compare-at: empty removes it. SKU: {'{1} {2} {3}'} are the option values and {'{n}'} the variant's number, as in BAR-{'{1}'}-{'{n}'}.</span></div>
+            </div>
+            <button class="btn" type="submit">Change {matching.length} variants</button>
+          </form>
+        </details>
+      ) : null}
+    </section>
+  );
+};
 
 /** "Proof, Matte, Proof" → ["Proof", "Matte"]: trimmed, de-duplicated, at most 20. */
 function parseValues(text: string): string[] {
@@ -933,103 +1039,158 @@ function parseValues(text: string): string[] {
     const v = raw.replace(/\s+/g, ' ').trim().slice(0, 40);
     if (v && !out.some((x) => x.toLowerCase() === v.toLowerCase())) out.push(v);
   }
-  return out.slice(0, 20);
+  return out;
 }
-
-const cartesian = (lists: string[][]): string[][] => lists.reduce<string[][]>((acc, list) => acc.flatMap((a) => list.map((v) => [...a, v])), [[]]);
-const variantId = newVariantId;
-
 r.post('/:slug/options', async (c) => {
   const p = await getProduct(c.env.DB, c.req.param('slug'));
   if (!p) return c.notFound();
   const f = await c.req.parseBody();
+  const back = (tone: 'ok' | 'err', text: string) => { flash(c, tone, text); return c.redirect(`/admin/products/${p.slug}`, 303); };
   const anyOption = Array.from({ length: MAX_OPTIONS }, (_, i) => str(f[`name_${i}`], 40) || String(f[`values_${i}`] ?? '').trim()).some(Boolean);
-  if (p.pwyw && anyOption) { flash(c, 'err', 'Pay what you want is for products without options. Turn it off first to add options.'); return c.redirect(`/admin/products/${p.slug}`, 303); }
+  if (p.pwyw && anyOption) return back('err', 'Pay what you want is for products without options. Turn it off first to add options.');
   const options: ProductOption[] = [];
   for (let i = 0; i < MAX_OPTIONS; i++) {
     const name = str(f[`name_${i}`], 40);
-    const values = parseValues(String(f[`values_${i}`] ?? ''));
+    const values = parseValues(String(f[`values_${i}`] ?? '').slice(0, 4200));
     if (!name && !values.length) continue;
-    if (!name || !values.length) { flash(c, 'err', `Option ${i + 1} needs a name and at least one value.`); return c.redirect(`/admin/products/${p.slug}`, 303); }
-    if (options.some((o) => o.name.toLowerCase() === name.toLowerCase())) { flash(c, 'err', `Two options are called “${name}”.`); return c.redirect(`/admin/products/${p.slug}`, 303); }
+    if (!name || !values.length) return back('err', `Option ${i + 1} needs a name and at least one value.`);
+    if (options.some((o) => o.name.toLowerCase() === name.toLowerCase())) return back('err', `Two options are called “${name}”.`);
+    if (values.length > MAX_OPTION_VALUES) return back('err', `“${name}” has ${values.length} values; the limit is ${MAX_OPTION_VALUES} per option.`);
     options.push({ name, values });
   }
-  const combos = options.length ? cartesian(options.map((o) => o.values)) : [];
-  if (combos.length > MAX_VARIANTS) { flash(c, 'err', `That makes ${combos.length} variants; the limit is ${MAX_VARIANTS}.`); return c.redirect(`/admin/products/${p.slug}`, 303); }
-  if (p.bundle && options.length) { flash(c, 'err', 'A bundle can’t have options or variants. Empty the bundle first.'); return c.redirect(`/admin/products/${p.slug}`, 303); }
+  if (comboCount(options) > MAX_VARIANTS) return back('err', `That makes ${comboCount(options)} variants; the limit is ${MAX_VARIANTS}.`);
+  if (p.bundle && options.length) return back('err', 'A bundle can’t have options or variants. Empty the bundle first.');
 
   // Keep variants whose values still exist (same id, price, SKU, photo, stock).
-  const { results: existing } = await c.env.DB.prepare('SELECT * FROM product_variants WHERE product_slug = ?1').bind(p.slug)
-    .all<{ id: string; option1: string; option2: string | null; option3: string | null; price_cents: number; sku: string; image: string | null }>();
-  const tuple = (v: (string | null)[]) => JSON.stringify(v.filter((x) => x !== null));
-  const byTuple = new Map(existing.map((v) => [tuple([v.option1, v.option2, v.option3]), v]));
-  const keep = new Set<string>();
   const db = c.env.DB;
-  const stmts: D1PreparedStatement[] = [db.prepare('UPDATE products SET options = ?1, updated_at = ?2 WHERE slug = ?3').bind(JSON.stringify(options), Date.now(), p.slug)];
-  combos.forEach((combo, position) => {
-    const old = byTuple.get(JSON.stringify(combo));
-    if (old) {
-      keep.add(old.id);
-      stmts.push(db.prepare('UPDATE product_variants SET position = ?1 WHERE product_slug = ?2 AND id = ?3').bind(position, p.slug, old.id));
-    } else {
-      const id = variantId();
-      stmts.push(
-        db.prepare('INSERT INTO product_variants (product_slug, id, position, option1, option2, option3, price_cents) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)')
-          .bind(p.slug, id, position, combo[0], combo[1] ?? null, combo[2] ?? null, p.priceUnit === 'btc' ? p.priceSats : p.priceCents),
-        db.prepare('INSERT OR IGNORE INTO stock (slug, qty) VALUES (?1, 0)').bind(`${p.slug}:${id}`),
-      );
-    }
-  });
+  const { results } = await db.prepare('SELECT id, option1, option2, option3 FROM product_variants WHERE product_slug = ?1').bind(p.slug)
+    .all<{ id: string; option1: string; option2: string | null; option3: string | null }>();
+  const plan = planOptions(options, results.map((v) => ({ id: v.id, options: [v.option1, v.option2, v.option3].filter((x): x is string => x !== null) })));
+  const count = plan.keep.length + plan.add.length;
   // A key a bundle holds must stay on sale under that name.
-  const stays = new Set(combos.length ? [...keep].map((id) => `${p.slug}:${id}`) : [p.slug]);
+  const stays = new Set(count ? plan.keep.map((v) => `${p.slug}:${v.id}`) : [p.slug]);
   const lost = (await bundlesUsing(db, p.slug)).filter((b) => !stays.has(b.key));
-  if (lost.length) { flash(c, 'err', `This would remove an item of ${bundleNames(lost)}. Change the bundle first.`); return c.redirect(`/admin/products/${p.slug}`, 303); }
-  for (const v of existing.filter((x) => !keep.has(x.id))) {
-    const key = `${p.slug}:${v.id}`;
-    stmts.push(
-      db.prepare('DELETE FROM product_variants WHERE product_slug = ?1 AND id = ?2').bind(p.slug, v.id),
-      // A stock row that orders refer to stays (at 0); otherwise it goes too.
-      db.prepare('UPDATE stock SET qty = 0 WHERE slug = ?1').bind(key),
-      db.prepare('DELETE FROM stock WHERE slug = ?1 AND NOT EXISTS (SELECT 1 FROM order_lines WHERE slug = ?1)').bind(key),
-    );
-  }
-  await db.batch(stmts);
-  const removed = existing.length - keep.size;
-  await logActivity(c, `product options edited: ${p.slug} (${combos.length} variants${removed ? `, ${removed} removed` : ''})`);
-  flash(c, 'ok', options.length ? `Options saved: ${combos.length} variant${combos.length === 1 ? '' : 's'}.${removed ? ` ${removed} removed.` : ''}` : 'Options removed. The product sells without variants.');
-  return c.redirect(`/admin/products/${p.slug}`, 303);
+  if (lost.length) return back('err', `This would remove an item of ${bundleNames(lost)}. Change the bundle first.`);
+  await db.batch(optionStatements(db, p.slug, options, plan, (p.priceUnit === 'btc' ? p.priceSats : p.priceCents) ?? 0));
+  const removed = plan.remove.length;
+  await logActivity(c, `product options edited: ${p.slug} (${count} variants${removed ? `, ${removed} removed` : ''})`);
+  return back('ok', options.length ? `Options saved: ${count} variant${count === 1 ? '' : 's'}.${removed ? ` ${removed} removed.` : ''}` : 'Options removed. The product sells without variants.');
 });
+
+/** Writes variant rows and counts in one batch. New units go to waiting backorders first. */
+async function saveVariants(c: Context<AppEnv>, p: Product, edits: VariantEdit[], counts: { slug: string; qty: number; was: number }[]): Promise<{ missed: number }> {
+  if (!edits.length && !counts.length) return { missed: 0 };
+  const db = c.env.DB;
+  const stmts: D1PreparedStatement[] = [db.prepare('UPDATE products SET updated_at = ?1 WHERE slug = ?2').bind(Date.now(), p.slug)];
+  if (edits.length) stmts.push(variantUpdate(db, p.slug, edits));
+  let at = -1;
+  if (counts.length) {
+    stmts.push(db.prepare("INSERT OR IGNORE INTO stock (slug, qty) SELECT json_extract(value, '$.slug'), 0 FROM json_each(?1)").bind(JSON.stringify(counts)));
+    at = stmts.length;
+    stmts.push(stockSet(db, counts), fillStatement(db));
+  }
+  const res = await db.batch(stmts);
+  return { missed: at < 0 ? 0 : counts.length - res[at].results.length };
+}
+
+/** A count typed into the form: a whole number from 0 to MAX_QTY. */
+const countOf = (x: unknown) => { const s = str(x, 7); const n = Number(s); return /^\d+$/.test(s) && n <= MAX_QTY ? n : null; };
+
+/** The columns of a variant as stored: sats for a product priced in BTC. */
+const editOf = (p: Product, v: Product['variants'][number]): VariantEdit => ({
+  id: v.id, priceCents: (p.priceUnit === 'btc' ? v.priceSats : v.priceCents) ?? 0, compareAtCents: p.priceUnit === 'btc' ? v.compareAtSats : v.compareAtCents, sku: v.sku, barcode: v.barcode, image: v.image,
+});
+const changed = (a: VariantEdit, b: VariantEdit) => (Object.keys(a) as (keyof VariantEdit)[]).some((k) => a[k] !== b[k]);
 
 r.post('/:slug/variants', async (c) => {
   const p = await getProduct(c.env.DB, c.req.param('slug'));
   if (!p) return c.notFound();
   const f = await c.req.parseBody();
-  const stmts: D1PreparedStatement[] = [];
+  const back = pageHref(p.slug, str(f.vq, 100), Number(str(f.vpage, 4)) || 1);
+  const fail = (text: string) => { flash(c, 'err', text); return c.redirect(back, 303); };
   // A product priced in BTC keeps its variant prices in sats.
   const btc = p.priceUnit === 'btc';
   const parse = (x: string) => (btc ? parseBtc(x) : parseMoney(x));
   const max = btc ? 21e14 : 100_000_000;
+  const stockHere = !(await loadLocations(c.env.DB)).length;
+  const stock = stockHere ? await readAllStock(c.env.DB) : {};
+  const edits: VariantEdit[] = [];
+  const counts: { slug: string; qty: number; was: number }[] = [];
+  // Only the rows the form holds: the table shows a page at a time.
   for (const v of p.variants) {
+    if (f[`price_${v.id}`] === undefined) continue;
     const price = parse(str(f[`price_${v.id}`], 20));
-    if (price === null || price > max || (btc && price < 1)) { flash(c, 'err', `Enter a price like ${btc ? '0.0042' : '59.00'} for ${v.title}.`); return c.redirect(`/admin/products/${p.slug}`, 303); }
-    const sku = str(f[`sku_${v.id}`], 60);
+    if (price === null || price > max || (btc && price < 1)) return fail(`Enter a price like ${btc ? '0.0042' : '59.00'} for ${v.title}.`);
     const compareRaw = str(f[`compare_${v.id}`], 20);
     const compareAt = compareRaw === '' ? null : parse(compareRaw);
-    if (compareRaw !== '' && (compareAt === null || compareAt > max || compareAt <= price)) { flash(c, 'err', `The compare-at price for ${v.title} must be higher than its price, or empty.`); return c.redirect(`/admin/products/${p.slug}`, 303); }
-    const barcode = cleanBarcode(str(f[`barcode_${v.id}`], 60));
+    if (compareRaw !== '' && (compareAt === null || compareAt > max || compareAt <= price)) return fail(`The compare-at price for ${v.title} must be higher than its price, or empty.`);
     const img = str(f[`image_${v.id}`], 300);
-    const image = img && p.images.includes(img) ? img : null;
-    if (price !== (btc ? v.priceSats : v.priceCents) || sku !== v.sku || image !== v.image || compareAt !== (btc ? v.compareAtSats : v.compareAtCents) || barcode !== v.barcode) {
-      stmts.push(c.env.DB.prepare('UPDATE product_variants SET price_cents = ?1, sku = ?2, image = ?3, compare_at_cents = ?6, barcode = ?7 WHERE product_slug = ?4 AND id = ?5').bind(price, sku, image, p.slug, v.id, compareAt, barcode));
+    const edit: VariantEdit = { id: v.id, priceCents: price, compareAtCents: compareAt, sku: str(f[`sku_${v.id}`], 60), barcode: cleanBarcode(str(f[`barcode_${v.id}`], 60)), image: img && p.images.includes(img) ? img : null };
+    if (changed(editOf(p, v), edit)) edits.push(edit);
+    if (stockHere && f[`qty_${v.id}`] !== undefined) {
+      const qty = countOf(f[`qty_${v.id}`]), was = countOf(f[`was_${v.id}`]);
+      if (qty === null || was === null) return fail(`Stock for ${v.title} is a whole number from 0 to ${MAX_QTY}.`);
+      // Only a count changed on this page is written, so one a checkout moved meanwhile stays.
+      if (qty !== was && stock[v.key] !== qty) counts.push({ slug: v.key, qty, was });
     }
   }
-  if (stmts.length) {
-    stmts.push(c.env.DB.prepare('UPDATE products SET updated_at = ?1 WHERE slug = ?2').bind(Date.now(), p.slug));
-    await c.env.DB.batch(stmts);
-    await logActivity(c, `variants edited: ${p.slug} (${stmts.length - 1})`);
+  const { missed } = await saveVariants(c, p, edits, counts);
+  if (edits.length || counts.length) await logActivity(c, `variants edited: ${p.slug} (${edits.length}${counts.length ? `, stock of ${counts.length - missed}` : ''})`);
+  flash(c, missed ? 'err' : 'ok', missed ? `${missed} count(s) changed by a checkout while you edited, so they were not saved. Check and try again.` : edits.length || counts.length ? 'Variants saved.' : 'No changes.');
+  return c.redirect(back, 303);
+});
+
+/** One change for every variant the filter matches. */
+r.post('/:slug/variants/bulk', async (c) => {
+  const p = await getProduct(c.env.DB, c.req.param('slug'));
+  if (!p) return c.notFound();
+  const f = await c.req.parseBody();
+  const q = str(f.vq, 100);
+  const back = pageHref(p.slug, q, 1);
+  const fail = (text: string) => { flash(c, 'err', text); return c.redirect(back, 303); };
+  const what = str(f.what, 10), value = str(f.value, 60);
+  const btc = p.priceUnit === 'btc';
+  const parse = (x: string) => (btc ? parseBtc(x) : parseMoney(x));
+  const max = btc ? 21e14 : 100_000_000;
+  const list = filterVariants(p.variants, q);
+  if (!list.length) return fail('No variants match the filter.');
+  const edits: VariantEdit[] = [];
+  const counts: { slug: string; qty: number; was: number }[] = [];
+  if (what === 'stock') {
+    if ((await loadLocations(c.env.DB)).length) return fail('Stock is kept by location: change it on the Inventory page.');
+    const qty = countOf(value);
+    if (qty === null) return fail(`Stock is a whole number from 0 to ${MAX_QTY}.`);
+    const stock = await readAllStock(c.env.DB);
+    for (const v of list) if (stock[v.key] !== qty) counts.push({ slug: v.key, qty, was: stock[v.key] ?? 0 });
+  } else {
+    const number = what === 'price' || what === 'compare' ? parse(value) : null;
+    if (what === 'price' && (number === null || number > max || (btc && number < 1))) return fail(`Enter a price like ${btc ? '0.0042' : '59.00'}.`);
+    if (what === 'compare' && value !== '' && (number === null || number > max)) return fail(`Enter a compare-at price like ${btc ? '0.005' : '79.00'}, or leave it empty.`);
+    const percent = Number(value);
+    if (what === 'percent' && (!/^-?\d{1,3}(\.\d{1,2})?$/.test(value) || percent <= -100 || percent > 500)) return fail('Enter a percent from -99 to 500, such as -10.');
+    if (what === 'sku' && !value) return fail('Enter a SKU or a pattern such as BAR-{1}-{n}.');
+    if (!['price', 'percent', 'compare', 'sku'].includes(what)) return fail('Pick what to change.');
+    const position = new Map(p.variants.map((v, i) => [v.id, i + 1]));
+    for (const v of list) {
+      const now = editOf(p, v);
+      const edit = { ...now };
+      if (what === 'price') edit.priceCents = number!;
+      else if (what === 'percent') edit.priceCents = Math.min(max, Math.max(btc ? 1 : 0, Math.round(now.priceCents * (1 + percent / 100))));
+      else if (what === 'compare') edit.compareAtCents = value === '' ? null : number;
+      else edit.sku = skuFrom(value, v.options, position.get(v.id)!);
+      // A compare-at price only means something above the price: one that no longer is goes.
+      if (edit.compareAtCents !== null && edit.compareAtCents <= edit.priceCents) {
+        if (what === 'compare') return fail(`The compare-at price must be higher than the price of ${v.title}.`);
+        edit.compareAtCents = null;
+      }
+      if (changed(now, edit)) edits.push(edit);
+    }
   }
-  flash(c, 'ok', stmts.length ? 'Variants saved.' : 'No changes.');
-  return c.redirect(`/admin/products/${p.slug}`, 303);
+  const { missed } = await saveVariants(c, p, edits, counts);
+  const n = edits.length + counts.length - missed;
+  if (edits.length || counts.length) await logActivity(c, `variants edited in bulk: ${p.slug} (${what}, ${n})`);
+  flash(c, missed ? 'err' : 'ok', missed ? `${n} variant(s) changed. ${missed} count(s) were moved by a checkout meanwhile: try again.` : n ? `${n} variant${n === 1 ? '' : 's'} changed.` : 'No changes.');
+  return c.redirect(back, 303);
 });
 
 // ── Photos ──────────────────────────────────────────────────────────────
@@ -1215,6 +1376,8 @@ r.post('/:slug/delete', async (c) => {
   if (used) { flash(c, 'err', 'This product has orders, so it can only be archived.'); return c.redirect(`/admin/products/${p.slug}`, 303); }
   await c.env.DB.batch([
     c.env.DB.prepare('DELETE FROM bundle_items WHERE bundle_slug = ?1').bind(p.slug),
+    // Images an import found for it, copied or not: importing it again starts over.
+    c.env.DB.prepare('DELETE FROM import_images WHERE product_slug = ?1').bind(p.slug),
     c.env.DB.prepare("DELETE FROM stock WHERE slug = ?1 OR slug LIKE ?1 || ':%'").bind(p.slug),
     c.env.DB.prepare('DELETE FROM product_variants WHERE product_slug = ?1').bind(p.slug),
     c.env.DB.prepare('DELETE FROM products WHERE slug = ?1').bind(p.slug),

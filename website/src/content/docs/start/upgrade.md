@@ -74,6 +74,7 @@ The push builds, applies migrations and deploys. This has not been fully tested 
 ## Coming from 1.5.0
 
 - 1.6.0 adds migration `0071`. Apply it before you deploy.
+- 1.7.0 adds migrations `0072` to `0079`. Apply them before you deploy.
 - If your store is password protected, note the password first: from 1.6.0 it is stored hashed and is not shown again in Online store → Preferences.
 
 ## Coming from 1.4.1 or earlier

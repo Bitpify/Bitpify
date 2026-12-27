@@ -12,14 +12,17 @@
  * The return record, the replacement order and its stock are written in one batch.
  */
 import { fillStatement } from '../core/backorders';
+import { forOrder, orderDone } from '../core/locations';
 import { getProducts, splitKey, CURRENCY } from '../core/catalog';
-import { exchangedSql, overReturnedSql, priceExchange, voidExchangeSql, type ExchangeMoney } from '../core/exchange';
+import { exchangedSql, overReturnedSql, priceExchange, priceMixedExchange, voidExchangeSql, type ExchangeMoney } from '../core/exchange';
 import { newPickupCode } from '../core/shipping';
 import { createOrderId, pricedLines, reserveOrder, RETURN_REASONS, StockError, type ReturnReason } from '../core/stock';
-import { loadTaxRates, orderVatForCountry, taxMode, taxRateFor, type TaxMode } from '../core/vat';
+import { taxMode, type TaxMode } from '../core/vat';
+import { orderTax, singleRate, stampedTerms, taxLinesOf, taxTermsFor, type TaxTerms } from '../core/orderTax';
+import { parseCheck } from './vies';
 import { htmlCacheBump } from '../core/htmlCacheVersion';
 import { t } from '../i18n/index.ts';
-import type { Env, OrderView, Settings } from '../types';
+import type { Env, OrderLine, OrderView, Settings } from '../types';
 import { btcpayReady, ensureInvoice } from './autoInvoice';
 import { exchangeEmail, orderLang, sendMail } from './mail';
 import { addEvent, getLines, getOrder, orderLink } from './orders';
@@ -66,6 +69,7 @@ export async function exchangeLinks(db: D1Database, orderId: string): Promise<{ 
 
 /** Why this order can't have an exchange, or null. Staff text. */
 export async function exchangeBlocked(db: D1Database, o: OrderView): Promise<string | null> {
+  if (o.channel === 'pos') return 'This was sold at the counter. Record the return here, then sell the replacement at the till.';
   if (o.status !== 'shipped') return 'Exchanges start once the whole order has shipped. Before that, record a return or cancel.';
   if (o.shipping_kind === 'pickup' && !o.delivered_at) return 'This order has not been picked up yet.';
   if (o.pii_erased_at) return 'The buyer’s details were erased, so nothing can be sent. Create a new order with the address they give you.';
@@ -82,6 +86,18 @@ export const paidCents = (o: OrderView) => o.invoice_total_cents != null
   ? o.invoice_total_cents + (o.tender_cents ?? 0)
   : o.total_cents + (o.shipping_cents ?? 0) + (o.vat_mode === 'exclusive' ? o.vat_cents ?? 0 : 0);
 
+/**
+ * What the buyer paid for each line in all, without shipping: less what a price rule took off that line and its share
+ * of the other discounts. An order from before rates were stored has one rate.
+ */
+const paidPerLine = (o: OrderView, lines: OrderLine[], sold: TaxTerms | null) => {
+  const own = taxLinesOf(lines).map((l) => ({ slug: l.slug, off: Math.min(l.cents, l.breakCents ?? 0), cents: l.cents }));
+  return orderTax(
+    sold ?? { mode: (o.vat_mode ?? 'off') as TaxMode, country: '', stdBps: o.vat_rate_bps ?? 0, rates: {}, reverse: false },
+    own.map((l) => ({ slug: l.slug, cents: l.cents - l.off })), Math.max(0, (o.discount_cents ?? 0) - own.reduce((n, l) => n + l.off, 0)), 0,
+  ).lines.map((l, i) => ({ slug: l.slug, quantity: lines[i].quantity, paidCents: l.paidCents }));
+};
+
 export type Quote = ExchangeMoney & {
   returned: (ItemQty & { name: string })[];
   replacement: (ItemQty & { name: string; lineCents: number })[];
@@ -89,6 +105,8 @@ export type Quote = ExchangeMoney & {
   seen: number;
   lockedCents: number;
   tax: { mode: TaxMode; rateBps: number; vatCents: number };
+  /** What the replacement is sold at: today's rates, and reverse charge when the order it replaces was sold under it. */
+  terms: TaxTerms;
 };
 
 export async function quoteExchange(db: D1Database, s: Settings, o: OrderView, input: ExchangeRequest): Promise<{ ok: true; quote: Quote } | { ok: false; error: string }> {
@@ -128,29 +146,36 @@ export async function quoteExchange(db: D1Database, s: Settings, o: OrderView, i
     replacement.push({ slug: l.slug, quantity: l.quantity, lineCents: l.lineCents, name: l.variantTitle ? `${p.name} — ${l.variantTitle}` : p.name });
   }
   const mode = taxMode(s);
-  const rates = await loadTaxRates(db);
+  // Under reverse charge the replacement is too: it is part of the same sale, to the same business and country.
+  const sold = stampedTerms(o, lines);
+  const terms = await taxTermsFor(db, { mode, country: o.buyer_country, slugs: replacement.map((l) => l.slug), reverse: !!sold?.reverse });
+  const newLines = replacement.map((l) => ({ slug: l.slug, cents: l.lineCents }));
   // Value still out on gift cards this order bought can't pay for a replacement too.
   const locked = (await giftContext(db, o.id)).lockedCents;
   const spent = refundedCents(await listRefunds(db, o.id)) + await exchangedCents(db, o.id) + locked;
-  const m = priceExchange({
+  const oneRate = singleRate(terms, newLines) && (!sold || singleRate(sold, taxLinesOf(lines)));
+  const m = !oneRate ? priceMixedExchange({
+    paidLines: paidPerLine(o, lines, sold),
+    returned, terms, replacement: newLines, refundableCents: paidCents(o) - spent, waive: input.waive,
+  }) : priceExchange({
     // Gift card lines are never discounted, so none of the order's discount belongs to them. A price rule's saving
     // belongs to its own line (break_cents); only the rest of the discount is shared out.
     bought: lines.map((l) => ({ slug: l.slug, quantity: l.quantity, lineCents: l.giftCard ? 0 : l.line_cents - (l.break_cents ?? 0) })),
     orderDiscountCents: Math.max(0, (o.discount_cents ?? 0) - lines.reduce((n, l) => n + (l.break_cents ?? 0), 0)),
     returned,
     soldTax: { mode: (o.vat_mode ?? 'off') as TaxMode, rateBps: o.vat_rate_bps ?? 0 },
-    tax: { mode, rateBps: mode === 'off' ? 0 : taxRateFor(rates, o.buyer_country) },
+    tax: { mode, rateBps: orderTax(terms, newLines, 0, 0).rateBps },
     replacementCents: replacement.map((l) => l.lineCents),
     refundableCents: paidCents(o) - spent,
     waive: input.waive,
   });
-  const vat = orderVatForCountry(rates, mode, o.buyer_country, replacement.map((l) => l.lineCents), m.discountCents, 0);
+  const vat = orderTax(terms, newLines, m.discountCents, 0);
   return {
     ok: true,
     quote: {
       ...m, lockedCents: locked, returned: named, replacement, seen: rows.length,
       subtotalCents: replacement.reduce((n, l) => n + l.lineCents, 0),
-      tax: { mode, rateBps: vat.rateBps, vatCents: vat.vatCents },
+      tax: { mode, rateBps: vat.rateBps, vatCents: vat.vatCents }, terms,
     },
   };
 }
@@ -207,6 +232,9 @@ export async function createExchange(env: Env, s: Settings, o: OrderView, input:
     pickupCode: kind === 'pickup' ? newPickupCode() : null,
     vat: { rateBps: quote.tax.rateBps, vatCents: quote.tax.vatCents, netCents: 0 },
     vatMode: quote.tax.rateBps > 0 && quote.tax.mode !== 'off' ? quote.tax.mode : null,
+    taxTerms: quote.terms,
+    vatCheck: quote.terms.reverse ? parseCheck(o.vat_check) : null,
+    company: o.buyer_company, vatId: o.buyer_vat_id,
     also: [
       db.prepare(
         `INSERT INTO order_returns (order_id, lines, reason, note, restocked, refund_cents, author, created_at, exchange_order_id, credit_cents)
@@ -272,7 +300,8 @@ export async function createExchange(env: Env, s: Settings, o: OrderView, input:
  */
 export async function receiveExchange(db: D1Database, orderId: string, returnId: number, restock: boolean): Promise<boolean> {
   const iso = new Date().toISOString();
-  const [claim] = await db.batch<{ id: number }>([
+  const res = await db.batch<{ id: number }>([
+    ...(restock ? [forOrder(db, orderId)] : []),
     db.prepare(
       `UPDATE order_returns SET received_at = ?1, restocked = ?2
         WHERE id = ?3 AND order_id = ?4 AND exchange_order_id IS NOT NULL AND received_at IS NULL AND NOT ${voidExchangeSql('order_returns')}
@@ -286,10 +315,11 @@ export async function receiveExchange(db: D1Database, orderId: string, returnId:
           WHERE changes() = 1 AND slug IN (SELECT v.slug FROM order_returns r, json_each(r.lines) j, order_line_stock v
               WHERE r.id = ?1 AND v.order_id = r.order_id AND v.line_slug = json_extract(j.value, '$.slug'))`,
       ).bind(returnId, iso),
+      orderDone(db),
       htmlCacheBump(db),
       fillStatement(db),
     ] : []),
   ]);
-  return claim.results.length === 1;
+  return res[restock ? 1 : 0].results.length === 1;
 }
 

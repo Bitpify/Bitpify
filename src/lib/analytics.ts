@@ -28,29 +28,31 @@ export type Report = {
 };
 
 /** Milliseconds the shop's clock is ahead of UTC right now (for SQL day grouping of orders). */
-const tzOffset = (now: number) => Date.parse(`${toTzInput(now)}:00Z`) - Math.floor(now / 60_000) * 60_000;
+export const tzOffset = (now: number) => Date.parse(`${toTzInput(now)}:00Z`) - Math.floor(now / 60_000) * 60_000;
 
 // What a paid order sold. Selling a gift card is not a sale yet: it counts when the card is spent.
-const SALES = 'o.total_cents + COALESCE(m.shipping_cents, 0) - COALESCE((SELECT SUM(g.line_cents) FROM order_lines g WHERE g.order_id = o.id AND g.gift_card = 1), 0)';
-const PAID_AT = "COALESCE(m.paid_at, CAST(strftime('%s', o.updated_at) AS INTEGER) * 1000)";
+export const SALES = 'o.total_cents + COALESCE(m.shipping_cents, 0) - COALESCE((SELECT SUM(g.line_cents) FROM order_lines g WHERE g.order_id = o.id AND g.gift_card = 1), 0)';
+export const PAID_AT = "COALESCE(m.paid_at, CAST(strftime('%s', o.updated_at) AS INTEGER) * 1000)";
 const CREATED = "CAST(strftime('%s', o.created_at) AS INTEGER) * 1000";
-const sqlDay = (msExpr: string) => `date((${msExpr} + ?3) / 1000, 'unixepoch')`;
+export const sqlDay = (msExpr: string) => `date((${msExpr} + ?3) / 1000, 'unixepoch')`;
 
 async function totalsFor(db: D1Database, from: string, to: string, off: number) {
   const [hits, placed, paid] = await db.batch<any>([
     db.prepare(`SELECT COALESCE(SUM(v), 0) AS visitors, COALESCE(SUM(n), 0) AS views FROM
       (SELECT COUNT(DISTINCT visitor) AS v, SUM(kind = 'view') AS n FROM analytics_hits WHERE day BETWEEN ?1 AND ?2 GROUP BY day)`).bind(from, to),
-    db.prepare(`SELECT COUNT(*) AS n FROM orders o WHERE ${sqlDay(CREATED)} BETWEEN ?1 AND ?2`).bind(from, to, off),
+    db.prepare(`SELECT COUNT(*) AS n, COUNT(CASE WHEN o.channel = 'pos' THEN 1 END) AS counter FROM orders o WHERE ${sqlDay(CREATED)} BETWEEN ?1 AND ?2`).bind(from, to, off),
     db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(${SALES}), 0) AS cents
       FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id
       WHERE o.status IN ('paid', 'shipped') AND ${sqlDay(PAID_AT)} BETWEEN ?1 AND ?2`).bind(from, to, off),
   ]);
   const h = hits.results[0] ?? {}, p = paid.results[0] ?? {};
   const visitors = h.visitors ?? 0, orders = placed.results[0]?.n ?? 0;
+  // Counter sales have no visit behind them.
+  const online = orders - (placed.results[0]?.counter ?? 0);
   return {
     visitors, views: h.views ?? 0, orders, paid: p.n ?? 0, sales: p.cents ?? 0,
     aov: p.n ? Math.round(p.cents / p.n) : 0,
-    conversion: visitors ? Math.round((orders / visitors) * 10000) / 100 : 0,
+    conversion: visitors ? Math.round((online / visitors) * 10000) / 100 : 0,
   };
 }
 

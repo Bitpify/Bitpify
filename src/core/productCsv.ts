@@ -40,8 +40,9 @@
  * - Nothing is written unless the whole file is valid: the plan lists every
  *   problem by line first.
  */
+import { clearLevels } from './locations.ts';
 import { canBackorder, fillStatement, isShipDate } from './backorders.ts';
-import { IMAGE_REF_RE, isValidSlug, MAX_OPTIONS, MAX_VARIANTS, PRODUCT_STATUSES, type Product, type ProductOption, type ProductStatus } from './catalog.ts';
+import { IMAGE_REF_RE, isValidSlug, MAX_OPTION_VALUES, MAX_OPTIONS, MAX_VARIANTS, PRODUCT_STATUSES, type Product, type ProductOption, type ProductStatus } from './catalog.ts';
 import { newVariantId, parseSpecs, parseTags } from './productFields.ts';
 import { fieldInputValue, fieldStatements, parseFieldValue, type FieldDef } from './customFields.ts';
 import { cleanBarcode } from './pricing.ts';
@@ -62,8 +63,8 @@ export const MAX_IMAGES = 12;
 const MAX_QTY = 100_000;
 
 // ── CSV text ────────────────────────────────────────────────────────────
-/** RFC 4180: quoted cells, doubled quotes, CRLF or LF, embedded newlines. Throws on an unterminated quote. */
-export function parseCsv(input: string): string[][] {
+/** RFC 4180: quoted cells, doubled quotes, CRLF or LF, embedded newlines. Throws on an unterminated quote. `sep` is for files other programs wrote. */
+export function parseCsv(input: string, sep: ',' | ';' | '\t' = ','): string[][] {
   const text = input.replace(/^﻿/, '');
   const rows: string[][] = [];
   let row: string[] = [];
@@ -76,7 +77,7 @@ export function parseCsv(input: string): string[][] {
       if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false; }
       else cell += ch;
     } else if (ch === '"' && cell === '') { quoted = true; started = true; }
-    else if (ch === ',') { row.push(cell); cell = ''; started = true; }
+    else if (ch === sep) { row.push(cell); cell = ''; started = true; }
     else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && text[i + 1] === '\n') i++;
       if (started || cell !== '') { row.push(cell); rows.push(row); }
@@ -372,8 +373,8 @@ export function planImport(text: string, existing: ReadonlyMap<string, Product>,
       }
       if (variants.length > MAX_VARIANTS) err(first.line, `At most ${MAX_VARIANTS} variants per product (this has ${variants.length}).`);
       if (names.length > MAX_OPTIONS) err(first.line, `At most ${MAX_OPTIONS} options.`);
-      p.options = names.map((name, i) => ({ name, values: optionValues[i].slice(0, 20) }));
-      if (optionValues.some((v) => v.length > 20)) err(first.line, 'At most 20 values per option.');
+      p.options = names.map((name, i) => ({ name, values: optionValues[i].slice(0, MAX_OPTION_VALUES) }));
+      if (optionValues.some((v) => v.length > MAX_OPTION_VALUES)) err(first.line, `At most ${MAX_OPTION_VALUES} values per option.`);
       // Keep the ids of variants that already exist (same option values).
       const oldByTuple = new Map((old?.variants ?? []).map((v) => [JSON.stringify(v.options), v.id]));
       for (const v of variants) v.id = oldByTuple.get(JSON.stringify(v.options)) ?? null;
@@ -512,6 +513,7 @@ export async function applyPlan(db: D1Database, plan: Plan, existing: ReadonlyMa
         stmts.push(
           db.prepare('DELETE FROM product_variants WHERE product_slug = ?1 AND id = ?2').bind(p.slug, v.id),
           db.prepare('UPDATE stock SET qty = 0 WHERE slug = ?1').bind(v.key),
+          clearLevels(db, v.key),
           db.prepare('DELETE FROM stock WHERE slug = ?1 AND NOT EXISTS (SELECT 1 FROM order_lines WHERE slug = ?1)').bind(v.key),
         );
       }

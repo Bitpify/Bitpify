@@ -186,6 +186,14 @@ export async function getPaymentTxids(src: BtcpayAuth | BtcpayClient, invoiceId:
   return parseTxids(await r.json());
 }
 
+/** How an invoice can be paid and what has arrived on it, as the app sends it (core/pos.ts reads the fields it needs). */
+export async function getInvoicePaymentMethods(src: BtcpayAuth | BtcpayClient, invoiceId: string, fetchImpl?: typeof fetch): Promise<unknown> {
+  const c = asClient(src, fetchImpl);
+  const r = await c.fetch(`${c.baseUrl}/api/v1/stores/${encodeURIComponent(c.storeId)}/invoices/${encodeURIComponent(invoiceId)}/payment-methods`, { headers: headers(c) });
+  if (!r.ok) throw new Error(`Payment app payment methods ${r.status}`);
+  return r.json();
+}
+
 /**
  * Void an invoice this shop is replacing so the buyer cannot pay it as well
  * as the new one. BTCPay only accepts this while the invoice is still New;

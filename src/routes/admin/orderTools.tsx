@@ -12,7 +12,10 @@ import { loadProducts, purchaseKeys, resolveKey } from '../../core/catalog';
 import { loadPolicies } from '../../core/content';
 import { renderMarkdown } from '../../core/markdown';
 import { formatRate } from '../../core/vat';
+import { orderTax, singleRate, stampedTerms, taxLinesOf } from '../../core/orderTax';
+import { reverseNote, vatRows } from '../../lib/taxView';
 import { formatShipDate, readBackorderDates, today } from '../../core/backorders';
+import { lineStockText, orderStockAt, type OrderStockAt } from '../../core/locations';
 import { editReservedOrder, readAllStock, recordReturn, RETURN_REASONS, StockError, type ReturnReason } from '../../core/stock';
 import { addOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags';
 import { MAX_TAGS_PER_ORDER, parseOrderTags } from '../../core/orderTags';
@@ -45,6 +48,7 @@ r.get('/:id/edit', async (c) => {
   const o = await load(c);
   if (!o) return c.notFound();
   if (o.status !== 'reserved') { flash(c, 'err', 'Only order requests that haven’t been invoiced can be edited.'); return back(c, o.id); }
+  if (o.channel === 'pos') { flash(c, 'err', 'A counter sale can’t be edited. Cancel it at the till and ring it up again.'); return back(c, o.id); }
   const [lines, products, stock, backorder] = await Promise.all([getLines(c.env.DB, o.id), loadProducts(c.env.DB), readAllStock(c.env.DB), readBackorderDates(c.env.DB)]);
   const inOrder = new Set(lines.map((l) => l.slug));
   const addable = products.filter((p) => p.status !== 'archived').flatMap((p) => purchaseKeys(p).flatMap((key) => {
@@ -280,7 +284,7 @@ export const ReturnsCard = ({ o, rows, lines, requests = [] }: { o: OrderView; r
   return (
     <div class="card">
       <div class="card-h"><h2>Returns</h2><div class="hstack">
-        {o.status === 'shipped' ? <a class="btn" href={`/admin/orders/${o.id}/exchange`}>Exchange</a> : null}
+        {o.status === 'shipped' && o.channel !== 'pos' ? <a class="btn" href={`/admin/orders/${o.id}/exchange`}>Exchange</a> : null}
         {o.status === 'paid' || o.status === 'shipped' ? <a class="btn" href={`/admin/orders/${o.id}/return`}>Record a return</a> : null}
       </div></div>
       {open.map((x) => (
@@ -397,32 +401,39 @@ type Doc = 'slip' | 'invoice';
 
 type Tender = Awaited<ReturnType<typeof tenderOfOrder>>;
 
-const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller }: { o: OrderView; lines: OrderLine[]; tender: Tender; doc: Doc; store: string; url: string; contact: string; seller: string }) => {
+const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller, stockAt, vatNumber }: { o: OrderView; lines: OrderLine[]; tender: Tender; stockAt: OrderStockAt[]; doc: Doc; store: string; url: string; contact: string; seller: string; vatNumber: string }) => {
   const a = orderAddress(o);
   const pieces = lines.reduce((n, l) => n + l.quantity, 0);
   const used = [tender.giftCents ? 'gift card' : '', tender.creditCents ? 'store credit' : ''].filter(Boolean).join(' and ');
   const inBitcoin = Math.max(0, invoiceTotal(o) - tender.giftCents - tender.creditCents);
   const paid = o.status === 'paid' || o.status === 'shipped';
+  // Lines at different rates, or sold without VAT: each line says its rate, or its price without VAT.
+  const terms = stampedTerms(o, lines);
+  const perLine = doc === 'invoice' && terms && !singleRate(terms, taxLinesOf(lines)) ? orderTax(terms, taxLinesOf(lines), o.discount_cents ?? 0, 0).lines : null;
+  const lineTax = (i: number, l: OrderLine) => (!perLine || l.giftCard ? null : terms!.reverse
+    ? (terms!.mode === 'inclusive' ? <div class="muted">Without VAT{o.discount_cents ? ', after discounts' : ''}: {money(perLine[i].paidCents)}</div> : null)
+    : <div class="muted">VAT {formatRate(perLine[i].rateBps)}</div>);
   return (
     <section class="doc">
       <div class="head">
-        <div><h1>{store}</h1><div style="color:#444">{url}<br />{contact}</div></div>
+        <div><h1>{store}</h1><div style="color:#444">{url}<br />{contact}{doc === 'invoice' && vatNumber ? <><br />VAT number: {vatNumber}</> : null}</div></div>
         <div class="meta"><div style="font-size:18px;font-weight:700;color:#111">{doc === 'slip' ? 'Packing slip' : 'Invoice'}</div>
           <div>Order <b class="mono">{o.id}</b></div><div>{fmtDate(o.created_ms, false)}</div>
           {doc === 'invoice' && o.paid_at ? <div>Paid {fmtDate(o.paid_at, false)}</div> : null}</div>
       </div>
       <div class="cols">
-        <div><h2>{o.shipping_kind === 'pickup' ? (doc === 'slip' ? 'Pickup for' : 'Bill to') : doc === 'slip' ? 'Ship to' : 'Bill and ship to'}</h2>{o.pii_erased_at ? <p>Shipping details erased</p> : <AddressBlock a={a} />}
+        <div><h2>{o.shipping_kind === 'pickup' ? (doc === 'slip' ? 'Pickup for' : 'Bill to') : o.channel === 'pos' ? 'Sold to' : doc === 'slip' ? 'Ship to' : 'Bill and ship to'}</h2>{o.channel === 'pos' ? <p>Counter sale</p> : o.pii_erased_at ? <p>Shipping details erased</p> : <AddressBlock a={a} />}
           {o.shipping_kind === 'locker' && o.buyer_locker && !o.pii_erased_at ? <p class="m-0">Locker or parcel shop: <span class="mono">{o.buyer_locker}</span></p> : null}
           {doc === 'slip' && o.shipping_kind === 'pickup' && o.pickup_code ? <p class="m-0">Pickup code: <b class="mono">{o.pickup_code}</b></p> : null}</div>
         {doc === 'invoice' && seller ? <div class="seller"><h2>Seller</h2>{raw(seller)}</div> : <div><h2>Shipping</h2><p class="m-0">{o.shipping_rate ?? '—'}{o.tracking_number ? <><br /><span class="mono">{o.tracking_number}</span></> : null}</p></div>}
       </div>
       <table>
         <thead><tr>{doc === 'slip' ? <th style="width:28px"></th> : null}<th>Item</th><th>SKU</th><th class="num">Qty</th>{doc === 'invoice' ? <><th class="num">Price</th><th class="num">Total</th></> : null}</tr></thead>
-        <tbody>{lines.map((l) => (
-          <tr>{doc === 'slip' ? <td><span class="tick" /></td> : null}<td>{l.name}{doc === 'invoice' && chosenAmountText(l) ? <div class="muted">Buyer's price: {chosenAmountText(l)} each</div> : null}{l.backorder_qty && l.backorder_date ? <div class="muted">Backorder: {l.backorder_qty}, ships by {formatShipDate(l.backorder_date, 'en-GB')}</div> : null}
+        <tbody>{lines.map((l, i) => (
+          <tr>{doc === 'slip' ? <td><span class="tick" /></td> : null}<td>{l.name}{doc === 'invoice' && chosenAmountText(l) ? <div class="muted">Buyer's price: {chosenAmountText(l)} each</div> : null}{lineTax(i, l)}{l.backorder_qty && l.backorder_date ? <div class="muted">Backorder: {l.backorder_qty}, ships by {formatShipDate(l.backorder_date, 'en-GB')}</div> : null}
             {/* A bundle: what to pick for this line, as ordered. */}
-            {l.components?.map((x) => <div class="muted">{x.quantity * l.quantity} × {x.name}</div>)}</td><td class="mono">{l.sku || '—'}</td><td class="num">{l.quantity}</td>
+            {l.components?.map((x) => <div class="muted">{x.quantity * l.quantity} × {x.name}</div>)}
+            {doc === 'slip' && lineStockText(l, stockAt) ? <div class="muted">From {lineStockText(l, stockAt)}</div> : null}</td><td class="mono">{l.sku || '—'}</td><td class="num">{l.quantity}</td>
             {doc === 'invoice' ? <><td class="num">{money(l.unit_price_cents)}</td><td class="num">{money(l.line_cents)}</td></> : null}</tr>
         ))}</tbody>
       </table>
@@ -432,13 +443,7 @@ const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller }: { o: O
           {orderDiscounts(o).map((d) => <tr><td>Discount{d.title ? ` (${d.title})` : ''}</td><td class="num">{d.freeShipping ? 'Free shipping' : `−${money(d.amountCents)}`}</td></tr>)}
           {o.tip_cents ? <tr><td>Tip</td><td class="num">{money(o.tip_cents)}</td></tr> : null}
           <tr><td>Shipping{o.shipping_rate ? ` (${o.shipping_rate})` : ''}</td><td class="num">{o.shipping_cents != null ? money(o.shipping_cents) : 'not quoted yet'}</td></tr>
-          {o.vat_rate_bps ? (o.vat_mode === 'exclusive'
-            ? <tr><td>VAT ({formatRate(o.vat_rate_bps)}), added at checkout</td><td class="num">{money(o.vat_cents ?? 0)}</td></tr>
-            : <>
-              <tr><td>Net excl. VAT{o.tip_cents ? ' and tip' : ''}</td><td class="num">{money(orderValue(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0))}</td></tr>
-              <tr><td>VAT included ({formatRate(o.vat_rate_bps)})</td><td class="num">{money(o.vat_cents ?? 0)}</td></tr>
-            </>
-          ) : null}
+          {vatRows(o, (rate) => `VAT (${rate}), added at checkout`).map((v) => <tr><td>{v.label}</td><td class="num">{v.minus ? '−' : ''}{money(v.cents)}</td></tr>)}
           <tr class="grand"><td>Total</td><td class="num">{money(orderValue(o))}</td></tr>
           {orderValue(o) !== invoiceTotal(o) ? <tr><td>Paid</td><td class="num">{money(invoiceTotal(o))}</td></tr> : null}
           {tender.giftCents ? <tr><td>Gift card</td><td class="num">−{money(tender.giftCents)}</td></tr> : null}
@@ -446,6 +451,7 @@ const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller }: { o: O
           {used ? <tr class="grand"><td>{paid ? 'Paid in bitcoin' : 'To pay in bitcoin'}</td><td class="num">{money(inBitcoin)}</td></tr> : null}
         </tbody></table>
       ) : <p><b>{pieces}</b> item{pieces === 1 ? '' : 's'} in this parcel.</p>}
+      {o.vat_reverse ? <p><b>{reverseNote(o)}</b></p> : null}
       {doc === 'slip' && o.buyer_note ? <><h2>Buyer note</h2><div class="note">{o.buyer_note}</div></> : null}
       <div class="foot">{doc === 'invoice'
         ? <>{used && !inBitcoin ? `Paid in full by ${used}` : <>Paid {used ? `by ${used} and ` : ''}in bitcoin, on-chain{o.btcpay_invoice_id ? <> · Invoice <span class="mono">{o.btcpay_invoice_id}</span></> : null}</>}. {paid ? '' : 'Not paid yet. '}Questions: {contact}</>
@@ -461,7 +467,7 @@ r.get('/print', async (c) => {
   const { results } = await c.env.DB.prepare(`${ORDER_SELECT} WHERE o.id IN (${ids.map((_, i) => `?${i + 1}`).join(',')}) ORDER BY o.created_at`).bind(...ids).all<OrderView>();
   if (!results.length) return c.notFound();
   await openOrders(results);
-  const all = await Promise.all(results.map(async (o) => ({ o, lines: await getLines(c.env.DB, o.id), tender: await tenderOfOrder(c.env.DB, o.id) })));
+  const all = await Promise.all(results.map(async (o) => ({ o, lines: await getLines(c.env.DB, o.id), tender: await tenderOfOrder(c.env.DB, o.id), stockAt: doc === 'slip' ? await orderStockAt(c.env.DB, o.id) : [] })));
   await logAccess(c, doc === 'slip' ? 'Printed packing slips' : 'Printed invoices', results.map((o) => o.id).join(', '));
   const s = c.var.settings;
   const contactPolicy = (await loadPolicies(c.env.DB)).find((p) => p.kind === 'contact')?.body.trim() ?? '';
@@ -473,7 +479,7 @@ r.get('/print', async (c) => {
       <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><meta name="robots" content="noindex" /><title>{title}</title><link rel="icon" href={BITPIFY_FAVICON} /><style>{raw(PRINT_CSS)}</style></head>
       <body>
         <div class="bar"><a href={results.length === 1 ? `/admin/orders/${results[0].id}` : '/admin/orders'}>Back</a><button type="button" data-print>Print</button></div>
-        {all.map(({ o, lines, tender }) => <PrintDoc o={o} lines={lines} tender={tender} doc={doc} store={s.store_name} url={url} contact={s.contact_email} seller={seller} />)}
+        {all.map(({ o, lines, tender, stockAt }) => <PrintDoc o={o} lines={lines} tender={tender} stockAt={stockAt} doc={doc} store={s.store_name} url={url} contact={s.contact_email} seller={seller} vatNumber={s.tax_vat_number} />)}
         <script src="/js/admin.js" defer></script>
       </body>
     </html>

@@ -17,7 +17,9 @@
 import type { Env, OrderView, Settings } from '../types';
 import { getProducts, resolveKey, splitKey } from '../core/catalog';
 import { loadZones, quoteShipping } from '../core/shipping';
-import { loadTaxRates, orderVatForCountry, taxMode } from '../core/vat';
+import { taxMode } from '../core/vat';
+import { netShipping, taxTermsFor } from '../core/orderTax';
+import { decideVat } from './vies';
 import { createOrderId, reserveOrder, StockError } from '../core/stock';
 import {
   addInterval, intervalLabel, planDiscountCents, RENEWAL_GRACE_MS, RENEWAL_REMINDER_MS, statusText,
@@ -57,7 +59,7 @@ export type Subscription = {
   cancelled_at: number | null;
 };
 
-export type SubPii = { name: string; address: string | null; city: string | null; postalCode: string | null; phone: string | null };
+export type SubPii = { name: string; address: string | null; city: string | null; postalCode: string | null; phone: string | null; company?: string | null; vatId?: string | null };
 
 /** A subscription with what pages show: item name and the last order's state. */
 export type SubView = Subscription & { item_name: string; last_status: string | null; last_link: string | null };
@@ -285,15 +287,17 @@ async function renew(env: Env, s: Settings, sub: Subscription, t: number): Promi
 
   const lineCents = item.priceCents * sub.quantity;
   const saveCents = planDiscountCents(lineCents, sub.discount_pct);
-  const [zones, taxRates] = await Promise.all([loadZones(env.DB), loadTaxRates(env.DB)]);
+  const zones = await loadZones(env.DB);
   const quote = quoteShipping(zones, sub.country, lineCents - saveCents, false, sub.quantity * (p.weightG ?? 0));
   if (!quote.ok) return pause('shipping', 'the shop no longer ships to this address');
   // Renewals ship to the saved address: pickup and locker rates are never used for them (core/placeOrder.ts refuses them for subscriptions).
   const shipRates = quote.rates.filter((r) => r.kind === 'ship');
   if (quote.rates.length && !shipRates.length) return pause('shipping', 'the shop no longer ships to this address');
   const rate = shipRates.find((r) => r.name === sub.shipping_rate) ?? shipRates[0] ?? null;
-  const mode = taxMode(s);
-  const vat = orderVatForCountry(taxRates, mode, sub.country, [lineCents], saveCents, rate?.priceCents ?? 0);
+  // A business's VAT number is checked again for every renewal; when VIES can't confirm it now, VAT is charged.
+  const decision = s.tax_business && addr.company ? await decideVat(env.DB, orderSealKeys().indexer, s, { vatId: addr.vatId, country: sub.country }) : null;
+  const taxTerms = await taxTermsFor(env.DB, { mode: taxMode(s), country: sub.country, slugs: [sub.item_key], reverse: decision?.reverse });
+  const shippingCents = netShipping(taxTerms, [{ slug: sub.item_key, cents: lineCents }], saveCents, rate?.priceCents ?? 0);
 
   const id = createOrderId();
   const cycle = sub.cycles + 1;
@@ -304,16 +308,16 @@ async function renew(env: Env, s: Settings, sub: Subscription, t: number): Promi
       buyerAddress: addr.address, buyerCity: addr.city, buyerPostalCode: addr.postalCode, buyerPhone: addr.phone,
       buyerNote: null, ackPayInvoiced: true, ackReadPayPage: true, status: 'reserved', seal: orderSealKeys(),
       extraDiscounts: saveCents > 0 ? [{ title: 'Subscribe and save', amountCents: saveCents }] : [],
-      shipping: rate ? { name: rate.name, quoteCents: rate.priceCents } : null,
-      vat, vatMode: vat.rateBps > 0 && mode !== 'off' ? mode : null,
+      shipping: rate ? { name: rate.name, quoteCents: shippingCents } : null,
+      taxTerms, vatCheck: decision?.check ?? null, company: addr.company, vatId: addr.vatId,
     });
   } catch (e) {
-    if (e instanceof StockError && e.code === 'unavailable') return pause('stock', 'the item is out of stock');
+    if (e instanceof StockError && (e.code === 'unavailable' || e.code === 'unreachable')) return pause('stock', 'the item is out of stock');
     throw e;
   }
   // The order exists from here on: never throw, or the next run would renew again.
   try {
-    await recordRenewal(env, s, sub, view, id, cycle, t, rate?.priceCents ?? 0);
+    await recordRenewal(env, s, sub, view, id, cycle, t, shippingCents);
   } catch (e) {
     console.error('subscription renewal bookkeeping', sub.id, id, e instanceof Error ? e.name : 'Error');
   }

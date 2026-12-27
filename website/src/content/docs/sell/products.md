@@ -25,7 +25,7 @@ A product is what the shop sells. It has a title, a price, photos, a description
 
 ## Variants and options
 
-A product can have up to three options, such as Finish or Size, and up to 100 variants. Each variant has its own price, SKU, barcode, photo and stock. Set the variant prices on the product, and the stock on the [Inventory](/sell/inventory/) page.
+A product can have up to three options, such as Finish or Size, each with up to 100 values, and up to 500 variants. Each variant has its own price, SKU, barcode, photo and stock. The variants table on the product page shows 50 at a time, filters by option value or SKU, and can change the price, compare-at price, SKU or stock of every matching variant at once. Stock is also set on the [Inventory](/sell/inventory/) page.
 
 ## Other fields
 

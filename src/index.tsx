@@ -38,8 +38,10 @@ import { STORE_CSS_URL, stylesheet } from './views/assets';
 import { sendOrderEmails } from './lib/orderEmails';
 import { runSubscriptions } from './lib/subscriptions';
 import { issuePendingGiftCards } from './lib/giftcards';
+import { runPos } from './lib/posPaid';
 import { click, resendWebhook, runAutomations } from './lib/email';
 import { sendReviewRequests } from './lib/reviews';
+import { sendScheduledReport } from './lib/reportEmail';
 import { deliverDueWebhooks } from './lib/webhooks';
 import { findRedirect } from './core/redirects';
 import { storefrontLock, upgradeStorefrontPassword } from './lib/storefrontLock';
@@ -319,6 +321,9 @@ async function scheduled(ev: ScheduledController, env: Env) {
     if (rq && rq.sent + rq.failed > 0) console.log('review requests', JSON.stringify(rq));
   }
 
+  // The scheduled report email (lib/reportEmail.ts), every 10 minutes: off unless the owner turned it on.
+  if (!suspended && minute % 10 === 3) await sendScheduledReport(env, s, t).catch((e) => console.error('report email', e instanceof Error ? e.name : 'Error'));
+
   // Missed-webhook self-heal: each open invoice re-checked at most every 4 min. An invoice held for the owner's
   // decision is checked for as long as it is held (the hold can outlast the three days).
   const { results: open } = await env.DB.prepare(
@@ -339,6 +344,7 @@ async function scheduled(ev: ScheduledController, env: Env) {
   if (released > 0) console.log('released stock for expired invoices', released);
   // Stock freed by cancellations, returns or expiry goes to backorders that wait for it.
   await fillBackorders(env.DB).catch((e) => console.error('backorders', e instanceof Error ? e.name : 'Error'));
+  await runPos(env, s, t).catch((e) => console.error('point of sale', e instanceof Error ? e.name : 'Error'));
   await issuePendingGiftCards(env, s).catch((e) => console.error('gift cards', e instanceof Error ? e.name : 'Error'));
   if (!suspended) await runSubscriptions(env, s, t).catch((e) => console.error('subscriptions', e instanceof Error ? e.name : 'Error'));
   await deliverDueWebhooks(env).catch((e) => console.error('webhooks', e instanceof Error ? e.name : 'Error'));

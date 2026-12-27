@@ -21,8 +21,8 @@ function fakeFetch(handler: (c: Call) => Response | Promise<Response>) {
 const hdr = (c: Call, name: string) => new Headers(c.init?.headers).get(name);
 
 test("only carriers with a provider have live tracking", () => {
-  for (const id of ["nova_poshta", "dhl", "inpost", "ukrposhta"]) assert.ok(providerFor(id), id);
-  for (const id of ["usps", "ups", "other", "", null, undefined, "constructor", "__proto__", "toString"]) assert.equal(providerFor(id as string), null, String(id));
+  for (const id of ["nova_poshta", "dhl", "dhl_express", "fedex", "ups", "inpost", "ukrposhta"]) assert.ok(providerFor(id), id);
+  for (const id of ["usps", "dhl_ecommerce", "other", "", null, undefined, "constructor", "__proto__", "toString"]) assert.equal(providerFor(id as string), null, String(id));
 });
 
 test("providers say whether they are configured", () => {
@@ -44,6 +44,46 @@ test("DHL: key in the header, the number URL-encoded, statuses mapped", async ()
   assert.deepEqual([transit[0].status, transit[0].delivered], ["Arrived at hub", false]);
   assert.deepEqual(await PROVIDERS.dhl.track({ DHL_API_KEY: "k" } as Env, [{ number: "1" }], fakeFetch(() => json({}, 404)).f), [], "unknown to DHL: no result, no error");
   await assert.rejects(PROVIDERS.dhl.track({ DHL_API_KEY: "k" } as Env, [{ number: "1" }], fakeFetch(() => json({}, 429)).f), /429/);
+});
+
+test("DHL Express: its own keys, else the DHL key; OK is delivered", async () => {
+  const env = { DHL_EXPRESS_USER: "user01", DHL_EXPRESS_PASSWORD: "pass01" } as Env;
+  assert.deepEqual([PROVIDERS.dhl_express.configured({} as Env), PROVIDERS.dhl_express.configured(env), PROVIDERS.dhl_express.configured({ DHL_API_KEY: "k" } as Env)], [false, true, true]);
+  const { f, calls } = fakeFetch(() => json({ shipments: [{ events: [{ date: "2026-12-02", time: "10:00:00", typeCode: "OK", description: "Delivered" }, { date: "2026-12-01", time: "10:00:00", typeCode: "PU", description: "Shipment picked up" }] }] }));
+  const r = await PROVIDERS.dhl_express.track(env, [{ number: "1234567890" }, { number: "../x" }], f);
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].url.startsWith("https://express.api.dhl.com/mydhlapi/tracking?shipmentTrackingNumber=1234567890&"));
+  assert.equal(hdr(calls[0], "authorization"), `Basic ${btoa("user01:pass01")}`);
+  assert.deepEqual(r.map((x) => [x.code, x.status, x.delivered]), [["OK", "Delivered", true]]);
+  assert.deepEqual(await PROVIDERS.dhl_express.track(env, [{ number: "1234567890" }], fakeFetch(() => json({ detail: "none" }, 404)).f), []);
+  await assert.rejects(PROVIDERS.dhl_express.track(env, [{ number: "1234567890" }], fakeFetch(() => json({}, 401)).f));
+  const other = fakeFetch(() => json({ shipments: [{ status: { statusCode: "delivered", status: "Delivered" } }] }));
+  assert.equal((await PROVIDERS.dhl_express.track({ DHL_API_KEY: "k" } as Env, [{ number: "1234567890" }], other.f))[0].delivered, true);
+  assert.ok(other.calls[0].url.startsWith(DHL_ENDPOINT));
+});
+
+test("FedEx: one call for many numbers, one token, delivered and returned", async () => {
+  const env = { FEDEX_CLIENT_ID: "track-id", FEDEX_CLIENT_SECRET: "track-secret" } as Env;
+  const one = (n: string, code: string) => ({ trackingNumber: n, trackResults: [{ latestStatusDetail: { code, statusByLocale: `Status ${code}` }, dateAndTimes: [{ type: "ESTIMATED_DELIVERY", dateTime: "2026-12-30T00:00:00-06:00" }] }] });
+  const { f, calls } = fakeFetch((c) => (c.url.endsWith("/oauth/token") ? json({ access_token: "token-0001", expires_in: 3600 }) : json({ output: { completeTrackResults: [one("794900000001", "DL"), one("794900000002", "RS"), one("794900000003", "IT"), { trackingNumber: "794900000004", trackResults: [{ error: { code: "NOTFOUND" } }] }] } })));
+  const docs = [1, 2, 3, 4].map((n) => ({ number: `79490000000${n}` }));
+  const r = await PROVIDERS.fedex.track(env, docs, f);
+  assert.deepEqual(r.map((x) => [x.number.slice(-1), x.delivered, x.returned, x.scheduled]), [["1", true, false, "2026-12-30"], ["2", false, true, "2026-12-30"], ["3", false, false, "2026-12-30"]]);
+  await PROVIDERS.fedex.track(env, docs, f);
+  assert.deepEqual(calls.map((c) => c.url.replace("https://apis.fedex.com", "")), ["/oauth/token", "/track/v1/trackingnumbers", "/track/v1/trackingnumbers"]);
+  assert.equal(JSON.parse(String(calls[1].init?.body)).trackingInfo.length, 4);
+});
+
+test("UPS: delivered only with a delivery date, unknown numbers skipped", async () => {
+  const env = { UPS_CLIENT_ID: "track-id", UPS_CLIENT_SECRET: "track-secret" } as Env;
+  const ask = (pkg: unknown, status = 200) => { const x = fakeFetch((c) => (c.url.includes("/oauth/token") ? json({ access_token: "token-0001", expires_in: "14399" }) : json({ trackResponse: { shipment: [{ package: [pkg] }] } }, status))); return PROVIDERS.ups.track(env, [{ number: "1Z12345E0312345678" }], x.f).then((r) => ({ r, calls: x.calls })); };
+  const done = await ask({ deliveryDate: [{ type: "DEL", date: "20261202" }], activity: [{ status: { statusCode: "011", description: "Delivered" } }] });
+  assert.equal(done.calls.at(-1)!.url, "https://onlinetools.ups.com/api/track/v1/details/1Z12345E0312345678?locale=en_US");
+  assert.ok(hdr(done.calls.at(-1)!, "transId") && hdr(done.calls.at(-1)!, "transactionSrc"));
+  assert.deepEqual([done.r[0].status, done.r[0].delivered], ["Delivered", true]);
+  const way = await ask({ deliveryDate: [{ type: "SDD", date: "20261205" }], activity: [{ status: { statusCode: "005", description: "On the Way" } }] });
+  assert.deepEqual([way.r[0].delivered, way.r[0].scheduled], [false, "2026-12-05"]);
+  assert.deepEqual((await ask({}, 404)).r, []);
 });
 
 test("InPost: no key, courier and locker parcels end differently", async () => {

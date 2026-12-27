@@ -68,6 +68,8 @@ export type OrderPii = {
   postalCode: string | null; phone: string | null; note: string | null;
   /** Locker or parcel shop id (locker rates), and the order's pickup code (pickup rates). Absent on other orders. */
   locker?: string | null; pickupCode?: string | null;
+  /** A business buyer's company name and VAT number (Settings → Taxes). Absent on other orders. */
+  company?: string | null; vatId?: string | null;
 };
 
 /** Fills buyer_* in memory from the sealed blob. Erased and legacy rows pass through. */
@@ -83,6 +85,8 @@ export async function openOrder<T extends OrderView | null>(o: T): Promise<T> {
   o.buyer_note = p.note;
   o.buyer_locker = p.locker ?? null;
   o.pickup_code = p.pickupCode ?? null;
+  o.buyer_company = p.company ?? null;
+  o.buyer_vat_id = p.vatId ?? null;
   return o;
 }
 
@@ -91,8 +95,8 @@ export async function openOrders<T extends OrderView>(rows: T[]): Promise<T[]> {
   return rows;
 }
 
-export async function sealOrderPii(id: string, p: OrderPii): Promise<{ pii: string; idx: string }> {
-  return { pii: await sealRow('orders', id, p), idx: await eidx(p.email) };
+export async function sealOrderPii(id: string, p: OrderPii): Promise<{ pii: string; idx: string | null }> {
+  return { pii: await sealRow('orders', id, p), idx: p.email ? await eidx(p.email) : null };
 }
 
 // ── Accounts ────────────────────────────────────────────────────────────

@@ -4,8 +4,11 @@
 import type { Env, OrderLine, OrderView, Settings } from '../types';
 import { paymentPolicy } from './site';
 import { devMailAllowed } from './devmode';
-import { chosenAmountText, money, trackingUrl, CARRIERS } from './util';
+import { chosenAmountText, money } from './util';
+import { carrierOf, trackingLink } from './carrierChoice';
 import { formatRate } from '../core/vat';
+import { parseBands } from '../core/orderTax';
+import { reverseNote, vatRows } from './taxView';
 import { MAIL } from '../core/liveMail';
 import { parseCustom, templateBody, templateSubject, type TemplateKey } from '../core/emailTemplates';
 import { PAYMENT_INFO_URL } from '../core/store';
@@ -55,6 +58,8 @@ export interface Mail {
   headers?: Record<string, string>;
   /** Where a reply goes, when not back to the sender. */
   replyTo?: string;
+  /** Resend's Idempotency-Key: the same message asked for twice within 24 hours is sent once. */
+  idempotencyKey?: string;
 }
 
 /** True when emails can actually leave (Resend key set), or this request is local dev. */
@@ -67,6 +72,8 @@ export const mailConfigured = (env: Env) => !!env.RESEND_API_KEY || devMailAllow
  * get ok:false instead of a silent "sent".
  */
 export async function sendMail(env: Env, m: Mail): Promise<{ ok: boolean; error?: string }> {
+  // A counter sale without an email, an erased buyer: nothing leaves the shop.
+  if (!m.to.includes('@')) return { ok: false, error: 'there is no email address' };
   if (!env.RESEND_API_KEY) {
     if (devMailAllowed(env)) {
       console.log(`[mail:dev] to=${m.to} subject=${JSON.stringify(m.subject)}\n${m.text}`);
@@ -78,7 +85,7 @@ export async function sendMail(env: Env, m: Mail): Promise<{ ok: boolean; error?
   try {
     const r = await fetch('https://api.resend.com/emails', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', ...(m.idempotencyKey ? { 'Idempotency-Key': m.idempotencyKey } : {}) },
       body: JSON.stringify({ from: MAIL.from || env.MAIL_FROM, to: [m.to], subject: m.subject, html: m.html, text: m.text, headers: m.headers, reply_to: m.replyTo }),
     });
     if (!r.ok) return { ok: false, error: `resend ${r.status}: ${(await r.text()).slice(0, 200)}` };
@@ -150,6 +157,15 @@ function backorderText(status: string, lines: OrderLine[]): string {
     .map((l) => `\n${l.name}: ${t('On backorder: {n}, ships by {date}', { n: l.backorder_qty!, date: formatShipDate(l.backorder_date!, dateLocale()) })}`).join('');
 }
 
+/** VAT added on top of the prices: part of what the buyer pays, in total_cents only as an amount of its own. */
+const vatAdded = (o: OrderView) => (o.vat_mode === 'exclusive' ? o.vat_cents ?? 0 : 0);
+
+/** A business buyer's company and VAT number, and the reverse charge note, under the items of an order email. */
+function businessBlock(o: OrderView): string {
+  const parts = [o.buyer_company ?? '', o.buyer_vat_id ? t('VAT number: {number}', { number: o.buyer_vat_id }) : '', reverseNote(o)].filter(Boolean);
+  return parts.length ? `<p style="margin:12px 0 0;font-size:14px;color:#71717a">${parts.map((x) => esc(x)).join('<br>')}</p>` : '';
+}
+
 function itemsTable(o: OrderView, lines: OrderLine[]) {
   const row = (label: string, value: string) => `<tr><td style="padding-top:10px;color:#71717a">${label}</td><td align="right" style="padding-top:10px">${value}</td></tr>`;
   const rows = lines
@@ -157,15 +173,18 @@ function itemsTable(o: OrderView, lines: OrderLine[]) {
     .join('');
   const disc = orderDiscounts(o).map((d) => row(`${esc(t('Discount'))}${d.title ? ` (${esc(d.title)})` : ''}`, d.freeShipping ? esc(t('Free shipping')) : `−${money(d.amountCents)}`)).join('');
   const tip = o.tip_cents ? row(esc(t('Tip')), money(o.tip_cents)) : '';
-  const ship = o.shipping_cents != null ? row(esc(t('Shipping')), money(o.shipping_cents)) : '';
-  const vat = o.vat_rate_bps
+  const ship = o.shipping_cents != null && o.channel !== 'pos' ? row(esc(t('Shipping')), money(o.shipping_cents)) : '';
+  const bands = parseBands(o.vat_bands) ?? [];
+  const vat = o.vat_reverse || bands.length > 1
+    ? vatRows(o).map((v) => row(esc(v.label), `${v.minus ? '−' : ''}${money(v.cents)}`)).join('')
+    : o.vat_rate_bps
     ? row(th(o.vat_mode === 'exclusive' ? 'VAT ({rate}), added at checkout' : 'Includes {rate} VAT', { rate: esc(formatRate(o.vat_rate_bps)) }), money(o.vat_cents ?? 0))
     : '';
   // Part or all of it paid from a balance: the whole amount, what the balance paid and what is left in Bitcoin.
-  const whole = o.tender_cents ? bitcoinPart(o) + o.tender_cents : o.total_cents + (o.shipping_cents ?? 0);
+  const whole = o.tender_cents ? bitcoinPart(o) + o.tender_cents : o.total_cents + (o.shipping_cents ?? 0) + vatAdded(o);
   const paidFrom = o.tender_cents ? `${row(esc(t('Balance applied')), `−${money(o.tender_cents)}`)}${row(esc(t('To pay in Bitcoin')), money(bitcoinPart(o)))}` : '';
   return `<table width="100%" style="font-size:14px;border-collapse:collapse">${rows}${disc}${tip}${ship}${vat}
-<tr><td style="font-weight:700;padding-top:6px">${esc(t('Total'))}</td><td align="right" style="font-weight:700;padding-top:6px">${money(whole)}</td></tr>${paidFrom}</table>${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>${esc(t('Pre-order:'))}</b> ${th('{note}. We ship when it is ready.', { note: esc(o.preorder_note) })}</p>` : ''}`;
+<tr><td style="font-weight:700;padding-top:6px">${esc(t('Total'))}</td><td align="right" style="font-weight:700;padding-top:6px">${money(whole)}</td></tr>${paidFrom}</table>${businessBlock(o)}${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>${esc(t('Pre-order:'))}</b> ${th('{note}. We ship when it is ready.', { note: esc(o.preorder_note) })}</p>` : ''}`;
 }
 
 export function verifyEmail(s: Settings, href: string): Omit<Mail, 'to'> {
@@ -237,8 +256,8 @@ export const staffResetEmail = english(function staffResetEmail(s: Settings, hre
 });
 
 /** The Bitcoin part of an order a balance paid towards: what was invoiced, or what is left before an invoice exists. */
-const bitcoinPart = (o: OrderView) => o.invoice_total_cents ?? Math.max(0, o.total_cents + (o.shipping_cents ?? 0) - (o.tender_cents ?? 0));
-const total = (o: OrderView) => money(o.tender_cents ? bitcoinPart(o) : o.total_cents + (o.shipping_cents ?? 0));
+const bitcoinPart = (o: OrderView) => o.invoice_total_cents ?? Math.max(0, o.total_cents + (o.shipping_cents ?? 0) + vatAdded(o) - (o.tender_cents ?? 0));
+const total = (o: OrderView) => money(o.tender_cents ? bitcoinPart(o) : o.total_cents + (o.shipping_cents ?? 0) + vatAdded(o));
 
 export const invoiceEmail = inOrderLang(function invoiceEmail(s: Settings, o: OrderView, lines: OrderLine[], checkout: string, statusLink: string): Omit<Mail, 'to'> {
   const n = paymentPolicy.confirmationsBeforeShipment;
@@ -500,6 +519,16 @@ export const downloadsEmail = inOrderLang(function downloadsEmail(s: Settings, o
   };
 });
 
+/** The receipt of a counter sale (lib/posPaid.ts), when the customer gave an email. */
+export const posReceiptEmail = inOrderLang(function posReceiptEmail(s: Settings, o: OrderView, lines: OrderLine[], href: string): Omit<Mail, 'to'> {
+  const intro = t('Order {order} is paid. You bought it in person, so nothing ships.', { order: o.id });
+  return {
+    subject: t('Your receipt from {store}', { store: s.store_name }),
+    html: shell(s, t('Thank you'), `<p>${esc(intro)}</p>${itemsTable(o, lines)}${btn(href, t('View order'))}`),
+    text: `${intro}\n${lines.map((l) => `${l.name} × ${l.quantity}: ${money(l.line_cents)}`).join('\n')}\n${t('Total')}: ${money(o.invoice_total_cents ?? o.total_cents)}\n${t('Order: {link}', { link: href })}`,
+  };
+});
+
 /** A paid pickup order is ready to collect (staff: Orders → Ready for pickup). Sent only for a paid order. */
 export const pickupReadyEmail = inOrderLang(function pickupReadyEmail(s: Settings, o: OrderView, p: PickupView, href: string): Omit<Mail, 'to'> {
   const parts = pickupParts(p);
@@ -521,8 +550,8 @@ export const licenseKeysEmail = inOrderLang(function licenseKeysEmail(s: Setting
 });
 
 export const orderShippedEmail = inOrderLang(function orderShippedEmail(s: Settings, o: OrderView, href: string, kind?: 'part'): Omit<Mail, 'to'> {
-  const tUrl = trackingUrl(o.tracking_carrier ?? '', o.tracking_number ?? '');
-  const carrier = CARRIERS[o.tracking_carrier ?? ''] || t('Carrier');
+  const tUrl = trackingLink(s, o.tracking_carrier, o.tracking_number);
+  const carrier = carrierOf(s, o.tracking_carrier)?.name ?? t('Carrier');
   const tp = tpl(s, 'shipped', { ...vOrder(s, o), carrier, tracking: o.tracking_number ?? '' });
   const part = kind === 'part';
   return {

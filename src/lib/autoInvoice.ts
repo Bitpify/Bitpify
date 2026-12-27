@@ -31,7 +31,8 @@
  */
 import { autoInvoiceEnabled, expiryReleasePolicy } from '../core/paymentPolicy.ts';
 import { CMS_URL } from '../core/store.ts';
-import { loadTaxRates, orderVatForCountry, stampOrderVat, taxMode, type OrderVat, type TaxMode } from '../core/vat.ts';
+import { taxMode } from '../core/vat.ts';
+import { invoiceTax, taxStatements, vatOnTop, type OrderTax, type TaxTerms } from '../core/orderTax.ts';
 import { releaseExcessStatements } from '../core/ledger.ts';
 import type { Env, OrderView, Settings } from '../types';
 import { createInvoice, getInvoice, isBtcpayCheckoutUrl, listInvoices, markInvoiceInvalid, type Invoice } from './btcpay';
@@ -299,7 +300,7 @@ async function attachInvoice(
  * A balance covers everything: no invoice, the order is paid. Anything held above what is due (the amount went down
  * since) goes back to the balance in the same batch. markPaid is conditional, so two callers make it paid once.
  */
-async function settleFromBalance(env: Env, s: Settings, o: OrderView, due: number, shippingCents: number, vat: OrderVat, mode: TaxMode): Promise<EnsureResult> {
+async function settleFromBalance(env: Env, s: Settings, o: OrderView, due: number, shippingCents: number, terms: TaxTerms, tax: OrderTax): Promise<EnsureResult> {
   const now = Date.now();
   const open = "EXISTS (SELECT 1 FROM orders WHERE id = ?1 AND status IN ('reserved','awaiting_payment'))";
   await env.DB.batch([
@@ -309,7 +310,7 @@ async function settleFromBalance(env: Env, s: Settings, o: OrderView, due: numbe
       invoice_next_at = NULL, invoice_claim = NULL, invoice_claim_at = NULL, invoice_invalidate_id = NULL, stock_release_at = NULL, updated_at = ?3 WHERE order_id = ?1 AND ${open}`)
       .bind(o.id, shippingCents, now),
   ]);
-  await stampOrderVat(env.DB, o.id, vat, mode);
+  await env.DB.batch(taxStatements(env.DB, o.id, terms, tax, true));
   const paid = await markPaid(env, s, (await getOrder(env.DB, o.id))!);
   if (paid.status !== 'paid' && paid.status !== 'shipped') return { ok: false, error: `Order is ${paid.status}; it can't be paid from the balance.` };
   return { ok: true, created: false, order: paid, invoiceId: '' };
@@ -344,7 +345,6 @@ export async function ensureInvoice(
   const shippingCents = opts.shippingCents ?? o.shipping_cents ?? o.shipping_quote_cents ?? 0;
   const currency = o.currency || 'EUR';
   const author = opts.author ?? '';
-  const mode = taxMode(settings);
   // The VAT of the invoiced shape: extracted from tax-inclusive prices, or the
   // amount an exclusive invoice adds on top of them.
   const lines = await getLines(env.DB, o.id);
@@ -361,18 +361,18 @@ export async function ensureInvoice(
       return { ok: false, error: `This order's amounts do not add up (${problem}), so no invoice was created.` };
     }
   }
-  const vat = await orderVatForCountry(await loadTaxRates(env.DB), mode, o.buyer_country,
-    lines.map((l) => (l.giftCard ? 0 : l.line_cents)), o.discount_cents ?? 0, shippingCents);
+  // An order keeps the rates it was sold at, and reverse charge if it was sold under it (core/orderTax.ts).
+  const { terms, tax, totalCents } = await invoiceTax(env.DB, taxMode(settings), o, lines, shippingCents);
   // What the buyer owes, and the part a balance does not cover: only that part is invoiced, and payments are matched
   // against the invoice, so a smaller one is never taken for it.
-  const due = o.total_cents + shippingCents + (mode === 'exclusive' ? vat.vatCents : 0);
+  const due = totalCents + shippingCents + vatOnTop(terms, tax);
   const tender = o.tender_cents ?? 0;
   if (tender > 0 && due <= tender) {
     if (replacingId) {
       const retired = await retireReplacedInvoice(env, replacingId, opts.fetchImpl);
       if (retired !== 'ready') return { ok: false, error: 'The balance covers the new amount, but the previous invoice could not be voided. Try again, or check it in the payment app.' };
     }
-    return settleFromBalance(env, settings, o, due, shippingCents, vat, mode);
+    return settleFromBalance(env, settings, o, due, shippingCents, terms, tax);
   }
   const total = due - tender;
   const token = randomToken(16);
@@ -430,7 +430,7 @@ export async function ensureInvoice(
     // Stamp what this invoice was priced with — the rate, the VAT and the mode —
     // so the receipt always renders the way it was sold, even if rates or the
     // mode change later.
-    await stampOrderVat(env.DB, o.id, vat, mode);
+    await env.DB.batch(taxStatements(env.DB, o.id, terms, tax, true));
     let fresh = (await getOrder(env.DB, o.id))!;
     if (inv.noReturnAddress) {
       await addEvent(env.DB, o.id, 'payment', `The payment app did not accept this shop's address as a return address, so the buyer is not led back here after paying. Add ${new URL(env.PUBLIC_URL).origin} to its list of return addresses (Bitpify Payments dashboard → Settings → Return addresses).`);
@@ -520,7 +520,7 @@ export async function retryAutoInvoices(
     attempted++;
     try {
       const result = await ensureInvoice(env, settings, o, {
-        email: true, author: 'invoice retry', fetchImpl: opts?.fetchImpl, nowMs, replace: false,
+        email: o.channel !== 'pos', author: 'invoice retry', fetchImpl: opts?.fetchImpl, nowMs, replace: false,
       });
       if (result.ok) invoiced++;
     } catch (error) {
@@ -541,7 +541,7 @@ export async function retryAutoInvoices(
     attempted++;
     try {
       const result = await ensureInvoice(env, settings, o, {
-        email: true, author: 'invoice retry', fetchImpl: opts?.fetchImpl, nowMs, replace: true,
+        email: o.channel !== 'pos', author: 'invoice retry', fetchImpl: opts?.fetchImpl, nowMs, replace: true,
       });
       if (result.ok) invoiced++;
     } catch (error) {
@@ -556,13 +556,13 @@ export async function retryAutoInvoice(env: Env, settings: Settings, order: Orde
   if (!autoInvoiceEnabled() || !btcpayReady(env)) return order;
   const due = order.invoice_next_at != null && order.invoice_next_at <= Date.now() && (order.invoice_attempts ?? 0) < AUTO_INVOICE_MAX_ATTEMPTS;
   if (due && order.status === 'awaiting_payment' && order.invoice_invalidate_id) {
-    await ensureInvoice(env, settings, order, { email: true, author: 'invoice retry', fetchImpl, replace: true });
+    await ensureInvoice(env, settings, order, { email: order.channel !== 'pos', author: 'invoice retry', fetchImpl, replace: true });
     return (await getOrder(env.DB, order.id)) ?? order;
   }
   if (order.status !== 'reserved' || order.btcpay_invoice_id) return order;
   const attempts = order.invoice_attempts ?? 0;
   if (order.invoice_next_at == null || order.invoice_next_at > Date.now() || attempts >= AUTO_INVOICE_MAX_ATTEMPTS) return order;
-  await ensureInvoice(env, settings, order, { email: true, author: 'invoice retry', fetchImpl, replace: false });
+  await ensureInvoice(env, settings, order, { email: order.channel !== 'pos', author: 'invoice retry', fetchImpl, replace: false });
   return (await getOrder(env.DB, order.id)) ?? order;
 }
 

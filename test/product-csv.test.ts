@@ -7,7 +7,7 @@ import type { Miniflare } from "miniflare";
 import { newMiniflare } from "./miniflare.ts";
 import { applyMigrations } from "./sql.ts";
 import { applyPlan, csvLine, exportCsv, parseCsv, planImport, MAX_CSV_ROWS } from "../src/core/productCsv.ts";
-import { loadProducts, getProduct, type Product } from "../src/core/catalog.ts";
+import { loadProducts, getProduct, MAX_VARIANTS, type Product } from "../src/core/catalog.ts";
 import { readAllStock } from "../src/core/stock.ts";
 
 const none = () => false;
@@ -92,8 +92,11 @@ test("variants: option values, prices, duplicates and limits", () => {
   assert.match(missing.errors[0].message, /value for each option/);
   const flat = planImport(H + `c,C,,,,,,1.00,,,,,,,,,,\r\nc,,,,,,,2.00,,,,,,,,,,\r\n`, empty, none);
   assert.match(flat.errors[0].message, /more than one row/);
-  const many = planImport(H + Array.from({ length: 101 }, (_, i) => `big,${i ? "" : "Big"},,,,,,1.00,,,,,,,N,v${i},,`).join("\r\n") + "\r\n", empty, none);
-  assert.ok(many.errors.some((e) => /At most 100 variants/.test(e.message)));
+  const bigRows = (n: number, value: (i: number) => [string, string]) => H + Array.from({ length: n }, (_, i) => `big,${i ? "" : "Big"},,,,,,1.00,,,,,,,N,${value(i)[0]},M,${value(i)[1]}`).join("\r\n") + "\r\n";
+  const many = planImport(bigRows(MAX_VARIANTS + 1, (i) => [`v${i % 100}`, `w${Math.floor(i / 100)}`]), empty, none);
+  assert.ok(many.errors.some((e) => e.message.includes(`At most ${MAX_VARIANTS} variants`)));
+  const long = planImport(bigRows(101, (i) => [`v${i}`, "w"]), empty, none);
+  assert.ok(long.errors.some((e) => /At most 100 values per option/.test(e.message)));
 });
 
 test("file-level limits and a missing handle column", () => {

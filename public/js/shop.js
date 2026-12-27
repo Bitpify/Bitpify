@@ -21,6 +21,27 @@ function safeUrl(u) {
   var DATA = { currency: 'EUR', maxPerPiece: 10, rate: null, invoiceHours: 6, products: {} };
   try { if (dataEl) DATA = JSON.parse(dataEl.textContent); } catch (e) { /* keep defaults */ }
 
+  // Products with hundreds of variants arrive packed (views/shop.tsx): one short array per variant.
+  function unpack(d) {
+    Object.keys(d.packed || {}).forEach(function (slug) {
+      var g = d.packed[slug];
+      g.rows.forEach(function (r) {
+        var x = r[4] || {};
+        var options = r[1].map(function (at, i) { return g.values[i][at]; });
+        var item = { name: g.name, variant: options.join(' / '), options: options, product: slug, priceCents: r[2], image: x.i || g.image, stock: r[3] };
+        if (x.s !== undefined) item.priceSats = x.s;
+        if (x.w !== undefined) item.wasCents = x.w;
+        if (x.ws !== undefined) item.wasSats = x.ws;
+        if (x.b) item.backorder = x.b;
+        if (g.preorder) item.preorder = g.preorder;
+        var key = slug + ':' + r[0];
+        if (!d.products[key]) d.products[key] = item;
+      });
+    });
+    return d;
+  }
+  unpack(DATA);
+
   // Text in the page language (src/i18n): the English sentence is the key, {name} placeholders are filled in.
   // #bp-i18n is only on pages in another language than English; links keep the page's language prefix.
   var I18N = {};
@@ -709,9 +730,9 @@ function safeUrl(u) {
           var c = fs.querySelector('input:checked'); return c ? c.value : null;
         });
       };
-      var find = function (opts) {
-        return variants.find(function (k) { return DATA.products[k].options.every(function (v, i) { return v === opts[i]; }); }) || null;
-      };
+      // Looked up by the chosen values: every pill asks on each change, which a search through hundreds of variants would slow.
+      var byOptions = new Map(variants.map(function (k) { return [JSON.stringify(DATA.products[k].options), k]; }));
+      var find = function (opts) { return byOptions.get(JSON.stringify(opts)) || null; };
       var stockText = function (q) { return q === null || q === undefined ? tr('Ask') : q <= 0 ? tr('Sold out') : q === 1 ? tr('1 unit remaining') : tr('{n} units available', { n: q }); };
       var applyVariant = function (moveImage) {
         var opts = selected();
@@ -867,7 +888,7 @@ function safeUrl(u) {
   function previewDiscount(lines, codes, extra) {
     var seq = ++previewSeq;
     var body = { lines: lines, codes: codes.length ? codes : undefined };
-    if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; if (extra.tip) body.tip = extra.tip; if (extra.useCredit) body.useCredit = true; if (extra.giftCard) body.giftCard = extra.giftCard; }
+    if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; if (extra.city) body.city = extra.city; if (extra.postalCode) body.postalCode = extra.postalCode; if (extra.tip) body.tip = extra.tip; if (extra.useCredit) body.useCredit = true; if (extra.giftCard) body.giftCard = extra.giftCard; if (extra.business) body.business = extra.business; }
     return fetch('/api/cms/discounts/preview', {
       method: 'POST',
       credentials: 'same-origin',
@@ -876,6 +897,12 @@ function safeUrl(u) {
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (b) { return seq === previewSeq ? (b || {}) : null; });
     }).catch(function () { return seq === previewSeq ? {} : null; });
+  }
+  // The VAT of a quote or an order as rows: one per rate, or what reverse charge takes off. A single rate is one row.
+  function taxRows(tax) {
+    if (!tax) return [];
+    if (tax.reverse) return (tax.reliefCents ? [[tr('VAT taken off (reverse charge)'), '−' + fiat(tax.reliefCents)]] : []).concat([[tr('VAT (reverse charge)'), fiat(0)]]);
+    return (tax.bands || [tax]).map(function (b) { return [tax.added ? tr('VAT ({rate})', { rate: b.rate }) : tr('Includes {rate} VAT', { rate: b.rate }), fiat(b.vatCents)]; });
   }
   function showFreeShipping(r) {
     var el = document.getElementById('free-shipping');
@@ -1003,7 +1030,7 @@ function safeUrl(u) {
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j) {
         if (!j || !j.products) return;
-        Object.keys(j.products).forEach(function (k) { if (!DATA.products[k]) DATA.products[k] = j.products[k]; });
+        Object.keys(unpack(j).products).forEach(function (k) { if (!DATA.products[k]) DATA.products[k] = j.products[k]; });
         if (!DATA.rate && j.rate) DATA.rate = j.rate;
       })
       .catch(function () { /* the lines we know are still shown */ });
@@ -1125,7 +1152,7 @@ function safeUrl(u) {
     var fields = [
       ['buyer.name', 'f-name', tr('Name')], ['buyer.email', 'f-email', tr('Email')], ['buyer.country', 'f-country', tr('Country')],
       ['buyer.address', 'f-address', tr('Street address')], ['buyer.city', 'f-city', tr('City')],
-      ['buyer.postalCode', 'f-postal', tr('Postal code')], ['buyer.locker', 'f-locker', tr('Locker or parcel shop id')], ['buyer.phone', 'f-phone', tr('Phone')],
+      ['buyer.postalCode', 'f-postal', tr('Postal code')], ['buyer.locker', 'f-locker', tr('Locker or parcel shop id')], ['buyer.phone', 'f-phone', tr('Phone')], ['business.company', 'f-company', tr('Company name')],
     ];
     try {
       var pre = sessionStorage.getItem('bitpifyPrefillEmail');
@@ -1179,7 +1206,7 @@ function safeUrl(u) {
       if (note) note.hidden = !digitalOnly;
       if (digitalOnly) SHIP_FIELDS.forEach(function (f) { var id = idFor[f]; if (id) setError(id, ''); });
     }
-    var idFor = { 'buyer.note': 'f-note', 'acks.payInvoicedAmount': 'f-ack-pay', 'acks.readPayPage': 'f-ack-read', turnstileToken: 'turnstile' };
+    var idFor = { 'buyer.note': 'f-note', 'business.vatId': 'f-vat', 'acks.payInvoicedAmount': 'f-ack-pay', 'acks.readPayPage': 'f-ack-read', turnstileToken: 'turnstile' };
     fields.forEach(function (f) { idFor[f[0]] = f[1]; });
 
     var clean = function (v) { return String(v || '').replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim(); };
@@ -1230,6 +1257,7 @@ function safeUrl(u) {
         if (f[0] === 'buyer.phone' && phonePolicy !== 'required') return; // optional or not asked (Settings → Checkout text, or the zone)
         if (shipKind !== 'ship' && ADDRESS_FIELDS.indexOf(f[0]) >= 0) return; // a pickup or locker asks for no street address
         if (f[0] === 'buyer.locker' && shipKind !== 'locker') return;
+        if (f[0] === 'business.company' && !checked('f-business')) return;
         if (!clean(val(f[1]))) errors.push({ field: f[0], msg: tr('This field is required.') });
       });
       if (clean(val('f-email')) && !EMAIL.test(clean(val('f-email')))) errors.push({ field: 'buyer.email', msg: tr('Enter a valid email address.') });
@@ -1259,8 +1287,13 @@ function safeUrl(u) {
       if (appliedCodes.length) payload.discountCodes = appliedCodes;
       var rate = selectedRate();
       if (rate) payload.shippingRate = rate;
+      // A price from a carrier can change: the server takes the order only at the price shown here.
+      var shown = lastShipping && (lastShipping.rates || []).find(function (x) { return x.id === rate; });
+      if (shown && shown.live) payload.shippingCents = shown.priceCents;
       if (checked('use-credit')) payload.useCredit = true;
       if (appliedGift) payload.giftCard = appliedGift;
+      // The server checks the VAT number itself; "reverse" only says which total this page showed.
+      if (checked('f-business')) payload.business = { company: clean(val('f-company')), vatId: clean(val('f-vat')), reverse: sawReverse };
       return { payload: payload };
     }
     function showErrors(errors) {
@@ -1342,6 +1375,8 @@ function safeUrl(u) {
         if (r.status === 400 && r.body.field === 'giftCard') { setGift(''); show(giftError, tr('This gift card code can’t be used.')); refreshTotals(); return; }
         if (r.status === 400 && r.body.field === 'balance') { show(formError, tr('Store credit and gift cards can’t pay for a gift card. Remove them to send this order.')); return; }
         if (r.status === 409 && r.body.error === 'balance_changed') { show(formError, tr('Your balance changed. Check the new total and send again.')); refreshTotals(); return; }
+        if (r.status === 409 && r.body.error === 'shipping_changed') { show(formError, tr('The delivery price changed. Check the new total and send again.')); refreshTotals(); return; }
+        if (r.status === 409 && r.body.error === 'vat_changed') { sawReverse = false; refreshTotals().then(function () { show(formError, tr('VAT is charged on this order after all. Check the new total and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'price_changed') { show(formError, r.body.message || tr('The price of an item changed. Check your cart and send again.')); refreshTotals(); return; }
         if (r.status === 409 && r.body.error === 'backorder_changed') {
           // Show what is true now; sending again then accepts that date.
@@ -1351,6 +1386,7 @@ function safeUrl(u) {
           show(formError, r.body.backorder ? tr('Some items are now on backorder. Check the ship date in your order, then send again.') : tr('That quantity is no longer available.'));
           return;
         }
+        if (r.status === 409 && r.body.error === 'not_shippable') { lineError(r.body.slug || '', tr('We can’t ship that many of this item to your country right now. Lower the quantity, remove it or choose another country.')); return; }
         if (r.status === 409) { lineError(r.body.slug || '', tr('That quantity is no longer available.')); return; }
         if (r.status === 400) {
           var f = r.body.field || '';
@@ -1365,6 +1401,7 @@ function safeUrl(u) {
           }
           if (f === 'shippingRate') { show(document.getElementById('shipping-error'), r.body.message || tr('Pick a shipping option.')); refreshTotals(); return; }
           if (f === 'buyer.country' && r.body.message) { setError('f-country', r.body.message); document.getElementById('f-country').focus(); return; }
+          if (f === 'business.vatId') { setError('f-vat', tr('This is not the format of an EU VAT number. Check it, or leave it empty.')); document.getElementById('f-vat').focus(); return; }
           if (f.indexOf('lines') === 0) lineError(r.body.slug || '', tr('This piece is no longer for sale. Remove it from your cart.'));
           else if (idFor[f]) setError(idFor[f], tr('Please check this field.'));
           else show(formError, tr('The order was not sent. Please check your details.'));
@@ -1389,6 +1426,8 @@ function safeUrl(u) {
 
     // Discount code: checked by the server against the current lines.
     var appliedCodes = [];
+    // The last totals shown were without VAT (reverse charge).
+    var sawReverse = false;
     var codeInput = document.getElementById('discount-code');
     var discountError = document.getElementById('discount-error');
     // A gift card code pays; it is checked by the server, kept in memory only and never stored in the browser.
@@ -1410,8 +1449,10 @@ function safeUrl(u) {
       var codes = tryCodes || appliedCodes;
       var tip = selectedTip();
       show(document.getElementById('tip-error'), tip === 'bad' ? 'Enter the tip as an amount, like 2.00.' : '');
-      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate(), tip: tip === 'bad' ? null : tip, useCredit: checked('use-credit'), giftCard: tryGift || appliedGift }).then(function (r) {
+      var sent = hasLiveRate() ? liveAddress() : { city: '', postalCode: '' };
+      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate(), city: sent.city, postalCode: sent.postalCode, tip: tip === 'bad' ? null : tip, useCredit: checked('use-credit'), giftCard: tryGift || appliedGift, business: checked('f-business') && clean(val('f-vat')) ? { vatId: clean(val('f-vat')) } : null }).then(function (r) {
         if (!r) return;
+        showBusiness(r);
         if (r.balanceError) show(formError, tr('Store credit and gift cards can’t pay for a gift card. Remove them to send this order.'));
         if (r.giftError) { setGift(''); show(giftError, r.giftError === 'rate' ? tr('Too many tries. Wait a few minutes.') : tr('This gift card code can’t be used.')); }
         else if (tryGift && r.giftCents > 0) { setGift(tryGift); show(giftError, ''); }
@@ -1422,9 +1463,11 @@ function safeUrl(u) {
         if (r.subtotalCents === undefined) return;
         setDigitalOnly(r.digitalOnly);
         renderShipping(r.shipping);
+        // The first answer says whether a carrier prices the delivery; only then are the city and postal code needed, and sent.
+        if (hasLiveRate() && (liveAddress().city !== sent.city || liveAddress().postalCode !== sent.postalCode)) return refreshTotals(tryCodes, tryGift);
         var on = r.discountCents > 0, ship = r.shippingCents !== null && r.shippingCents !== undefined, tipOn = r.tipCents > 0;
         var creditOn = r.creditCents > 0, giftOn = r.giftCents > 0, paidOn = creditOn || giftOn;
-        if (dLines) dLines.hidden = !on && !ship && !tipOn && !paidOn;
+        if (dLines) dLines.hidden = !on && !ship && !tipOn && !paidOn && !(r.tax && r.tax.reverse);
         var creditRow = document.getElementById('credit-row'), dueRow = document.getElementById('due-row');
         if (creditRow) { creditRow.hidden = !creditOn; if (creditOn) document.getElementById('credit-fiat').textContent = '−' + fiat(r.creditCents); }
         if (dueRow) { dueRow.hidden = !paidOn; if (paidOn) document.getElementById('due-fiat').textContent = fiat(r.dueCents); }
@@ -1448,16 +1491,29 @@ function safeUrl(u) {
         if (sNote) sNote.textContent = digitalOnly ? tr('Nothing to ship: downloads only.') : ship ? tr('Shipping is confirmed on the invoice.') : tr('Shipping is quoted with the invoice.');
         var tRow = document.getElementById('tax-row');
         if (tRow) {
-          tRow.hidden = !r.tax;
-          if (r.tax) {
-            document.getElementById('tax-label').textContent = r.tax.added ? tr('VAT ({rate})', { rate: r.tax.rate }) : tr('Includes {rate} VAT', { rate: r.tax.rate });
-            document.getElementById('tax-fiat').textContent = fiat(r.tax.vatCents);
+          var vatRows = taxRows(r.tax), more = document.getElementById('tax-rows');
+          tRow.hidden = !vatRows.length;
+          if (vatRows.length) {
+            document.getElementById('tax-label').textContent = vatRows[0][0];
+            document.getElementById('tax-fiat').textContent = vatRows[0][1];
+          }
+          if (more) {
+            more.replaceChildren();
+            vatRows.slice(1).forEach(function (x) {
+              var row = document.createElement('div'); row.className = 'spread';
+              var a = document.createElement('span'); a.className = 'muted'; a.textContent = x[0];
+              var b = document.createElement('span'); b.textContent = x[1];
+              row.appendChild(a); row.appendChild(b); more.appendChild(row);
+            });
           }
         }
         fillPrice(document.getElementById('cart-total'), ship ? r.grandTotalCents : r.totalCents);
         showFreeShipping(r);
       });
     };
+    /** True when a delivery price comes from a carrier, which can depend on the city. */
+    function liveAddress() { return { city: clean(val('f-city')), postalCode: clean(val('f-postal')) }; }
+    function hasLiveRate() { return !!lastShipping && (lastShipping.rates || []).some(function (x) { return x.live; }); }
     function selectedRate() {
       var el = document.querySelector('#shipping-options input[name="shipping-rate"]:checked');
       return el ? Number(el.value) : null;
@@ -1496,8 +1552,30 @@ function safeUrl(u) {
     }
     var useCredit = document.getElementById('use-credit');
     if (useCredit) useCredit.addEventListener('change', function () { refreshTotals(); });
+    // Buying for a business: company and VAT number. The server checks the number and says why VAT is or is not charged.
+    var businessBox = document.getElementById('f-business');
+    function showBusiness(r) {
+      sawReverse = !!(r.tax && r.tax.reverse);
+      var why = r.business && r.business.status, el = document.getElementById('vat-note');
+      if (!el) return;
+      setError('f-vat', why === 'format' ? tr('This is not the format of an EU VAT number. Check it, or leave it empty.') : '');
+      el.textContent = why === 'reverse' ? tr('Reverse charge: no VAT is charged. Your company accounts for it.')
+        : why === 'invalid' ? tr('The EU’s VIES service does not confirm this number, so VAT is charged. Check the number.')
+        : why === 'unavailable' ? tr('The number could not be checked right now, so VAT is charged. You can order anyway, or try again in a few minutes.')
+        : why === 'other_country' ? tr('The number is from another country than the delivery, so VAT is charged.')
+        : why === 'pickup' ? tr('You collect this order yourself, so VAT is charged.')
+        : tr('With its country letters, like DE123456789.');
+    }
+    if (businessBox) {
+      businessBox.addEventListener('change', function () { document.getElementById('business-fields').hidden = !businessBox.checked; refreshTotals(); });
+      document.getElementById('f-vat').addEventListener('change', function () { refreshTotals(); });
+    }
     var countryEl = document.getElementById('f-country');
     if (countryEl) countryEl.addEventListener('change', function () { setError('f-country', ''); refreshTotals(); });
+    ['f-city', 'f-postal'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('change', function () { if (hasLiveRate()) refreshTotals(); });
+    });
     var shipOpts = document.getElementById('shipping-options');
     if (shipOpts) shipOpts.addEventListener('change', function () { show(document.getElementById('shipping-error'), ''); applyKind(); refreshTotals(); });
     var tipBox = document.getElementById('tip-box');
@@ -1629,12 +1707,12 @@ function safeUrl(u) {
             var cp = document.createElement('span'); cp.textContent = fiat(s.tenderCents);
             cl.appendChild(cn); cl.appendChild(cp); list.appendChild(cl);
           }
-          if (s.tax) {
+          taxRows(s.tax).forEach(function (x) {
             var tl = document.createElement('li');
-            var tn = document.createElement('span'); tn.textContent = s.tax.added ? tr('VAT ({rate})', { rate: s.tax.rate }) : tr('Includes {rate} VAT', { rate: s.tax.rate });
-            var tp = document.createElement('span'); tp.textContent = fiat(s.tax.vatCents);
+            var tn = document.createElement('span'); tn.textContent = x[0];
+            var tp = document.createElement('span'); tp.textContent = x[1];
             tl.appendChild(tn); tl.appendChild(tp); list.appendChild(tl);
-          }
+          });
           fillPrice(document.getElementById('summary-total'), s.totalCents);
           document.getElementById('summary').hidden = false;
         })

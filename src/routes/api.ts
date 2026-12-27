@@ -24,9 +24,10 @@ import { capDiscounts } from '../core/discounts';
 import { readOrderSummary } from '../core/orderSummary';
 import { defaultRate, quoteShipping, zonePhonePolicy, type QuoteRate, freeShippingValue } from '../core/shipping';
 import { allDigital } from '../core/digital';
-import { formatRate, loadTaxRates, orderVatForCountry, taxMode } from '../core/vat';
+import { quoteTax } from '../lib/taxQuote';
 import { cleanHit, recordHit } from '../core/analytics';
 import { shippingZones } from '../lib/shipping';
+import { withLiveRates } from '../lib/parcels/rates';
 import { storeSearch } from './shop';
 import { readShopStock } from '../core/stock';
 import { getBtcRate } from '../lib/btcRate';
@@ -51,6 +52,8 @@ const BEACON_PER_MIN = 60;
 const SEARCH_PER_MIN = 60;
 const PREVIEW_PER_MIN = 60;
 const CART_LINES_PER_MIN = 60;
+/** Questions to a parcel carrier that aren't answered from the kept prices (lib/parcels/rates.ts). */
+const CARRIER_ASKS_PER_10_MIN = 30;
 
 /**
  * For the storefront checkout: who is signed in and their default shipping
@@ -202,7 +205,11 @@ api.post('/discounts/preview', async (c) => {
   // Shipping options, when the checkout knows the country.
   const country = typeof body?.country === 'string' ? body.country.slice(0, 80) : '';
   const want = Number.isInteger(body?.shippingRate) ? body.shippingRate : null;
-  const zones = country.trim() && !digitalOnly ? await shippingZones(c.env.DB, c.var.settings) : null;
+  const zones = country.trim() && !digitalOnly ? await withLiveRates({
+    db: c.env.DB, env: c.env, zones: await shippingZones(c.env.DB, c.var.settings), settings: c.var.settings.carrier_settings, country,
+    city: typeof body?.city === 'string' ? body.city.slice(0, 80) : '', postalCode: typeof body?.postalCode === 'string' ? body.postalCode.slice(0, 20) : '', products, lines,
+    mayAsk: async () => (await claimIpSlot(c.env.DB, await ipKey(c, 'carrier'), CARRIER_ASKS_PER_10_MIN, Date.now(), 10 * 60_000)) !== null,
+  }) : null;
   const picked = await pickDiscounts(c.env.DB, products, lines, codes, null, (goodsCents) =>
     digitalOnly ? 0 : zones ? freeShippingValue(zones, country, goodsCents - subs.cents, weightG, want, lines.some((l) => l.plan != null)) : null,
     // Segment prices only for a signed-in customer with a verified email, as at checkout (core/placeOrder.ts).
@@ -239,14 +246,17 @@ api.post('/discounts/preview', async (c) => {
       ? { rates: q.rates, selected: q.rates.find((x) => x.id === want)?.id ?? defaultRate(q.rates)?.id ?? q.rates[0]?.id ?? null, error: null, phone: zonePhonePolicy(PHONE_POLICY, q.zone?.phone) }
       : { rates: [], selected: null, error: q.error, phone: PHONE_POLICY };
   }
-  const shippingCents = shipping?.rates.find((x) => x.id === shipping!.selected)?.priceCents ?? null;
   // VAT of the buyer's country, under the shop's mode. Inclusive prices
-  // contain it (grand total unchanged); exclusive prices have it added on top.
-  const mode = taxMode(c.var.settings);
-  const vat = country.trim()
-    ? orderVatForCountry(await loadTaxRates(c.env.DB), mode, country, r.lineCents, r.discountCents, shippingCents ?? 0)
-    : { rateBps: 0, vatCents: 0, netCents: 0 };
-  const grandTotalCents = r.subtotalCents - r.discountCents + tipCents + (shippingCents ?? 0) + (mode === 'exclusive' ? vat.vatCents : 0);
+  // contain it (grand total unchanged); exclusive prices have it added on top. A confirmed business in another EU
+  // country pays neither (lib/taxQuote.ts).
+  const quoted = await quoteTax(c.env.DB, eidx, c.var.settings, {
+    country, ip: requestIp(c.req.raw), vatId: body?.business?.vatId, lineCents: r.lineCents, lineSlugs: r.lineSlugs, lineBreaks: r.lineBreaks, discountCents: r.discountCents,
+    rates: shipping?.rates ?? [], selected: shipping?.selected ?? null,
+  });
+  if (shipping) shipping = { ...shipping, rates: quoted.rates };
+  const shippingCents = quoted.shippingCents;
+  const goodsTotalCents = r.subtotalCents - r.discountCents - quoted.reliefCents + tipCents;
+  const grandTotalCents = goodsTotalCents + (shippingCents ?? 0) + quoted.addedCents;
   // What a gift card, then store credit, would pay of that. Checkout works it all out again. An order that
   // buys a gift card takes no balance (core/placeOrder.ts).
   const buysGiftCard = lines.some((l: { slug: string }) => kindOf(l.slug)?.giftCard);
@@ -269,9 +279,9 @@ api.post('/discounts/preview', async (c) => {
     grandTotalCents,
     ...(giftCents + creditCents > 0 ? { giftCents, creditCents, dueCents: grandTotalCents - giftCents - creditCents } : {}),
     ...(giftError ? { giftError } : {}),
-    subtotalCents: r.subtotalCents, discountCents: r.discountCents, totalCents: r.subtotalCents - r.discountCents + tipCents,
+    subtotalCents: r.subtotalCents, discountCents: r.discountCents, totalCents: goodsTotalCents,
     tipCents, tipError: tipped.ok ? null : tipped.error, lineErrors,
-    tax: vat.rateBps > 0 ? { rate: formatRate(vat.rateBps), vatCents: vat.vatCents, added: mode === 'exclusive' } : null,
+    tax: quoted.tax, ...(quoted.business ? { business: quoted.business } : {}),
     subscriptionCents: subs.cents, subscriptionError: subs.bad ? 'A subscription option in your cart isn’t available any more.' : null,
     title: amounts.map((a) => a.discount.title).join(', ') || null, freeShipping: r.freeShipping,
     shippingTitle: r.applied.find((a) => a.freeShipping)?.discount.title ?? null,

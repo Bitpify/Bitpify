@@ -42,7 +42,7 @@ export async function sendOrderEmails(env: Env, s: Settings, nowMs: number): Pro
   let reminded = 0;
 
   const { results: waiting } = await env.DB.prepare(
-    `${ORDER_SELECT} WHERE o.status = 'reserved' AND m.received_email_at IS NULL AND COALESCE(m.source, 'web') = 'web'
+    `${ORDER_SELECT} WHERE o.status = 'reserved' AND m.received_email_at IS NULL AND COALESCE(m.source, 'web') = 'web' AND COALESCE(o.channel, '') <> 'pos'
        AND o.created_at <= ?1 AND o.created_at > ?2 ORDER BY o.created_at LIMIT ?3`,
   ).bind(iso(nowMs - RECEIVED_AFTER_MS), iso(nowMs - RECEIVED_WINDOW_MS), BATCH).all<OrderView>();
   for (const o of await openOrders(waiting ?? [])) {
@@ -52,7 +52,7 @@ export async function sendOrderEmails(env: Env, s: Settings, nowMs: number): Pro
   const wait = invoiceReminderMs();
   if (wait > 0) {
     const { results: open } = await env.DB.prepare(
-      `${ORDER_SELECT} WHERE o.status = 'awaiting_payment' AND m.flag = '' AND m.reminder_sent_at IS NULL AND m.checkout_link IS NOT NULL AND COALESCE(m.invoice_hold, '') <> 'pending'
+      `${ORDER_SELECT} WHERE o.status = 'awaiting_payment' AND m.flag = '' AND m.reminder_sent_at IS NULL AND COALESCE(o.channel, '') <> 'pos' AND m.checkout_link IS NOT NULL AND COALESCE(m.invoice_hold, '') <> 'pending'
          AND o.invoice_sent_at <= ?1 AND o.invoice_sent_at > ?2 ORDER BY o.invoice_sent_at LIMIT ?3`,
     ).bind(iso(nowMs - wait), iso(nowMs - invoiceExpiryMs()), BATCH).all<OrderView>();
     for (const o of await openOrders(open ?? [])) {

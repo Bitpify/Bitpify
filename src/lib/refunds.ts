@@ -243,7 +243,7 @@ export async function issueRefund(
   // A refund closes the order's downloads (staff can reset access on the order page). Keys stay assigned.
   if (await revokeAccess(env.DB, o.id)) await addEvent(env.DB, o.id, 'digital', 'Downloads closed by the refund', opts.by);
   let emailed = false;
-  if (opts.emailBuyer) {
+  if (opts.emailBuyer && o.buyer_email) {
     const m = await sendMail(env, { to: o.buyer_email, ...refundEmail(s, o, money(check.cents), pp.viewLink) });
     await addEvent(env.DB, o.id, 'email', m.ok ? 'Refund claim link emailed to the buyer' : `Refund email failed: ${m.error}`);
     emailed = m.ok;

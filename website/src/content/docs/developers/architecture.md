@@ -59,7 +59,7 @@ The hourly retention job deletes old access logs, activity logs and API request 
 | Resend | Sending email, and bounce and complaint events | `/api/cms/email/webhook` |
 | Cloudflare Access | Protects `/admin`. The Worker verifies its token. | None |
 | Cloudflare Turnstile | Checks checkout, sign-up and password reset | None |
-| Parcel trackers: Nova Poshta, DHL, InPost, Ukrposhta | Live tracking, optional | None |
+| Parcel carriers: DHL, FedEx, UPS, InPost, Nova Poshta, Ukrposhta | Live tracking, labels and live prices, optional | None |
 | Google Cloud Translation | Machine translation drafts, optional | None |
 
 The two webhook endpoints above exist to receive events from those services. They are not a public API for your code.

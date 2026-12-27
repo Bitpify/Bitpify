@@ -83,7 +83,11 @@ PII_SEAL_PUBLIC_KEY = "REPLACE_ME"
 #   BTCPAY_API_KEY          – btcpay.store.cancreateinvoice + canviewinvoices + canmodifyinvoices
 #   BTCPAY_WEBHOOK_SECRET   – secret of the BTCPay store webhook
 #   RESEND_API_KEY          – emails (invoice, paid, shipped, account, newsletter)
-#   NP_API_KEY              – optional; live parcel tracking (carrier id "nova_poshta")
+#   NP_API_KEY              – optional; live parcel tracking (carrier id "nova_poshta"), labels and prices
+#   INPOST_TOKEN            – optional; InPost labels and prices (usually saved in Settings instead)
+#   UPS_CLIENT_ID, UPS_CLIENT_SECRET          – optional; UPS labels, prices and tracking (the same)
+#   DHL_EXPRESS_USER, DHL_EXPRESS_PASSWORD    – optional; DHL Express labels, prices and tracking (the same)
+#   FEDEX_CLIENT_ID, FEDEX_CLIENT_SECRET      – optional; FedEx labels, prices and tracking (the same)
 #   GOOGLE_TRANSLATE_API_KEY – optional; machine translation drafts (usually saved in Settings instead)
 #   NTFY_TOPIC_URL, NTFY_TOKEN           – optional order pings
 #   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID – optional

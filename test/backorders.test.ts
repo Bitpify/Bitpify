@@ -10,7 +10,7 @@ import { isShipDate, readBackorderDates, today } from "../src/core/backorders.ts
 import { saveBundle } from "../src/core/bundles.ts";
 import { applyPlan, exportCsv, planImport } from "../src/core/productCsv.ts";
 import { productFeed } from "../src/core/productFeed.ts";
-import { createOrderId, editReservedOrder, ensureStockRows, readShopStock, readStock, recordReturn, reopenExpiredOrder, reserveOrder, restoreOrder, StockError, type ReserveOrderInput } from "../src/core/stock.ts";
+import { createOrderId, editReservedOrder, ensureStockRows, readShopStock, readStock, recordReturn, restockOrder, reopenExpiredOrder, reserveOrder, restoreOrder, StockError, type ReserveOrderInput } from "../src/core/stock.ts";
 import { fillBackorders } from "../src/lib/backorders.ts";
 import { applyMigrations } from "./sql.ts";
 
@@ -172,6 +172,25 @@ test("returning unshipped units of a paid order cancels what still waits before 
   assert.equal(await qty(WHITE), 1, "one more still waited, one had been taken");
   await set(WHITE, 5, SOON);
   assert.equal(await fillBackorders(db), 0);
+});
+
+test("cancelling a paid order gives back only what no return has dealt with yet", async () => {
+  const back = (id: string, slug: string, quantity: number, restock = true) => recordReturn(db, id, { lines: [{ slug, quantity }], reason: "changed_mind", note: "", restock, refundCents: 0, author: "t" });
+  await set(RED, 10, null);
+  const a = await order([{ slug: RED, quantity: 4 }]);
+  await db.prepare("UPDATE orders SET status = 'paid' WHERE id = ?1").bind(a.id).run();
+  await back(a.id, RED, 2);
+  await back(a.id, RED, 1, false);
+  assert.equal(await qty(RED), 8);
+  await restockOrder(db, a.id, "t").run();
+  assert.equal(await qty(RED), 9, "one was still out; the one left out of stock stays out");
+  // Partly backordered: 2 taken, 3 waiting. Returning 4 cancels the 3 and restocks 1; the last one comes back now.
+  await set(WHITE, 2, SOON);
+  const b = await order([{ slug: WHITE, quantity: 5 }]);
+  await db.prepare("UPDATE orders SET status = 'paid' WHERE id = ?1").bind(b.id).run();
+  await back(b.id, WHITE, 4);
+  await restockOrder(db, b.id, "t").run();
+  assert.equal(await qty(WHITE), 2);
 });
 
 test("the product feed marks a sold-out item on backorder, with its date", async () => {
