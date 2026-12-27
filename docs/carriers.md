@@ -29,8 +29,9 @@ On a paid order, pick a service under **Shipping labels**, check the details and
 
 - **Pressing twice buys one label.** An order has at most one unfinished label.
 - **No clear answer from the carrier:** the label is marked *Check needed* and blocks another one, because it may exist. For Nova Poshta, look in your account for the client order number shown, then enter the waybill number. For InPost, press *Check again*: it searches by reference. If it was never made, press *Close here only*.
+- **One sender.** A label always uses the sender under *Carriers*. When an order's stock is in several locations, the label form shows where each item is: make a label for each parcel, or bring the items together first.
 - **InPost numbers can take a moment.** The label then waits; press *Check again*.
-- **Cancel label** asks the carrier and takes the parcel off the order. **Close here only** does not tell the carrier: use it when you cancelled in the carrier's own account.
+- **Cancel label** asks the carrier and takes the parcel off the order. **Close here only** does not tell the carrier: use it when you cancelled in the carrier's own account. On an order that was already delivered, returned, exchanged or erased, both close only the label: the order and its parcel stay as they are.
 - **Printing** fetches the file from the carrier each time. It is never stored, because it shows the buyer's address. Delete it from your computer when you are done.
 
 ## Live prices

@@ -261,6 +261,30 @@ test("cancelling: the carrier first, then the parcel comes off and the order is 
   await assert.rejects(labelFile(ctx(), (await labelOf(db as never, id, second.id))!));
 });
 
+test("an order that was delivered, erased, returned or exchanged keeps its state when its label is closed or cancelled", async () => {
+  const after: Record<string, (id: string) => Promise<unknown>> = {
+    delivered: (id) => db.prepare("UPDATE cms_order_meta SET delivered_at = 1000 WHERE order_id = ?1").bind(id).run(),
+    erased: (id) => erasePii(db as never, id, "Staff"),
+    returned: (id) => db.prepare("INSERT INTO order_returns (order_id, lines, reason, created_at) VALUES (?1, '[]', 'other', 1)").bind(id).run(),
+    exchange: async (id) => db.prepare("INSERT INTO order_returns (order_id, lines, reason, created_at, exchange_order_id) VALUES (?1, '[]', 'other', 1, ?2)").bind(await paid(), id).run(),
+  };
+  for (const [what, happen] of Object.entries(after)) for (const how of ["close", "cancel"]) {
+    const id = await paid();
+    await buy(id);
+    const [l] = await labelsOf(db as never, id);
+    await happen(id);
+    const meta = () => db.prepare("SELECT tracking_number, shipped_at, delivered_at FROM cms_order_meta WHERE order_id = ?1").bind(id).first();
+    const was = await meta();
+    const r = how === "close" ? await dropLabel(db as never, id, l.id, "Staff") : await cancelLabel(ctx(), id, l.id, "Staff");
+    assert.ok(r.ok && /stay as they are/.test(r.message), `${what} ${how}: ${r.message}`);
+    assert.equal(await status(id), "shipped", what);
+    assert.deepEqual(await meta(), was, what);
+    assert.equal((was as any).shipped_at === null, false);
+    assert.deepEqual((await listShipments(db as never, id)).map((s) => s.id), [l.shipment_id], what);
+    assert.equal((await labelOf(db as never, id, l.id))!.status, "cancelled");
+  }
+});
+
 test("cancelling refused or unanswered: everything stays as it was, and it can be tried again", async () => {
   const id = await paid();
   await buy(id);

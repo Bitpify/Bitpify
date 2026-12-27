@@ -187,22 +187,34 @@ export async function recoverLabel(carrier: CarrierCtx, s: Settings, orderId: st
   return finishLabel(carrier, s, orderId, id, wait);
 }
 
-/** Takes the label's parcel off the order; an order that was complete goes back to paid. `from` is the state it must still be in. */
-async function removeFromOrder(db: D1Database, l: LabelRow, from: LabelStatus, by: string, what: string): Promise<boolean> {
+/**
+ * True while a label's parcel can come off its order. Not once the order was delivered, returned, exchanged or erased:
+ * going back to paid would clear the dates retention counts from, and the buyer's details would never be erased.
+ */
+const MOVABLE = `NOT EXISTS (SELECT 1 FROM cms_order_meta WHERE order_id = ?3 AND (delivered_at IS NOT NULL OR pii_erased_at IS NOT NULL))
+  AND NOT EXISTS (SELECT 1 FROM order_returns WHERE order_id = ?3 OR exchange_order_id = ?3)`;
+
+/**
+ * Closes the label and takes its parcel off the order; an order that was complete goes back to paid. An order that can't
+ * go back (MOVABLE) keeps its parcel and only the label is closed. `from` is the state the label must still be in.
+ */
+async function removeFromOrder(db: D1Database, l: LabelRow, from: LabelStatus, by: string, what: string): Promise<'removed' | 'kept' | null> {
   const at = Date.now();
-  const still = 'EXISTS (SELECT 1 FROM shipping_labels WHERE id = ?1 AND status = ?2 AND shipment_id IS NOT NULL)';
-  const own = 'SELECT s.id FROM order_shipments s JOIN shipping_labels l ON l.shipment_id = s.id AND l.order_id = s.order_id WHERE l.id = ?1 AND l.status = ?2';
+  const own = `SELECT s.id FROM order_shipments s JOIN shipping_labels l ON l.shipment_id = s.id AND l.order_id = s.order_id WHERE l.id = ?1 AND l.status = ?2 AND l.order_id = ?3 AND ${MOVABLE}`;
   const res = await db.batch([
-    db.prepare(`UPDATE orders SET status = 'paid', updated_at = ?3 WHERE id = ?4 AND status = 'shipped' AND ${still} AND EXISTS (${own})`).bind(l.id, from, new Date(at).toISOString(), l.order_id),
-    db.prepare(`DELETE FROM order_shipment_items WHERE shipment_id IN (${own})`).bind(l.id, from),
-    db.prepare(`DELETE FROM order_shipments WHERE id IN (${own})`).bind(l.id, from),
-    db.prepare("UPDATE shipping_labels SET status = 'cancelled', shipment_id = NULL, updated_at = ?3 WHERE id = ?1 AND status = ?2").bind(l.id, from, at),
+    db.prepare(`UPDATE cms_order_meta SET tracking_number = '', tracking_status = '', tracking_code = '', shipped_at = NULL, updated_at = ?4
+      WHERE order_id = ?3 AND EXISTS (SELECT 1 FROM orders WHERE id = ?3 AND status = 'shipped') AND EXISTS (${own})`).bind(l.id, from, l.order_id, at),
+    db.prepare(`UPDATE orders SET status = 'paid', updated_at = ?4 WHERE id = ?3 AND status = 'shipped' AND EXISTS (${own})`).bind(l.id, from, l.order_id, new Date(at).toISOString()),
+    db.prepare(`DELETE FROM order_shipment_items WHERE shipment_id IN (${own})`).bind(l.id, from, l.order_id),
+    db.prepare(`DELETE FROM order_shipments WHERE id IN (${own})`).bind(l.id, from, l.order_id),
+    db.prepare(`UPDATE shipping_labels SET status = 'cancelled', shipment_id = CASE WHEN ${MOVABLE} THEN NULL ELSE shipment_id END, updated_at = ?4 WHERE id = ?1 AND status = ?2`).bind(l.id, from, l.order_id, at),
   ]);
-  if (res[3].meta.changes !== 1) return false;
-  if (res[0].meta.changes) await updateMeta(db, l.order_id, { tracking_number: '', tracking_status: '', tracking_code: '', shipped_at: null, delivered_at: null });
-  await addEvent(db, l.order_id, 'fulfillment', what, by);
-  return true;
+  if (res[4].meta.changes !== 1) return null;
+  const kept = l.shipment_id !== null && res[3].meta.changes === 0;
+  await addEvent(db, l.order_id, 'fulfillment', `${what}${kept ? '. Its parcel stays on the order' : ''}`, by);
+  return kept ? 'kept' : 'removed';
 }
+const KEPT = 'The order and its parcel stay as they are, because it was delivered, returned or erased.';
 
 export async function cancelLabel(carrier: CarrierCtx, orderId: string, id: number, by: string): Promise<Done> {
   const db = carrier.env.DB;
@@ -219,7 +231,8 @@ export async function cancelLabel(carrier: CarrierCtx, orderId: string, id: numb
     await db.prepare("UPDATE shipping_labels SET status = ?2, updated_at = ?3 WHERE id = ?1 AND status = 'cancelling'").bind(id, back, Date.now()).run();
     return { ok: false, message: `${e instanceof Error ? e.message : api.name}${e instanceof CarrierRefused ? '' : ` It may be cancelled all the same: check your ${api.name} account.`}` };
   }
-  await removeFromOrder(db, l, 'cancelling', by, `Label ${id} cancelled with ${api.name}`);
+  const done = await removeFromOrder(db, l, 'cancelling', by, `Label ${id} cancelled with ${api.name}`);
+  if (done === 'kept') return { ok: true, message: `Label cancelled. ${KEPT}` };
   return { ok: true, message: 'Label cancelled. If the buyer already got its tracking number, tell them.' };
 }
 
@@ -228,7 +241,7 @@ export async function dropLabel(db: D1Database, orderId: string, id: number, by:
   const l = await labelOf(db, orderId, id);
   if (!l || !(l.status === 'unknown' || l.status === 'waiting' || l.status === 'created' || isStale(l))) return { ok: false, message: 'This label can’t be closed now.' };
   const ok = await removeFromOrder(db, l, l.status, by, `Label ${id} closed by hand${l.tracking_number ? ` (${l.tracking_number})` : ''}`);
-  return ok ? { ok: true, message: 'Label closed. Nothing was sent to the carrier.' } : { ok: false, message: 'This label changed meanwhile. Check it again.' };
+  return ok ? { ok: true, message: `Label closed. Nothing was sent to the carrier.${ok === 'kept' ? ` ${KEPT}` : ''}` } : { ok: false, message: 'This label changed meanwhile. Check it again.' };
 }
 
 /** The file to print, from the carrier each time it is asked for. */

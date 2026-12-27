@@ -8,6 +8,7 @@ import type { AppEnv, OrderView } from '../../types';
 import { flash } from '../../lib/auth';
 import { CURRENCY } from '../../core/catalog';
 import { countryCode } from '../../core/countries';
+import { lineStockText, orderStockAt } from '../../core/locations';
 import { remaining, shippedQuantities } from '../../core/shipments';
 import { carrierApi, readyCarriers, serviceOf } from '../../lib/parcels';
 import { buyLabel, cancelLabel, dropLabel, isStale, labelFile, labelOf, labelReference, labelsOf, parcelLines, recoverLabel, type LabelRow, type LabelStatus } from '../../lib/parcels/labels';
@@ -110,6 +111,8 @@ r.get('/:id/labels/new', async (c) => {
   const value = lines.reduce((a, l) => a + left[l.slug] * l.unit_price_cents, 0);
   const a = splitAddress(o.buyer_address ?? '');
   const typed = o.buyer_locker || o.buyer_address || '';
+  const stockAt = await orderStockAt(c.env.DB, o.id);
+  const places = new Set(stockAt.map((x) => x.locationId)).size;
   const F = (p: { id: string; label: string; value?: string; hint?: string; max?: number; required?: boolean; type?: string; mode?: string }) => (
     <div class="field"><label for={p.id}>{p.label}</label><input id={p.id} name={p.id} type={p.type ?? 'text'} inputmode={p.mode as any} maxlength={p.max ?? 80} value={p.value ?? ''} required={p.required ?? true} autocomplete="off" />{p.hint ? <span class="hint">{p.hint}</span> : null}</div>
   );
@@ -140,11 +143,12 @@ r.get('/:id/labels/new', async (c) => {
       </div>
       <div class="card">
         <h2 class="mb-4">Parcel</h2>
+        {places > 1 ? <p class="muted mt-0">This order's stock is in {places} places. The label is for a parcel from the sender in <a href="/admin/settings/shipping/carriers">Carriers</a>.</p> : null}
         {lines.reduce((n, l) => n + l.quantity, 0) > 1 ? (
           <fieldset class="parcel mb-12">
             <legend class="lbl">Items in this parcel</legend>
             {lines.map((l, i) => left[l.slug] > 0 ? (
-              <div class="parcel-row"><label for={`qty-${i}`}>{l.name} <span class="muted">· {left[l.slug]} left to ship</span></label><input id={`qty-${i}`} type="number" name={`qty_${i}`} min="0" max={left[l.slug]} step="1" value={left[l.slug]} /></div>
+              <div class="parcel-row"><label for={`qty-${i}`}>{l.name} <span class="muted">· {left[l.slug]} left to ship{places > 1 && lineStockText(l, stockAt) ? ` · stock from ${lineStockText(l, stockAt)}` : ''}</span></label><input id={`qty-${i}`} type="number" name={`qty_${i}`} min="0" max={left[l.slug]} step="1" value={left[l.slug]} /></div>
             ) : null)}
             <span class="hint">Lower a number to ship only part of the order now. Check the weight and value too.</span>
           </fieldset>
