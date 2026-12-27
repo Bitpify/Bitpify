@@ -32,9 +32,12 @@ export const parseZonePhone = (v: unknown): ZonePhone => (v === 'optional' || v 
  * The pickup address and instructions are deliberately NOT here: they are read only by pickupDetails, and only
  * once an order is paid, so nothing that serves the storefront, the API or a webhook can hold them by accident.
  */
-export type Rate = { id: number; zoneId: number; name: string; priceCents: number; minSubtotalCents: number | null; maxSubtotalCents: number | null; minWeightG: number | null; maxWeightG: number | null; position: number; kind: RateKind; area: string };
+/** A rate priced by a carrier (lib/parcels/rates.ts). `priceCents` is then the price used when the carrier gives none. */
+export type LiveRate = { carrier: string; service: string; markupBps: number; markupCents: number };
+export type Rate = { id: number; zoneId: number; name: string; priceCents: number; minSubtotalCents: number | null; maxSubtotalCents: number | null; minWeightG: number | null; maxWeightG: number | null; position: number; kind: RateKind; area: string; live?: LiveRate };
 export type Zone = { id: number; name: string; countries: string[]; position: number; phone: ZonePhone; rates: Rate[] };
-export type QuoteRate = { id: number; name: string; priceCents: number; kind: RateKind; area: string };
+/** `live` (only ever present as true): the price comes from a carrier, so checkout must send back the price it showed. */
+export type QuoteRate = { id: number; name: string; priceCents: number; kind: RateKind; area: string; live?: true };
 export type Quote =
   | { ok: true; code: string | null; zone: Zone | null; rates: QuoteRate[] }
   | { ok: false; code: string | null; error: string };
@@ -58,12 +61,13 @@ export async function loadZones(db: D1Database): Promise<Zone[]> {
   // Named columns: the pickup address and instructions are never loaded with the zones.
   const [zones, rates] = await Promise.all([
     db.prepare('SELECT id, name, countries, position, phone FROM shipping_zones ORDER BY position, id').all<any>(),
-    db.prepare(`SELECT id, zone_id, name, price_cents, min_subtotal_cents, max_subtotal_cents, min_weight_g, max_weight_g, position, kind, pickup_area
-      FROM shipping_rates ORDER BY position, id`).all<any>(),
+    db.prepare(`SELECT id, zone_id, name, price_cents, min_subtotal_cents, max_subtotal_cents, min_weight_g, max_weight_g, position, kind, pickup_area,
+      live_carrier, live_service, live_markup_bps, live_markup_cents FROM shipping_rates ORDER BY position, id`).all<any>(),
   ]);
   const byZone = new Map<number, Rate[]>();
   for (const r of rates.results ?? []) {
-    const rate: Rate = { id: r.id, zoneId: r.zone_id, name: r.name, priceCents: r.price_cents, minSubtotalCents: r.min_subtotal_cents, maxSubtotalCents: r.max_subtotal_cents, minWeightG: r.min_weight_g ?? null, maxWeightG: r.max_weight_g ?? null, position: r.position, kind: parseRateKind(r.kind), area: r.kind === 'pickup' ? String(r.pickup_area ?? '') : '' };
+    const rate: Rate = { id: r.id, zoneId: r.zone_id, name: r.name, priceCents: r.price_cents, minSubtotalCents: r.min_subtotal_cents, maxSubtotalCents: r.max_subtotal_cents, minWeightG: r.min_weight_g ?? null, maxWeightG: r.max_weight_g ?? null, position: r.position, kind: parseRateKind(r.kind), area: r.kind === 'pickup' ? String(r.pickup_area ?? '') : '',
+      ...(r.live_carrier ? { live: { carrier: r.live_carrier, service: r.live_service, markupBps: r.live_markup_bps, markupCents: r.live_markup_cents } } : {}) };
     byZone.set(rate.zoneId, [...(byZone.get(rate.zoneId) ?? []), rate]);
   }
   return (zones.results ?? []).map((z) => ({ id: z.id, name: z.name, countries: parseList(z.countries), position: z.position, phone: parseZonePhone(z.phone), rates: byZone.get(z.id) ?? [] }));
@@ -99,7 +103,7 @@ export function quoteShipping(zones: Zone[], country: string, subtotalCents: num
   if (!zone) return { ok: false, code, error: `We don’t ship to ${label} yet.` };
   const rates = ratesFor(zone, subtotalCents, weightG);
   if (!rates.length) return { ok: false, code, error: `No shipping option fits this order for ${label}. Email us and we’ll quote it.` };
-  return { ok: true, code, zone, rates: rates.map((r) => ({ id: r.id, name: r.name, priceCents: freeShipping ? 0 : r.priceCents, kind: r.kind, area: r.area })) };
+  return { ok: true, code, zone, rates: rates.map((r) => ({ id: r.id, name: r.name, priceCents: freeShipping ? 0 : r.priceCents, kind: r.kind, area: r.area, ...(r.live ? { live: true as const } : {}) })) };
 }
 
 /**

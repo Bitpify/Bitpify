@@ -131,7 +131,8 @@ export const isValidSlug = (slug: string) => slug.length <= 80 && SLUG_RE.test(s
 export const STOCK_KEY_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*(?::[a-f0-9]{8})?$/;
 export const VARIANT_ID_RE = /^[a-f0-9]{8}$/;
 export const MAX_OPTIONS = 3;
-export const MAX_VARIANTS = 100;
+export const MAX_VARIANTS = 500;
+export const MAX_OPTION_VALUES = 100;
 export function splitKey(key: string): { slug: string; variantId: string | null } {
   const i = key.indexOf(':');
   return i < 0 ? { slug: key, variantId: null } : { slug: key.slice(0, i), variantId: key.slice(i + 1) };

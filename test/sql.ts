@@ -47,4 +47,11 @@ export async function applyMigrations(db: {
       await db.prepare(statement).run();
     }
   }
+  // TEST_LOCATIONS=1 runs any suite in a shop with two stock locations (migrations/0073): results must not change.
+  if (process.env.TEST_LOCATIONS) {
+    await db.prepare("INSERT INTO stock_locations (name, created_at) VALUES ('A', 0)").run();
+    await db.prepare("INSERT INTO stock_locations (name, position, created_at) VALUES ('B', 1, 0)").run();
+    // Suites that empty the orders table between tests.
+    await db.prepare("CREATE TRIGGER test_orders_deleted BEFORE DELETE ON orders BEGIN DELETE FROM order_stock WHERE order_id = OLD.id; END").run();
+  }
 }

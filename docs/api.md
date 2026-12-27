@@ -46,7 +46,7 @@ Answers are JSON. Amounts are whole numbers of the minor unit (`5900` is 59.00);
 
 ### Limits
 
-120 requests a minute per token, of which 60 may be changes. After 30 refused sign-ins in 15 minutes an address gets 429 instead of 401. Bodies are at most 64 KB. You can add a Cloudflare rate-limit rule for `/api/admin/*` in front of this.
+120 requests a minute per token, of which 60 may be changes. After 30 refused sign-ins in 15 minutes an address gets 429 instead of 401. Bodies are at most 256 KB. You can add a Cloudflare rate-limit rule for `/api/admin/*` in front of this.
 
 ### Paging
 
@@ -100,6 +100,8 @@ Change it in one of two ways:
 - `{"adjust": 5}` or `{"adjust": -2}` adds or removes units. It is applied each time it arrives, so after a lost answer read the count before you send it again.
 - `{"available": 40, "expected": 37}` sets the count only while it is still 37. Safe to send again; if an order came in meanwhile you get 409 with the current `available`.
 
+With [several locations](selling.md#stock-in-several-locations), `available` is the total at active locations that sell online. Units you add go to the first of them, units you remove are taken from the top of the list. Counts per location are set in the admin.
+
 A count stays from 0 to 100000. Gift card products are changed in the admin.
 
 A bundle has no count of its own: `available` is what its items allow, and `PATCH` on it is refused (change the items' stock). On a product, a bundle also has `bundle_items` (`key`, `quantity`); its contents are changed in the admin.
@@ -111,9 +113,9 @@ A bundle has no count of its own: `available` is what its items allow, and `PATC
 | `GET /orders?status=&before=&limit=` | `orders:read` |
 | `GET /orders/{id}` | `orders:read` |
 
-`status` is `reserved`, `awaiting_payment`, `paid`, `shipped`, `cancelled` or `expired`. An order has `id`, `status`, `currency`, `subtotal_cents`, `discount_cents`, `tip_cents`, `total_cents` (goods after discounts, plus tip), `shipping_cents`, `shipping_kind`, `vat_cents`, `vat_rate_bps`, `vat_mode`, `amount_total_cents` (what the buyer pays in all), `tender_cents` (the part paid from a balance), `country`, `created_at`, `updated_at` and `items` (`key`, `sku`, `title`, `quantity`, `unit_price_cents`, `line_cents`; a backordered line also has `backorder_quantity` and `backorder_date`; a bundle line also has `components` (`key`, `quantity` per bundle) as ordered). Refunds are not included.
+`status` is `reserved`, `awaiting_payment`, `paid`, `shipped`, `cancelled` or `expired`. An order has `id`, `status`, `currency`, `subtotal_cents`, `discount_cents`, `tip_cents`, `total_cents` (goods after discounts, plus tip; under reverse charge less `vat_relief_cents`), `shipping_cents`, `shipping_kind`, `vat_cents`, `vat_rate_bps` (the highest rate on the order), `vat_mode`, `vat_rates` (`rate_bps`, `net_cents`, `vat_cents` per rate, shipping included; null on older orders), `reverse_charge`, `vat_relief_cents` (VAT taken out of the listed prices under reverse charge), `amount_total_cents` (what the buyer pays in all), `tender_cents` (the part paid from a balance), `country`, `created_at`, `updated_at` and `items` (`key`, `sku`, `title`, `quantity`, `unit_price_cents`, `line_cents`; a backordered line also has `backorder_quantity` and `backorder_date`; a bundle line also has `components` (`key`, `quantity` per bundle) as ordered). Refunds are not included.
 
-**No buyer data.** Names, email addresses, street addresses, phone numbers, notes, tracking numbers and receipt links are not in the API. They stay sealed; use the admin, where each view is logged.
+**No buyer data.** Names, email addresses, street addresses, phone numbers, company names, VAT numbers, notes, tracking numbers and receipt links are not in the API. They stay sealed; use the admin, where each view is logged.
 
 ## The log
 

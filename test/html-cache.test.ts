@@ -91,8 +91,9 @@ test('every stock or review write outside the admin also bumps the cache version
   const walk = (d: string) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else if (/\.tsx?$/.test(f)) files.push(p); } };
   walk('src');
   for (const f of files) {
-    // The admin bumps once per change (routes/admin/index.tsx); product CSV import runs only from the admin.
-    if (f.startsWith('src/routes/admin/') || f === 'src/core/productCsv.ts') continue;
+    // The admin bumps once per change (routes/admin/index.tsx); product CSV import and the bulk variant writes run
+    // only from the admin.
+    if (f.startsWith('src/routes/admin/') || f === 'src/core/productCsv.ts' || f === 'src/core/variants.ts') continue;
     const src = readFileSync(f, 'utf8');
     // Reviews show on product pages: a shopper editing one (back to pending) or deleting their account hides it.
     if (/UPDATE stock\b|DELETE FROM stock\b|(UPDATE|DELETE FROM) product_reviews\b/.test(src)) assert.match(src, /htmlCacheBump\(/, f);

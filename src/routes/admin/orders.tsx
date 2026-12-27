@@ -5,7 +5,14 @@
 import { retentionPolicy } from '../../core/retentionPolicy';
 import { quoteShipping } from '../../core/shipping';
 import { formatShipDate, readBackorderDates, today } from '../../core/backorders';
-import { formatRate, loadTaxRates, orderVatForCountry, stampOrderVat, taxMode } from '../../core/vat';
+import { taxMode } from '../../core/vat';
+import { NO_TAX, netShipping, stampedTerms, taxLinesOf, taxTermsFor } from '../../core/orderTax';
+import { isEuCountry, parseBuyerVat } from '../../core/euVat';
+import { countryCode } from '../../core/countries';
+import { lineStockText, orderStockAt } from '../../core/locations';
+import { decideVat, type VatDecision } from '../../lib/vies';
+import { checkLine, vatRows } from '../../lib/taxView';
+import { countryLock, retaxForCountry } from '../../lib/orderTax';
 import { shippingZones } from '../../lib/shipping';
 import { Hono } from 'hono';
 import { raw } from 'hono/html';
@@ -46,6 +53,8 @@ import { explorerUrl, txidList } from '../../lib/txid';
 import { addOrderTags, allOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags';
 import { parseOrderTags } from '../../core/orderTags';
 import { orderDiscounts } from '../../core/discounts';
+import { labelOpen } from '../../lib/parcels/labels';
+import { LabelSection, loadLabels } from './labels';
 
 const r = new Hono<AppEnv>();
 
@@ -247,6 +256,12 @@ r.get('/new', async (c) => {
               <div class="field"><label for="phone">Phone</label><input id="phone" type="tel" name="phone" maxlength={40} /></div>
               <div class="field"><label for="note">Note</label><input id="note" type="text" name="note" maxlength={1000} /></div>
             </div>
+            {c.var.settings.tax_business ? (
+              <div class="row">
+                <div class="field"><label for="company">Company (business buyers)</label><input id="company" type="text" name="company" maxlength={200} /></div>
+                <div class="field"><label for="vat-id">VAT number</label><input id="vat-id" type="text" name="vat_id" maxlength={40} /><span class="hint">Checked with VIES when you create the order. VAT comes off only if the rules in <a href="/admin/settings/taxes">Taxes</a> allow it.</span></div>
+              </div>
+            ) : null}
           </div>
         </div>
         <div class="card">
@@ -274,29 +289,30 @@ r.post('/new', async (c) => {
   if (!lines.length) { flash(c, 'err', 'Add at least one item.'); return c.redirect('/admin/orders/new', 303); }
   if (!isEmail(email)) { flash(c, 'err', 'A valid buyer email is required.'); return c.redirect('/admin/orders/new', 303); }
   const id = createOrderId();
-  let reserved;
+  const country = str(f.country, 80);
+  // The buyer's country decides the VAT, under the shop's mode; an invoice adds the shipping it quotes. A business
+  // buyer's VAT number is checked like at checkout (lib/vies.ts).
+  const company = c.var.settings.tax_business ? str(f.company, 200) : '', vatId = c.var.settings.tax_business ? str(f.vat_id, 40) : '';
+  if (vatId && !company) { flash(c, 'err', 'Enter the company name with the VAT number.'); return c.redirect('/admin/orders/new', 303); }
+  if (vatId && isEuCountry(countryCode(country)) && !parseBuyerVat(vatId, country)) { flash(c, 'err', 'The VAT number does not have the format of an EU VAT number. Check it, or leave it empty.'); return c.redirect('/admin/orders/new', 303); }
+  let decision: VatDecision | null = null;
   try {
-    reserved = await reserveOrder(c.env.DB, {
-      id, lines, buyerName: str(f.name, 200), buyerEmail: email, buyerCountry: str(f.country, 80),
+    decision = vatId ? await decideVat(c.env.DB, eidx, c.var.settings, { vatId, country }) : null;
+    await reserveOrder(c.env.DB, {
+      id, lines, buyerName: str(f.name, 200), buyerEmail: email, buyerCountry: country,
       buyerAddress: str(f.address, 300) || null, buyerCity: str(f.city, 80) || null, buyerPostalCode: str(f.postal, 20) || null,
       buyerPhone: str(f.phone, 40) || null, buyerNote: str(f.note, 1000) || null, status: 'reserved',
-      seal: orderSealKeys(),
+      seal: orderSealKeys(), company: company || null, vatId: decision?.vatId ?? null, vatCheck: decision?.check ?? null,
+      taxTerms: await taxTermsFor(c.env.DB, { mode: taxMode(c.var.settings), country, slugs: lines.map((l) => l.slug), reverse: decision?.reverse }),
     });
   } catch (e) {
     flash(c, 'err', e instanceof StockError ? (e.code === 'unavailable' ? `Not enough stock${e.slug ? ` for ${e.slug}` : ''}.` : e.message) : 'Could not create the order.');
     return c.redirect('/admin/orders/new', 303);
   }
-  // The buyer's country decides the VAT, under the shop's mode. A staff
-  // invoice restamps it with the shipping it quotes.
-  const dmMode = taxMode(c.var.settings);
-  await stampOrderVat(c.env.DB, id, orderVatForCountry(
-    await loadTaxRates(c.env.DB), dmMode, str(f.country, 80),
-    reserved.lines.map((l) => (l.giftCard ? 0 : l.lineCents)), 0, 0,
-  ), dmMode);
   await updateMeta(c.env.DB, id, {}, 'admin');
   await addEvent(c.env.DB, id, 'system', `Order created by ${who(c)} — stock reserved`, who(c));
   if (f.next === 'paid') await markPaid(c.env, c.var.settings, (await getOrder(c.env.DB, id))!, 'paid outside the payment app', who(c));
-  flash(c, 'ok', `Order ${id} created.`);
+  flash(c, 'ok', `Order ${id} created.${decision ? ` ${decision.reverse ? 'Reverse charge: no VAT is charged.' : 'VAT is charged as usual; see the order for why.'}` : ''}`);
   return c.redirect(`/admin/orders/${id}`, 303);
 });
 
@@ -322,6 +338,7 @@ r.get('/:id', async (c) => {
   const holding = o.status === 'reserved' || o.status === 'awaiting_payment';
   const qty = lines.reduce((a, l) => a + l.quantity, 0);
   const shipments = await listShipments(c.env.DB, o.id);
+  const labels = await loadLabels(c, o);
   // Digital lines never ship: parcels hold the physical ones (all lines, if an order somehow has only digital ones left unfulfilled).
   const shipLines = physicalLines(lines);
   const left = remaining(shipLines, o.status === 'shipped' ? Object.fromEntries(shipLines.map((l) => [l.slug, l.quantity])) : await shippedQuantities(c.env.DB, o.id));
@@ -330,6 +347,7 @@ r.get('/:id', async (c) => {
   // Invoice shipping: what staff set, else free, else the rate the buyer picked, else the zone's cheapest rate.
   const zoneQuote = o.shipping_cents == null && !o.free_shipping && o.shipping_quote_cents == null
     ? quoteShipping(await shippingZones(c.env.DB, s), o.buyer_country ?? '', o.total_cents - (o.tip_cents ?? 0), false, lines.reduce((a, l) => a + l.quantity * (l.weightG ?? 0), 0)) : null;
+  const stockAt = await orderStockAt(c.env.DB, o.id);
   const returns = await loadReturns(c, o.id);
   const links = await exchangeLinks(c.env.DB, o.id);
   const exchanged = await loadExchanged(c, o.id);
@@ -340,7 +358,10 @@ r.get('/:id', async (c) => {
   const orderTags = await loadOrderTags(c, o.id);
   const pickup = await pickupForStaff(c.env.DB, o);
   const noReopen = o.status === 'expired' ? await reopenBlocked(c.env, o, lines) : null;
-  const shipDefault = o.shipping_cents ?? (o.free_shipping ? 0 : o.shipping_quote_cents ?? (zoneQuote?.ok ? zoneQuote.rates[0]?.priceCents : undefined) ?? defaultShipping(s, o.buyer_country));
+  const terms = stampedTerms(o, lines) ?? NO_TAX;
+  const shipDefault = o.shipping_cents ?? (o.free_shipping ? 0 : o.shipping_quote_cents
+    // Not picked at checkout: a listed price, so without its VAT under reverse charge.
+    ?? netShipping(terms, taxLinesOf(lines), o.discount_cents ?? 0, (zoneQuote?.ok ? zoneQuote.rates[0]?.priceCents : undefined) ?? defaultShipping(s, o.buyer_country)));
   return render(c, o.id, 'orders', (
     <div class="page">
       <PageHeader back="/admin/orders" title={<span class="hstack"><span class="mono" style="font-size:20px">{o.id}</span> <PayBadge o={o} /> <FulBadge o={o} />{o.preorder_note ? <span class="badge b-info">Pre-order</span> : null}{o.backorder_units ? <span class="badge b-info">Backorder</span> : null}</span>}
@@ -363,7 +384,7 @@ r.get('/:id', async (c) => {
               {lines.map((l) => (
                 <div class="line">
                   {l.image ? <img class="thumb" src={productImageUrl(l.image)} alt="" /> : <div class="thumb"><Icon name="tag" /></div>}
-                  <div class="flex-1"><div class="fw-6">{l.name}{l.digital ? <> <span class="badge b-info plain">Digital</span></> : null}</div><div class="muted mono">{l.slug}</div>{chosenAmountText(l) ? <div class="subtle">Pay what you want: the buyer chose {chosenAmountText(l)} each</div> : null}{l.backorder_qty && l.backorder_date ? <div class="subtle" data-backorder>Backorder: {l.backorder_qty} not in stock when ordered, promised to ship by {formatShipDate(l.backorder_date, 'en-GB')}. {l.backorder_owed && o.status !== 'shipped' && o.status !== 'cancelled' && o.status !== 'expired' ? `${l.backorder_owed} not yet taken from stock.` : null}</div> : null}{l.components ? <div class="subtle">Each contains {l.components.map((x) => `${x.quantity} × ${x.name}`).join(', ')}</div> : null}</div>
+                  <div class="flex-1"><div class="fw-6">{l.name}{l.digital ? <> <span class="badge b-info plain">Digital</span></> : null}</div><div class="muted mono">{l.slug}</div>{chosenAmountText(l) ? <div class="subtle">Pay what you want: the buyer chose {chosenAmountText(l)} each</div> : null}{l.backorder_qty && l.backorder_date ? <div class="subtle" data-backorder>Backorder: {l.backorder_qty} not in stock when ordered, promised to ship by {formatShipDate(l.backorder_date, 'en-GB')}. {l.backorder_owed && o.status !== 'shipped' && o.status !== 'cancelled' && o.status !== 'expired' ? `${l.backorder_owed} not yet taken from stock.` : null}</div> : null}{l.components ? <div class="subtle">Each contains {l.components.map((x) => `${x.quantity} × ${x.name}`).join(', ')}</div> : null}{lineStockText(l, stockAt) ? <div class="subtle" data-stock-at>Stock from {lineStockText(l, stockAt)}</div> : null}</div>
                   <div class="muted"><Amount cents={l.unit_price_cents} /> × {l.quantity}</div>
                   <div style="min-width:80px;text-align:right"><Amount cents={l.line_cents} /></div>
                 </div>
@@ -430,6 +451,7 @@ r.get('/:id', async (c) => {
                 </div>
               </form>
             ) : null}
+            <LabelSection o={o} d={labels} blocked={!!change} />
             {shipments.length > 1 || (o.status === 'paid' && shipments.length) ? (
               <div class="card-section">
                 <h3 class="mb-8">Shipments</h3>
@@ -472,11 +494,7 @@ r.get('/:id', async (c) => {
               {orderDiscounts(o).map((d) => <><span class="muted">Discount{d.title ? ` (${d.title})` : ''}</span><span>{d.freeShipping ? 'Free shipping' : <Amount prefix="−" cents={d.amountCents} />}</span></>)}
               {o.tip_cents ? <><span class="muted">Tip from the buyer</span><span><Amount cents={o.tip_cents} /></span></> : null}
               <span class="muted">Shipping{o.shipping_rate ? ` (${o.shipping_rate})` : ''}{o.free_shipping ? ' (free shipping discount)' : ''}</span><span>{o.shipping_cents != null ? <Amount cents={o.shipping_cents} /> : o.shipping_quote_cents != null ? <><Amount cents={o.shipping_quote_cents} /> <span class="subtle">picked at checkout</span></> : 'not quoted yet'}</span>
-              {o.vat_rate_bps ? (o.vat_mode === 'exclusive'
-                ? <><span class="muted">VAT ({formatRate(o.vat_rate_bps)})</span><span><Amount cents={o.vat_cents ?? 0} /></span></>
-                : <><span class="muted">Net excl. VAT{o.tip_cents ? ' and tip' : ''}</span><span><Amount cents={orderValue(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0)} /></span>
-                   <span class="muted">VAT included ({formatRate(o.vat_rate_bps)})</span><span><Amount cents={o.vat_cents ?? 0} /></span></>
-              ) : null}
+              {vatRows(o).map((v) => <><span class="muted">{v.label}</span><span>{v.minus ? <Amount prefix="−" cents={v.cents} /> : <Amount cents={v.cents} />}</span></>)}
               <span class="grand">{o.tender_cents || orderValue(o) !== invoiceTotal(o) ? 'Order total' : 'Invoice total'}</span><span class="grand"><Amount cents={orderValue(o)} /></span>
               {orderValue(o) !== invoiceTotal(o) ? <><span class="muted">Paid</span><span><Amount cents={invoiceTotal(o)} /></span></> : null}
               {o.tender_cents ? <>
@@ -484,6 +502,7 @@ r.get('/:id', async (c) => {
                 <span class="grand">Invoice total</span><span class="grand"><Amount cents={bitcoinDue(o)} /></span>
               </> : null}
             </div>
+            {o.vat_reverse || o.vat_check ? <p class="hint" data-vat-check>{o.vat_reverse ? 'Sold without VAT under reverse charge: enter shipping without VAT too. ' : ''}{checkLine(o, (ms) => fmtDate(ms)) ?? ''}</p> : null}
             {o.stock_release_at && o.status === 'awaiting_payment' ? (
               <p class="muted" style="margin:8px 0 0">Reserved stock goes back at {fmtDate(o.stock_release_at)} unless a payment arrives or you send a new invoice.</p>
             ) : null}
@@ -801,6 +820,7 @@ r.post('/:id/ship', async (c) => {
   if (o.status !== 'paid') { flash(c, 'err', 'Only paid orders can be shipped.'); return back(c, o.id); }
   if (o.shipping_kind === 'pickup') { flash(c, 'err', 'A pickup order is not shipped: use Ready for pickup.'); return back(c, o.id); }
   if (await pendingChange(c.env.DB, o.id)) { flash(c, 'err', CHANGE_WAITS); return back(c, o.id); }
+  if (await labelOpen(c.env.DB, o.id)) { flash(c, 'err', 'A label for this order is unfinished. Finish or close it first.'); return back(c, o.id); }
   const db = c.env.DB;
   const lines = physicalLines(await getLines(db, o.id));
   // `qty_<n>` fields (n = the line's position among the lines that ship) put only some items in this parcel; none means everything that is left.
@@ -970,20 +990,25 @@ r.post('/:id/address', async (c) => {
   const name = str(f.name, 200), country = str(f.country, 80);
   if (!name || !country) { flash(c, 'err', 'Name and country are required.'); return c.redirect(`/admin/orders/${o.id}/address`, 303); }
   if (o.pii_erased_at) { flash(c, 'err', 'This order\'s details were erased.'); return back(c, o.id); }
+  const locked = countryLock(o, country);
+  if (locked) { flash(c, 'err', locked); return c.redirect(`/admin/orders/${o.id}/address`, 303); }
   const street = o.shipping_kind !== 'pickup' && o.shipping_kind !== 'locker'; // pickup and locker orders keep no street address
   const { pii, idx } = await sealOrderPii(o.id, {
     name, email: o.buyer_email, phone: str(f.phone, 40) || null, address: street ? str(f.address, 300) || null : null,
     city: street ? str(f.city, 80) || null : null, postalCode: street ? str(f.postal, 20) || null : null, note: o.buyer_note,
     // Kept through the edit: the pickup code never changes, and a locker id only from its own field.
     ...(o.shipping_kind === 'locker' ? { locker: str(f.locker, 64) || null } : {}), ...(o.pickup_code ? { pickupCode: o.pickup_code } : {}),
+    ...(o.buyer_company ? { company: o.buyer_company } : {}), ...(o.buyer_vat_id ? { vatId: o.buyer_vat_id } : {}),
   });
   await c.env.DB.prepare(
     `UPDATE orders SET buyer_pii = ?, buyer_email_idx = ?, buyer_name = '[sealed]', buyer_email = '[sealed]', buyer_phone = NULL, buyer_address = NULL,
-       buyer_city = NULL, buyer_postal_code = NULL, buyer_note = NULL, buyer_country = ?, updated_at = ? WHERE id = ?`,
-  ).bind(pii, idx, country, new Date().toISOString(), o.id).run();
+       buyer_city = NULL, buyer_postal_code = NULL, buyer_note = NULL, buyer_country = ?, ship_country = ?, updated_at = ? WHERE id = ?`,
+  ).bind(pii, idx, country, countryCode(country), new Date().toISOString(), o.id).run();
   await addEvent(c.env.DB, o.id, 'system', 'Shipping address edited', who(c));
+  const retaxed = await retaxForCountry(c.env.DB, c.var.settings, o.id);
+  if (retaxed) await addEvent(c.env.DB, o.id, 'system', retaxed, who(c));
   await logAccess(c, 'Edited shipping address', o.id);
-  flash(c, 'ok', 'Address updated.');
+  flash(c, 'ok', `Address updated.${retaxed ? ` ${retaxed}` : ''}`);
   return back(c, o.id);
 });
 

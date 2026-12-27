@@ -38,6 +38,9 @@ export async function reopenBlocked(env: Env, o: OrderView, lines: Pick<OrderLin
   if (o.flag === 'needs_attention' || (o.issue && !o.issue_resolved_at) || o.invoice_status === 'Settled' || o.invoice_status === 'Processing') {
     return 'This order can’t be reopened: a payment arrived for it. See Orders → Payment issues.';
   }
+  if (o.vat_reverse && o.shipping_erased_at) {
+    return `This order can’t be reopened: it was sold without VAT (reverse charge), and the buyer’s VAT number was erased. ${NEW_ORDER}`;
+  }
   if (o.tender_cents) return `This order can’t be reopened: the part paid from a balance went back to that balance. ${NEW_ORDER}`;
   if (o.shipping_kind === 'pickup' && o.shipping_erased_at && lines.some((l) => !l.digital)) {
     return `This order can’t be reopened: its pickup code was erased. ${NEW_ORDER}`;
