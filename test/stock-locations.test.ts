@@ -30,6 +30,7 @@ import { DEFAULT_SETTINGS } from "../src/lib/settings.ts";
 import type { Env, Settings } from "../src/types.ts";
 import { applyMigrations } from "./sql.ts";
 import { checkStock } from "./stock-invariant.ts";
+import { D1_WORKER, remoteD1 } from "./remote-d1.ts";
 
 const BAR = "silver-bar-1oz";
 const CHIP = "gold-chip";
@@ -40,7 +41,7 @@ const JWK = await webcrypto.subtle.exportKey("jwk", PAIR.privateKey);
 const SEAL = { PII_SEAL_PUBLIC_KEY: b64url(new Uint8Array(await webcrypto.subtle.exportKey("raw", PAIR.publicKey))), PII_INDEX_KEY: "test-index-key-0123456789abcdefghijklmnop" };
 
 let mf: Miniflare;
-let raw: Awaited<ReturnType<Miniflare["getD1Database"]>>;
+let raw: ReturnType<typeof remoteD1>;
 let db: never;
 let invoices: Map<string, Invoice>;
 let made = 0;
@@ -98,8 +99,8 @@ let KYIV = 0, WARSAW = 0, SHOP = 0;
 
 before(async () => {
   await initPii({ ...SEAL, PII_SEAL_PRIVATE_KEY: JSON.stringify({ kty: "OKP", crv: "X25519", x: JWK.x, d: JWK.d }) } as never);
-  mf = newMiniflare({ modules: true, script: "export default { fetch: () => new Response() }", d1Databases: { DB: "locations" } });
-  raw = await mf.getD1Database("DB");
+  mf = newMiniflare({ modules: true, script: D1_WORKER, d1Databases: { DB: "locations" } });
+  raw = remoteD1(mf);
   db = raw as never;
   await applyMigrations(db);
   await seedCatalog(db);
@@ -524,7 +525,7 @@ test("race: checkouts, moves, counts and a location turned off at once", async (
 });
 
 // ── Everything, in a random order ────────────────────────────────────────
-/** A small seeded generator, so a failure can be repeated: STOCK_SEED=<n>. */
+/** A small seeded generator, so a failure can be repeated: STOCK_SEED=<n>, and STOCK_STEPS=<n> for a longer run. */
 function dice(seed: number) {
   let s = seed >>> 0;
   const next = () => { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -539,8 +540,7 @@ for (const seed of process.env.STOCK_SEED ? [Number(process.env.STOCK_SEED)] : [
   await stockAt(ROUND, 5, 0, 5);
   await raw.prepare("UPDATE stock SET backorder_date = '2099-01-31' WHERE slug = ?1").bind(ROUND).run();
   let { total } = await checkStock(db, "start");
-  const seen = new Set<string>();
-  const orders = async (where: string) => (await raw.prepare(`SELECT id FROM orders WHERE ${where} ORDER BY id`).all<{ id: string }>()).results.map((x) => x.id);
+  const orders = async (where: string) => (await raw.prepare(`SELECT id FROM orders WHERE ${where} ORDER BY rowid`).all<{ id: string }>()).results.map((x) => x.id);
   const refused = (e: unknown) => { if (!(e instanceof StockError)) throw e; };
   const lines = () => {
     const keys = [...ITEMS, SET].filter(() => d.int(2));
@@ -600,14 +600,14 @@ for (const seed of process.env.STOCK_SEED ? [Number(process.env.STOCK_SEED)] : [
     fill: () => fillBackorders(db),
   };
   const names = [...Object.keys(ops), "buy", "buy", "rush", "edit", "invoiced", "change", "settle", "close"];
-  for (let i = 0; i < 160; i++) {
-    const op = d.pick(names);
-    seen.add(op);
+  const first = Object.keys(ops);
+  for (let i = 0; i < Number(process.env.STOCK_STEPS ?? 160); i++) {
+    // Each operation once, in a random order, then whatever comes.
+    const op = first.length ? first.splice(d.int(first.length), 1)[0] : d.pick(names);
     await ops[op]();
     const now = await checkStock(db, `seed ${seed}, step ${i}, ${op}`);
     assert.equal(now.total, total, `seed ${seed}, step ${i}, ${op}: no unit lost or made`);
   }
-  assert.equal(seen.size, Object.keys(ops).length, "every operation ran");
   // Close everything still open: what is left with orders is what was sold.
   for (const id of await orders("status = 'reserved'")) await restoreOrder(db, id, "cancelled");
   assert.equal((await checkStock(db, "end")).total, total);
