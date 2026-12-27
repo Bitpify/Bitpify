@@ -13,6 +13,7 @@ import { loadPolicies } from '../../core/content';
 import { renderMarkdown } from '../../core/markdown';
 import { formatRate } from '../../core/vat';
 import { formatShipDate, readBackorderDates, today } from '../../core/backorders';
+import { lineStockText, orderStockAt, type OrderStockAt } from '../../core/locations';
 import { editReservedOrder, readAllStock, recordReturn, RETURN_REASONS, StockError, type ReturnReason } from '../../core/stock';
 import { addOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags';
 import { MAX_TAGS_PER_ORDER, parseOrderTags } from '../../core/orderTags';
@@ -397,7 +398,7 @@ type Doc = 'slip' | 'invoice';
 
 type Tender = Awaited<ReturnType<typeof tenderOfOrder>>;
 
-const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller }: { o: OrderView; lines: OrderLine[]; tender: Tender; doc: Doc; store: string; url: string; contact: string; seller: string }) => {
+const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller, stockAt }: { o: OrderView; lines: OrderLine[]; tender: Tender; stockAt: OrderStockAt[]; doc: Doc; store: string; url: string; contact: string; seller: string }) => {
   const a = orderAddress(o);
   const pieces = lines.reduce((n, l) => n + l.quantity, 0);
   const used = [tender.giftCents ? 'gift card' : '', tender.creditCents ? 'store credit' : ''].filter(Boolean).join(' and ');
@@ -422,7 +423,8 @@ const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller }: { o: O
         <tbody>{lines.map((l) => (
           <tr>{doc === 'slip' ? <td><span class="tick" /></td> : null}<td>{l.name}{doc === 'invoice' && chosenAmountText(l) ? <div class="muted">Buyer's price: {chosenAmountText(l)} each</div> : null}{l.backorder_qty && l.backorder_date ? <div class="muted">Backorder: {l.backorder_qty}, ships by {formatShipDate(l.backorder_date, 'en-GB')}</div> : null}
             {/* A bundle: what to pick for this line, as ordered. */}
-            {l.components?.map((x) => <div class="muted">{x.quantity * l.quantity} × {x.name}</div>)}</td><td class="mono">{l.sku || '—'}</td><td class="num">{l.quantity}</td>
+            {l.components?.map((x) => <div class="muted">{x.quantity * l.quantity} × {x.name}</div>)}
+            {doc === 'slip' && lineStockText(l, stockAt) ? <div class="muted">From {lineStockText(l, stockAt)}</div> : null}</td><td class="mono">{l.sku || '—'}</td><td class="num">{l.quantity}</td>
             {doc === 'invoice' ? <><td class="num">{money(l.unit_price_cents)}</td><td class="num">{money(l.line_cents)}</td></> : null}</tr>
         ))}</tbody>
       </table>
@@ -461,7 +463,7 @@ r.get('/print', async (c) => {
   const { results } = await c.env.DB.prepare(`${ORDER_SELECT} WHERE o.id IN (${ids.map((_, i) => `?${i + 1}`).join(',')}) ORDER BY o.created_at`).bind(...ids).all<OrderView>();
   if (!results.length) return c.notFound();
   await openOrders(results);
-  const all = await Promise.all(results.map(async (o) => ({ o, lines: await getLines(c.env.DB, o.id), tender: await tenderOfOrder(c.env.DB, o.id) })));
+  const all = await Promise.all(results.map(async (o) => ({ o, lines: await getLines(c.env.DB, o.id), tender: await tenderOfOrder(c.env.DB, o.id), stockAt: doc === 'slip' ? await orderStockAt(c.env.DB, o.id) : [] })));
   await logAccess(c, doc === 'slip' ? 'Printed packing slips' : 'Printed invoices', results.map((o) => o.id).join(', '));
   const s = c.var.settings;
   const contactPolicy = (await loadPolicies(c.env.DB)).find((p) => p.kind === 'contact')?.body.trim() ?? '';
@@ -473,7 +475,7 @@ r.get('/print', async (c) => {
       <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><meta name="robots" content="noindex" /><title>{title}</title><link rel="icon" href={BITPIFY_FAVICON} /><style>{raw(PRINT_CSS)}</style></head>
       <body>
         <div class="bar"><a href={results.length === 1 ? `/admin/orders/${results[0].id}` : '/admin/orders'}>Back</a><button type="button" data-print>Print</button></div>
-        {all.map(({ o, lines, tender }) => <PrintDoc o={o} lines={lines} tender={tender} doc={doc} store={s.store_name} url={url} contact={s.contact_email} seller={seller} />)}
+        {all.map(({ o, lines, tender, stockAt }) => <PrintDoc o={o} lines={lines} tender={tender} stockAt={stockAt} doc={doc} store={s.store_name} url={url} contact={s.contact_email} seller={seller} />)}
         <script src="/js/admin.js" defer></script>
       </body>
     </html>

@@ -111,3 +111,23 @@ export async function reorderLocation(db: D1Database, id: number, up: boolean): 
   [ids[at], ids[other]] = [ids[other], ids[at]];
   await db.batch(ids.map((x, position) => db.prepare('UPDATE stock_locations SET position = ?2 WHERE id = ?1').bind(x, position)));
 }
+
+export type LevelEdit = { slug: string; locationId: number; was: number; qty: number };
+
+/**
+ * The counts changed on the inventory page: fields `lv_<location>_<key>`, each with the count the page showed in
+ * `was_lv_...`. A field without a valid pair is ignored, as is one that did not change.
+ */
+export function levelEdits(form: Record<string, unknown>, locations: readonly { id: number }[], known: ReadonlySet<string>): LevelEdit[] {
+  const ids = new Set(locations.map((l) => l.id));
+  const count = (v: unknown) => (typeof v === 'string' && /^\d{1,6}$/.test(v.trim()) && Number(v) <= MAX_LEVEL ? Number(v) : null);
+  const out: LevelEdit[] = [];
+  for (const [k, v] of Object.entries(form)) {
+    const m = /^lv_(\d+)_(.+)$/.exec(k);
+    if (!m || !ids.has(Number(m[1])) || !known.has(m[2])) continue;
+    const qty = count(v), was = count(form[`was_${k}`]);
+    if (qty === null || was === null || qty === was) continue;
+    out.push({ slug: m[2], locationId: Number(m[1]), was, qty });
+  }
+  return out;
+}

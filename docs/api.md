@@ -100,6 +100,8 @@ Change it in one of two ways:
 - `{"adjust": 5}` or `{"adjust": -2}` adds or removes units. It is applied each time it arrives, so after a lost answer read the count before you send it again.
 - `{"available": 40, "expected": 37}` sets the count only while it is still 37. Safe to send again; if an order came in meanwhile you get 409 with the current `available`.
 
+With [several locations](selling.md#stock-in-several-locations), `available` is the total at active locations that sell online. Units you add go to the first of them, units you remove are taken from the top of the list. Counts per location are set in the admin.
+
 A count stays from 0 to 100000. Gift card products are changed in the admin.
 
 A bundle has no count of its own: `available` is what its items allow, and `PATCH` on it is refused (change the items' stock). On a product, a bundle also has `bundle_items` (`key`, `quantity`); its contents are changed in the admin.

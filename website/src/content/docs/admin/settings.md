@@ -20,6 +20,7 @@ Keys, the email sender and the payment connection also ask for your password.
 | Store details | Store name, contact email, search description, time zone, low-stock alert | Settings |
 | Order limits | Items per order, unpaid orders per email, orders per IP per hour | Settings |
 | Shipping and delivery | Zones, rates and carriers | Shipping |
+| Locations | Where you keep stock, which places sell online and where they ship | Settings |
 | Taxes and duties | VAT mode and rates | Settings |
 | Payments | [Payment app and terms](/orders/payments/) | Owner saves |
 | Checkout | Abandoned checkouts, phone number, tips, optional checkbox, "Why shop with us" points | Settings |
