@@ -84,6 +84,10 @@ export type ReserveOrderInput = {
   ackOptional?: boolean;
   /** The checkout page's language (orders.lang); null or absent reads as the default language. */
   lang?: string | null;
+  /** Where it was sold, when not in the online store or by staff in the admin: 'pos' (orders.channel, migrations/0072). */
+  channel?: "pos" | null;
+  /** Take the stock from this location only (core/locations.ts). Left out: from wherever the shop ships from. */
+  locationId?: number | null;
   /** SHA-256 hex of the receipt token. The token itself is not stored. */
   receiptSha256?: string | null;
   receiptExpiresAt?: string | null;
@@ -488,8 +492,8 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
            ack_pay_invoiced, ack_read_pay_page, ack_optional,
            created_at, updated_at, receipt_sha256, receipt_expires_at,
            buyer_pii, buyer_email_idx, subtotal_cents, discount_cents, discount_title, free_shipping, shipping_rate, shipping_quote_cents,
-            vat_rate_bps, vat_cents, vat_mode, tip_cents, tip_max_pct, shipping_kind, shipping_rate_id, pickup_code_idx, lang, discount_lines
-         ) VALUES (?1, ?2, ?20, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16, ?17, ?18, ?19, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36)`,
+            vat_rate_bps, vat_cents, vat_mode, tip_cents, tip_max_pct, shipping_kind, shipping_rate_id, pickup_code_idx, lang, discount_lines, channel
+         ) VALUES (?1, ?2, ?20, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16, ?17, ?18, ?19, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37)`,
       )
       .bind(
         input.id,
@@ -528,6 +532,7 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
         pickupIdx,
         input.lang && /^[a-z]{2}$/.test(input.lang) ? input.lang : null,
         discountRows.length ? JSON.stringify(discountRows) : null,
+        input.channel ?? null,
       ),
   ];
 
