@@ -881,7 +881,7 @@ r.post('/:id/track', async (c) => {
   const o = await load(c); if (!o) return c.notFound();
   await refreshTracking(c.env, [o]);
   const after = (await getOrder(c.env.DB, o.id))!;
-  flash(c, after.tracking_status ? 'ok' : 'err', after.tracking_status ? `Tracking: ${after.tracking_status}` : 'No tracking status (check NP_API_KEY and the number).');
+  flash(c, after.tracking_status ? 'ok' : 'err', after.tracking_status ? `Tracking: ${after.tracking_status}` : 'No tracking status (check the carrier’s key and the number).');
   return back(c, o.id);
 });
 

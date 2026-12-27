@@ -11,7 +11,7 @@ import { callCarrier, carrierText, parseJson } from './http';
 import type { CarrierSettings } from './settings';
 import { CarrierRefused, CarrierUnsure, type LabelTo } from './types';
 
-/** Codes of the reason a carrier gave, from its own error format. */
+/** The reasons a carrier gave, from its own error format. */
 export type Why = (j: any) => (string | undefined)[];
 
 const reason = (bytes: Uint8Array, why: Why) => { try { return carrierText(why(JSON.parse(new TextDecoder().decode(bytes))).filter(Boolean).join('; '), 240); } catch { return ''; } };
@@ -25,12 +25,14 @@ export async function askJson(a: Ask): Promise<any> {
   if (res.status >= 400 && res.status < 500 && res.status !== 408) {
     const why = reason(res.bytes, a.why);
     if (res.status === 401 || res.status === 403) throw new CarrierDenied(`${a.name} did not accept the keys or the account${why ? `: ${why}` : ''}. Check that they belong to the environment you use (test or live).`);
+    if (res.status === 404) throw new CarrierNotFound(`${a.name}: ${why || 'not found'}`);
     if (res.status === 429) throw new CarrierRefused(`${a.name} takes no more requests right now. Try again later.`);
     throw new CarrierRefused(`${a.name}: ${why || `refused (${res.status})`}`);
   }
   throw new CarrierUnsure(`${a.name} answered with an error (${res.status}).`);
 }
 export class CarrierDenied extends CarrierRefused {}
+export class CarrierNotFound extends CarrierRefused {}
 
 // ── Access tokens ───────────────────────────────────────────────────────
 const tokens = new Map<string, { token: string; until: number }>();
