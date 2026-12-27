@@ -17,7 +17,7 @@ import { faviconUrl, GroupSections } from '../theme/render';
 import { fontPreloads, modeAvailable, themeCss } from '../theme/css';
 import { ADMIN_CSS_URL, STORE_CSS_URL } from './assets';
 import { money } from '../lib/util';
-import { centsToSats, formatBtc, getDisplayRate } from '../lib/btcRate';
+import { centsToSats, formatBtc, formatBtcShort, getDisplayRate } from '../lib/btcRate';
 
 // ── Icons (24px stroke) ──────────────────────────────────────────────────
 const P: Record<string, string> = {
@@ -73,14 +73,22 @@ export const amountText = (cents: number) => {
   return r ? formatBtc(centsToSats(cents, r.perBtc)) : money(cents);
 };
 
-export const Amount: FC<{ cents: number; sats?: number | null; prefix?: string; suffix?: string }> = ({ cents, sats, prefix = '', suffix = '' }) => {
+/** The same for tight spaces: BTC with at most 4 decimals. */
+export const amountTextShort = (cents: number) => {
+  const r = getDisplayRate();
+  return r ? formatBtcShort(centsToSats(cents, r.perBtc)) : money(cents);
+};
+
+/** `short` shows BTC with at most 4 decimals; the exact amount is then in the hover text. */
+export const Amount: FC<{ cents: number; sats?: number | null; prefix?: string; suffix?: string; short?: boolean }> = ({ cents, sats, prefix = '', suffix = '', short = false }) => {
   const r = getDisplayRate();
   const s = sats ?? (r ? centsToSats(cents, r.perBtc) : null);
   if (s === null) return <>{prefix}{money(cents)}{suffix}</>;
   const sub = sats != null ? (r ? `≈ ${money(cents)}` : '') : money(cents);
+  const note = sats != null ? 'Priced in BTC' : r ? `At today's rate: 1 BTC = ${money(Math.round(r.perBtc * 100))}` : undefined;
   return (
-    <span class="amt" title={sats != null ? 'Priced in BTC' : r ? `At today's rate: 1 BTC = ${money(Math.round(r.perBtc * 100))}` : undefined}>
-      <span class="amt-btc">{prefix}{formatBtc(s)}{suffix}</span>
+    <span class="amt" title={short ? [formatBtc(s), note].filter(Boolean).join(' · ') : note}>
+      <span class="amt-btc">{prefix}{short ? formatBtcShort(s) : formatBtc(s)}{suffix}</span>
       {sub ? <span class="amt-fiat">{prefix}{sub}</span> : null}
     </span>
   );

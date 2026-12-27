@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { resolveKey, rowToProduct, satsToCents, withBtcPrices } from "../src/core/catalog.ts";
-import { formatBtc, parseBtc, satsToInput } from "../src/lib/btcRate.ts";
+import { formatBtc, formatBtcShort, parseBtc, satsToInput } from "../src/lib/btcRate.ts";
 
 const row = (over: Record<string, unknown> = {}) => ({
   slug: "coin", name: "Coin", price_cents: 100_000_000, description: "", status: "active" as const, sort_key: 0, mintage: null, weight_g: null,
@@ -21,6 +21,17 @@ test("BTC amounts: parsed to sats, shown without trailing zeros", () => {
   assert.equal(formatBtc(329_481), "0.00329481 BTC");
   assert.equal(satsToInput(100_000_000), "1");
   assert.equal(satsToInput(420_000), "0.0042");
+});
+
+test("short BTC amounts: at most 4 decimals, and a small amount never reads as zero", () => {
+  assert.equal(formatBtcShort(1_240_460), "0.0124 BTC");
+  assert.equal(formatBtcShort(413_480), "0.0041 BTC");
+  assert.equal(formatBtcShort(100_000_000), "1 BTC");
+  assert.equal(formatBtcShort(123_456_789_000), "1,234.5679 BTC");
+  assert.equal(formatBtcShort(0), "0 BTC");
+  assert.equal(formatBtcShort(10_000), "0.0001 BTC");
+  assert.equal(formatBtcShort(9_999), "<0.0001 BTC");
+  assert.equal(formatBtcShort(-413_480), "−0.0041 BTC");
 });
 
 test("a product priced in BTC keeps its BTC price and gets a store-currency price at the rate", async () => {
