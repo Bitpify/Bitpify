@@ -53,6 +53,13 @@ export interface Env {
   UKRPOSHTA_BEARER?: string;
   /** InPost ShipX organisation token (lib/parcels/inpost.ts), usually saved in Settings rather than set here. */
   INPOST_TOKEN?: string;
+  /** Worldwide carriers: labels, live prices and tracking (docs/carriers.md). */
+  UPS_CLIENT_ID?: string;
+  UPS_CLIENT_SECRET?: string;
+  DHL_EXPRESS_USER?: string;
+  DHL_EXPRESS_PASSWORD?: string;
+  FEDEX_CLIENT_ID?: string;
+  FEDEX_CLIENT_SECRET?: string;
   NTFY_TOPIC_URL?: string;
   /** Who gets order alerts by email: addresses, or "off". Empty = every owner account (core/notify.ts). */
   ALERT_EMAIL?: string;

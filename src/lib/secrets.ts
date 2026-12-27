@@ -38,6 +38,8 @@ export interface SecretGroup { id: string; title: string; about: string; fields:
 
 const re = (rx: RegExp, msg: string) => (v: string) => (rx.test(v) ? null : msg);
 
+const apiKey = re(/^[\x21-\x7e]{6,200}$/, 'That does not look right: paste it without spaces.');
+
 function httpsUrl(v: string): string | null {
   let u: URL;
   try { u = new URL(v); } catch { return 'Enter a full https:// address.'; }
@@ -83,6 +85,27 @@ export const SECRET_GROUPS: SecretGroup[] = [
   {
     id: 'inpost', title: 'Shipping labels: InPost', about: 'For labels and live prices with InPost in Poland. Tracking InPost parcels needs no key. Set the carrier up under Shipping and delivery → Carriers.',
     fields: [{ name: 'INPOST_TOKEN', label: 'InPost ShipX token', hint: 'In InPost Manager (manager.paczkomaty.pl): My account → API. The organization id next to it goes under Shipping and delivery → Carriers.', max: 4000, check: re(/^[A-Za-z0-9._-]{30,4000}$/, 'A ShipX token is a long string of letters, digits, dots, dashes and underscores.') }],
+  },
+  {
+    id: 'ups', title: 'UPS', about: 'Labels, live prices and tracking with your UPS account. Set the carrier up under Shipping and delivery → Carriers.',
+    fields: [
+      { name: 'UPS_CLIENT_ID', label: 'UPS client id', hint: 'At developer.ups.com: add an app for your account with Authorization, Rating, Shipping and Tracking.', check: apiKey },
+      { name: 'UPS_CLIENT_SECRET', label: 'UPS client secret', hint: 'Shown next to the client id.', check: apiKey },
+    ],
+  },
+  {
+    id: 'dhl_express', title: 'DHL Express', about: 'Labels, live prices and tracking with a DHL Express account (MyDHL API). Set the carrier up under Shipping and delivery → Carriers. Other DHL parcels use the key below.',
+    fields: [
+      { name: 'DHL_EXPRESS_USER', label: 'MyDHL API user name', hint: 'From your app for "DHL Express - MyDHL API" at developer.dhl.com. DHL sends the live one after its approval.', check: apiKey },
+      { name: 'DHL_EXPRESS_PASSWORD', label: 'MyDHL API password', hint: 'Comes with the user name.', check: apiKey },
+    ],
+  },
+  {
+    id: 'fedex', title: 'FedEx', about: 'Labels, live prices and tracking with your FedEx account. Set the carrier up under Shipping and delivery → Carriers.',
+    fields: [
+      { name: 'FEDEX_CLIENT_ID', label: 'FedEx API key', hint: 'From your project at developer.fedex.com. The test key and the production key are different.', check: apiKey },
+      { name: 'FEDEX_CLIENT_SECRET', label: 'FedEx secret key', hint: 'Belongs to that API key.', check: apiKey },
+    ],
   },
   {
     id: 'dhl', title: 'Parcel tracking: DHL', about: 'For parcels shipped with the carrier id dhl. DHL allows 250 lookups a day on a new key, so Bitpify asks about a few parcels every 30 minutes.',

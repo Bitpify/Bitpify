@@ -22,6 +22,9 @@ const inEuCustoms = (p: Place) => (p.country === 'MC' || isEuCountry(p.country))
 
 export function needsCustoms(from: Place, to: Place): boolean {
   if (inEuCustoms(from) && inEuCustoms(to)) return false;
+  // Puerto Rico is inside the US customs territory.
+  const usa = (p: Place) => p.country === 'US' || p.country === 'PR';
+  if (usa(from) && usa(to)) return false;
   if (from.country !== to.country) return true;
   // The same country: only between a part that is apart and the rest.
   return isEuCountry(from.country) && inEuCustoms(from) !== inEuCustoms(to);

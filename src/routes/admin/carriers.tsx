@@ -6,15 +6,38 @@ import { Hono } from 'hono';
 import type { AppEnv } from '../../types';
 import { flash } from '../../lib/auth';
 import { CURRENCY } from '../../core/catalog';
+import { COUNTRIES, countryCode } from '../../core/countries';
 import { CARRIER_APIS } from '../../lib/parcels';
 import { plPhone, plPostcode } from '../../lib/parcels/inpost';
 import { lookUpSender, uaPhone } from '../../lib/parcels/novaposhta';
+import { senderMissing } from '../../lib/parcels/rest';
 import { inParcelRange, PARCEL_RANGES, parseCarrierSettings, type CarrierSettings } from '../../lib/parcels/settings';
 import { isOwner } from '../../lib/permissions';
 import { saveSettings } from '../../lib/settings';
 import { isEmail, str } from '../../lib/util';
 import { Banner, PageHeader } from '../../views/ui';
 import { logActivity, render } from './common';
+
+const KEY: Record<string, 'ups' | 'fedex' | 'dhlExpress'> = { ups: 'ups', fedex: 'fedex', dhl_express: 'dhlExpress' };
+const WORLDWIDE = CARRIER_APIS.filter((x) => !x.country);
+const Text = (p: { id: string; label: string; value: string; max: number; type?: string; hint?: string }) => (
+  <div class="field"><label for={p.id}>{p.label}</label><input id={p.id} name={p.id} type={p.type ?? 'text'} maxlength={p.max} value={p.value} />{p.hint ? <span class="hint">{p.hint}</span> : null}</div>
+);
+/** One worldwide carrier: on or off, test or live, and the account that pays. */
+const WorldCard = ({ id, name, about, s, keys, account, children }: { id: string; name: string; about: string; s: { enabled: boolean; test: boolean; account: string }; keys: any; account: string; children?: any }) => (
+  <div class="card">
+    <h2 class="mb-4">{name} {s.enabled && s.test ? <span class="badge b-warn">Test mode</span> : null}</h2>
+    <p class="muted mt-0">{about}</p>
+    {keys}
+    <label class="check"><input type="checkbox" name={`${id}_enabled`} value="1" checked={s.enabled} /> Use {name}</label>
+    <label class="check"><input type="checkbox" name={`${id}_test`} value="1" checked={s.test} /> Test mode: use {name}'s test environment</label>
+    <p class="hint">In test mode labels are not real: they never mark an order as shipped and send no email. Checkout charges the rate's own price.</p>
+    <div class="row mt-12"><Text id={`${id}_account`} label={account} value={s.account} max={12} />{children}</div>
+  </div>
+);
+const FormatField = ({ id, value }: { id: string; value: 'label' | 'a4' }) => (
+  <div class="field"><label for={`${id}_format`}>Label</label><select id={`${id}_format`} name={`${id}_format`}><option value="label" selected={value === 'label'}>Label printer, about 10 × 15 cm</option><option value="a4" selected={value === 'a4'}>Ordinary printer, full page</option></select></div>
+);
 
 /** Settings → Shipping → Carriers: who sends the parcels, how big they are, and which carriers make labels and prices. docs/carriers.md. */
 const r = new Hono<AppEnv>();
@@ -45,6 +68,23 @@ r.get('/', (c) => {
           ))}
         </div>
       </div>
+      <div class="card">
+        <h2 class="mb-4">Sender for worldwide carriers</h2>
+        <p class="muted mt-0">{WORLDWIDE.map((x) => x.name).join(', ')} collect from this address and print it on every label. Write it in Latin letters.</p>
+        <div class="row">
+          <Text id="from_company" label="Company or shop name" value={s.sender.company} max={35} />
+          <Text id="from_name" label="Contact person" value={s.sender.name} max={35} />
+          <Text id="from_phone" label="Phone number" value={s.sender.phone} max={20} type="tel" />
+          <Text id="from_email" label="Email" value={s.sender.email} max={50} type="email" />
+          <Text id="from_line1" label="Address" value={s.sender.line1} max={35} />
+          <Text id="from_line2" label="Address, second line (optional)" value={s.sender.line2} max={35} />
+          <Text id="from_city" label="City" value={s.sender.city} max={30} />
+          <Text id="from_post" label="Postal code" value={s.sender.postalCode} max={9} />
+          <div class="field"><label for="from_country">Country</label><select id="from_country" name="from_country"><option value="">Pick a country</option>{COUNTRIES.map((x) => <option value={x.code} selected={x.code === s.sender.country}>{x.name}</option>)}</select></div>
+          <Text id="from_state" label="State or province code" value={s.sender.state} max={2} hint="Two letters. Only for the US, Canada and Puerto Rico." />
+        </div>
+      </div>
+      <WorldCard id="ups" name="UPS" about="Parcels from your address to any country UPS serves." s={s.ups} keys={keyLine(!!c.env.UPS_CLIENT_ID && !!c.env.UPS_CLIENT_SECRET, 'The UPS client id and secret')} account="Account number (6 characters)" />
       <div class="card">
         <h2 class="mb-4">Nova Poshta</h2>
         <p class="muted mt-0">Parcels inside Ukraine, to a branch or to the door. You hand them over at a branch and pay for the delivery.</p>
@@ -80,7 +120,7 @@ r.get('/', (c) => {
           <div class="field"><label for="ip-format">Label</label><select id="ip-format" name="ip_format"><option value="A6" selected={ip.format === 'A6'}>A6</option><option value="normal" selected={ip.format === 'normal'}>A4 (couriers still get A6)</option></select></div>
         </div>
       </div>
-      <p class="hint">To price a delivery live, open a zone under <a href="/admin/settings/shipping">Shipping</a> and pick the carrier on a rate. When you make a label, the buyer's name, phone and address (for InPost also the email) go to that carrier. For a live Nova Poshta price only the city does; for InPost nothing about the buyer does. Say so in your <a href="/admin/settings/policies">privacy policy</a>.</p>
+      <p class="hint">To price a delivery live, open a zone under <a href="/admin/settings/shipping">Shipping</a> and pick the carrier on a rate. When you make a label, the buyer's name, phone and address (for InPost also the email) go to that carrier. For a live Nova Poshta price only the city does; for InPost nothing about the buyer does; for {WORLDWIDE.map((x) => x.name).join(', ')} the buyer's country, city and postal code do. Say so in your <a href="/admin/settings/policies">privacy policy</a>.</p>
       <div class="save-bar">
         <a class="btn" href="/admin/settings/shipping">Cancel</a>
         <button class="btn btn-primary" type="submit">Save carriers</button>
@@ -127,8 +167,22 @@ r.post('/', async (c) => {
     if (inpost.sending === 'parcel_locker' && !inpost.dropoff) return no('InPost: enter the locker you send from.');
   }
 
-  await saveSettings(c.env.DB, { carrier_settings: JSON.stringify({ ...was, parcel, novaPoshta, inpost }) });
-  await logActivity(c, `Parcel carriers changed: ${[novaPoshta.enabled ? 'Nova Poshta' : '', inpost.enabled ? 'InPost' : ''].filter(Boolean).join(', ') || 'none in use'}`);
+  const sender: CarrierSettings['sender'] = {
+    company: one('from_company', 35), name: one('from_name', 35), phone: one('from_phone', 20), email: one('from_email', 50), line1: one('from_line1', 35), line2: one('from_line2', 35),
+    city: one('from_city', 30), state: one('from_state', 2).toUpperCase(), postalCode: one('from_post', 9).toUpperCase(), country: one('from_country', 2) ? countryCode(one('from_country', 2)) ?? '' : '',
+  };
+  const world = (id: string) => ({ enabled: f[`${id}_enabled`] === '1', test: f[`${id}_test`] === '1', account: one(`${id}_account`, 12).replace(/[\s-]/g, '').toUpperCase() });
+  const ups: CarrierSettings['ups'] = world('ups');
+  const next: CarrierSettings = { ...was, sender, parcel, ups, novaPoshta, inpost };
+  if (WORLDWIDE.some((x) => next[KEY[x.id]].enabled)) {
+    if (sender.email && !isEmail(sender.email)) return no('The sender’s email doesn’t look right.');
+    const lack = senderMissing(sender);
+    if (lack) return no(`Worldwide carriers need ${lack}.`);
+    for (const x of WORLDWIDE) { const lacks = next[KEY[x.id]].enabled ? x.missing({ env: c.env, settings: next }) : null; if (lacks) return no(lacks); }
+  }
+
+  await saveSettings(c.env.DB, { carrier_settings: JSON.stringify(next) });
+  await logActivity(c, `Parcel carriers changed: ${[novaPoshta.enabled ? 'Nova Poshta' : '', inpost.enabled ? 'InPost' : '', ...WORLDWIDE.map((x) => { const s = next[KEY[x.id]]; return s.enabled ? `${x.name}${s.test ? ' (test mode)' : ''}` : ''; })].filter(Boolean).join(', ') || 'none in use'}`);
   flash(c, 'ok', 'Carriers saved.');
   return c.redirect(HERE, 303);
 });

@@ -7,17 +7,20 @@ import type { Context } from 'hono';
 import type { AppEnv, OrderView } from '../../types';
 import { flash } from '../../lib/auth';
 import { CURRENCY } from '../../core/catalog';
-import { countryCode } from '../../core/countries';
+import { splitKey } from '../../core/catalog';
+import { countryCode, countryName } from '../../core/countries';
 import { lineStockText, orderStockAt } from '../../core/locations';
 import { remaining, shippedQuantities } from '../../core/shipments';
 import { carrierApi, readyCarriers, serviceOf } from '../../lib/parcels';
+import { customsValues, needsCustoms, productCustoms, type CustomsInput, type ProductCustoms } from '../../lib/parcels/customs';
+import { fitLines, needsState } from '../../lib/parcels/rest';
 import { keptKinds } from '../../lib/parcels/files';
 import { buyLabel, cancelLabel, dropLabel, isStale, labelFile, labelOf, labelReference, labelsOf, parcelLines, recoverLabel, type LabelRow, type LabelStatus } from '../../lib/parcels/labels';
 import { inParcelRange, PARCEL_RANGES, parseCarrierSettings } from '../../lib/parcels/settings';
-import type { CarrierApi, CarrierCtx, CarrierService, LockerSize } from '../../lib/parcels/types';
+import type { CarrierApi, CarrierCtx, CarrierService, ExportReason, LockerSize } from '../../lib/parcels/types';
 import { getLines, getOrder } from '../../lib/orders';
 import { centsToInput, fmtDate, parseMoney, str } from '../../lib/util';
-import { PageHeader } from '../../views/ui';
+import { Banner, PageHeader } from '../../views/ui';
 import { logAccess, render, who } from './common';
 
 /** Labels of one order: /admin/orders/<id>/labels… (the Orders permission). lib/parcels/labels.ts does the work. */
@@ -46,10 +49,12 @@ export const loadLabels = async (c: Context<AppEnv>, o: OrderView): Promise<Labe
 /** Part of the order page's item card. Nothing at all for a shop that has set no carrier up. */
 export const LabelSection = ({ o, d, blocked }: { o: OrderView; d: LabelSectionData; /** A change of the items waits for payment. */ blocked: boolean }) => {
   const open = d.labels.some((l) => ['creating', 'unknown', 'waiting', 'cancelling'].includes(l.status));
-  const offer = !open && !blocked ? d.carriers.flatMap((x) => x.services.map((s) => ({ x, s }))) : [];
+  const offer = !open && !blocked ? d.carriers.filter((x) => x.country).flatMap((x) => x.services.map((s) => ({ x, s }))) : [];
+  // A worldwide carrier has many services: one button, and the service is picked on the form.
+  const world = !open && !blocked ? d.carriers.filter((x) => !x.country) : [];
   // The kind of delivery the buyer picked comes first.
   offer.sort((a, b) => Number(b.s.rateKind === o.shipping_kind) - Number(a.s.rateKind === o.shipping_kind));
-  if (!d.labels.length && !offer.length) return null;
+  if (!d.labels.length && !offer.length && !world.length) return null;
   const url = (l: LabelRow, what: string) => `/admin/orders/${o.id}/labels/${l.id}/${what}`;
   return (
     <div class="card-section" data-labels>
@@ -86,8 +91,8 @@ export const LabelSection = ({ o, d, blocked }: { o: OrderView; d: LabelSectionD
           </div>
         );
       })}
-      {offer.length ? <><p class="muted mt-8">Make a label with your own carrier account. The buyer's name, phone and address go to the carrier.</p>
-        <div class="hstack" style="flex-wrap:wrap">{offer.map(({ x, s }) => <a class="btn" href={`/admin/orders/${o.id}/labels/new?with=${x.id}:${s.id}`}>{x.name}: {s.label.toLowerCase()}</a>)}</div></> : null}
+      {offer.length || world.length ? <><p class="muted mt-8">Make a label with your own carrier account. The buyer's name, phone and address go to the carrier.</p>
+        <div class="hstack" style="flex-wrap:wrap">{offer.map(({ x, s }) => <a class="btn" href={`/admin/orders/${o.id}/labels/new?with=${x.id}:${s.id}`}>{x.name}: {s.label.toLowerCase()}</a>)}{world.map((x) => <a class="btn" href={`/admin/orders/${o.id}/labels/new?with=${x.id}`}>{x.name}</a>)}</div></> : null}
     </div>
   );
 };
@@ -95,7 +100,7 @@ export const LabelSection = ({ o, d, blocked }: { o: OrderView; d: LabelSectionD
 const chosen = (c: Context<AppEnv>, o: OrderView, v: unknown): { api: CarrierApi; service: CarrierService } | null => {
   const [id, sid] = String(v ?? '').split(':');
   const api = carriersFor(c, o).find((x) => x.id === id) ?? null;
-  const service = serviceOf(api, sid ?? '');
+  const service = api && !api.country && !sid ? api.services[0] : serviceOf(api, sid ?? '');
   return api && service ? { api, service } : null;
 };
 
@@ -106,6 +111,102 @@ export function splitAddress(v: string): { street: string; building: string; fla
 }
 const branchIn = (v: string) => /^\s*№?\s*(\d{1,5})\s*$/.exec(v)?.[1] ?? /(?:відділення|отделение|branch|№|#)\D{0,6}(\d{1,5})\b/iu.exec(v)?.[1] ?? '';
 
+const CUSTOMS_REASONS: Record<ExportReason, string> = { sale: 'Sale', gift: 'Gift', sample: 'Sample' };
+
+/** The form for a worldwide carrier: one address of up to two lines, a service, and customs papers when a border needs them. */
+async function worldForm(c: Context<AppEnv>, o: OrderView, api: CarrierApi) {
+  const db = c.env.DB;
+  const s = parseCarrierSettings(c.var.settings.carrier_settings);
+  const country = countryCode(o.buyer_country ?? '')!;
+  const lines = parcelLines(await getLines(db, o.id));
+  const left = remaining(lines, await shippedQuantities(db, o.id));
+  const weight = lines.reduce((a, l) => a + left[l.slug] * (l.weightG || s.parcel.itemWeightG), 0);
+  const stockAt = await orderStockAt(db, o.id);
+  const places = new Set(stockAt.map((x) => x.locationId)).size;
+  // The service the buyer paid for, when the rate they picked was priced by this carrier.
+  const paidFor = o.shipping_rate_id ? await db.prepare('SELECT live_service FROM shipping_rates WHERE id = ?1 AND live_carrier = ?2').bind(o.shipping_rate_id, api.id).first<{ live_service: string }>() : null;
+  const address = (o.buyer_address ?? '').replace(/\s+/g, ' ').trim();
+  const fitted = fitLines([address], 35, 2) ?? [address, ''];
+  const papers = needsCustoms(s.sender, { country, postalCode: o.buyer_postal_code ?? '' });
+  const values = papers ? customsValues(o, lines) : {};
+  const known = papers ? await productCustoms(db, lines.map((l) => splitKey(l.slug).slug)) : new Map<string, ProductCustoms>();
+  const field = (id: string, label: string, value: string, max: number, p: { required?: boolean; type?: string; hint?: string } = {}) => (
+    <div class="field"><label for={id}>{label}</label><input id={id} name={id} type={p.type ?? 'text'} maxlength={max} value={value} required={p.required ?? true} autocomplete="off" />{p.hint ? <span class="hint">{p.hint}</span> : null}</div>
+  );
+  return render(c, `Label for ${o.id}`, 'orders', (
+    <form class="page-narrow" method="post" action={`/admin/orders/${o.id}/labels`}>
+      <PageHeader title={`${api.name} label`} back={`/admin/orders/${o.id}`} sub={`Label for order ${o.id}. ${api.name} bills your account.`}>
+        <button class="btn btn-primary" type="submit">Create label</button>
+      </PageHeader>
+      {api.testMode?.(s) ? <Banner tone="warn" title="Test mode">This label is made in {api.name}'s test environment. Don't put it on a parcel. The order stays unshipped, and the buyer gets no email.</Banner> : null}
+      <input type="hidden" name="with" value={api.id} />
+      <input type="hidden" name="form_key" value={crypto.randomUUID()} />
+      <div class="card">
+        <h2 class="mb-4">Recipient</h2>
+        <p class="muted mt-0">To {countryName(country)}. {address ? <>The buyer typed: {[address, o.buyer_city, o.buyer_postal_code].filter(Boolean).join(', ')}. </> : null}Use Latin letters: the label is read abroad.</p>
+        <div class="row">
+          {field('name', 'Name', o.buyer_name, 35)}
+          {field('phone', 'Phone', o.buyer_phone ?? '', 20, { type: 'tel', hint: 'With the country code.' })}
+          {field('street', 'Address', fitted[0], 90)}
+          {field('line2', 'Address, second line (optional)', fitted[1] ?? '', 90, { required: false })}
+          {field('city', 'City', o.buyer_city ?? '', 35)}
+          {field('postcode', 'Postal code', o.buyer_postal_code ?? '', 10, { required: false, hint: 'Leave empty only where there are none.' })}
+          {needsState(country) ? field('region', 'State or province code', '', 2, { hint: 'Two letters, like CA.' }) : null}
+          {field('email', 'Email (optional)', o.buyer_email, 80, { type: 'email', required: false, hint: `${api.name} may write to it about the delivery and import charges.` })}
+        </div>
+      </div>
+      <div class="card">
+        <h2 class="mb-4">Parcel</h2>
+        {places > 1 ? <p class="muted mt-0">This order's stock is in {places} places. The label is for a parcel from the sender in <a href="/admin/settings/shipping/carriers">Carriers</a>.</p> : null}
+        <div class="field"><label for="service">Service</label><select id="service" name="service">{api.services.map((x) => <option value={x.id} selected={x.id === paidFor?.live_service}>{x.label}</option>)}</select><span class="hint">Not every service goes everywhere. {api.name} says so when this one doesn't, and nothing is made.</span></div>
+        {lines.reduce((n, l) => n + l.quantity, 0) > 1 ? (
+          <fieldset class="parcel mb-12">
+            <legend class="lbl">Items in this parcel</legend>
+            {lines.map((l, i) => left[l.slug] > 0 ? (
+              <div class="parcel-row"><label for={`qty-${i}`}>{l.name} <span class="muted">· {left[l.slug]} left to ship{places > 1 && lineStockText(l, stockAt) ? ` · stock from ${lineStockText(l, stockAt)}` : ''}</span></label><input id={`qty-${i}`} type="number" name={`qty_${i}`} min="0" max={left[l.slug]} step="1" value={left[l.slug]} /></div>
+            ) : null)}
+            <span class="hint">Lower a number to ship only part of the order now. Check the weight too.</span>
+          </fieldset>
+        ) : null}
+        <div class="row">
+          {([['weight', 'Weight (g)', Math.max(1, weight), PARCEL_RANGES.weightG], ['length', 'Length (cm)', s.parcel.lengthCm, PARCEL_RANGES.sizeCm], ['width', 'Width (cm)', s.parcel.widthCm, PARCEL_RANGES.sizeCm], ['height', 'Height (cm)', s.parcel.heightCm, PARCEL_RANGES.sizeCm]] as const).map(([k, label, v, range]) => (
+            <div class="field"><label for={k}>{label}</label><input id={k} name={k} type="number" min={range[0]} max={range[1]} step="1" value={v} required /></div>
+          ))}
+          {papers ? null : field('description', 'What is in it', s.parcel.description, 36, { required: false })}
+        </div>
+        <p class="hint">The parcel is not insured beyond what {api.name} covers by itself.</p>
+        <label class="check"><input type="checkbox" name="notify" value="1" checked /> Email the buyer the tracking number</label>
+      </div>
+      {papers ? (
+        <div class="card">
+          <h2 class="mb-4">Customs</h2>
+          <p class="muted mt-0">This parcel crosses a customs border. {api.name} returns a commercial invoice made from this: print it, sign it and hand it over with the parcel. It is not sent to customs electronically.</p>
+          <input type="hidden" name="customs" value="1" />
+          {lines.map((l, i) => {
+            if (left[l.slug] <= 0) return null;
+            const k = known.get(splitKey(l.slug).slug);
+            return (
+              <div class="card-section">
+                <div class="row">
+                  <div class="field"><label for={`cd-${i}`}>What it is, in English</label><input id={`cd-${i}`} name={`cd_${i}`} type="text" maxlength={35} value={l.name.slice(0, 35)} required /></div>
+                  <div class="field"><label for={`cv-${i}`}>Value of one ({o.currency})</label><input id={`cv-${i}`} name={`cv_${i}`} type="text" inputmode="decimal" maxlength={20} value={centsToInput(values[l.slug])} required /></div>
+                </div>
+                {k?.hsCode && k.origin ? <span class="hint">HS code {k.hsCode}, made in {countryName(k.origin)}.</span> : <span class="hint"><b>Missing:</b> {[k?.hsCode ? '' : 'HS code', k?.origin ? '' : 'country of origin'].filter(Boolean).join(' and ')}. Fill it in on the <a href={`/admin/products/${splitKey(l.slug).slug}`}>product page</a> before you make the label.</span>}
+              </div>
+            );
+          })}
+          <div class="row mt-12">
+            <div class="field"><label for="reason">Reason for export</label><select id="reason" name="reason">{Object.entries(CUSTOMS_REASONS).map(([k, v]) => <option value={k}>{v}</option>)}</select></div>
+            {api.dutiesByShopOnly ? <div class="field"><span class="lbl">Import duties and taxes</span><span class="hint">Billed to your {api.name} account (DDP). Billing the buyer needs an account number of theirs.</span></div> : (
+              <div class="field"><label for="duties">Import duties and taxes</label><select id="duties" name="duties"><option value="buyer">The buyer pays on delivery (DAP)</option><option value="shop">You pay, on your {api.name} account (DDP)</option></select></div>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </form>
+  ));
+}
+
 r.get('/:id/labels/new', async (c) => {
   const o = await getOrder(c.env.DB, c.req.param('id'));
   if (!o) return c.notFound();
@@ -113,6 +214,7 @@ r.get('/:id/labels/new', async (c) => {
   if (!pick) { flash(c, 'err', 'That carrier can’t make a label for this order.'); return back(c, o.id); }
   const { api, service } = pick;
   await logAccess(c, 'Viewed order', o.id);
+  if (!api.country) return worldForm(c, o, api);
   const s = parseCarrierSettings(c.var.settings.carrier_settings);
   const lines = parcelLines(await getLines(c.env.DB, o.id));
   const left = remaining(lines, await shippedQuantities(c.env.DB, o.id));
@@ -182,10 +284,10 @@ r.post('/:id/labels', async (c) => {
   const o = await getOrder(c.env.DB, c.req.param('id'));
   if (!o) return c.notFound();
   const f = await c.req.parseBody();
-  const pick = chosen(c, o, f.with);
+  const pick = chosen(c, o, typeof f.service === 'string' && f.service ? `${String(f.with)}:${f.service}` : f.with);
   if (!pick) { flash(c, 'err', 'That carrier can’t make a label for this order.'); return back(c, o.id); }
   const { api, service } = pick;
-  const again = (m: string) => { flash(c, 'err', m); return c.redirect(`/admin/orders/${o.id}/labels/new?with=${api.id}:${service.id}`, 303); };
+  const again = (m: string) => { flash(c, 'err', m); return c.redirect(`/admin/orders/${o.id}/labels/new?with=${api.id}${api.country ? `:${service.id}` : ''}`, 303); };
   const one = (k: string, n = 80) => str(f[k], n).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
   const formKey = str(f.form_key, 60);
   if (!/^[0-9a-f-]{36}$/.test(formKey)) return again('Open the form again and send it once more.');
@@ -195,21 +297,31 @@ r.post('/:id/labels', async (c) => {
   const s = parseCarrierSettings(c.var.settings.carrier_settings);
   const [lengthCm, widthCm, heightCm] = locker ? [s.parcel.lengthCm, s.parcel.widthCm, s.parcel.heightCm] : [Number(f.length), Number(f.width), Number(f.height)];
   if (![lengthCm, widthCm, heightCm].every((v) => inParcelRange(v, PARCEL_RANGES.sizeCm))) return again('The size is in whole centimetres, from 1 to 200.');
-  const valueCents = one('value', 20) ? parseMoney(one('value', 20)) : locker ? 0 : null;
+  const valueCents = !api.country ? 0 : one('value', 20) ? parseMoney(one('value', 20)) : locker ? 0 : null;
   if (valueCents === null) return again(`Enter the declared value in ${api.currency}, like 500.`);
   const description = one('description', 36) || s.parcel.description;
   if (api.id === 'nova_poshta' && !description) return again('Say what is in the parcel.');
   const lines = parcelLines(await getLines(c.env.DB, o.id));
   // The same `qty_<n>` fields as shipping by hand; none means everything that is left.
   const want = Object.keys(f).some((k) => k.startsWith('qty_')) ? Object.fromEntries(lines.map((l, i) => [l.slug, Number(f[`qty_${i}`] || 0)])) : null;
+  let customs: CustomsInput | undefined;
+  if (!api.country && f.customs === '1') {
+    customs = { reason: f.reason === 'gift' || f.reason === 'sample' ? f.reason : 'sale', dutiesBy: f.duties === 'shop' ? 'shop' : 'buyer', lines: {} };
+    for (const [i, l] of lines.entries()) {
+      if (typeof f[`cv_${i}`] !== 'string') continue;
+      const unitCents = parseMoney(one(`cv_${i}`, 20));
+      if (unitCents === null) return again(`Enter the customs value of one “${l.name}”, like 25.00.`);
+      customs.lines[l.slug] = { description: one(`cd_${i}`, 35), unitCents };
+    }
+  }
   const size: LockerSize = f.size === 'medium' || f.size === 'large' ? f.size : 'small';
   await logAccess(c, `Sent recipient details to ${api.name}`, o.id);
   const wait = waiter(c);
   const work = buyLabel(carrierCtx(c), c.var.settings, {
-    order: o, formKey, carrier: api.id, want, notify: f.notify === '1', by: who(c),
+    order: o, formKey, carrier: api.id, want, customs, notify: f.notify === '1', by: who(c),
     request: {
       service: service.id, valueCents, description, parcel: { weightG, lengthCm, widthCm, heightCm, ...(locker ? { lockerSize: size } : {}) },
-      to: { name: one('name', 120), phone: one('phone', 20), email: one('email', 254), street: one('street'), building: one('building', 20), flat: one('flat', 20), city: one('city'), region: one('region'), postalCode: one('postcode', 10), point: one('point', 20) },
+      to: { name: one('name', 120), phone: one('phone', 20), email: one('email', 254), street: one('street', 90), line2: one('line2', 90), building: one('building', 20), flat: one('flat', 20), city: one('city'), region: one('region'), postalCode: one('postcode', 10), point: one('point', 20) },
     },
   }, wait);
   // Goes on when the tab is closed meanwhile: the carrier's answer still has to be written down.
