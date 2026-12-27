@@ -37,7 +37,7 @@ r.get('/', (c) => {
   const rows = [...offered.map(row), ...rest];
   return render(c, 'Carriers you ship with', 'settings', (
     <div class="page-narrow">
-      <PageHeader title="Carriers you ship with" back="/admin/settings/shipping" sub="The carriers you can choose when you mark an order shipped. Buyers get the tracking number and a link." />
+      <PageHeader title="Carriers you ship with" back="/admin/settings/shipping" sub="The carriers that come first when you mark an order shipped. Every other one in this list can still be picked there. Buyers get the tracking number and a link." />
       <form method="post" action={HERE}>
         <div class="card">
           <div class="field">
