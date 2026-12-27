@@ -29,9 +29,9 @@ An hourly job removes the buyer's details, including a company name and VAT numb
 |---|---|
 | Delivered | 30 days after delivery |
 | Shipped, no delivery recorded | 60 days after shipping |
-| Cancelled or expired | About an hour later |
-| Invoice expired unpaid and left alone | After 7 days |
-| Order request never invoiced | After 48 hours by default |
+| Closed unpaid: cancelled, expired or never invoiced | Address and phone about an hour later, name and email 30 days after that |
+| Invoice expired unpaid and left alone | The order closes after 7 days, then as above |
+| Order request never invoiced | The request expires after 48 hours, then as above |
 
 The order number, date, items, amounts and country remain as a sales record. The job works in batches, so a large backlog takes several hours. A paid order that is never shipped keeps its details.
 
