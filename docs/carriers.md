@@ -9,8 +9,8 @@ The carrier bills **your own account** with it. The shop only sends the requests
 
 | Carrier | Where | Labels | Live prices | Cancel |
 |---|---|---|---|---|
-| Nova Poshta | inside Ukraine | to a branch, to the door | in a shop that sells in UAH | until it is handed over |
-| InPost | inside Poland | parcel locker, courier | in a shop that sells in PLN | only before InPost confirms it, usually seconds |
+| Nova Poshta | inside Ukraine | to a branch, to the door | in a shop that sells in UAH | while Nova Poshta still allows it |
+| InPost | inside Poland | parcel locker, courier | in a shop that sells in PLN | only before InPost confirms it, so rarely |
 
 Tracking works as before and needs none of this: see *Parcel tracking* in the README.
 
