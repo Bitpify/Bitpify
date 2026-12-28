@@ -140,7 +140,8 @@ export async function acceptInvite(db: D1Database, customer: { id: string; email
   const [added, used] = await db.batch([
     db.prepare(
       `INSERT OR IGNORE INTO company_members (customer_id, company_id, role, created_at)
-       SELECT ?1, i.company_id, i.role, ?4 FROM company_invites i WHERE i.id = ?2 AND i.email_idx = ?3 AND i.expires_at > ?4`,
+       SELECT ?1, i.company_id, i.role, ?4 FROM company_invites i WHERE i.id = ?2 AND i.email_idx = ?3 AND i.expires_at > ?4
+         AND EXISTS (SELECT 1 FROM cms_customers c WHERE c.id = ?1 AND c.email_verified_at IS NOT NULL)`,
     ).bind(customer.id, id, customer.email_key ?? '', t),
     db.prepare('DELETE FROM company_invites WHERE id = ?1 AND email_idx = ?2 AND EXISTS (SELECT 1 FROM company_members m WHERE m.customer_id = ?3 AND m.company_id = company_invites.company_id)')
       .bind(id, customer.email_key ?? '', customer.id),

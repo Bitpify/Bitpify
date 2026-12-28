@@ -79,6 +79,10 @@ test("someone joins only by accepting their own open invitation", async () => {
   assert.deepEqual([inv.companyName, inv.role, inv.email], [ACME.name, "manager", ann.email]);
   assert.equal(await membershipOf(db, ann.id), null, "an invitation alone changes nothing");
   assert.equal(await acceptInvite(db, eve, inv.id), "gone", "someone else's");
+  await db.prepare("UPDATE cms_customers SET email_verified_at = NULL WHERE id = 'ann'").run();
+  assert.notEqual(await acceptInvite(db, ann, inv.id), "ok", "not before the email is confirmed");
+  assert.equal(await membershipOf(db, ann.id), null);
+  await db.prepare("UPDATE cms_customers SET email_verified_at = 1 WHERE id = 'ann'").run();
   assert.equal(await acceptInvite(db, { id: eve.id }, inv.id), "gone");
   assert.equal(await acceptInvite(db, ann, inv.id), "ok");
   assert.deepEqual([(await membershipOf(db, ann.id))!.role, (await membershipOf(db, ann.id))!.company.name], ["manager", ACME.name]);
