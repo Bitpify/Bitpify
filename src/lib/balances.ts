@@ -86,7 +86,7 @@ export async function payBalance(env: Env, s: Settings, order: OrderView, fetchI
   let o = order;
   if (!awaitsBalance(o)) return { ok: false, why: 'nothing' };
   if (!btcpayReady(env)) return { ok: false, why: 'app' };
-  const db = env.DB, cents = balanceCents(o);
+  const db = env.DB;
   for (const x of await balanceInvoices(db, o.id)) {
     if (!isLive(x) || x.connection !== connectionOf(env)) continue;
     let inv: Invoice | null;
@@ -98,6 +98,7 @@ export async function payBalance(env: Env, s: Settings, order: OrderView, fetchI
   }
   o = (await getOrder(db, o.id))!;
   if (!awaitsBalance(o)) return { ok: false, why: 'nothing' };
+  const cents = balanceCents(o);
 
   const token = randomToken(16), at = Date.now();
   const claim = await db.prepare('UPDATE order_balances SET claim = ?2, claim_at = ?3 WHERE order_id = ?1 AND paid_at IS NULL AND (claim IS NULL OR claim_at < ?4)').bind(o.id, token, at, at - CLAIM_MS).run();
@@ -142,7 +143,9 @@ async function stray(env: Env, o: OrderView, issue: 'late' | 'double' | 'underpa
 
 /** The rest is paid: the order is a sale now, once. False: it already was, or the order was cancelled. */
 async function settle(env: Env, orderId: string, cents: number, invoiceId: string | null, at: number): Promise<boolean> {
-  const [first] = await env.DB.batch([
+  const [, first] = await env.DB.batch([
+    // The payment row is there since the deposit; without it the money below would have nowhere to go.
+    env.DB.prepare("INSERT OR IGNORE INTO cms_order_meta (order_id, source, updated_at) VALUES (?1, 'web', ?2)").bind(orderId, at),
     env.DB.prepare("UPDATE orders SET balance_open = 0, updated_at = ?2 WHERE id = ?1 AND status = 'paid' AND balance_open = 1").bind(orderId, new Date(at).toISOString()),
     // Each statement only runs when the one before it changed a row.
     env.DB.prepare(
