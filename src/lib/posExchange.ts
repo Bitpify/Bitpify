@@ -20,7 +20,7 @@ import type { TaxLine, TaxTerms } from '../core/orderTax';
 import type { SaleExchange } from '../core/pos';
 import { isOrderId, RETURN_REASONS, type ReturnReason } from '../core/stock';
 import type { OrderView, Settings } from '../types';
-import { addonLines } from './addons';
+import { addonNames } from './addons';
 import { exchangeBlocked, listReturnRows, returnedPieces, returnedValue, returnGuard, type ItemQty } from './exchanges';
 import { getLines, getOrder } from './orders';
 import { fmtDate } from './util';
@@ -28,14 +28,14 @@ import { fmtDate } from './util';
 export const MAX_EXCHANGE_DAYS = 365;
 export const exchangeOn = (s: Pick<Settings, 'pos_exchange_days'>) => s.pos_exchange_days > 0;
 
-type Found = { ok: true; order: OrderView } | { ok: false; error: string };
+type Found = { ok: true; order: OrderView } | { ok: false; error: string; /** No such order: counted, so numbers can't be tried out (routes/admin/pos.tsx). */ unknown?: true };
 
 /** The order, if its items may be exchanged here. `anyAge`: staff who can open Orders. */
 async function exchangeable(db: D1Database, s: Settings, id: string, anyAge: boolean, t = Date.now()): Promise<Found> {
   const no = (error: string): Found => ({ ok: false, error });
   if (!exchangeOn(s)) return no('Exchanges at the counter are turned off (Settings → Point of sale).');
   const o = isOrderId(id) ? await getOrder(db, id) : null;
-  if (!o) return no('No order has this number. It is on the receipt and in the customer’s emails.');
+  if (!o) return { ok: false, error: 'No order has this number. It is on the receipt and in the customer’s emails.', unknown: true };
   const blocked = await exchangeBlocked(db, o, true);
   if (blocked) return no(blocked);
   // Sold without VAT to a business abroad: what is handed over here is another sale.
@@ -45,7 +45,7 @@ async function exchangeable(db: D1Database, s: Settings, id: string, anyAge: boo
   return { ok: true, order: o };
 }
 
-export type Lookup = { ok: true; id: string; sold: string; lines: { slug: string; name: string; left: number; extras: string[] }[]; reasons: { id: string; label: string }[] } | { ok: false; error: string };
+export type Lookup = { ok: true; id: string; sold: string; lines: { slug: string; name: string; left: number; /** What was added, by name; not what the buyer typed. */ extras: string }[]; reasons: { id: string; label: string }[] } | { ok: false; error: string; unknown?: true };
 
 /** For the till: what of an order can come back. Nothing about the buyer. */
 export async function lookupExchange(db: D1Database, s: Settings, id: string, anyAge: boolean): Promise<Lookup> {
@@ -53,7 +53,7 @@ export async function lookupExchange(db: D1Database, s: Settings, id: string, an
   const f = await exchangeable(db, s, id.trim().replace(/^(.+)-(\d{8})-([0-9a-f]{8})$/i, (_, p: string, d: string, h: string) => `${p.toUpperCase()}-${d}-${h.toLowerCase()}`), anyAge);
   if (!f.ok) return f;
   const o = f.order, [lines, rows] = await Promise.all([getLines(db, o.id), listReturnRows(db, o.id)]), gone = returnedPieces(rows);
-  const open = lines.filter((l) => !l.digital && !l.giftCard).map((l) => ({ slug: l.slug, name: l.name, left: l.quantity - (gone.get(l.slug) ?? 0), extras: addonLines(l) })).filter((l) => l.left > 0);
+  const open = lines.filter((l) => !l.digital && !l.giftCard).map((l) => ({ slug: l.slug, name: l.name, left: l.quantity - (gone.get(l.slug) ?? 0), extras: addonNames(l.addons).slice(2, -1) })).filter((l) => l.left > 0);
   if (!open.length) return { ok: false, error: 'Nothing of this order can come back: it was all returned or exchanged, or it is not a physical item.' };
   return { ok: true, id: o.id, sold: fmtDate(o.paid_at ?? o.created_ms, false), lines: open, reasons: Object.entries(RETURN_REASONS).map(([k, label]) => ({ id: k, label })) };
 }
@@ -70,7 +70,7 @@ export type Credit = {
 };
 
 /** The credit for what comes back, against new items with these terms and discounts. */
-export async function counterCredit(db: D1Database, s: Settings, x: SaleExchange, anyAge: boolean, sale: { terms: TaxTerms; lines: TaxLine[]; discountCents: number }): Promise<{ ok: true; credit: Credit } | { ok: false; error: string }> {
+export async function counterCredit(db: D1Database, s: Settings, x: SaleExchange, anyAge: boolean, sale: { terms: TaxTerms; lines: TaxLine[]; discountCents: number }): Promise<{ ok: true; credit: Credit } | { ok: false; error: string; unknown?: true }> {
   const f = await exchangeable(db, s, x.orderId, anyAge);
   if (!f.ok) return f;
   const back = await returnedValue(db, f.order, x.lines);

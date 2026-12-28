@@ -327,7 +327,7 @@
     if (!why.options.length) for (const x of found.reasons) { const o = el('option', '', x.label); o.value = x.id; why.append(o); }
     $('[data-e-lines]').replaceChildren(...found.lines.map((l) => {
       const li = el('li'), box = el('div', 'pos-qty'), out = el('output', '', String(l.qty)), name = el('span', 'pos-name', l.name);
-      name.append(el('span', 'muted pos-extra-text', ['Up to ' + l.left].concat(l.extras).join(' · ')));
+      name.append(el('span', 'muted pos-extra-text', 'Up to ' + l.left + (l.extras ? ' · ' + l.extras : '')));
       const btn = (d, text, what) => { const b = el('button', 'btn', text); b.type = 'button'; b.setAttribute('aria-label', what + ' ' + l.name); b.addEventListener('click', () => { l.qty = Math.min(l.left, Math.max(0, l.qty + d)); out.textContent = String(l.qty); }); return b; };
       box.append(btn(-1, '−', 'One fewer'), out, btn(1, '+', 'One more'));
       li.append(name, el('span'), box);

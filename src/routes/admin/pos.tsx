@@ -23,7 +23,7 @@ import { tipSettings } from '../../core/pwyw';
 import { t, withLang } from '../../i18n/index.ts';
 import { addonLines, lineTotal } from '../../lib/addons';
 import { addonDefs } from '../../views/addonForm';
-import { flash } from '../../lib/auth';
+import { flash, recordFailure, tooManyAttempts } from '../../lib/auth';
 import { btcpayReady } from '../../lib/autoInvoice';
 import { orderLang } from '../../lib/mail';
 import { getLines, invoiceTotal, refreshFromBtcpay } from '../../lib/orders';
@@ -223,20 +223,31 @@ const body = async (c: Context<AppEnv>, charge: boolean) => {
 r.post('/quote', async (c) => {
   const p = await body(c, false);
   if (!p.ok) return c.json({ error: 'invalid', message: p.error }, 400);
+  if (p.sale.exchange && await guessing(c)) return c.json(PAUSE, 429);
   const q = await quoteSale(c.env, c.var.settings, p.sale, seller(c));
+  if (!q.ok && q.code === 'exchange_unknown') await guessed(c);
   return q.ok ? c.json(quoteJson(q.quote)) : refused(c, q);
 });
 
 r.post('/charge', async (c) => {
   const p = await body(c, true);
   if (!p.ok) return c.json({ error: 'invalid', message: p.error }, 400);
+  if (p.sale.exchange && await guessing(c)) return c.json(PAUSE, 429);
   const x = await chargeSale(c.env, c.var.settings, p.sale, seller(c));
+  if (!x.ok && x.code === 'exchange_unknown') await guessed(c);
   return x.ok ? c.json({ sale: await saleView(c.env, x.order) }) : refused(c, x);
 });
 
+/** A cashier may mistype an order number, not try them out: 6 unknown ones in 15 minutes, then a pause. Staff who can open Orders see them anyway. */
+const guessing = async (c: Context<AppEnv>) => !seller(c).orders && await tooManyAttempts(c, 'posorder', c.var.admin!.id);
+const guessed = async (c: Context<AppEnv>) => { if (!seller(c).orders) await recordFailure(c, 'posorder', c.var.admin!.id); };
+const PAUSE = { error: 'exchange', message: 'Too many unknown order numbers. Wait 15 minutes, or ask someone who can open Orders.' };
+
 /** What of an order can come back in an exchange. Nothing about the buyer is in the answer. */
 r.get('/exchange', async (c) => {
+  if (await guessing(c)) return c.json(PAUSE, 429);
   const x = await lookupExchange(c.env.DB, c.var.settings, (c.req.query('order') ?? '').slice(0, 40), !!seller(c).orders);
+  if (!x.ok && x.unknown) await guessed(c);
   return x.ok ? c.json(x) : c.json({ error: 'exchange', message: x.error }, 409);
 });
 
