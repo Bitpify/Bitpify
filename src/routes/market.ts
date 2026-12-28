@@ -12,9 +12,9 @@ import { COUNTRIES, countryCode } from '../core/countries';
 import { CURRENCY } from '../core/catalog';
 import { escapeHtml } from '../core/markdown';
 import { t, type Lang } from '../i18n/index.ts';
-import { localizable, splitLangPath } from '../i18n/routing.ts';
+import { localizable, localizeHref, prefixFor, splitLangPath } from '../i18n/routing.ts';
 import { secure } from '../lib/auth';
-import { EVERYWHERE, marketFor, type Market } from '../lib/markets';
+import { EVERYWHERE, marketFor, siteAt, type Market } from '../lib/markets';
 
 const cookie = (c: Context<AppEnv>) => (secure(c) ? '__Host-bp_country' : 'bp_country');
 const KNOWN = new Set(COUNTRIES.map((x) => x.code));
@@ -49,7 +49,14 @@ r.post('/market', async (c) => {
   const asked = String(b.country ?? '').slice(0, 80), code = asked === EVERYWHERE ? EVERYWHERE : countryCode(asked);
   if (c.var.settings.markets_on && code) chooseCountry(c, code);
   // Only a page of this shop, with or without a language in front: never another site, whatever the form says.
-  const back = String(b.back ?? '/').slice(0, 500), rest = splitLangPath(back.split(/[?#]/)[0])?.rest ?? back;
-  return c.redirect(!/^\/[/\\]/.test(back) && localizable(rest) ? back : '/', 303);
+  const back = String(b.back ?? '/').slice(0, 500), page = back.split(/[?#]/)[0], split = splitLangPath(page), ok = !/^\/[/\\]/.test(back) && localizable(split?.rest ?? back);
+  const live = c.var.markets, site = c.var.site;
+  const to = live && site && code ? siteAt(live, marketFor(live.all, code)?.domain ?? '', c.var.settings) : null;
+  if (!to || !site || to.base === site.base) return c.redirect(ok ? back : '/', 303);
+  // Another address: the same page, in the same language, there. The cart is kept by the browser per address, so the
+  // page sends it along; it goes on in the part of a link that no server is sent.
+  const lang = split?.lang ?? site.def, path = ok ? (split?.rest ?? page) + back.slice(page.length) : '/';
+  const cart = String(b.cart ?? '');
+  return c.redirect(`${to.base}${localizeHref(path, prefixFor(lang, to.def))}${/^[A-Za-z0-9_-]{1,6000}$/.test(cart) ? `#cart=${cart}` : ''}`, 303);
 });
 export default r;

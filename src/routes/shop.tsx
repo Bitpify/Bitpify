@@ -64,6 +64,9 @@ import { ArticlePage, atomFeed, BlogPage, ContentPage, excerptOf, pageDescriptio
  */
 const shop = new Hono<AppEnv>();
 
+/** The address this page is read at: the shop's, or that of a market with a domain (lib/markets.ts). */
+const siteUrl = (c: Context<AppEnv>) => c.var.site?.base ?? SHOP_URL;
+
 type Loaded = { products: Product[]; stock: Record<string, number | null>; backorder: Record<string, string>; rate: BtcRate | null };
 
 async function load(c: Context<AppEnv>): Promise<Loaded> {
@@ -80,7 +83,7 @@ async function load(c: Context<AppEnv>): Promise<Loaded> {
 const page = async (c: Context<AppEnv>, title: string, body: any, opts: { description?: string; image?: string; noindex?: boolean; canonicalQuery?: string; jsonLd?: object[]; ogType?: string; active?: 'home' | 'shop' | 'cart' | 'search'; status?: number; turnstile?: boolean; sections?: boolean } = {}) => {
   const layout = (
     <StoreLayout policies={c.var.policies} title={title} settings={c.var.settings} customer={c.var.customer ?? null} flash={c.var.flash} theme={c.var.theme} editor={c.var.themeEditor}
-      description={opts.description} image={opts.image} noindex={opts.noindex ?? false} canonical={`${SHOP_URL}${c.req.path === '/' ? '' : c.req.path}${opts.canonicalQuery ?? ''}`} ogType={opts.ogType} jsonLd={opts.jsonLd} active={opts.active} sections={opts.sections}>
+      description={opts.description} image={opts.image} noindex={opts.noindex ?? false} canonical={`${siteUrl(c)}${c.req.path === '/' ? '' : c.req.path}${opts.canonicalQuery ?? ''}`} ogType={opts.ogType} jsonLd={opts.jsonLd} active={opts.active} sections={opts.sections}>
       {body}
     </StoreLayout>
   );
@@ -136,7 +139,7 @@ shop.get('/', async (c) => {
     <ShopDataScript data={shopData(d.products, d.stock, d.rate, d.backorder)} />
   </>, {
     description: c.var.storeDescription, active: 'home', sections: true,
-    jsonLd: [organizationLd({ name: c.var.settings.store_name, url: SHOP_URL, email: c.var.settings.contact_email || undefined }), websiteLd({ name: c.var.settings.store_name, url: SHOP_URL })],
+    jsonLd: [organizationLd({ name: c.var.settings.store_name, url: siteUrl(c), email: c.var.settings.contact_email || undefined }), websiteLd({ name: c.var.settings.store_name, url: siteUrl(c) })],
   });
 });
 
@@ -222,7 +225,7 @@ shop.get('/collections/:handle', async (c) => {
   </>, {
     sections: true,
     description: col.seoDescription || col.description.split('\n')[0]?.slice(0, 200) || c.var.storeDescription,
-    image: col.image ? `${SHOP_URL}${productImageUrl(col.image)}` : undefined,
+    image: col.image ? `${siteUrl(c)}${productImageUrl(col.image)}` : undefined,
     active: 'shop', noindex: c.req.query('sort') !== undefined || filters.available || isNarrowed(filters), canonicalQuery: pg.page > 1 ? `?page=${pg.page}` : '',
   });
 });
@@ -367,8 +370,8 @@ async function productPage(c: Context<AppEnv>, attempt?: ReviewAttempt, status =
   const relStock = rel.bySlug;
   const related = await withRatings(db, c.var.settings, relatedProducts(p, catalog, (x) => (x.variants.length ? x.variants.map((vv) => vv.key) : [x.slug]).some((k) => (relStock[k] ?? 1) > 0 || !!rel.backorder[k])));
   const seo = productSeo(p, c.var.storeDescription);
-  const url = `${SHOP_URL}/shop/${p.slug}`;
-  const image = p.image ? `${SHOP_URL}${productImageUrl(p.image)}` : undefined;
+  const url = `${siteUrl(c)}/shop/${p.slug}`;
+  const image = p.image ? `${siteUrl(c)}${productImageUrl(p.image)}` : undefined;
   const inStock = (p.variants.length ? p.variants.map((v) => v.key) : [p.slug]).some((k) => (stock.bySlug[k] ?? 1) > 0);
   const onBackorder = !inStock && !!stock.backorder[p.slug];
   return page(c, seo.title, <>
@@ -379,7 +382,7 @@ async function productPage(c: Context<AppEnv>, attempt?: ReviewAttempt, status =
     jsonLd: [
       // Ratings and reviews only from approved reviews, and only while reviews are on.
       { ...productLd(p, { url, image, currency: currentMoney()?.currency ?? CURRENCY, inStock, backorder: onBackorder, description: seo.description }), ...(reviews ? reviewsLd(reviews.rating, reviews.page === 1 ? reviews.list : (await approvedReviews(db, p.slug, 1)).list) : {}) },
-      breadcrumbLd([{ name: t('Home'), url: SHOP_URL }, { name: t('Shop'), url: `${SHOP_URL}/shop` }, { name: p.name, url }]),
+      breadcrumbLd([{ name: t('Home'), url: siteUrl(c) }, { name: t('Shop'), url: `${siteUrl(c)}/shop` }, { name: p.name, url }]),
     ],
     active: 'shop', sections: true, status,
   });
@@ -533,7 +536,7 @@ shop.get('/blogs/:blog/feed.atom', async (c) => {
   const blog = await getBlog(c.env.DB, c.req.param('blog'));
   if (!blog) return c.notFound();
   const { articles } = await loadArticles(c.env.DB, { blog: blog.handle, live: true, limit: 20 });
-  return c.body(atomFeed(SHOP_URL, c.var.settings.store_name, blog, articles), 200, { 'content-type': 'application/atom+xml; charset=utf-8', 'cache-control': 'public, max-age=600' });
+  return c.body(atomFeed(siteUrl(c), c.var.settings.store_name, blog, articles), 200, { 'content-type': 'application/atom+xml; charset=utf-8', 'cache-control': 'public, max-age=600' });
 });
 
 shop.get('/blogs/:blog/:handle', async (c) => {
@@ -541,7 +544,7 @@ shop.get('/blogs/:blog/:handle', async (c) => {
   const a = blog ? await getArticle(c.env.DB, blog.handle, c.req.param('handle')) : null;
   if (!blog || !a || !isLive(a)) return c.notFound();
   return page(c, a.seoTitle || a.title, <ArticlePage blog={blog} a={a} />, {
-    description: a.seoDescription || excerptOf(a, 160), image: a.image ? `${SHOP_URL}${productImageUrl(a.image)}` : undefined, noindex: false,
+    description: a.seoDescription || excerptOf(a, 160), image: a.image ? `${siteUrl(c)}${productImageUrl(a.image)}` : undefined, noindex: false,
   });
 });
 
@@ -613,7 +616,7 @@ shop.post('/password', async (c) => {
 });
 
 shop.get('/robots.txt', (c) =>
-  c.text(`User-agent: *\nDisallow: /admin\nDisallow: /account\nDisallow: /api/\nDisallow: /shop/cart\nDisallow: /shop/checkout\nDisallow: /shop/order/\nDisallow: /search\nSitemap: ${SHOP_URL}/sitemap.xml\n`, 200, { 'cache-control': 'public, max-age=3600' }));
+  c.text(`User-agent: *\nDisallow: /admin\nDisallow: /account\nDisallow: /api/\nDisallow: /shop/cart\nDisallow: /shop/checkout\nDisallow: /shop/order/\nDisallow: /search\nSitemap: ${siteUrl(c)}/sitemap.xml\n`, 200, { 'cache-control': 'public, max-age=3600' }));
 
 shop.get('/sitemap.xml', async (c) => {
   await seedCatalog(c.env.DB);
@@ -628,10 +631,10 @@ shop.get('/sitemap.xml', async (c) => {
     ...policies.map((p) => `/policies/${p.path}`),
   ];
   // With more than one language: every page in every language, each entry listing the others (hreflang).
-  const { def, others } = shopLanguages(c.var.settings);
+  const { def, others } = c.var.site ?? shopLanguages(c.var.settings);
   const entry = (u: string) => {
-    if (!others.length || !listedInLanguages(u)) return `  <url><loc>${SHOP_URL}${u}</loc></url>`;
-    const alt = alternates(SHOP_URL, u, def, others);
+    if (!others.length || !listedInLanguages(u)) return `  <url><loc>${siteUrl(c)}${u}</loc></url>`;
+    const alt = alternates(siteUrl(c), u, def, others);
     const links = alt.map((a) => `<xhtml:link rel="alternate" hreflang="${a.lang}" href="${escapeHtml(a.href)}"/>`).join('');
     return alt.filter((a) => a.lang !== 'x-default').map((a) => `  <url><loc>${escapeHtml(a.href)}</loc>${links}</url>`).join('\n');
   };

@@ -358,6 +358,10 @@ export type AppVars = {
   /** The shop's active markets, and the one of this visitor (lib/markets.ts). Not set in a shop without any. */
   markets?: import('./lib/markets').LiveMarkets;
   market?: import('./lib/markets').Choice | null;
+  /** The address this request came to, and its languages; not set in a shop without markets. */
+  site?: import('./lib/markets').Site;
+  /** The country this visitor's prices are for, when it is known. */
+  country?: string | null;
   /** Store policies that have text (storefront footer and checkout). */
   policies: { path: string; title: string }[];
 };

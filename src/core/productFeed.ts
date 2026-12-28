@@ -19,7 +19,7 @@ const MAX_ID = 50;
 const MAX_TITLE = 150;
 const MAX_EXTRA_IMAGES = 10;
 
-export type FeedInput = { products: Product[]; stock: Record<string, number | null>; /** Ship dates of the keys on backorder. */ backorder?: Record<string, string>; shopUrl: string; currency: string; storeName: string; storeDescription: string };
+export type FeedInput = { products: Product[]; stock: Record<string, number | null>; /** Ship dates of the keys on backorder. */ backorder?: Record<string, string>; shopUrl: string; currency: string; /** An amount as it reads in `currency` (core/market.ts); left out: as it is. */ shown?: (cents: number) => number; /** In front of a page's path, such as /fr. */ prefix?: string; /** Added to links, so the page shows the prices of this feed whoever opens it. */ country?: string; storeName: string; storeDescription: string };
 
 /** Text for XML: the five special characters escaped, and characters XML 1.0 does not allow at all removed. */
 export const xmlText = (s: string): string =>
@@ -73,18 +73,19 @@ function item(p: Product, v: Variant | null, f: FeedInput): string {
   const priceCents = (v ? v.priceCents : p.priceCents) * min;
   if (!image || priceCents <= 0) return '';
   const wasEach = v ? v.compareAtCents : p.compareAtCents, was = wasEach === null ? null : wasEach * min;
-  const money = (cents: number) => `${(cents / 100).toFixed(2)} ${f.currency}`;
+  const money = (cents: number) => `${((f.shown ? f.shown(cents) : cents) / 100).toFixed(2)} ${f.currency}`;
   const title = v ? `${p.name} - ${v.title}` : p.name;
   // No stock row means the shop could not sell one, so it is not "in stock".
   const stock = f.stock[key] ?? 0;
   const backorder = f.backorder?.[key];
   const code = gtin((v?.barcode || (v ? '' : p.barcode)) ?? '');
   const extra = p.images.map((i) => absolute(f.shopUrl, i)).filter((u) => u && u !== image).slice(0, MAX_EXTRA_IMAGES);
+  const query = [v ? `variant=${v.id}` : '', f.country ? `country=${f.country}` : ''].filter(Boolean).join('&');
   const fields = [
     tag('g:id', feedId(key)),
     tag('title', min > 1 ? `${title.slice(0, MAX_TITLE - 8)} × ${min}` : title.slice(0, MAX_TITLE)),
     tag('description', plainText(p.description, 5000) || p.name),
-    tag('link', `${f.shopUrl}/shop/${p.slug}${v ? `?variant=${v.id}` : ''}`),
+    tag('link', `${f.shopUrl}${f.prefix ?? ''}/shop/${p.slug}${query ? `?${query}` : ''}`),
     tag('g:image_link', image),
     ...extra.map((u) => tag('g:additional_image_link', u)),
     tag('g:availability', stock <= 0 ? (backorder ? 'backorder' : 'out_of_stock') : p.preorderNote ? 'preorder' : 'in_stock'),
