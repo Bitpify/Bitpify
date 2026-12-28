@@ -415,7 +415,8 @@ export async function pricedLines(db: D1Database, lines: readonly ReserveLineInp
     }
     const extras = line.addons === null ? { ok: true as const, cents: 0, addons: [] } : resolveLine(product, line.quantity, line.addons ?? []);
     if (!extras.ok) throw new StockError("addons", extras.error, item.key);
-    const added = { addonCents: extras.cents, addons: extras.addons, addonsFrom: line.addons === null ? null : { addonsRaw: product.addonsRaw, priceUnit: product.priceUnit } };
+    // A gift card has none, whatever was set up before it became one, so there is nothing to guard.
+    const added = { addonCents: extras.cents, addons: extras.addons, addonsFrom: line.addons === null || product.giftCard ? null : { addonsRaw: product.addonsRaw, priceUnit: product.priceUnit } };
     const components: Component[] = product.bundle?.items.map((i) => ({ slug: i.key, quantity: i.quantity, name: i.name })) ?? [];
     // The buyer's own price: only for a pay-what-you-want product, only inside its terms. Never trusted from the
     // caller: an amount on a fixed-price line is refused, not ignored.
