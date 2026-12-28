@@ -9,6 +9,14 @@ You don't need a company account to sell to a business once. Turn on **Buying fo
 
 ## Add a company
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/company-add-still.webp" />
+<img src="/media/company-add.webp" alt="A company is added by its name, and a manager is invited by email." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Adding a company and its first buyer. The pictures use example data.</figcaption>
+</figure>
+
 1. Go to **Customers**, then **Companies**, and choose **Add company**.
 2. Enter the **Name** as it should be on orders and invoices, and the **VAT number** if there is one.
 3. Save. The company's page opens.
@@ -48,6 +56,14 @@ Discount codes and other discounts do not lower a catalog's prices, unless you t
 On a product, set **Who can see it** to **Only companies with it in their catalog**. Everyone else gets "page not found", and it is left out of search, the sitemap and the product feed.
 
 ## Let a company pay later
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/company-terms-still.webp" />
+<img src="/media/company-terms.webp" alt="Thirty days to pay and a limit are entered on the company page and saved." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Giving a company payment terms. The pictures use example data.</figcaption>
+</figure>
 
 By default a company pays at checkout, like everyone. With payment terms its orders ship first, and it pays by a due date. Only the owner can set them.
 

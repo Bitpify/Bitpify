@@ -71,23 +71,30 @@ git push
 
 The push builds, applies migrations and deploys. This has not been fully tested in a copy made by the button. If git says "refusing to merge unrelated histories", copy the changed files across by hand. See [Deploy button](/start/deploy-button/).
 
+## Coming from 1.9.0
+
+- 1.10.0 adds migrations `0088` to `0090`. Apply them before you deploy.
+- The orders CSV has four more columns at the end.
+- If you have your own storefront, its checkout must send `market` and `duty` before you add a market or import duties. See the [changelog](https://github.com/Bitpify/Bitpify/blob/main/CHANGELOG.md).
+- The new features stay off until you set them up: [markets](/sell/markets/) and [import duties](/orders/import-duties/).
+
 ## Coming from 1.8.0
 
-- 1.9.0 adds migrations `0084` to `0087`. Apply them before you deploy.
+- 1.9.0 adds migrations `0084` to `0087`, and 1.10.0 adds `0088` to `0090`. Apply them before you deploy.
 - Payment terms: if a program of yours reads the status `paid` as money received, make it also check `balance_due_cents` before you let a company pay later.
 - The orders CSV and the products CSV each have four more columns at the end.
 - The new features stay off until you set them up: [company accounts, catalogs and payment terms](/sell/business-customers/) and [minimums and case sizes](/sell/products/#minimums-and-case-sizes).
 
 ## Coming from 1.7.0
 
-- 1.8.0 adds migrations `0080` to `0083`, and 1.9.0 adds `0084` to `0087`. Apply them before you deploy.
+- 1.8.0 adds migrations `0080` to `0083`, 1.9.0 adds `0084` to `0087`, and 1.10.0 adds `0088` to `0090`. Apply them before you deploy.
 - Deposits: if a program of yours ships orders on the status `paid`, make it also check `balance_due_cents` before you turn them on.
 - The orders CSV has two more columns at the end, and the products CSV two.
 - The new features stay off until you set them up: [scheduled products, add-ons and deposits](/sell/products/) and [translated options and theme text](/store/languages/).
 
 ## Coming from 1.6.0
 
-- 1.7.0 adds migrations `0072` to `0079`, 1.8.0 adds `0080` to `0083`, and 1.9.0 adds `0084` to `0087`. Apply them before you deploy.
+- 1.7.0 adds migrations `0072` to `0079`, 1.8.0 adds `0080` to `0083`, 1.9.0 adds `0084` to `0087`, and 1.10.0 adds `0088` to `0090`. Apply them before you deploy.
 - If you use Bitpify Payments, open **Settings → Payments** and check that the number of confirmations matches its dashboard. You can now choose 1 to 6.
 - The example `store.config.ts` now lists international carriers. If you used the old list, tick your carriers in **Settings → Shipping and delivery → Choose carriers**.
 - The orders CSV has two more columns at the end.
@@ -99,7 +106,7 @@ The [changelog](https://github.com/Bitpify/Bitpify/blob/main/CHANGELOG.md) has t
 ## Coming from 1.5.0
 
 - 1.6.0 adds migration `0071`. Apply it before you deploy.
-- 1.7.0 adds migrations `0072` to `0079`, 1.8.0 adds `0080` to `0083`, and 1.9.0 adds `0084` to `0087`. Apply them before you deploy.
+- 1.7.0 adds migrations `0072` to `0079`, 1.8.0 adds `0080` to `0083`, 1.9.0 adds `0084` to `0087`, and 1.10.0 adds `0088` to `0090`. Apply them before you deploy.
 - If your store is password protected, note the password first: from 1.6.0 it is stored hashed and is not shown again in Online store → Preferences.
 
 ## Coming from 1.4.1 or earlier

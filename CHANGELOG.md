@@ -4,6 +4,20 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+## 1.10.0 — 2026-12-28
+
+Selling abroad: prices and currency by country, import duties at checkout, and an address, a language and a product feed per market. Nothing changes until you set one up.
+
+### Upgrading from 1.9.0
+1. `git pull && npm ci`, then `npm run upgrade:check`.
+2. **Migrations `0088` to `0090`** (all additive): run `wrangler d1 migrations apply` **before** `deploy`.
+3. **If you have your own storefront:** before you add a market or import duties, make its checkout send `market` and `duty` with the order. Otherwise orders from those countries are refused with `409`. See [markets](docs/markets.md#for-programs) and [duties](docs/duties.md#for-programs).
+4. **If you give a market its own address:** first add the host name to the Worker and to the Turnstile widget.
+5. **If you read the orders CSV by column position:** four columns were added at the end.
+6. **While a market is active,** the shop fetches the European Central Bank's exchange rates (`www.ecb.europa.eu`) about every three hours. Nothing about your shop or buyers is sent.
+
+### Changes
+
 - **Markets: prices and currency by country.** *Settings → Markets*: choose countries and the currency their buyers see. Prices, the cart, checkout, the order page and emails then show it, at the European Central Bank's daily rate or at your own. Per market: a price change in percent, tidy rounding (.99, .95, whole amounts), and exact prices for single items. Visitors get the prices of the country they connect from and can pick another at the foot of every page; at checkout the delivery country decides. Orders, invoices, VAT, refunds and reports stay in your currency, and every order says what is billed. Nothing changes for a shop without markets. See [docs/markets.md](docs/markets.md). Migration `0088`.
 - **An address and a language per market.** A market can open at its own host name, such as `shop.example.fr`, in its own language. Search engines are told which address is for which country (`hreflang`, canonical links, a sitemap each), and the country picker leads from one to the other with the cart. Add the host name to the Worker and to your Turnstile widget first. The admin stays at the shop's own address. See [docs/markets.md](docs/markets.md#an-address-of-its-own). Migration `0090`.
 - **A product feed per market,** in its currency, prices and language: `/product-feed.xml?market=<id>`, shown on the market's page.

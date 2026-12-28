@@ -13,6 +13,14 @@ Bitpify works out the amount from the percentages you enter. It doesn't know cus
 
 ## Add a country
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/duty-add-still.webp" />
+<img src="/media/duty-add.webp" alt="The United Kingdom is added with a duty and an import tax to collect, and checkout then shows a line for import duties and taxes." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Collecting import duties at checkout. The pictures use example data.</figcaption>
+</figure>
+
 1. Go to **Settings**, then **Taxes and duties**. Under **Import duties**, choose **Add country**.
 2. Pick the country.
 3. Choose who pays:
