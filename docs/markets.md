@@ -61,7 +61,7 @@ What it does:
 - **The admin, the Admin API and the agent catalog answer `404` there.** Cloudflare Access and passkeys are set up for the shop's own address only.
 - **Accounts:** a sign-in is per address. A customer can sign in with the same password on each.
 - **Emails, order pages and the way back from the payment page** use the shop's own address.
-- Taking the address off the market makes the host show the shop as usual, with canonical links to the shop's own address.
+- Taking the address off the market makes the host show the shop as usual, with canonical links to the shop's own address. Remove the host from the Worker in Cloudflare too when you no longer use it. `/admin` opens on no host without a valid Cloudflare Access token, because the Worker checks it itself (unless you set `ADMIN_WITHOUT_ACCESS=1`: then the shop's own sign-in guards it).
 
 The market for *every other country* can't have one: its visitors use the shop's own address.
 

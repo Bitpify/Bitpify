@@ -132,7 +132,8 @@ const NO_MARKET = /^\/(?:ucp|\.well-known|health|media|css|email|download|produc
 /** Only at the shop's own address: Cloudflare Access and passkeys are set up for that one. */
 const HOME_ONLY = /^\/(?:admin|api\/admin|ucp|\.well-known)(?:\/|$)/;
 app.use('*', async (c, next) => {
-  if (!c.var.settings.markets_on || previewOf(c.req.raw)) return next();
+  if (!c.var.settings.markets_on) { setMarketHosts([]); return next(); }
+  if (previewOf(c.req.raw)) return next();
   const url = new URL(c.req.url), away = url.hostname !== new URL(SHOP_URL).hostname, apart = BACK_ROOM.test(c.req.path) || NO_MARKET.test(c.req.path);
   if (apart && !away) return next();
   const live = await liveMarkets(c.env.DB), site = siteAt(live, url.hostname, c.var.settings);
