@@ -4,6 +4,7 @@
 import type { Product } from './catalog';
 import { plainText } from './markdown';
 import { isGtin } from './pricing';
+import { quantityRule } from './quantityRules.ts';
 
 /**
  * schema.org structured data for search engines (JSON-LD), and the text of a
@@ -30,9 +31,12 @@ const gtinOf = (p: Product) => {
 
 export function productLd(p: Product, o: { url: string; image?: string; currency: string; inStock: boolean; backorder?: boolean; description: string }) {
   const availability = `https://schema.org/${!o.inStock ? (o.backorder ? 'BackOrder' : 'OutOfStock') : p.preorderNote ? 'PreOrder' : 'InStock'}`;
+  // The price is of one; this says how many an order takes at least.
+  const { min } = quantityRule(p);
+  const quantity = min > 1 ? { eligibleQuantity: { '@type': 'QuantitativeValue', minValue: min } } : {};
   const offers = p.minPriceCents === p.maxPriceCents
-    ? { '@type': 'Offer', url: o.url, priceCurrency: o.currency, price: money(p.minPriceCents), availability }
-    : { '@type': 'AggregateOffer', url: o.url, priceCurrency: o.currency, lowPrice: money(p.minPriceCents), highPrice: money(p.maxPriceCents), offerCount: Math.max(p.variants.length, 2), availability };
+    ? { '@type': 'Offer', url: o.url, priceCurrency: o.currency, price: money(p.minPriceCents), availability, ...quantity }
+    : { '@type': 'AggregateOffer', url: o.url, priceCurrency: o.currency, lowPrice: money(p.minPriceCents), highPrice: money(p.maxPriceCents), offerCount: Math.max(p.variants.length, 2), availability, ...quantity };
   const sku = p.variants.length === 1 ? p.variants[0].sku : p.variants.length === 0 ? p.slug : '';
   return {
     '@context': 'https://schema.org', '@type': 'Product', name: p.name, description: o.description, url: o.url,

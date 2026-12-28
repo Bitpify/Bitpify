@@ -10,6 +10,7 @@
 import type { Product, Variant } from './catalog';
 import { productImageUrl } from './catalog';
 import { plainText } from './markdown';
+import { quantityRule } from './quantityRules.ts';
 
 export const FEED_PATH = '/product-feed.xml';
 /** The namespace that names the product fields. It is an identifier readers match on, not an address anything calls. */
@@ -67,9 +68,11 @@ const tag = (name: string, value: string) => `<${name}>${xmlText(value)}</${name
 function item(p: Product, v: Variant | null, f: FeedInput): string {
   const key = v ? v.key : p.slug;
   const image = absolute(f.shopUrl, v?.image ?? p.image);
-  const priceCents = v ? v.priceCents : p.priceCents;
+  // Sold from a minimum up or by the case: the format wants the price of the smallest order, not of one.
+  const { min } = quantityRule(p);
+  const priceCents = (v ? v.priceCents : p.priceCents) * min;
   if (!image || priceCents <= 0) return '';
-  const was = v ? v.compareAtCents : p.compareAtCents;
+  const wasEach = v ? v.compareAtCents : p.compareAtCents, was = wasEach === null ? null : wasEach * min;
   const money = (cents: number) => `${(cents / 100).toFixed(2)} ${f.currency}`;
   const title = v ? `${p.name} - ${v.title}` : p.name;
   // No stock row means the shop could not sell one, so it is not "in stock".
@@ -79,7 +82,7 @@ function item(p: Product, v: Variant | null, f: FeedInput): string {
   const extra = p.images.map((i) => absolute(f.shopUrl, i)).filter((u) => u && u !== image).slice(0, MAX_EXTRA_IMAGES);
   const fields = [
     tag('g:id', feedId(key)),
-    tag('title', title.slice(0, MAX_TITLE)),
+    tag('title', min > 1 ? `${title.slice(0, MAX_TITLE - 8)} × ${min}` : title.slice(0, MAX_TITLE)),
     tag('description', plainText(p.description, 5000) || p.name),
     tag('link', `${f.shopUrl}/shop/${p.slug}${v ? `?variant=${v.id}` : ''}`),
     tag('g:image_link', image),

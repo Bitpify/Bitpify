@@ -667,7 +667,7 @@ console.log('Shopper: email change, Buy again, order filters');
   ok(r.text.includes('data-buy-again='), 'an order of in-stock products offers Buy again');
   const pairs = (r.text.match(/data-buy-again="([^"]+)"/) || [])[1] || '';
   const againLines = JSON.parse(pairs.replace(/&quot;/g, '"'));
-  ok(againLines.length > 0 && againLines.every((x) => /^[a-z0-9:-]+$/.test(x.slug) && x.quantity >= 1), 'its lines are items and quantities', pairs);
+  ok(againLines.length > 0 && againLines.every((x) => /^[a-z0-9:-]+$/.test(x.slug) && x.quantity >= 1 && x.max >= x.quantity), 'its lines are items and quantities', pairs);
   ok((await ec.get('/account?show=open')).text.includes(A) && !(await ec.get('/account?show=done')).text.includes(A), 'a shipped, undelivered order is In progress');
   sql(`UPDATE cms_order_meta SET delivered_at = 1 WHERE order_id = '${A}'`);
   ok((await ec.get('/account?show=done')).text.includes(A) && !(await ec.get('/account?show=open')).text.includes(A), 'once delivered it moves to Delivered & closed');
@@ -1285,6 +1285,40 @@ console.log('Product add-ons');
   ok(was() === '[]' && !(await visitor.get(`/shop/${RING}`)).text.includes('data-addons'), 'add-ons: removed from the page');
   pv = await ask([L('ANNA')]);
   ok(pv.lineErrors[0]?.message.includes('no longer offered'), 'add-ons: a cart from before says one is gone');
+}
+
+console.log('Quantity rules');
+{
+  const CASE = 'case-mug', page = `/admin/products/${CASE}`, form = { ...newProduct, name: 'Case Mug', slug: CASE, price: '4.00', status: 'active' };
+  await admin.post('/admin/products/new', { ...form, min_qty: '10', qty_step: '12' });
+  ok(!one(`SELECT 1 x FROM products WHERE slug = '${CASE}'`), 'quantity: a minimum that is no multiple of the case is refused');
+  await admin.post('/admin/products/new', { ...form, min_qty: '24', qty_step: '12', max_qty: '120' });
+  sql(`UPDATE stock SET qty = 100 WHERE slug = '${CASE}'`);
+  const saved = () => { const x = one(`SELECT min_qty, qty_step, max_qty FROM products WHERE slug = '${CASE}'`); return x && [x.min_qty, x.qty_step, x.max_qty].join(); };
+  ok(saved() === '24,12,120', 'quantity: saved with a new product', saved());
+  r = await admin.get(page);
+  ok(/name="min_qty"[^>]*value="24"/.test(r.text) && /name="qty_step"[^>]*value="12"/.test(r.text) && /name="max_qty"[^>]*value="120"/.test(r.text), 'quantity: the product form shows it');
+  r = await visitor.get(`/shop/${CASE}`);
+  ok(r.text.includes('Sold in cases of 12. Minimum order: 24. At most 120 per order.'), 'quantity: the product page says it');
+  ok(/id="qty"[^>]*min="24"[^>]*step="12"[^>]*max="96"[^>]*value="24"/.test(r.text), 'quantity: the box starts at the minimum and stops at the last full case in stock');
+  ok(r.text.includes('"rule":{"min":24,"step":12,"max":120}'), 'quantity: the cart gets the rule');
+  ok(!/"rule"/.test((await visitor.get('/shop/silver-bar-1oz')).text.match(/"silver-bar-1oz":\{[^}]*\}/)?.[0] ?? ''), 'quantity: other products carry none');
+  const L = (qty) => [{ slug: CASE, qty }];
+  const pv = JSON.parse((await visitor.req('POST', '/api/cms/discounts/preview', { json: { lines: L(30) }, origin: W })).text);
+  ok(pv.lineErrors[0]?.rule?.step === 12, 'quantity: the cart preview names the line', JSON.stringify(pv.lineErrors));
+  const place = (qty, email) => visitor.req('POST', '/api/cms/orders', { json: { ...shopOrder(), lines: L(qty), buyer: { ...shopOrder().buyer, email } }, origin: W });
+  r = await place(30, 'case0@example.com');
+  ok(r.status === 400 && JSON.parse(r.text).field === 'lines.qty', 'quantity: checkout refuses it', r.text);
+  r = await place(36, 'case1@example.com');
+  ok(r.status === 201 && one(`SELECT qty n FROM stock WHERE slug = '${CASE}'`).n === 64, 'quantity: full cases are ordered, past the shop’s own limit', r.text);
+  sql(`UPDATE stock SET qty = 20 WHERE slug = '${CASE}'`);
+  ok((await visitor.get(`/shop/${CASE}`)).text.includes('Sold out. Join the newsletter'), 'quantity: fewer than the smallest order reads as sold out');
+  ok((await admin.get('/admin/orders/new')).text.includes('Buyers order at least 24, in cases of 12; you can sell any number.'), 'quantity: the staff order form says what buyers are held to');
+  sql(`UPDATE stock SET qty = 100 WHERE slug = '${CASE}'`);
+  await admin.post(page, { ...form, min_qty: '', qty_step: '', max_qty: '' });
+  ok(saved() === '1,1,', 'quantity: emptied, it is sold as before', saved());
+  ok(!(await visitor.get(`/shop/${CASE}`)).text.includes('id="qty-terms"'), 'quantity: and the page says nothing');
+  sql(`UPDATE products SET status = 'archived' WHERE slug = '${CASE}'`);
 }
 
 console.log('Pre-order deposits');
@@ -2807,7 +2841,7 @@ console.log('Settings: store details and order limits');
   ok(!one("SELECT 1 x FROM cms_settings WHERE key = 'max_per_piece'"), 'a limit of 0 (off) is refused');
   await admin.post('/admin/settings/limits', { max_per_piece: '1', max_open_orders: '2', orders_per_ip_hour: '10' });
   ok((await visitor.get('/shop')).text.includes('"maxPerPiece":1'), 'the storefront cart uses the saved per-item limit');
-  r = await checkout(shopOrder({ lines: [{ slug: 'test-coin', qty: 2 }] }));
+  r = await checkout(shopOrder({ lines: [{ slug: 'silver-bar-1oz', qty: 2 }] }));
   ok(r.status === 400 && r.text.includes('lines.qty'), 'checkout enforces the saved per-item limit');
   ok(!!one("SELECT 1 x FROM cms_activity WHERE what LIKE 'Order limits changed:%max_per_piece%'"), 'the limit change is in the activity log');
   ok((await staff.post('/admin/settings/limits', { max_per_piece: '5', max_open_orders: '2', orders_per_ip_hour: '10' })).status === 403, 'staff without the settings area cannot change limits');

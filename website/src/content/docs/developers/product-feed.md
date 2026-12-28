@@ -30,7 +30,7 @@ Everything else is left out.
 | `g:additional_image_link` | Up to 10 more pictures. |
 | `g:availability` | `in_stock`, `out_of_stock`, `backorder` or `preorder` |
 | `g:availability_date` | The ship date, for a backorder. |
-| `g:price` | The normal price, such as `59.00 EUR`. |
+| `g:price` | The normal price, such as `59.00 EUR`. For an item with a minimum or a case size, the price of the smallest order; the title then ends in, for example, `× 12`. |
 | `g:sale_price` | The price charged now, only when a higher compare-at price is set. |
 | `g:brand` | The vendor, up to 70 characters. |
 | `g:gtin` | The barcode, only when it is a valid GTIN of 8, 12, 13 or 14 digits. |

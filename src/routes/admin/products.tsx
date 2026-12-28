@@ -36,6 +36,8 @@ import { giftCardsOn } from '../../lib/giftcards';
 import { centsToInput, fmtDate, fromTzInput, money, parseMoney, slugify, str, toTzInput } from '../../lib/util';
 import { cleanBarcode, marginOf } from '../../core/pricing';
 import { DEPOSIT_PCT_RANGE } from '../../core/deposits';
+import { LIMITS } from '../../core/orderLimits';
+import { MAX_ORDER_QTY, quantityText, settingError, type QuantitySetting } from '../../core/quantityRules';
 import { PWYW_HARD_MAX, validateTerms, type PwywTerms } from '../../core/pwyw';
 import { bundleNames, bundlesUsing, MAX_BUNDLE_ITEM_QTY, MAX_BUNDLE_ITEMS, saveBundle } from '../../core/bundles';
 
@@ -72,11 +74,11 @@ const BtcPriceRange = ({ p }: { p: Product }) => {
 
 const specsToText = (p: Pick<Product, 'specs'>) => p.specs.map((s) => `${s.label}: ${s.value}`).join('\n');
 
-type Form = { deposit?: string; publishAt?: string; publishWas?: string; pwyw?: boolean; pwywSuggested?: string; pwywMax?: string; kind?: string; downloadDays?: string; downloadLimit?: string; licenseKeys?: boolean; termsSent?: boolean; name: string; slug: string; price: string; unit?: string; status: string; sort: string; mintage: string; weight: string; description: string; specs: string; tags: string; ptype: string; seoTitle?: string; seoDescription?: string; preorder?: string; vendor?: string; compareAt?: string; cost?: string; barcode?: string; collections?: string[]; collectionsSent?: boolean; custom?: Record<string, unknown> };
+type Form = { minQty?: string; qtyStep?: string; maxQty?: string; deposit?: string; publishAt?: string; publishWas?: string; pwyw?: boolean; pwywSuggested?: string; pwywMax?: string; kind?: string; downloadDays?: string; downloadLimit?: string; licenseKeys?: boolean; termsSent?: boolean; name: string; slug: string; price: string; unit?: string; status: string; sort: string; mintage: string; weight: string; description: string; specs: string; tags: string; ptype: string; seoTitle?: string; seoDescription?: string; preorder?: string; vendor?: string; compareAt?: string; cost?: string; barcode?: string; collections?: string[]; collectionsSent?: boolean; custom?: Record<string, unknown> };
 
 export { parseTags };
 
-function validate(f: Form, isNew: boolean): { ok: true; v: { publishAt: number | null; pwyw: PwywTerms | null; kind: ProductKind; giftCard: boolean; downloadDays: number; downloadLimit: number; licenseKeys: boolean; preorderNote: string; depositPct: number; seoTitle: string; seoDescription: string; name: string; slug: string; priceCents: number; status: ProductStatus; sortKey: number; mintage: number | null; weightG: number | null; description: string; specs: { label: string; value: string }[]; tags: string[]; productType: string; vendor: string; compareAtCents: number | null; costCents: number | null; barcode: string; priceUnit: PriceUnit } } | { ok: false; error: string } {
+function validate(f: Form, isNew: boolean): { ok: true; v: { quantity: QuantitySetting; publishAt: number | null; pwyw: PwywTerms | null; kind: ProductKind; giftCard: boolean; downloadDays: number; downloadLimit: number; licenseKeys: boolean; preorderNote: string; depositPct: number; seoTitle: string; seoDescription: string; name: string; slug: string; priceCents: number; status: ProductStatus; sortKey: number; mintage: number | null; weightG: number | null; description: string; specs: { label: string; value: string }[]; tags: string[]; productType: string; vendor: string; compareAtCents: number | null; costCents: number | null; barcode: string; priceUnit: PriceUnit } } | { ok: false; error: string } {
   const name = f.name.replace(/\s+/g, ' ').trim();
   if (!name || name.length > 120) return { ok: false, error: 'Name is required (up to 120 characters).' };
   const slug = f.slug.trim();
@@ -147,7 +149,12 @@ function validate(f: Form, isNew: boolean): { ok: true; v: { publishAt: number |
     if (!t.ok) return { ok: false, error: t.error };
     pwyw = t.terms;
   }
-  return { ok: true, v: { publishAt, pwyw, kind, giftCard, downloadDays, downloadLimit, licenseKeys: kind === 'digital' && !giftCard && !!f.licenseKeys, preorderNote, depositPct, seoTitle, seoDescription, name, slug, priceCents, status, sortKey, mintage, weightG, description, specs, tags: parseTags(f.tags), productType, vendor, compareAtCents, costCents, barcode: cleanBarcode(f.barcode ?? ''), priceUnit } };
+  // How many buyers can order at once (core/quantityRules.ts).
+  const count = (x: string | undefined) => { const n = (x ?? '').trim(); return n === '' ? null : /^\d{1,6}$/.test(n) ? Number(n) : NaN; };
+  const quantity: QuantitySetting = { minQty: count(f.minQty) ?? 1, qtyStep: count(f.qtyStep) ?? 1, maxQty: count(f.maxQty) };
+  const badQuantity = settingError(quantity, { giftCard, licenseKeys: kind === 'digital' && !!f.licenseKeys });
+  if (badQuantity) return { ok: false, error: badQuantity };
+  return { ok: true, v: { quantity, publishAt, pwyw, kind, giftCard, downloadDays, downloadLimit, licenseKeys: kind === 'digital' && !giftCard && !!f.licenseKeys, preorderNote, depositPct, seoTitle, seoDescription, name, slug, priceCents, status, sortKey, mintage, weightG, description, specs, tags: parseTags(f.tags), productType, vendor, compareAtCents, costCents, barcode: cleanBarcode(f.barcode ?? ''), priceUnit } };
 }
 
 const readForm = async (c: Context<AppEnv>): Promise<Form & { photos: File[]; custom: Record<string, string> }> => {
@@ -158,7 +165,7 @@ const readForm = async (c: Context<AppEnv>): Promise<Form & { photos: File[]; cu
     sort: str(one(f.sort), 10), mintage: str(one(f.mintage), 12), weight: str(one(f.weight), 12), description: String(one(f.description) ?? '').slice(0, 6000), specs: String(one(f.specs) ?? '').slice(0, 4000),
     tags: String(one(f.tags) ?? '').slice(0, 1500), ptype: str(one(f.ptype), 80), vendor: str(one(f.vendor), 80), compareAt: str(one(f.compare_at), 20), cost: str(one(f.cost), 20), barcode: str(one(f.barcode), 60),
     pwyw: one(f.pwyw) === '1', pwywSuggested: str(one(f.pwyw_suggested), 20), pwywMax: str(one(f.pwyw_max), 20),
-    seoTitle: str(one(f.seo_title), 120), seoDescription: String(one(f.seo_description) ?? '').slice(0, 600), preorder: str(one(f.preorder), 200), deposit: str(one(f.deposit), 5),
+    seoTitle: str(one(f.seo_title), 120), seoDescription: String(one(f.seo_description) ?? '').slice(0, 600), preorder: str(one(f.preorder), 200), deposit: str(one(f.deposit), 5), minQty: str(one(f.min_qty), 8), qtyStep: str(one(f.qty_step), 8), maxQty: str(one(f.max_qty), 8),
     kind: str(one(f.kind), 20), downloadDays: str(one(f.download_days), 10), downloadLimit: str(one(f.download_limit), 10), licenseKeys: one(f.license_keys) === '1', termsSent: one(f.terms_sent) === '1',
     collections: ([] as unknown[]).concat(f.collections ?? []).filter((x): x is string => typeof x === 'string').slice(0, 200),
     collectionsSent: one(f.collections_sent) === '1',
@@ -317,6 +324,12 @@ const InventoryCard = ({ p, hasVariants, gift }: { p: Partial<Form>; hasVariants
       <div class="field"><label for="p-weight">Weight (g)</label><input id="p-weight" form={FORM} type="number" name="weight" value={p.weight ?? ''} min="0" max="10000000" step="1" placeholder="Not weighed" /><span class="hint">Whole grams, for weight-based shipping rates. Leave empty to ignore weight.</span></div>
       <div class="field"><label for="p-mintage">Edition size</label><input id="p-mintage" form={FORM} type="number" name="mintage" value={p.mintage ?? ''} min="1" max="10000000" step="1" placeholder="Unlimited" /><span class="hint">For a limited edition: the most that will ever be made. Shown as "Limited to N".</span></div>
     </div>
+    <div class="row3">
+      <div class="field"><label for="p-min-qty">Minimum quantity</label><input id="p-min-qty" form={FORM} type="number" name="min_qty" value={p.minQty ?? ''} min="1" max={String(MAX_ORDER_QTY)} step="1" placeholder="1" /></div>
+      <div class="field"><label for="p-qty-step">Case size</label><input id="p-qty-step" form={FORM} type="number" name="qty_step" value={p.qtyStep ?? ''} min="1" max={String(MAX_ORDER_QTY)} step="1" placeholder="1" /></div>
+      <div class="field"><label for="p-max-qty">Maximum quantity</label><input id="p-max-qty" form={FORM} type="number" name="max_qty" value={p.maxQty ?? ''} min="1" max={String(MAX_ORDER_QTY)} step="1" placeholder={String(LIMITS.maxPerPiece)} /></div>
+    </div>
+    <p class="hint" style="margin-top:-6px;margin-bottom:14px">How many a buyer can order at once. A case size of 12 sells 12, 24, 36 and so on. {hasVariants ? 'Each variant counts by itself. ' : ''}An empty maximum uses the shop's limit ({LIMITS.maxPerPiece}, in <a href="/admin/settings">Settings → Order limits</a>); a number here can be higher. Orders you create yourself and sales at the counter can be for fewer.</p>
     <div class="field"><label for="p-barcode">Barcode (ISBN, UPC, GTIN, etc.)</label><input id="p-barcode" form={FORM} type="text" name="barcode" value={p.barcode ?? ''} maxlength={40} /><span class="hint">Spaces and dashes are removed. {hasVariants ? 'Each variant has its own barcode below. ' : ''}A valid 8, 12, 13 or 14 digit GTIN goes into the product's structured data.</span></div>
     <div class="field"><label for="p-preorder">Pre-order</label><input id="p-preorder" form={FORM} type="text" name="preorder" value={p.preorder ?? ''} maxlength={120} placeholder="Ships in March 2027" /><span class="hint">Leave empty for a normal sale. A note here sells the product ahead of shipping: the button says Pre-order and buyers see this text in the cart, checkout and emails. Stock still limits how many can be ordered, unless the item takes backorders. Quantities and backorder ship dates are on the <a href="/admin/stock">Stock</a> page.</span></div>
     <div class="field"><label for="p-deposit">Pre-order deposit (%)</label><input id="p-deposit" form={FORM} type="number" name="deposit" value={p.deposit ?? ''} min={DEPOSIT_PCT_RANGE[0]} max={DEPOSIT_PCT_RANGE[1]} step="1" placeholder="Paid in full" style="max-width:180px" /><span class="hint">The share of the price a buyer pays when they pre-order. You ask for the rest, with shipping, from the order when the item is ready; it ships once that is paid. Buyers can also pay everything at once.</span></div>
@@ -677,10 +690,10 @@ r.post('/new', async (c) => {
   try {
     await c.env.DB.batch([
       c.env.DB.prepare(
-        `INSERT INTO products (slug, name, price_cents, description, status, sort_key, mintage, weight_g, specs, images, created_at, updated_at, tags, product_type, seo_title, seo_description, preorder_note, vendor, compare_at_cents, cost_cents, barcode, price_unit, kind, download_days, download_limit, license_keys, pwyw, pwyw_suggested, pwyw_max, gift_card, publish_at, deposit_pct)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?12, ?8, '[]', ?9, ?9, ?10, ?11, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)`,
+        `INSERT INTO products (slug, name, price_cents, description, status, sort_key, mintage, weight_g, specs, images, created_at, updated_at, tags, product_type, seo_title, seo_description, preorder_note, vendor, compare_at_cents, cost_cents, barcode, price_unit, kind, download_days, download_limit, license_keys, pwyw, pwyw_suggested, pwyw_max, gift_card, publish_at, deposit_pct, min_qty, qty_step, max_qty)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?12, ?8, '[]', ?9, ?9, ?10, ?11, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33)`,
       ).bind(v.slug, v.name, v.priceCents, v.description, v.status, v.sortKey, v.mintage, JSON.stringify(v.specs), t, JSON.stringify(v.tags), v.productType, v.weightG, v.seoTitle, v.seoDescription, v.preorderNote, v.vendor, v.compareAtCents, v.costCents, v.barcode, v.priceUnit, v.kind, v.downloadDays, v.downloadLimit, v.licenseKeys ? 1 : 0,
-        v.pwyw ? 1 : 0, v.pwyw?.suggested ?? null, pwywMaxColumn(v.pwyw), v.giftCard ? 1 : 0, v.publishAt, v.depositPct),
+        v.pwyw ? 1 : 0, v.pwyw?.suggested ?? null, pwywMaxColumn(v.pwyw), v.giftCard ? 1 : 0, v.publishAt, v.depositPct, v.quantity.minQty, v.quantity.qtyStep, v.quantity.maxQty),
       c.env.DB.prepare('INSERT OR IGNORE INTO stock (slug, qty) VALUES (?1, 0)').bind(v.slug),
       ...fieldStatements(c.env.DB, 'product', v.slug, custom.values),
     ]);
@@ -735,7 +748,7 @@ r.get('/:slug', async (c) => {
     mintage: p.mintage === null ? '' : String(p.mintage), weight: p.weightG === null || p.weightG === undefined ? '' : String(p.weightG), description: p.description, specs: specsToText(p),
     kind: p.giftCard ? 'gift' : p.kind, downloadDays: String(p.downloadDays), downloadLimit: String(p.downloadLimit), licenseKeys: p.licenseKeys,
     tags: p.tags.join(', '), ptype: p.productType, vendor: p.vendor, compareAt: p.priceUnit === 'btc' ? satsToInput(p.compareAtSats) : p.compareAtCents === null ? '' : centsToInput(p.compareAtCents), cost: p.costCents === null ? '' : centsToInput(p.costCents), barcode: p.barcode, seoTitle: p.seoTitle, seoDescription: p.seoDescription, preorder: p.preorderNote, slug: p.slug,
-    pwyw: !!p.pwyw, deposit: p.depositPct ? String(p.depositPct) : '',
+    pwyw: !!p.pwyw, deposit: p.depositPct ? String(p.depositPct) : '', minQty: p.minQty > 1 ? String(p.minQty) : '', qtyStep: p.qtyStep > 1 ? String(p.qtyStep) : '', maxQty: p.maxQty === null ? '' : String(p.maxQty),
     pwywSuggested: p.pwyw?.suggested != null ? (p.priceUnit === 'btc' ? satsToInput(p.pwyw.suggested) : centsToInput(p.pwyw.suggested)) : '',
     pwywMax: p.pwyw && p.pwyw.max < PWYW_HARD_MAX[p.pwyw.unit] ? (p.priceUnit === 'btc' ? satsToInput(p.pwyw.max) : centsToInput(p.pwyw.max)) : '',
   };
@@ -814,6 +827,8 @@ r.post('/:slug', async (c) => {
   // The product went live while this form was open: an untouched date means it stays on sale, not that a new one is missing.
   const untouched = f.status === 'scheduled' && !!f.publishWas && f.publishAt === f.publishWas;
   if (untouched && p.status === 'active' && (fromTzInput(f.publishAt) ?? Infinity) <= Date.now()) f.status = 'active';
+  // Without the download terms on the page, the stored license-key setting stays (below), and limits the quantities too.
+  if (!f.termsSent) f.licenseKeys = p.licenseKeys;
   const res = validate(f, false);
   if (!res.ok) { flash(c, 'err', res.error); return c.redirect(`/admin/products/${p.slug}`, 303); }
   const custom = parseFieldForm(await loadFieldDefs(c.env.DB, 'product'), f.custom);
@@ -856,8 +871,8 @@ r.post('/:slug', async (c) => {
   }
   // The download terms are only on the page of a digital product: without them the stored terms stay.
   const terms = f.termsSent ? v : { ...v, downloadDays: p.downloadDays, downloadLimit: p.downloadLimit, licenseKeys: v.kind === 'digital' && p.licenseKeys };
-  await c.env.DB.prepare('UPDATE products SET kind = ?1, download_days = ?2, download_limit = ?3, license_keys = ?4, pwyw = ?6, pwyw_suggested = ?7, pwyw_max = ?8, gift_card = ?9, deposit_pct = ?10 WHERE slug = ?5')
-    .bind(v.kind, terms.downloadDays, terms.downloadLimit, terms.licenseKeys && !v.giftCard ? 1 : 0, p.slug, v.pwyw ? 1 : 0, v.pwyw?.suggested ?? null, pwywMaxColumn(v.pwyw), v.giftCard ? 1 : 0, v.depositPct).run();
+  await c.env.DB.prepare('UPDATE products SET kind = ?1, download_days = ?2, download_limit = ?3, license_keys = ?4, pwyw = ?6, pwyw_suggested = ?7, pwyw_max = ?8, gift_card = ?9, deposit_pct = ?10, min_qty = ?11, qty_step = ?12, max_qty = ?13 WHERE slug = ?5')
+    .bind(v.kind, terms.downloadDays, terms.downloadLimit, terms.licenseKeys && !v.giftCard ? 1 : 0, p.slug, v.pwyw ? 1 : 0, v.pwyw?.suggested ?? null, pwywMaxColumn(v.pwyw), v.giftCard ? 1 : 0, v.depositPct, v.quantity.minQty, v.quantity.qtyStep, v.quantity.maxQty).run();
   await c.env.DB.prepare(
     `UPDATE products SET price_unit = ?20, vendor = ?16, compare_at_cents = ?17, cost_cents = ?18, barcode = ?19, name = ?1, price_cents = ?2, description = ?3, status = ?4, publish_at = ?21, sort_key = ?5, mintage = ?6, weight_g = ?12, specs = ?7, updated_at = ?8, tags = ?10, product_type = ?11, seo_title = ?13, seo_description = ?14, preorder_note = ?15 WHERE slug = ?9`,
   ).bind(v.name, v.priceCents, v.description, v.status, v.sortKey, v.mintage, JSON.stringify(v.specs), Date.now(), p.slug, JSON.stringify(v.tags), v.productType, v.weightG, v.seoTitle, v.seoDescription, v.preorderNote, v.vendor, v.compareAtCents, v.costCents, v.barcode, v.priceUnit, v.publishAt).run();
@@ -867,7 +882,7 @@ r.post('/:slug', async (c) => {
   const up = await addPhotos(c, p.slug, p.images, f.photos);
   if (up.refs.length) await saveImages(c, p.slug, [...p.images, ...up.refs]);
   const before = p.priceUnit === 'btc' ? `${p.priceSats} sats` : String(p.priceCents), after = v.priceUnit === 'btc' ? `${v.priceCents} sats` : String(v.priceCents);
-  const changed = [before !== after && `price ${before} → ${after}`, p.status !== v.status && `status ${p.status} → ${v.status}`, (p.publishAt ?? null) !== v.publishAt && (v.publishAt ? `goes live ${fmtDate(v.publishAt)}` : p.publishAt ? 'schedule removed' : ''), !!p.pwyw !== !!v.pwyw && `pay what you want ${v.pwyw ? 'on' : 'off'}`].filter(Boolean);
+  const changed = [before !== after && `price ${before} → ${after}`, p.status !== v.status && `status ${p.status} → ${v.status}`, (p.publishAt ?? null) !== v.publishAt && (v.publishAt ? `goes live ${fmtDate(v.publishAt)}` : p.publishAt ? 'schedule removed' : ''), !!p.pwyw !== !!v.pwyw && `pay what you want ${v.pwyw ? 'on' : 'off'}`, quantityText(p) !== quantityText(v.quantity) && `quantity ${quantityText(p)} → ${quantityText(v.quantity)}`].filter(Boolean);
   await logActivity(c, `product edited: ${p.slug}${changed.length ? ` (${changed.join(', ')})` : ''}`);
   if (up.errors.length) flash(c, 'err', `Saved, but: ${up.errors.join(' ')}`);
   else flash(c, 'ok', up.refs.length ? `Saved. ${up.refs.length} photo${up.refs.length === 1 ? '' : 's'} added.` : 'Saved.');

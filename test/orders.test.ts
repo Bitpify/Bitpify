@@ -301,14 +301,20 @@ test("out of stock is a 409 and writes nothing, including an earlier line", asyn
   assert.equal(await readStock(db, RED), 9);
 });
 
-test("more than 10 of one piece is rejected before Turnstile or the database", async () => {
+test("more than 10 of one piece is rejected with the rule, and an absurd number before Turnstile or the database", async () => {
+  const absurd = await placeOrder({
+    request: post(payload({ lines: [{ slug: WHITE, qty: 10_001 }] })),
+    env: { DB: undefined as never, TURNSTILE_SECRET_KEY: SECRET, ...SEAL },
+    fetchImpl: async () => { throw new Error("no call is made"); },
+  });
+  assert.deepEqual([absurd.status, await absurd.json()], [400, { error: "invalid", field: "lines.qty" }]);
   const response = await placeOrder({
     request: post(payload({ lines: [{ slug: WHITE, qty: 11 }] })),
     env: { DB: db, TURNSTILE_SECRET_KEY: SECRET, ...SEAL },
     fetchImpl: async () => new Response(JSON.stringify({ success: true, hostname: "shop.example.com" })),
   });
   assert.equal(response.status, 400);
-  assert.deepEqual(await response.json(), { error: "invalid", field: "lines.qty" });
+  assert.deepEqual(await response.json(), { error: "invalid", field: "lines.qty", slug: WHITE, rule: { min: 1, step: 1, max: 10 }, message: "You can order at most 10 of this item." });
   assert.equal(await orderCount(), 0);
 });
 

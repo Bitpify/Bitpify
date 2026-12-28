@@ -3,6 +3,7 @@
 
 /** @jsxImportSource hono/jsx */
 import { getProducts } from '../../core/catalog';
+import { mostOf } from '../../core/quantityRules';
 import { awaitsBalance, BALANCE_FIRST, balanceCents, depositPcts } from '../../core/deposits';
 import { refreshBalance, stopBalance } from '../../lib/balances';
 import { BalanceSection, loadBalance } from './balance';
@@ -241,10 +242,10 @@ r.get('/new', async (c) => {
                   <>
                   <tr>
                     <td style="width:56px"><img class="thumb" src={productImageUrl(image)} alt="" /></td>
-                    <td>{p.name}{title ? <span class="muted"> — {title}</span> : null}{p.status === 'draft' ? <ProductBadge status={p.publishAt ? 'scheduled' : 'draft'} class="ml-8" /> : null}</td>
+                    <td>{p.name}{title ? <span class="muted"> — {title}</span> : null}{p.status === 'draft' ? <ProductBadge status={p.publishAt ? 'scheduled' : 'draft'} class="ml-8" /> : null}{p.minQty > 1 || p.qtyStep > 1 ? <div class="subtle fs-12">Buyers order {[p.minQty > 1 ? `at least ${p.minQty}` : '', p.qtyStep > 1 ? `in cases of ${p.qtyStep}` : ''].filter(Boolean).join(', ')}; you can sell any number.</div> : null}</td>
                     <td class="num"><Amount cents={price} /></td>
                     <td class="num">{stock[key] ?? '—'}{p.kind === 'physical' && backorder[key] >= today() ? <div class="subtle fs-12">Backorder: {formatShipDate(backorder[key], 'en-GB')}</div> : null}</td>
-                    <td><input id={`q-${key}`} type="number" name={`qty_${key}`} min="0" max="200" placeholder="0" aria-label={`${p.name}${title ? ` ${title}` : ''} quantity`} /></td>
+                    <td><input id={`q-${key}`} type="number" name={`qty_${key}`} min="0" max={String(mostOf(p))} placeholder="0" aria-label={`${p.name}${title ? ` ${title}` : ''} quantity`} /></td>
                   </tr>
                   {p.addons?.length && !p.unpriced ? <tr class="addon-tr" data-addon-block={key} hidden><td></td><td colspan={4}><AddonFields prefix={`ad_${key}`} slug={p.slug} qty={`q-${key}`} /><button type="button" class="btn btn-plain" data-addon-more={key}>Add {p.name}{title ? ` ${title}` : ''} with other extras</button></td></tr> : null}
                   </>

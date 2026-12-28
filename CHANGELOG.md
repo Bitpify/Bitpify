@@ -4,6 +4,9 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Quantity rules: a minimum, a case size and a maximum per product.** Sell by the case (12, 24, 36), from a smallest order up, or more of one item than the shop's own limit. The product page says the rule, its quantity box and the cart follow it, and checkout enforces it. Fewer left than the smallest order shows as sold out. Orders you create yourself and the counter can be for any number. In the product CSV and the Admin API too. Nothing changes for products without a rule. See [docs/selling.md](docs/selling.md#quantity-rules). *Migration 0084.*
+- The most of one item in an order you create or change yourself is now 10,000 (it was 200, and 100 when editing an order request). The products CSV has three more columns at the end (`min_quantity`, `case_size`, `max_quantity`).
+
 ## 1.8.0 — 2026-12-28
 
 Made to order: engraving, gift boxes and other extras on a product, pre-orders with a deposit, products that go on sale at a set time, and options, add-ons and theme text in every language you sell in. The new features are off until you set them up.

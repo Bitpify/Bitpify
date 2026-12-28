@@ -7,6 +7,7 @@ import type { Context } from 'hono';
 import type { AppEnv, OrderView } from '../../types';
 import { loadProducts, purchaseKeys, resolveKey } from '../../core/catalog';
 import { readStockFor } from '../../core/bundles';
+import { MAX_ORDER_QTY } from '../../core/quantityRules';
 import { leftText } from '../../core/locations';
 import { readAllStock } from '../../core/stock';
 import { flash } from '../../lib/auth';
@@ -50,7 +51,7 @@ async function formPage(c: Context<AppEnv>, o: OrderView, values: Body, preview?
           {lines.map((l) => (
             <div class="line">
               <div class="flex-1"><div class="fw-6">{l.name}</div><div class="muted">{money(l.unit_price_cents)} each</div></div>
-              <LineQuantity l={l} max={200} values={values} />
+              <LineQuantity l={l} max={MAX_ORDER_QTY} values={values} />
               <span class="subtle" style="min-width:110px;text-align:right">{leftText(stock[l.slug] ?? 0, near ? left(l.slug) : null)}</span>
             </div>
           ))}
@@ -64,7 +65,7 @@ async function formPage(c: Context<AppEnv>, o: OrderView, values: Body, preview?
             <div class="row">
               <div class="field" style="flex:3"><label for={`c-key-${i}`}>Product {i + 1}</label>
                 <select id={`c-key-${i}`} name={`key_${i}`}><option value="">—</option>{addable.map((x) => <option value={x.key} selected={v(`key_${i}`) === x.key} disabled={!x.stock}>{x.label} · {money(x.price)} · {x.stock ? `${x.stock} in stock` : x.far ? 'none for this buyer' : 'sold out'}{x.draft ? ' · draft' : ''}</option>)}</select></div>
-              <div class="field flex-1"><label for={`c-qty-${i}`}>Quantity</label><input id={`c-qty-${i}`} type="number" name={`add_${i}`} value={v(`add_${i}`) || '1'} min={1} max={200} /></div>
+              <div class="field flex-1"><label for={`c-qty-${i}`}>Quantity</label><input id={`c-qty-${i}`} type="number" name={`add_${i}`} value={v(`add_${i}`) || '1'} min={1} max={MAX_ORDER_QTY} /></div>
             </div>
             <AddonFields prefix={`ad_${i}`} item={`c-key-${i}`} values={values} />
             </>

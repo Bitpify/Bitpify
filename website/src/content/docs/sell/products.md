@@ -80,6 +80,20 @@ Discounts lower the price of the product, never of an add-on. An add-on has no s
 
 If you change or remove an add-on, orders already placed keep theirs. A buyer who has it in the cart is asked to add the product again.
 
+## Minimums and case sizes
+
+By default a buyer can order from 1 up to your shop's own limit, which is in **Settings** under **Order limits**. Three fields on the product change that:
+
+1. **Minimum quantity**: the smallest order, such as 24.
+2. **Case size**: only multiples are sold. With 12, buyers can order 12, 24, 36 and so on.
+3. **Maximum quantity**: the most per order. It replaces your shop's limit for this product and can be higher, up to 10,000 (200 for gift cards and products with license keys).
+
+Leave a field empty when it does not matter. The minimum and the maximum must be multiples of the case size.
+
+The product page tells buyers, for example "Sold in cases of 12. Minimum order: 24." The quantity box and the cart move to the next quantity that fits. Each variant counts by itself. When fewer are left than the smallest order, the item shows as sold out, unless it takes backorders.
+
+These rules are for buyers. In an order you create yourself you can sell any number. At the counter only the maximum counts.
+
 ## Pre-orders and deposits
 
 Fill in **Pre-order**, such as "Ships in May". The button then says Pre-order. Stock still limits how many can be ordered, unless the item takes backorders.
@@ -139,7 +153,7 @@ Only a product that was never ordered can be deleted. Archive any other product 
 <figcaption>Changing many products with a file. The pictures use example data.</figcaption>
 </figure>
 
-Use **Import** to add or update products from a CSV file. You see a preview before anything is saved. The file must be UTF-8 and up to 1 MB. The `publish_at` column schedules a draft, as a time like `2027-03-31T09:00` in your shop's time zone. `deposit_percent` sets the deposit of a pre-order. Use **Export** to get your products in the same format. For a file from another shop, see [Move from another shop](/start/move-from-another-shop/).
+Use **Import** to add or update products from a CSV file. You see a preview before anything is saved. The file must be UTF-8 and up to 1 MB. The `publish_at` column schedules a draft, as a time like `2027-03-31T09:00` in your shop's time zone. `deposit_percent` sets the deposit of a pre-order. `min_quantity`, `case_size` and `max_quantity` set how many a buyer can order. Use **Export** to get your products in the same format. For a file from another shop, see [Move from another shop](/start/move-from-another-shop/).
 
 ## Watch out for
 

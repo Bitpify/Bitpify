@@ -3,6 +3,7 @@
 
 /** @jsxImportSource hono/jsx */
 import { awaitsBalance, balanceCents } from '../../core/deposits';
+import { MAX_ORDER_QTY } from '../../core/quantityRules';
 import { AddonDefs, AddonFields, LineQuantity, readPicks, readQuantity } from '../../views/addonForm';
 import { addonLines, addonNames, lineTotal } from '../../lib/addons';
 import { orderSealKeys } from '../../lib/pii';
@@ -77,7 +78,7 @@ r.get('/:id/edit', async (c) => {
             <div class="line">
               <div class="flex-1"><div class="fw-6">{l.name}</div><div class="muted mono">{l.slug}</div></div>
               <div class="muted">{money(l.unit_price_cents)} ×</div>
-              <LineQuantity l={l} max={100} />
+              <LineQuantity l={l} max={MAX_ORDER_QTY} />
               <span class="subtle" style="min-width:110px;text-align:right">{leftText(stock[l.slug] ?? 0, near ? left(l.slug) : null)}{backorder[l.slug] >= today() ? ', then backorder' : ''}</span>
             </div>
           ))}
@@ -89,7 +90,7 @@ r.get('/:id/edit', async (c) => {
             <div class="row">
               <div class="field" style="flex:3"><label for="e-add">Product</label>
                 <select id="e-add" name="add_key"><option value="">—</option>{addable.map((x) => <option value={x.key} disabled={!x.stock && !x.backorder}>{x.label} · {money(x.price)} · {x.stock ? `${x.stock} in stock` : x.backorder ? `backorder, ships by ${formatShipDate(x.backorder, 'en-GB')}` : x.far ? 'none for this buyer' : 'sold out'}{x.draft ? ' · draft' : ''}</option>)}</select></div>
-              <div class="field flex-1"><label for="e-qty">Quantity</label><input id="e-qty" type="number" name="add_qty" value="1" min={1} max={100} /></div>
+              <div class="field flex-1"><label for="e-qty">Quantity</label><input id="e-qty" type="number" name="add_qty" value="1" min={1} max={MAX_ORDER_QTY} /></div>
             </div>
             <AddonFields prefix="ad" item="e-add" />
             <AddonDefs products={products} />
