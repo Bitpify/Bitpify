@@ -35,9 +35,8 @@ export const receiptsOf = async (db: D1Database, id: number): Promise<TransferRe
 
 export type TransferRow = Transfer & { qty: number; received: number; returned: number };
 export async function listTransfers(db: D1Database, status: 'draft' | 'sent' | 'closed' | '', page: number, size: number): Promise<{ rows: TransferRow[]; more: boolean }> {
-  const where = status === 'closed' ? "t.status IN ('closed', 'cancelled')" : status ? `t.status = '${status}'` : '1';
   const { results } = await db.prepare(`SELECT x.*, COALESCE(SUM(l.qty), 0) AS qty, COALESCE(SUM(l.received), 0) AS received, COALESCE(SUM(l.returned), 0) AS returned
-      FROM (${T} WHERE ${where} ORDER BY t.id DESC LIMIT ?1 OFFSET ?2) x LEFT JOIN stock_transfer_lines l ON l.transfer_id = x.id GROUP BY x.id ORDER BY x.id DESC`).bind(size + 1, (page - 1) * size).all<TransferRow>();
+      FROM (${T} WHERE ?3 = '' OR t.status = ?3 OR (?3 = 'closed' AND t.status = 'cancelled') ORDER BY t.id DESC LIMIT ?1 OFFSET ?2) x LEFT JOIN stock_transfer_lines l ON l.transfer_id = x.id GROUP BY x.id ORDER BY x.id DESC`).bind(size + 1, (page - 1) * size, status).all<TransferRow>();
   return { rows: results.slice(0, size), more: results.length > size };
 }
 

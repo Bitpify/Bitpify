@@ -115,21 +115,26 @@ export async function addLines(db: D1Database, id: number, items: readonly { slu
 }
 
 export type LineEdit = { slug: string; /** 0 takes the line off. */ qty: number; unitCents: number | null; sku: string };
-/** Never below what already arrived; a line that got some stays. */
-export async function saveLines(db: D1Database, id: number, edits: readonly LineEdit[]): Promise<void> {
+/** Never below what already arrived; a line that got some stays. False: the order is closed. */
+export async function saveLines(db: D1Database, id: number, edits: readonly LineEdit[]): Promise<boolean> {
   const j = JSON.stringify(edits), open = `EXISTS (SELECT 1 FROM purchase_orders WHERE id = ?1 AND ${OPEN})`;
-  await db.batch([
+  const res = await db.batch([
+    db.prepare(`SELECT 1 WHERE ${open} AND json_valid(?2)`).bind(id, j),
     db.prepare(`DELETE FROM purchase_lines WHERE po_id = ?1 AND received = 0 AND ${open} AND slug IN (SELECT json_extract(value, '$.slug') FROM json_each(?2) WHERE json_extract(value, '$.qty') = 0)`).bind(id, j),
     db.prepare(`UPDATE purchase_lines SET qty = MAX(1, received, e.qty), unit_cents = e.unit, supplier_sku = e.sku
         FROM (SELECT json_extract(value, '$.slug') AS slug, json_extract(value, '$.qty') AS qty, json_extract(value, '$.unitCents') AS unit, json_extract(value, '$.sku') AS sku FROM json_each(?2)) AS e
        WHERE purchase_lines.po_id = ?1 AND purchase_lines.slug = e.slug AND ${open}`).bind(id, j),
   ]);
+  return res[0].results.length > 0;
 }
 
 /** draft → ordered. False when it is no draft, has no items or no exchange rate. */
 export const markOrdered = async (db: D1Database, id: number): Promise<boolean> => !!(await db.prepare(
   "UPDATE purchase_orders SET status = 'ordered', ordered_at = ?2 WHERE id = ?1 AND status = 'draft' AND rate IS NOT NULL AND EXISTS (SELECT 1 FROM purchase_lines WHERE po_id = ?1) RETURNING id").bind(id, Date.now()).first());
 export const markEmailed = (db: D1Database, id: number) => db.prepare('UPDATE purchase_orders SET emailed_at = ?2 WHERE id = ?1').bind(id, Date.now()).run();
+/** So the shop's mail sender can't be used to flood an address: one order once in 10 minutes, and 30 orders an hour. */
+export const mayEmail = async (db: D1Database, id: number, now = Date.now()): Promise<boolean> => !(await db.prepare(
+  'SELECT 1 WHERE EXISTS (SELECT 1 FROM purchase_orders WHERE id = ?1 AND emailed_at > ?2) OR (SELECT COUNT(*) FROM purchase_orders WHERE emailed_at > ?3) >= 30').bind(id, now - 600_000, now - 3_600_000).first());
 /** Nothing more comes. An order that never got anything is cancelled instead. */
 export const closePurchase = async (db: D1Database, id: number): Promise<PurchaseStatus | null> => (await db.prepare(
   `UPDATE purchase_orders SET status = CASE WHEN EXISTS (SELECT 1 FROM purchase_receipts WHERE po_id = ?1) THEN 'closed' ELSE 'cancelled' END, closed_at = ?2 WHERE id = ?1 AND status = 'ordered' RETURNING status`,
@@ -173,7 +178,10 @@ export async function receive(db: D1Database, po: Purchase, input: { token: stri
   await ensureStockRows(db);
   try {
     const res = await db.batch<any>([
-      db.prepare('INSERT INTO purchase_receipts (po_id, token, at, by, note) VALUES (?1, ?2, ?3, ?4, ?5)').bind(po.id, input.token, now, input.by, input.note),
+      // The costs above come from what was read before this transaction: when the order changed since, nothing happens.
+      db.prepare(`INSERT INTO purchase_receipts (po_id, token, at, by, note) SELECT (SELECT id FROM purchase_orders WHERE id = ?1 AND rate = ?6 AND freight_cents = ?7 AND other_cents = ?8
+           AND (SELECT json_group_array(json_array(slug, qty, unit_cents)) FROM (SELECT slug, qty, unit_cents FROM purchase_lines WHERE po_id = ?1 ORDER BY slug)) = ?9), ?2, ?3, ?4, ?5`)
+        .bind(po.id, input.token, now, input.by, input.note, po.rate, po.freight_cents, po.other_cents, JSON.stringify([...lines].sort((a, b) => (a.slug < b.slug ? -1 : 1)).map((l) => [l.slug, l.qty, l.unit_cents]))),
       db.prepare(`INSERT INTO purchase_receipt_lines (receipt_id, slug, qty, cost_cents) SELECT (SELECT id FROM purchase_receipts WHERE token = ?2), slug, qty, cost FROM ${J}`).bind(rows, input.token),
       db.prepare(`UPDATE purchase_lines SET received = received + j.qty FROM ${J} AS j WHERE purchase_lines.po_id = ?2 AND purchase_lines.slug = j.slug`).bind(rows, po.id),
       // The cost first: it is averaged with the units held before these join them.
@@ -190,7 +198,7 @@ export async function receive(db: D1Database, po: Purchase, input: { token: stri
     return { ok: true, units: came.reduce((n, l) => n + input.counts.get(l.slug)!, 0), filled: (res[7].results as { quantity: number }[]).reduce((n, r) => n + r.quantity, 0), closed: !!res[8].results.length };
   } catch (e) {
     const m = String(e instanceof Error ? e.message : e);
-    if (m.includes('purchase_not_open')) return { ok: false, error: 'This order isn’t waiting for goods. Nothing was saved.' };
+    if (m.includes('purchase_not_open')) return { ok: false, error: 'This order was just changed, or isn’t waiting for goods. Nothing was saved: check it and try again.' };
     if (m.includes('purchase_receipts.token')) return { ok: false, error: 'These goods were already received: the form was sent twice.' };
     throw e;
   }

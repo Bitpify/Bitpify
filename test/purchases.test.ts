@@ -13,7 +13,7 @@ import { createOrderId, readAllStock, reserveOrder } from "../src/core/stock.ts"
 import { addLocation } from "../src/lib/locations.ts";
 import { purchaseOrderEmail } from "../src/lib/mail.ts";
 import { required } from "../src/lib/permissions.ts";
-import { addLines, archiveSupplier, closePurchase, createPurchase, deleteDraft, deleteSupplier, getPurchase, incoming, lastBought, linesOf, listPurchases, markOrdered, receiptsOf, receive, reopenPurchase, saveLines, savePurchase, saveSupplier, type Purchase } from "../src/lib/purchases.ts";
+import { addLines, archiveSupplier, closePurchase, createPurchase, deleteDraft, deleteSupplier, getPurchase, incoming, lastBought, linesOf, listPurchases, markOrdered, receiptsOf, receive, reopenPurchase, saveLines, savePurchase, saveSupplier, type Purchase, mayEmail, markEmailed } from "../src/lib/purchases.ts";
 import { periodOf, report } from "../src/lib/reports.ts";
 import { DEFAULT_SETTINGS } from "../src/lib/settings.ts";
 import { applyMigrations } from "./sql.ts";
@@ -124,7 +124,40 @@ test("a bundle without a cost of its own costs what is in it", async () => {
   const o = await buy([{ slug: "set", quantity: 1 }]);
   await db.batch([db.prepare("INSERT INTO order_line_components (order_id, line_slug, slug, quantity, name) VALUES (?1, 'set', 'bar', 2, 'Bar'), (?1, 'set', ?2, 1, 'Tee')").bind(o.id, TEE)]);
   await pay(o.id);
-  assert.equal((await db.prepare("SELECT cost_cents AS c FROM order_lines WHERE order_id = ?1").bind(o.id).first()).c, 2 * 1000 + 800);
+  const costs = async (id: string) => (await db.prepare("SELECT cost_cents AS c FROM order_lines WHERE order_id = ?1 AND slug = 'set'").bind(id).first()).c;
+  assert.equal(await costs(o.id), 2 * 1000 + 800);
+  // Added to an order that is already paid: the line first, then what is in it.
+  const later = await buy([{ slug: "bar", quantity: 1 }]);
+  await pay(later.id);
+  await db.prepare("INSERT INTO order_lines (order_id, slug, quantity, unit_price_cents, line_cents) VALUES (?1, 'set', 1, 9000, 9000)").bind(later.id).run();
+  assert.equal(await costs(later.id), null);
+  await db.batch([db.prepare("INSERT INTO order_line_components (order_id, line_slug, slug, quantity, name) VALUES (?1, 'set', 'bar', 2, 'Bar'), (?1, 'set', ?2, 1, 'Tee')").bind(later.id, TEE)]);
+  assert.equal(await costs(later.id), 2 * 1000 + 800);
+});
+
+test("receiving an order that was changed meanwhile does nothing", async () => {
+  const p = await ordered([line("chip", 5, 1000), line("bar", 1, 1000)]), before = await readAllStock(db);
+  await savePurchase(db, p.id, { ...p, rate: 0.6 });
+  assert.match(((await take(p, { chip: 5 })) as any).error, /just changed/);
+  // An item changed between reading the lines and saving.
+  const now = (await getPurchase(db, p.id))!;
+  const slow = new Proxy(db, { get: (d, k) => (k === "batch" ? async (s: any) => { await saveLines(db, p.id, [{ slug: "bar", qty: 0, unitCents: null, sku: "" }]); return d.batch(s); } : typeof d[k] === "function" ? d[k].bind(d) : d[k]) });
+  assert.match(((await receive(slow, now, { token: "race", counts: new Map([["bar", 1]]), locationId: null, by: "Ann", note: "", known })) as any).error, /just changed/);
+  const after = await readAllStock(db);
+  assert.deepEqual([after.chip, after.bar], [before.chip, before.bar]);
+  assert.ok((await take((await getPurchase(db, p.id))!, { chip: 5 })).ok);
+  await closePurchase(db, p.id);
+  assert.equal(await saveLines(db, p.id, []), false, "closed");
+});
+
+test("one order is emailed once in ten minutes, and thirty in an hour", async () => {
+  const a = await ordered([line("bar", 1, 1)]), b = await ordered([line("bar", 1, 1)]);
+  assert.ok(await mayEmail(db, a.id));
+  await markEmailed(db, a.id);
+  assert.deepEqual([await mayEmail(db, a.id), await mayEmail(db, a.id, Date.now() + 700_000), await mayEmail(db, b.id)], [false, true, true]);
+  for (let i = 0; i < 29; i++) await markEmailed(db, (await ordered([line("bar", 1, 1)])).id);
+  assert.deepEqual([await mayEmail(db, b.id), await mayEmail(db, b.id, Date.now() + 3_700_000)], [false, true]);
+  await db.prepare("UPDATE purchase_orders SET status = 'closed' WHERE status = 'ordered'").run();
 });
 
 test("waiting backorders get what came first", async () => {

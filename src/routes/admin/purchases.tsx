@@ -16,7 +16,7 @@ import { fxQuery, fxRate, refreshFx, type FxRow } from '../../lib/fx';
 import { mailConfigured, purchaseOrderEmail, sendMail } from '../../lib/mail';
 import {
   addLines, archiveSupplier, closePurchase, createPurchase, deleteDraft, deleteSupplier, getPurchase, getSupplier, incoming, lastBought, linesOf, listPurchases, listSuppliers,
-  markEmailed, markOrdered, MAX_LINES, MAX_UNITS, receiptsOf, receive, reopenPurchase, saveLines, savePurchase, saveSupplier,
+  markEmailed, markOrdered, MAX_LINES, mayEmail, MAX_UNITS, receiptsOf, receive, reopenPurchase, saveLines, savePurchase, saveSupplier,
   type LineEdit, type Purchase, type PurchaseDetails, type PurchaseLine, type Supplier, type SupplierInput,
 } from '../../lib/purchases';
 import { centsToInput, fmtDate, isEmail, money, parseMoney, str } from '../../lib/util';
@@ -30,6 +30,7 @@ const r = new Hono<AppEnv>();
 const BASE = '/admin/purchases';
 const KEY = 'purchases';
 const text = (v: unknown, n: number) => String(v ?? '').replace(/\r\n?/g, '\n').trim().slice(0, n);
+const CLOSED = 'This order is closed. Open it again to change it.';
 const CURRENCIES: string[] = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('currency') ?? [];
 const knownCurrency = (x: string) => /^[A-Z]{3}$/.test(x) && (!CURRENCIES.length || CURRENCIES.includes(x));
 const back = (c: Context<AppEnv>, to: string, tone: 'ok' | 'err', msg: string) => { flash(c, tone, msg); return c.redirect(to, 303); };
@@ -40,6 +41,9 @@ type Item = { slug: string; title: string; sku: string };
 export const stockItems = (products: readonly Product[]): Item[] => products
   .filter((p) => p.status !== 'archived' && !p.bundle && p.kind === 'physical' && !p.giftCard)
   .flatMap((p) => purchaseKeys(p).map((slug) => { const v = p.variants.find((x) => x.key === slug); return { slug, title: v ? `${p.name} — ${v.title}` : p.name, sku: v?.sku ?? '' }; }));
+
+/** What goods can be received for: also an item that was archived after it was ordered. */
+const receivable = (products: readonly Product[]) => new Set(products.filter((p) => !p.bundle).flatMap(purchaseKeys));
 
 /** Units of the store currency for 1 of `currency`, from the daily rates. */
 async function dailyRate(c: Context<AppEnv>, currency: string): Promise<number | null> {
@@ -217,7 +221,7 @@ r.get('/:id{[0-9]+}', async (c) => {
   const p = await load(c), db = c.env.DB;
   if (!p) return c.notFound();
   const [lines, receipts, locations, products, supplier, stock] = await Promise.all([linesOf(db, p.id), receiptsOf(db, p.id), loadLocations(db), loadProducts(db), getSupplier(db, p.supplier_id), readAllStock(db)]);
-  const open = p.status === 'draft' || p.status === 'ordered', on = new Set(lines.map((l) => l.slug)), all = stockItems(products), known = new Set(all.map((x) => x.slug));
+  const open = p.status === 'draft' || p.status === 'ordered', on = new Set(lines.map((l) => l.slug)), all = stockItems(products), known = receivable(products);
   const landed = p.rate === null ? new Map<string, number | null>() : landedCosts(lines.map((l) => ({ slug: l.slug, qty: l.qty, unitCents: l.unit_cents })), { rate: p.rate, freightCents: p.freight_cents, otherCents: p.other_cents });
   const goods = lines.reduce((n, l) => n + l.qty * (l.unit_cents ?? 0), 0), sums = { qty: lines.reduce((n, l) => n + l.qty, 0), received: lines.reduce((n, l) => n + Math.min(l.received, l.qty), 0) };
   const foreign = p.currency !== CURRENCY, noRate = p.rate === null, left = all.filter((x) => !on.has(x.slug)), low = left.filter((x) => (stock[x.slug] ?? 0) <= c.var.settings.low_stock_threshold);
@@ -340,7 +344,7 @@ r.post('/:id{[0-9]+}', async (c) => {
   if (rate !== null && (!(rate > 0) || !(rate < 1e6))) return fail(`Enter how many ${CURRENCY} 1 ${p.currency} costs, such as 0.92.`);
   if (expected && !isShipDate(expected)) return fail('Pick a date from the calendar.');
   const d: PurchaseDetails = { location_id: pickLocation(await loadLocations(c.env.DB), b.location), rate, reference: str(b.reference, 80), deliver_to: text(b.deliver_to, 500), message: text(b.message, 2000), note: text(b.note, 2000), tracking: str(b.tracking, 200), expected_on: expected || null, freight_cents: freight, other_cents: other };
-  if (!(await savePurchase(c.env.DB, p.id, d))) return fail('This order is closed. Open it again to change it.');
+  if (!(await savePurchase(c.env.DB, p.id, d))) return fail(CLOSED);
   await logActivity(c, `purchase order edited: ${poNumber(p.id)}`);
   return back(c, to, 'ok', 'Saved.');
 });
@@ -353,6 +357,7 @@ r.post('/:id{[0-9]+}/add', async (c) => {
   const on = new Set(lines.map((l) => l.slug)), limit = c.var.settings.low_stock_threshold;
   const items = stockItems(products).filter((x) => !on.has(x.slug) && (b.low ? (stock[x.slug] ?? 0) <= limit : wanted.has(x.slug)));
   if (!items.length) return back(c, `${BASE}/${p.id}`, 'err', 'Pick at least one item.');
+  if (p.status !== 'draft' && p.status !== 'ordered') return back(c, `${BASE}/${p.id}`, 'err', CLOSED);
   const added = await addLines(db, p.id, items.map((x) => {
     const old = before.get(x.slug);
     return { slug: x.slug, title: x.title, qty: old?.qty ?? Math.max(1, limit + 1 - (stock[x.slug] ?? 0) - (coming.get(x.slug) ?? 0)), unitCents: old?.unitCents ?? null, sku: old?.sku ?? '' };
@@ -373,7 +378,7 @@ r.post('/:id{[0-9]+}/lines', async (c) => {
     if (u !== '' && (unitCents === null || unitCents > 1e9)) return back(c, to, 'err', `${l.title}: enter a price like 12.50, or leave it empty when you don’t know it.`);
     edits.push({ slug: l.slug, qty, unitCents, sku: str(b[`sku_${l.slug}`], 60) });
   }
-  await saveLines(c.env.DB, p.id, edits);
+  if (!(await saveLines(c.env.DB, p.id, edits))) return back(c, to, 'err', CLOSED);
   await logActivity(c, `purchase order items edited: ${poNumber(p.id)}`);
   return back(c, to, 'ok', 'Items saved.');
 });
@@ -386,6 +391,7 @@ const dayText = (day: string | null) => (day ? fmtDate(Date.parse(`${day}T12:00:
 async function mailIt(c: Context<AppEnv>, p: Purchase): Promise<string | null> {
   const s = await getSupplier(c.env.DB, p.supplier_id), lines = await linesOf(c.env.DB, p.id);
   if (!s?.email) return 'The supplier has no email address.';
+  if (!(await mayEmail(c.env.DB, p.id))) return 'it was sent a few minutes ago, or many orders were. Wait a little.';
   const res = await sendMail(c.env, { to: s.email, ...purchaseOrderEmail(c.var.settings, { number: poNumber(p.id), lines: rowsFor(p, lines), total: totalFor(p, lines), message: p.message, deliverTo: p.deliver_to, expected: dayText(p.expected_on), reference: p.reference }) });
   if (!res.ok) return res.error ?? 'It could not be sent.';
   await markEmailed(c.env.DB, p.id);
@@ -472,7 +478,7 @@ r.post('/:id{[0-9]+}/receive', async (c) => {
     counts.set(l.slug, Number(s));
   }
   const locations = await loadLocations(db);
-  const res = await receive(db, p, { token, counts, locationId: pickLocation(locations, b.location), by: who(c), note: str(b.note, 300), known: new Set((await loadProducts(db)).filter((x) => !x.bundle).flatMap(purchaseKeys)) });
+  const res = await receive(db, p, { token, counts, locationId: pickLocation(locations, b.location), by: who(c), note: str(b.note, 300), known: receivable(await loadProducts(db)) });
   if (!res.ok) return back(c, p.status === 'ordered' ? `${base}/receive` : base, 'err', res.error);
   await logActivity(c, `goods received: ${poNumber(p.id)}, ${plural(res.units, 'unit')}`);
   return back(c, base, 'ok', `${plural(res.units, 'unit')} received.${res.filled ? ` ${res.filled} set aside for waiting orders.` : ''}${res.closed ? ' Everything is here, so the order is closed.' : ''}`);
