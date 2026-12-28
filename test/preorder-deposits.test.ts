@@ -257,6 +257,16 @@ test("the rest is paid once: the order is a sale then, and only then", async () 
   await db.prepare("UPDATE orders SET status = 'shipped' WHERE id = ?1").bind(id).run();
 });
 
+test("the rest is recorded whole even when the order's payment row is missing", async () => {
+  const id = await deposited();
+  const x = await open(id);
+  await db.prepare("DELETE FROM cms_order_meta WHERE order_id = ?1").bind(id).run();
+  await arrive(x.invoice_id, "Settled");
+  await arrive(x.invoice_id, "Settled");
+  const o = await order(id);
+  assert.deepEqual([o.balance_open, invoiceTotal(o), !!o.paid_at, o.issue], [0, 6400, true, ""]);
+});
+
 test("two settlements at the same moment count once", async () => {
   const id = await deposited();
   const x = await open(id);
