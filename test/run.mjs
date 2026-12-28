@@ -1194,6 +1194,35 @@ const nsImg = JSON.parse(one("SELECT images FROM products WHERE slug = 'never-so
 r = await admin.post('/admin/products/never-sold/delete', {});
 ok(!one("SELECT slug FROM products WHERE slug = 'never-sold'") && !one("SELECT slug FROM stock WHERE slug = 'never-sold'") && (await fetch(`${W}/media/${nsImg.slice(6)}`)).status === 404, 'a never-ordered product deletes with its stock row and photos');
 
+console.log('Scheduled products');
+{
+  const at = (ms) => new Date(ms).toISOString().slice(0, 16); // the test shop runs in UTC
+  const drop = { ...newProduct, name: 'New Drop', slug: 'new-drop', status: 'scheduled' };
+  r = await admin.post('/admin/products/new', { ...drop, publish_at: '' });
+  ok(r.text.includes('Pick the date and time') && !one("SELECT 1 FROM products WHERE slug = 'new-drop'"), 'scheduled: a date is needed');
+  r = await admin.post('/admin/products/new', { ...drop, publish_at: at(Date.now() - 86400_000) });
+  ok(r.text.includes('must be in the future') && r.text.includes('value="scheduled" selected'), 'scheduled: a date in the past is refused and the form keeps what was typed');
+  r = await admin.post('/admin/products/new', { ...drop, publish_at: at(Date.now() + 86400_000) });
+  const saved = one("SELECT status, publish_at FROM products WHERE slug = 'new-drop'");
+  ok(r.loc === '/admin/products/new-drop' && saved.status === 'draft' && saved.publish_at > Date.now(), 'scheduled: saved as a draft with its date');
+  r = await admin.get('/admin/products?status=scheduled');
+  ok(r.text.includes('New Drop') && r.text.includes('>Scheduled</span>') && !(await admin.get('/admin/products?status=draft')).text.includes('New Drop'), 'scheduled: its own tab and badge');
+  ok((await admin.get('/admin/products/new-drop')).text.includes(`value="${new Date(saved.publish_at).toISOString().slice(0, 16)}"`), 'scheduled: the edit form shows the date');
+  sql("UPDATE stock SET qty = 5 WHERE slug = 'new-drop'");
+  const early = shopOrder({ lines: [{ slug: 'new-drop', qty: 1 }], buyer: { ...shopOrder().buyer, email: 'early@example.com' } });
+  r = await checkout(early);
+  ok((await visitor.get('/shop/new-drop')).status === 404 && !(await visitor.get('/shop')).text.includes('New Drop') && !(await visitor.get('/sitemap.xml')).text.includes('new-drop') && r.status === 400, 'scheduled: not in the shop or the sitemap, and can’t be ordered early');
+  sql(`UPDATE products SET publish_at = ${Date.now() - 1000} WHERE slug = 'new-drop'`);
+  ok((await visitor.get('/shop/new-drop')).status === 200 && (await visitor.get('/shop')).text.includes('New Drop'), 'scheduled: in the shop from its time on, before any job has run');
+  await fetch(`${W}/__scheduled?cron=*+*+*+*+*`); await sleep(1500);
+  ok(one("SELECT status, publish_at FROM products WHERE slug = 'new-drop'").status === 'active' && one("SELECT COUNT(*) n FROM cms_activity WHERE what = 'product went live: new-drop'").n === 1, 'scheduled: the job makes it active and logs it');
+  await admin.post('/admin/products/new-drop', { ...drop, publish_at: at(Date.now() + 86400_000) });
+  ok((await visitor.get('/shop/new-drop')).status === 404, 'scheduled: an active product can be taken off sale until a date');
+  r = await admin.post('/admin/products/new-drop', { ...drop, status: 'draft', publish_at: at(Date.now() + 86400_000) });
+  ok(one("SELECT publish_at FROM products WHERE slug = 'new-drop'").publish_at === null, 'scheduled: any other status drops the date');
+  await admin.post('/admin/products/new-drop/delete', {});
+}
+
 console.log('Variants');
 await admin.post('/admin/products/new', { ...newProduct, name: 'Proof Coin', slug: 'proof-coin', price: '20.00', status: 'active' });
 r = await admin.post('/admin/products/proof-coin/options', { name_0: 'Finish', values_0: 'Proof, Matte, proof', name_1: 'Size', values_1: '1 oz, 2 oz', name_2: '', values_2: '' });

@@ -12,6 +12,7 @@
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import { htmlCacheBump } from './htmlCacheVersion.ts';
 import { clearLevels } from './locations.ts';
+import { onSaleSql } from './schedule.ts';
 
 export const MAX_BUNDLE_ITEMS = 20;
 export const MAX_BUNDLE_ITEM_QTY = 100;
@@ -31,7 +32,7 @@ export type Component = { slug: string; quantity: number; name: string };
 const productOf = (col: string) => `substr(${col}, 1, instr(${col} || ':', ':') - 1)`;
 
 /** SQL over bundle_items `b` left-joined to its item's products row `p`: the item can be sold in a bundle now. */
-const ITEM_OK_SQL = `(p.slug IS NOT NULL AND p.status = 'active' AND p.kind <> 'digital' AND p.pwyw = 0 AND p.preorder_note = ''
+const ITEM_OK_SQL = `(p.slug IS NOT NULL AND ${onSaleSql('p')} AND p.kind <> 'digital' AND p.pwyw = 0 AND p.preorder_note = ''
   AND CASE WHEN instr(b.slug, ':') > 0
     THEN EXISTS (SELECT 1 FROM product_variants x WHERE x.product_slug = p.slug AND x.id = substr(b.slug, instr(b.slug, ':') + 1))
     ELSE NOT EXISTS (SELECT 1 FROM product_variants x WHERE x.product_slug = p.slug) END)`;

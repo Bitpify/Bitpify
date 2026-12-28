@@ -26,7 +26,7 @@ import account from './routes/account';
 import admin from './routes/admin';
 import api, { btcpayWebhook } from './routes/api';
 import shop from './routes/shop';
-import { seedCatalog } from './core/catalog';
+import { publishDueProducts, seedCatalog } from './core/catalog';
 import { IMAGE_ORIGINS, SHOP_URL } from './core/store';
 import { loadLiveTheme } from './theme/store';
 import { previewOf, setPreviewApp } from './theme/preview';
@@ -310,6 +310,10 @@ async function scheduled(ev: ScheduledController, env: Env) {
   if (sealed && Object.values(sealed).some((n) => n > 0)) console.log('sealed', JSON.stringify(sealed));
   // A store password saved in plain text before 1.6.0 is replaced by its hash (once; one read a minute afterwards).
   await upgradeStorefrontPassword(env.DB, env.PASSWORD_PEPPER).catch(() => console.error('store password upgrade failed'));
+
+  // Products scheduled to go on sale (core/schedule.ts).
+  const live = await publishDueProducts(env.DB, t).catch((e) => { console.error('scheduled products', e instanceof Error ? e.name : 'Error'); return []; });
+  if (live.length) console.log('products went live', live.length);
 
   // A suspended store sends no marketing, no review requests and starts no subscription orders; payments, webhooks and mail for orders already placed go on.
   const suspended = storeSuspended(env);

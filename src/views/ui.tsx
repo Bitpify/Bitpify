@@ -61,7 +61,7 @@ export const Icon: FC<{ name: keyof typeof P | string }> = ({ name }) =>
 // ── Badges ───────────────────────────────────────────────────────────────
 // A product's state, the same everywhere: Active is good (green), Draft is information (blue),
 // Archived is neutral. Colour follows the state, never the kind of thing.
-const PRODUCT_STATE: Record<string, [string, string]> = { active: ['Active', 'b-ok'], draft: ['Draft', 'b-info'], archived: ['Archived', ''] };
+const PRODUCT_STATE: Record<string, [string, string]> = { active: ['Active', 'b-ok'], draft: ['Draft', 'b-info'], archived: ['Archived', ''], scheduled: ['Scheduled', 'b-warn'] };
 /**
  * An amount in the admin: BTC on top, the store-currency value below it, small.
  * `sats` is an exact BTC amount (a product priced in BTC); otherwise the BTC

@@ -39,6 +39,15 @@ Give a product or variant a ship date under *Admin → Inventory*, or in the pro
 - **Orders:** staff see which units are waiting. The shop does not hold back shipping, so check the order before you mark it shipped. The items of a paid order with a backorder can't be changed. Staff orders, exchanges and subscription renewals may also backorder.
 - **Programs:** your own checkout must send the date it showed as `lines[].backorder`, otherwise a backorder is refused with `409 backorder_changed`.
 
+## Scheduled products
+
+Set a product's status to **Scheduled** and pick when it *goes live*, in the shop's time zone. Until then it is a draft: its page answers 404, it is in no list, search, sitemap, feed or catalog, and an order for it is refused. From that moment it is on sale, with no one signed in.
+
+- **How exact:** the shop checks the date itself, so the product page and checkout open on time. With [page caching](html-caching.md) on, a list that was cached before can show without it for up to a minute.
+- **Stock and links:** set the stock before the date. The address `/shop/<handle>` is fixed from the start, so you can prepare a post.
+- **Changing your mind:** pick another date or another status. Any other status drops the date, so it never comes back by itself. An active product can also be scheduled: it leaves the shop until the date.
+- **In bulk:** the CSV has a `publish_at` column (`2027-03-31T09:00`, shop time) for drafts; the Admin API has `publish_at` (UTC). See [api.md](api.md).
+
 ## Stock in several locations
 
 A shop has one count per item until you add a location under *Settings → Locations*. The first one takes over all the stock you have. *Admin → Inventory* then shows a count per location and moves units between them.

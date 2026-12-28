@@ -4,9 +4,12 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Schedule a product to go live.** A product has a new status, *Scheduled*, with a date and time in the shop's time zone. Until then it is hidden everywhere and can't be ordered; then it goes on sale by itself. *Products* has a Scheduled tab, the product CSV a new last column (`publish_at`), and the Admin API a `publish_at` field. Nothing changes for products without a date. *Migration 0080, additive: run `wrangler d1 migrations apply` before deploying.*
+
 - **Docs: help pages for what 1.7.0 added.** Point of sale, stock in several locations, VAT and taxes, reports, shipping labels and live prices, and moving from another shop. Most how-to sections now show an animated walkthrough with numbered steps, which can be paused or enlarged. Menu names and limits that had changed since the pages were written are corrected.
 
 - **Fixed: editing an order said "Not enough stock" while the page showed units left.** With several locations, *Edit order* and *Change items* now show what can ship to that buyer and what is only elsewhere. Editing or reopening an order says when the stock is at locations that don't ship to the buyer's country, as checkout already did. What an order can take has not changed.
+- **Fixed: the Products page scrolled sideways on phones**, because of its row of buttons.
 - **Fixed: BTC totals on Home ran into the next box** in windows up to about 1,100 px wide and on phones. On phones, the Analytics page no longer scrolls sideways.
 
 ## 1.7.0 — 2026-12-27
