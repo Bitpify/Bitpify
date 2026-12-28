@@ -206,7 +206,7 @@ export function stampedTerms(o: StampedOrder, lines: readonly StampedLine[]): Ta
 
 /** Adds lines to an order's own terms: a product with the standard rate gets the order's, one with a tax class its class's. */
 export async function extendTerms(db: D1Database, t: TaxTerms, slugs: string[]): Promise<TaxTerms> {
-  const fresh = slugs.filter((s) => !(s in t.rates));
+  const fresh = slugs.filter((s) => !Object.hasOwn(t.rates, s));
   if (!fresh.length || !t.stdBps) return t;
   const { results } = await db.prepare(
     `SELECT p.slug, COALESCE(r.rate_bps, k.fallback_bps) AS bps FROM products p JOIN tax_classes k ON k.id = p.tax_class
