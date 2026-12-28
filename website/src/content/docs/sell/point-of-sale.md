@@ -77,6 +77,14 @@ A sale with money on it can't be cancelled at the till. To take goods back later
 
 ## Exchange items
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/pos-exchange-still.webp" />
+<img src="/media/pos-exchange.webp" alt="An order number is typed in at the till, one silver round comes back, a silver bar is picked instead, and the customer pays the difference." width="1200" height="826" loading="lazy" decoding="async" />
+</picture>
+<figcaption>A silver round for a dearer silver bar. The pictures use example data.</figcaption>
+</figure>
+
 Swap something a customer brings back for something else, in one sale. This works for counter sales and for online orders.
 
 1. First turn it on: in **Settings → Point of sale**, enter for how many days after a sale items can be exchanged, and save.

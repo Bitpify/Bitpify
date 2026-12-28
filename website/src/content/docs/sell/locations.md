@@ -56,6 +56,14 @@ A shop can have up to 20 locations. At least one active location must sell onlin
 
 ## Send units that travel
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/transfer-still.webp" />
+<img src="/media/transfer.webp" alt="A transfer from the warehouse to the market stall is created with twenty units, marked as sent and received." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Sending twenty units to a market stall. The pictures use example data.</figcaption>
+</figure>
+
 If the units take time to arrive, use a transfer. Buyers can't order them while they are on the way, and you tick them off when they arrive.
 
 1. On **Inventory**, choose **Transfers**, then **Create transfer**.

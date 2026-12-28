@@ -7,6 +7,14 @@ Bring orders to buyers near you yourself. Only buyers at the postal codes you ch
 
 ## Set it up
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/local-setup-still.webp" />
+<img src="/media/local-setup.webp" alt="A zone for Germany is added with a rate set to Local delivery, two postal code entries and two delivery times, and saved." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>A local delivery rate for part of Berlin. The pictures use example data.</figcaption>
+</figure>
+
 1. Go to **Settings → Shipping** and open the zone of your country, or add one.
 2. Under **Rates**, enter a name and a price, for example "We bring it" and 5.00.
 3. Change **Ship to an address** to **Local delivery**. More fields appear.
@@ -24,6 +32,14 @@ Bring orders to buyers near you yourself. Only buyers at the postal codes you ch
 
 ## What your buyers see
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/local-checkout-still.webp" />
+<img src="/media/local-checkout.webp" alt="At checkout a postal code is typed in, the local delivery rate appears and a delivery time is picked." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>The same rate at checkout. The pictures use example data.</figcaption>
+</figure>
+
 At checkout, the rate appears once the buyer has entered a postal code that you deliver to. If you offer times, they pick one from a list. A time that is full isn't on it.
 
 The delivery time is on the order page and in the emails.
@@ -31,6 +47,14 @@ The delivery time is on the order page and in the emails.
 Local delivery isn't offered for subscriptions.
 
 ## Deliver the orders
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/local-route-still.webp" />
+<img src="/media/local-route.webp" alt="Local deliveries lists the orders by day, the route is shown for printing, and an order goes out for delivery and is marked as delivered." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>From the list to the delivered order. The pictures use example data.</figcaption>
+</figure>
 
 1. Go to **Orders** and choose **Local deliveries**. You see what is not delivered yet, by day.
 2. Choose **Print route** for a page with the addresses, notes and items of that day, or **Packing slips** for one slip per order.

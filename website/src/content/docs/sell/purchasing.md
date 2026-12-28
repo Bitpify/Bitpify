@@ -16,6 +16,14 @@ You need the permissions **Products and stock** and **Cost per item**.
 
 ## Write a purchase order
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/purchase-order-still.webp" />
+<img src="/media/purchase-order.webp" alt="A purchase order is created for a supplier, two items are picked, their quantities and prices are typed in, and it is marked as ordered and emailed." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Ordering two items from a supplier. The pictures use example data.</figcaption>
+</figure>
+
 1. In **Purchase orders**, choose **Create purchase order** and pick the supplier.
 2. Under **Add items**, pick what you want and choose **Add items**. Or add everything that is low on stock with one button.
 3. Enter the **Quantity** and the **Price** of each item, and save the items. If you don't know a price, leave it empty.
@@ -25,6 +33,14 @@ You need the permissions **Products and stock** and **Cost per item**.
 The units now show as **Incoming** in **Inventory**. Buyers can't order them yet.
 
 ## Receive the goods
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/purchase-receive-still.webp" />
+<img src="/media/purchase-receive.webp" alt="Receive goods is opened on the order, sixty of one hundred units are entered for one item, and Inventory shows the units that are still incoming." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Only a part of one item came. The pictures use example data.</figcaption>
+</figure>
 
 1. Open the order and choose **Receive goods**.
 2. Enter how many units of each item arrived. Only count what you can sell.

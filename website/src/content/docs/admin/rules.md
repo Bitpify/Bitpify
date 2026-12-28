@@ -18,6 +18,14 @@ A rule acts on what happens from then on. It doesn't go through older orders.
 
 ## Get an email when an item runs low
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/rule-add-still.webp" />
+<img src="/media/rule-add.webp" alt="The example for a low item is picked, the number is set to ten and the rule is created." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>A rule that emails you when 10 or fewer are left. The pictures use example data.</figcaption>
+</figure>
+
 1. Choose **Email me when an item runs low**.
 2. Enter a number under **When this many are left**. With 5, the email comes when 5 or fewer are left. With 0, it comes when the item sells out.
 3. To watch some products only, pick them under **Products**.
