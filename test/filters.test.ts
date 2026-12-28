@@ -20,7 +20,7 @@ const run = (query: string, stock: Record<string, number | null> = {}) =>
 
 test("facets merge option names and values that differ only in capitals", () => {
   const f = facetsOf(list);
-  assert.deepEqual(f.options, [{ name: "Size", values: ["S", "M"] }, { name: "Colour", values: ["Red", "Blue"] }]);
+  assert.deepEqual(f.options, [{ name: "Size", label: "Size", values: ["S", "M"], labels: ["S", "M"] }, { name: "Colour", label: "Colour", values: ["Red", "Blue"], labels: ["Red", "Blue"] }]);
   assert.equal(f.price, true);
   assert.equal(facetsOf([plain("a", 100), plain("b", 100)]).price, false);
 });

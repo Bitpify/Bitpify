@@ -168,10 +168,10 @@ export function translateRoutes(entity: Target) {
           <div class="card"><p>The shop sells in one language. Turn another language on in <a href="/admin/theme/preferences#languages">Online store → Preferences → Languages</a> to translate.</p></div>
         ) : (
           <>
-            <nav class="tabs" aria-label="Languages" style="margin-bottom:12px">
+            <nav class="hstack" aria-label="Languages" style="margin-bottom:12px;flex-wrap:wrap">
               {others.map((l) => {
                 const n = filledCount(stored[l]);
-                return <a href={`${action}?lang=${l}`} aria-current={l === lang ? 'page' : undefined} class={l === lang ? 'btn btn-primary' : 'btn'} style="margin-right:6px">{LANGUAGES[l].name}{n ? ` (${n}/${boxes.length})` : ''}</a>;
+                return <a href={`${action}?lang=${l}`} aria-current={l === lang ? 'page' : undefined} class={l === lang ? 'btn btn-primary' : 'btn'}>{LANGUAGES[l].name}{n ? ` (${n}/${boxes.length})` : ''}</a>;
               })}
             </nav>
             <MachineForm c={c} action={action} lang={lang} todo={toFill(src, boxes, stored[lang]).map((b) => originalOf(src, b))} machine={boxes.filter((f) => stored[lang]?.[f.field]?.source === 'machine').length} used={used} />
