@@ -13,7 +13,7 @@ import { createOrderId, readAllStock, reserveOrder } from "../src/core/stock.ts"
 import { addLocation } from "../src/lib/locations.ts";
 import { purchaseOrderEmail } from "../src/lib/mail.ts";
 import { required } from "../src/lib/permissions.ts";
-import { addLines, archiveSupplier, closePurchase, createPurchase, deleteDraft, deleteSupplier, getPurchase, incoming, lastBought, linesOf, listPurchases, markOrdered, receiptsOf, receive, reopenPurchase, saveLines, savePurchase, saveSupplier, type Purchase, mayEmail, markEmailed } from "../src/lib/purchases.ts";
+import { addLines, archiveSupplier, claimEmail, closePurchase, createPurchase, deleteDraft, deleteSupplier, getPurchase, incoming, lastBought, linesOf, listPurchases, markOrdered, receiptsOf, receive, releaseEmail, reopenPurchase, saveLines, savePurchase, saveSupplier, type Purchase } from "../src/lib/purchases.ts";
 import { periodOf, report } from "../src/lib/reports.ts";
 import { DEFAULT_SETTINGS } from "../src/lib/settings.ts";
 import { applyMigrations } from "./sql.ts";
@@ -152,11 +152,13 @@ test("receiving an order that was changed meanwhile does nothing", async () => {
 
 test("one order is emailed once in ten minutes, and thirty in an hour", async () => {
   const a = await ordered([line("bar", 1, 1)]), b = await ordered([line("bar", 1, 1)]);
-  assert.ok(await mayEmail(db, a.id));
-  await markEmailed(db, a.id);
-  assert.deepEqual([await mayEmail(db, a.id), await mayEmail(db, a.id, Date.now() + 700_000), await mayEmail(db, b.id)], [false, true, true]);
-  for (let i = 0; i < 29; i++) await markEmailed(db, (await ordered([line("bar", 1, 1)])).id);
-  assert.deepEqual([await mayEmail(db, b.id), await mayEmail(db, b.id, Date.now() + 3_700_000)], [false, true]);
+  const t = Date.now();
+  assert.deepEqual((await Promise.all([claimEmail(db, a.id, t), claimEmail(db, a.id, t)])).sort(), [false, true], "two taps");
+  await releaseEmail(db, a.id, t, null);
+  assert.ok(await claimEmail(db, a.id, t), "one that failed can be sent again at once");
+  assert.deepEqual([await claimEmail(db, a.id, t + 1000), await claimEmail(db, a.id, t + 700_000)], [false, true]);
+  for (let i = 0; i < 29; i++) assert.ok(await claimEmail(db, (await ordered([line("bar", 1, 1)])).id, t + 700_000));
+  assert.deepEqual([await claimEmail(db, b.id, t + 700_000), await claimEmail(db, b.id, t + 4_400_000)], [false, true]);
   await db.prepare("UPDATE purchase_orders SET status = 'closed' WHERE status = 'ordered'").run();
 });
 

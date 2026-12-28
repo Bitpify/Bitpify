@@ -131,10 +131,15 @@ export async function saveLines(db: D1Database, id: number, edits: readonly Line
 /** draft → ordered. False when it is no draft, has no items or no exchange rate. */
 export const markOrdered = async (db: D1Database, id: number): Promise<boolean> => !!(await db.prepare(
   "UPDATE purchase_orders SET status = 'ordered', ordered_at = ?2 WHERE id = ?1 AND status = 'draft' AND rate IS NOT NULL AND EXISTS (SELECT 1 FROM purchase_lines WHERE po_id = ?1) RETURNING id").bind(id, Date.now()).first());
-export const markEmailed = (db: D1Database, id: number) => db.prepare('UPDATE purchase_orders SET emailed_at = ?2 WHERE id = ?1').bind(id, Date.now()).run();
-/** So the shop's mail sender can't be used to flood an address: one order once in 10 minutes, and 30 orders an hour. */
-export const mayEmail = async (db: D1Database, id: number, now = Date.now()): Promise<boolean> => !(await db.prepare(
-  'SELECT 1 WHERE EXISTS (SELECT 1 FROM purchase_orders WHERE id = ?1 AND emailed_at > ?2) OR (SELECT COUNT(*) FROM purchase_orders WHERE emailed_at > ?3) >= 30').bind(id, now - 600_000, now - 3_600_000).first());
+/**
+ * Takes the turn to email an order to its supplier, before it is sent: two taps send one. So the shop's mail sender can't be
+ * used to flood an address either: one order once in 10 minutes, and 30 orders an hour. False: not now.
+ */
+export const claimEmail = async (db: D1Database, id: number, now = Date.now()): Promise<boolean> => !!(await db.prepare(
+  `UPDATE purchase_orders SET emailed_at = ?2 WHERE id = ?1 AND (emailed_at IS NULL OR emailed_at <= ?3)
+     AND (SELECT COUNT(*) FROM purchase_orders WHERE emailed_at > ?4) < 30 RETURNING id`).bind(id, now, now - 600_000, now - 3_600_000).first());
+/** It could not be sent: the turn is given back. */
+export const releaseEmail = (db: D1Database, id: number, claimed: number, before: number | null) => db.prepare('UPDATE purchase_orders SET emailed_at = ?3 WHERE id = ?1 AND emailed_at = ?2').bind(id, claimed, before).run();
 /** Nothing more comes. An order that never got anything is cancelled instead. */
 export const closePurchase = async (db: D1Database, id: number): Promise<PurchaseStatus | null> => (await db.prepare(
   `UPDATE purchase_orders SET status = CASE WHEN EXISTS (SELECT 1 FROM purchase_receipts WHERE po_id = ?1) THEN 'closed' ELSE 'cancelled' END, closed_at = ?2 WHERE id = ?1 AND status = 'ordered' RETURNING status`,

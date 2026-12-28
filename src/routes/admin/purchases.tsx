@@ -16,7 +16,7 @@ import { fxQuery, fxRate, refreshFx, type FxRow } from '../../lib/fx';
 import { mailConfigured, purchaseOrderEmail, sendMail } from '../../lib/mail';
 import {
   addLines, archiveSupplier, closePurchase, createPurchase, deleteDraft, deleteSupplier, getPurchase, getSupplier, incoming, lastBought, linesOf, listPurchases, listSuppliers,
-  markEmailed, markOrdered, MAX_LINES, mayEmail, MAX_UNITS, receiptsOf, receive, reopenPurchase, saveLines, savePurchase, saveSupplier,
+  claimEmail, markOrdered, MAX_LINES, MAX_UNITS, receiptsOf, receive, releaseEmail, reopenPurchase, saveLines, savePurchase, saveSupplier,
   type LineEdit, type Purchase, type PurchaseDetails, type PurchaseLine, type Supplier, type SupplierInput,
 } from '../../lib/purchases';
 import { centsToInput, fmtDate, isEmail, money, parseMoney, str } from '../../lib/util';
@@ -391,10 +391,10 @@ const dayText = (day: string | null) => (day ? fmtDate(Date.parse(`${day}T12:00:
 async function mailIt(c: Context<AppEnv>, p: Purchase): Promise<string | null> {
   const s = await getSupplier(c.env.DB, p.supplier_id), lines = await linesOf(c.env.DB, p.id);
   if (!s?.email) return 'The supplier has no email address.';
-  if (!(await mayEmail(c.env.DB, p.id))) return 'it was sent a few minutes ago, or many orders were. Wait a little.';
+  const now = Date.now();
+  if (!(await claimEmail(c.env.DB, p.id, now))) return 'it was sent a few minutes ago, or many orders were. Wait a little.';
   const res = await sendMail(c.env, { to: s.email, ...purchaseOrderEmail(c.var.settings, { number: poNumber(p.id), lines: rowsFor(p, lines), total: totalFor(p, lines), message: p.message, deliverTo: p.deliver_to, expected: dayText(p.expected_on), reference: p.reference }) });
-  if (!res.ok) return res.error ?? 'It could not be sent.';
-  await markEmailed(c.env.DB, p.id);
+  if (!res.ok) { await releaseEmail(c.env.DB, p.id, now, p.emailed_at); return res.error ?? 'It could not be sent.'; }
   return null;
 }
 r.post('/:id{[0-9]+}/order', async (c) => {

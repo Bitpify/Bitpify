@@ -27,7 +27,7 @@ Everything you fill in has to be true. Without conditions, the rule is for every
 
 ## Then
 
-- **Email** the shop's alert addresses (*Settings → Notifications*), staff accounts, or both, with a text of your own. The email has the order number, total, number of items, country and a link. It has no buyer details.
+- **Email** the shop's alert addresses (*Settings → Notifications*), staff accounts, or both, with a text of your own. The email has the order number, total, number of items, country and a link. It has no buyer details. Someone you pick gets it whether or not they can open *Orders*: take them off the rule when that changes.
 - **Tag the order,** for filters and saved views in *Orders*.
 - **Tag the customer.** The tag is stored sealed with the customer's note. Counter sales without an email have no customer to tag.
 
