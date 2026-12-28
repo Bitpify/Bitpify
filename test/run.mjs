@@ -1705,6 +1705,15 @@ console.log('Purchase orders');
   sql(`UPDATE products SET cost_cents = 9900 WHERE slug = '${JAR}'`);
   ok(one(`SELECT cost_cents c FROM order_lines WHERE order_id = '${oid}'`).c === 1700, 'purchases: whatever it costs later');
 
+  // What items cost never reaches a buyer or a program: a cost no other number on these pages has.
+  await admin.post('/admin/products/new', { ...newProduct, name: 'Secret Tee', slug: 'secret-tee', price: '49.00', status: 'active' });
+  await admin.post('/admin/products/secret-tee/options', { name_0: 'Size', values_0: 'S, M' });
+  sql("UPDATE product_variants SET cost_cents = 73913 WHERE product_slug = 'secret-tee'"); sql("UPDATE products SET cost_cents = 73914, images = '[\"/img/one.webp\"]' WHERE slug = 'secret-tee'"); sql("UPDATE stock SET qty = 5 WHERE slug LIKE 'secret-tee%'");
+  const vk = one("SELECT slug s FROM stock WHERE slug LIKE 'secret-tee:%'").s, hadFeed = one("SELECT value v FROM cms_settings WHERE key = 'product_feed'")?.v ?? null, shows = [];
+  sql("INSERT INTO cms_settings (key, value) VALUES ('product_feed', '1') ON CONFLICT(key) DO UPDATE SET value = '1'");
+  for (const p of ['/shop/secret-tee', '/shop', '/search?q=secret', `/api/cms/cart-lines?keys=${encodeURIComponent(vk)}`, '/product-feed.xml', '/sitemap.xml']) { const x = await visitor.get(p); if (x.status !== 200 || !/secret-tee|Secret Tee/.test(x.text)) shows.push(`${p} ${x.status}`); if (/7391[34]|739[.,]1[34]/.test(x.text)) shows.push(`cost in ${p}`); }
+  ok(!shows.length, 'purchases: buyers never see what an item costs', shows.join(', '));
+  sql(hadFeed === null ? "DELETE FROM cms_settings WHERE key = 'product_feed'" : `UPDATE cms_settings SET value = '${hadFeed}' WHERE key = 'product_feed'`);
   // The next order starts from the last one.
   const next = (await admin.post(`${BASE}/new`, { supplier: sid })).loc, nid = next.split('/').pop();
   await admin.post(`${next}/add`, { items: [JAR] });

@@ -9,7 +9,8 @@ ALTER TABLE product_variants ADD COLUMN cost_cents INTEGER CHECK (cost_cents IS 
 -- sold before this migration, or without a known cost. Reports then use today's cost (src/lib/reports.ts).
 ALTER TABLE order_lines ADD COLUMN cost_cents INTEGER;
 
--- Written by triggers, so no way of paying an order can miss it. A bundle without a cost of its own costs what is in it.
+-- Written by triggers: every order is placed unpaid and becomes paid by a change of its status, whichever way it is paid
+-- (also at the counter). A bundle without a cost of its own costs what is in it.
 CREATE TRIGGER order_lines_cost_paid
 AFTER UPDATE OF status ON orders
 WHEN NEW.status = 'paid' AND OLD.status NOT IN ('paid', 'shipped')

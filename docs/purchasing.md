@@ -18,7 +18,7 @@ Receiving is one transaction. The units join the stock (at the location you pick
 ## What an item costs
 
 - **Per product, and per variant** where one differs. A variant without a cost of its own has the product's.
-- **What a purchased unit cost** is its price at the order's exchange rate, plus a share of *Freight and fees* and of *Customs and other costs*. The shares go by value, over all units ordered. Enter both before you receive the goods: what is entered later changes only goods that come after it.
+- **What a purchased unit cost** is its price at the order's exchange rate, plus a share of *Freight and fees* and of *Customs and other costs*. The shares go by value, over all units ordered. Enter both before you receive the goods. A cost, price, quantity or exchange rate that you change later counts only for goods that come after it.
 - **When goods arrive, the cost becomes the average** of the units you hold and those that came: 10 at €10.00 and 10 at €20.00 make €15.00. Units held are those at every location, and those set aside for orders that are not paid yet.
 - **No price on the line:** the units join the stock and the cost stays as it is.
 - **Exchange rate:** it starts at the European Central Bank's daily rate. Enter what your payment really cost. A currency without a daily rate needs yours before the order can be placed.
@@ -34,7 +34,7 @@ In the product CSV, `cost_per_item` is the product's cost and `variant_cost` a v
 
 ## Suppliers
 
-A name, a contact person, an email address, a phone number, an address, a note for staff and the currency you pay in. These are business contacts and are stored as they are, not sealed like buyer data. A supplier you ordered from is archived, not deleted.
+A name, a contact person, an email address, a phone number, an address, a note for staff and the currency you pay in. These are business contacts and are stored as they are, not sealed like buyer data. A supplier you ordered from is archived, not deleted. To forget a contact person, empty the fields: the orders keep only the supplier's name.
 
 ## Transfers
 
