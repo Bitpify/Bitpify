@@ -40,6 +40,8 @@ const re = (rx: RegExp, msg: string) => (v: string) => (rx.test(v) ? null : msg)
 
 const apiKey = re(/^[\x21-\x7e]{6,200}$/, 'That does not look right: paste it without spaces.');
 
+const portal = re(/^[^\s\u0000-\u001f][^\u0000-\u001f]{0,198}$/, 'Paste it as it is, without a space at the start.');
+
 function httpsUrl(v: string): string | null {
   let u: URL;
   try { u = new URL(v); } catch { return 'Enter a full https:// address.'; }
@@ -98,6 +100,15 @@ export const SECRET_GROUPS: SecretGroup[] = [
     fields: [
       { name: 'DHL_EXPRESS_USER', label: 'MyDHL API user name', hint: 'From your app for "DHL Express - MyDHL API" at developer.dhl.com. DHL sends the live one after its approval.', check: apiKey },
       { name: 'DHL_EXPRESS_PASSWORD', label: 'MyDHL API password', hint: 'Comes with the user name.', check: apiKey },
+    ],
+  },
+  {
+    id: 'dhl_paket', title: 'DHL Parcel Germany', about: 'Labels with a business customer account of DHL Paket in Germany. Set the carrier up under Shipping and delivery → Carriers. Tracking uses the DHL key below.',
+    fields: [
+      { name: 'DHL_PAKET_KEY', label: 'DHL Parcel Germany API key', hint: 'From your app for "Parcel DE Shipping (Post & Parcel Germany)" at developer.dhl.com. DHL approves the app for live labels.', check: apiKey },
+      { name: 'DHL_PAKET_SECRET', label: 'DHL Parcel Germany API secret', hint: 'Shown next to the API key.', check: apiKey },
+      { name: 'DHL_PAKET_USER', label: 'Business customer portal user', hint: 'Of the Post & DHL business customer portal (Geschäftskundenportal). Best a user made for this shop only. Not needed for test mode.', check: portal },
+      { name: 'DHL_PAKET_PASSWORD', label: 'Business customer portal password', hint: 'Of that user. When you change it at DHL, change it here too.', check: portal },
     ],
   },
   {

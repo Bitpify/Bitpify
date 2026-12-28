@@ -58,6 +58,10 @@ export interface Env {
   UPS_CLIENT_SECRET?: string;
   DHL_EXPRESS_USER?: string;
   DHL_EXPRESS_PASSWORD?: string;
+  DHL_PAKET_KEY?: string;
+  DHL_PAKET_SECRET?: string;
+  DHL_PAKET_USER?: string;
+  DHL_PAKET_PASSWORD?: string;
   FEDEX_CLIENT_ID?: string;
   FEDEX_CLIENT_SECRET?: string;
   NTFY_TOPIC_URL?: string;

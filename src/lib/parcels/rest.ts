@@ -100,7 +100,7 @@ export function fitLines(parts: string[], max: number, count: number): string[] 
 
 export interface Recipient { name: string; phone: string; email: string; lines: string[]; city: string; state: string; postalCode: string; country: string }
 /** The recipient as staff entered it, checked. */
-export function recipient(name: string, to: LabelTo, max: { line: number; lines: number; city: number; name: number }): Recipient {
+export function recipient(name: string, to: LabelTo, max: { line: number; lines: number; city: number; name: number; phoneOptional?: boolean }): Recipient {
   const t = (v: string | undefined) => (v ?? '').replace(/\s+/g, ' ').trim();
   const lines = fitLines([t(to.street), t(to.line2)], max.line, max.lines);
   const country = t(to.country), state = t(to.region).toUpperCase(), phone = t(to.phone);
@@ -108,7 +108,7 @@ export function recipient(name: string, to: LabelTo, max: { line: number; lines:
   if (!lines) throw new CarrierRefused(`${name} takes up to ${max.lines} address lines of ${max.line} characters. Shorten the address.`);
   if (t(to.name).length > max.name) throw new CarrierRefused(`${name} takes a name of up to ${max.name} characters. Shorten it.`);
   if (t(to.city).length > max.city) throw new CarrierRefused(`${name} takes a city of up to ${max.city} characters. Shorten it.`);
-  if (phone.replace(/\D/g, '').length < 6) throw new CarrierRefused(`${name} needs the recipient’s phone number.`);
+  if (phone.replace(/\D/g, '').length < 6 && !(max.phoneOptional && !phone)) throw new CarrierRefused(`${name} needs the recipient’s phone number.`);
   if (needsState(country) && !/^[A-Z]{2}$/.test(state)) throw new CarrierRefused('Enter the two-letter state or province code, like CA.');
   return { name: t(to.name), phone, email: t(to.email), lines, city: t(to.city), state: needsState(country) ? state : '', postalCode: t(to.postalCode), country };
 }

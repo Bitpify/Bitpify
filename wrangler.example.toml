@@ -87,6 +87,8 @@ PII_SEAL_PUBLIC_KEY = "REPLACE_ME"
 #   INPOST_TOKEN            – optional; InPost labels and prices (usually saved in Settings instead)
 #   UPS_CLIENT_ID, UPS_CLIENT_SECRET          – optional; UPS labels, prices and tracking (the same)
 #   DHL_EXPRESS_USER, DHL_EXPRESS_PASSWORD    – optional; DHL Express labels, prices and tracking (the same)
+#   DHL_PAKET_KEY, DHL_PAKET_SECRET,
+#   DHL_PAKET_USER, DHL_PAKET_PASSWORD        – optional; DHL Parcel Germany labels (the same)
 #   FEDEX_CLIENT_ID, FEDEX_CLIENT_SECRET      – optional; FedEx labels, prices and tracking (the same)
 #   GOOGLE_TRANSLATE_API_KEY – optional; machine translation drafts (usually saved in Settings instead)
 #   NTFY_TOPIC_URL, NTFY_TOKEN           – optional order pings

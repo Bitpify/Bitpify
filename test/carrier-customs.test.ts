@@ -64,7 +64,7 @@ test("missing data is named and nothing is made up; contents never outweigh the 
   assert.ok(!no.ok && /Item silver-bar-1oz”: its country of origin/.test(no.error) && !/HS code and/.test(no.error), JSON.stringify(no));
   await setProductCustoms(db as never, ITEM, "710692", "UA");
   const r = await buildCustoms(db as never, q());
-  assert.deepEqual(r, { ok: true, customs: { currency: "EUR", reason: "sale", dutiesBy: "buyer", lines: [{ description: `Item ${ITEM}`, quantity: 2, unitCents: 10000, weightG: 300, hsCode: "710692", origin: "UA", part: ITEM }] } });
+  assert.deepEqual(r, { ok: true, customs: { currency: "EUR", reason: "sale", dutiesBy: "buyer", postageCents: 0, lines: [{ description: `Item ${ITEM}`, quantity: 2, unitCents: 10000, weightG: 300, hsCode: "710692", origin: "UA", part: ITEM }] } });
   const typed = await buildCustoms(db as never, q({ input: { reason: "gift", dutiesBy: "shop", lines: { [ITEM]: { description: "Silver bar", unitCents: 4200 } } } }));
   assert.ok(typed.ok && typed.customs.lines[0].description === "Silver bar" && typed.customs.lines[0].unitCents === 4200);
   const free = await buildCustoms(db as never, q({ lines: [line(ITEM, 3, 0)] }));

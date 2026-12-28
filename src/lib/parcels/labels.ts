@@ -123,7 +123,8 @@ export async function buyLabel(ctx: CarrierCtx, s: Settings, n: NewLabel, wait: 
   }
   await saveAnswer(db, id, made);
   await addEvent(db, o.id, 'fulfillment', `${test ? 'Test label' : 'Label'} ${id} made with ${api.name}`, n.by);
-  return finishLabel(carrier, s, o.id, id, wait);
+  const done = await finishLabel(carrier, s, o.id, id, wait);
+  return made.note ? { ...done, message: `${done.message} ${api.name} says: ${made.note}` } : done;
 }
 
 /** Keeps what the carrier answered. A label that staff closed meanwhile stays closed, but its id at the carrier is kept. */

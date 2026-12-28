@@ -994,7 +994,7 @@ console.log('Integration keys in Settings');
   const BOT = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw0';
   const page0 = (await admin.get('/admin/settings/notifications')).text;
   ok(page0.includes('Telegram alerts') && page0.includes('name="TELEGRAM_BOT_TOKEN"') && page0.includes('type="password"'), 'the owner sees the key inputs, as secret fields');
-  ok(page0.includes('Email</h3>') && page0.includes('Order alerts</h3>') && page0.includes('Parcel tracking</h3>'), 'keys are grouped in three categories: Email, Order alerts, Parcel tracking');
+  ok(page0.includes('Email</h3>') && page0.includes('Order alerts</h3>') && page0.includes('Parcel tracking and labels</h3>'), 'keys are grouped in three categories: Email, Order alerts, Parcel tracking');
   ok((page0.match(/name="current"/g) ?? []).length === 2 && page0.includes('Confirm with your password') && page0.includes('confirm-box'), 'one password confirmation covers every key (plus the sender form), in a highlighted box');
   sql('UPDATE cms_sessions SET confirmed_at = NULL'); // outside the 10-minute window
   r = await admin.post('/admin/settings/integrations/telegram', { TELEGRAM_BOT_TOKEN: BOT, TELEGRAM_CHAT_ID: '-1007654321098' });
@@ -1904,6 +1904,32 @@ console.log('Rules');
   ok(one(`SELECT enabled e FROM auto_rules WHERE id = ${id}`).e === 0 && one('SELECT COUNT(*) n FROM auto_rules').n === 1, 'rules: turned off, deleted');
   ok((await new Browser().get(HOME)).loc?.startsWith('/admin/login'), 'rules: for the owner only');
   await admin.post(`${HOME}/${id}/delete`, {}); sql(`UPDATE products SET status = 'archived' WHERE slug = '${JAR}'`);
+}
+
+console.log('DHL Parcel Germany');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const HERE = '/admin/settings/shipping/carriers', keep = one("SELECT value v FROM cms_settings WHERE key = 'carrier_settings'")?.v ?? null, JAR = 'dhl-jar';
+  await admin.post('/admin/products/new', { ...newProduct, name: 'DHL Jar', slug: JAR, price: '20.00', status: 'active' });
+  sql(`UPDATE stock SET qty = 9 WHERE slug = '${JAR}'`);
+  const f = { item_weight: '500', length: '20', width: '15', height: '8', from_company: 'Example Shop', from_name: 'Sam Sender', from_phone: '+49301234567', from_line1: 'Beispielweg 1', from_city: 'Bonn', from_post: '53113', from_country: 'DE', dhl_paket_enabled: '1', dhl_paket_test: '1', dhl_paket_format: 'a4' };
+  await admin.post(HERE, f);
+  const saved = () => JSON.parse(one("SELECT value v FROM cms_settings WHERE key = 'carrier_settings'")?.v || '{}').dhlPaket;
+  ok(!saved()?.enabled && (await admin.get(HERE)).text.includes('DHL Parcel Germany API key and secret is missing'), 'dhl parcel: first its keys');
+  ok((await admin.get('/admin/settings/notifications')).text.includes('name="DHL_PAKET_KEY"'), 'dhl parcel: its keys can be typed on the notifications page');
+  await admin.post('/admin/settings/integrations/dhl_paket', { DHL_PAKET_KEY: 'example-key-123', DHL_PAKET_SECRET: 'example-secret-123', current: 'correct horse battery' });
+  await admin.post(HERE, { ...f, from_country: 'FR' });
+  ok(!saved()?.enabled, 'dhl parcel: only from an address in Germany');
+  await admin.post(HERE, f);
+  ok(saved()?.enabled && saved().test && saved().format === 'a4' && saved().part === '01', 'dhl parcel: set up for test mode without a portal user', JSON.stringify(saved()));
+  const id = JSON.parse((await checkout(shopOrder({ lines: [{ slug: JAR, qty: 1 }], buyer: { ...shopOrder().buyer, email: 'station@example.com', address: 'Packstation 118, 1234567' } }))).text).orderId;
+  await admin.post(`/admin/orders/${id}/mark-paid`, {});
+  ok((await admin.get(`/admin/orders/${id}`)).text.includes(`/admin/orders/${id}/labels/new?with=dhl_paket`), 'dhl parcel: offered on the order');
+  r = await admin.get(`/admin/orders/${id}/labels/new?with=dhl_paket`);
+  ok(r.text.includes('value="Packstation 118"') && r.text.includes('value="Postnummer 1234567"') && r.text.includes('Test mode') && r.text.includes('DHL Kleinpaket') && !/name="phone"[^>]*required/.test(r.text) && /name="email"[^>]*value=""/.test(r.text), 'dhl parcel: the Packstation is filled in, the email is not', r.text.match(/id="street"[^>]*/)?.[0]);
+  cspCheck('DHL label form');
+  sql(keep === null ? "DELETE FROM cms_settings WHERE key = 'carrier_settings'" : `UPDATE cms_settings SET value = '${keep.replaceAll("'", "''")}' WHERE key = 'carrier_settings'`);
+  sql("DELETE FROM integration_secrets WHERE name LIKE 'DHL_PAKET%'"); sql(`UPDATE products SET status = 'archived' WHERE slug = '${JAR}'`);
 }
 
 console.log('A market with its own address');
