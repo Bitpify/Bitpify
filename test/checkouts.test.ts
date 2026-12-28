@@ -13,7 +13,7 @@ test('a saved checkout keeps only well-formed lines', () => {
     { slug: 'Bad Slug', qty: 1 },
     { slug: 'x', qty: 0 },
     { slug: 'y', qty: 1.5 },
-    { slug: 'z', qty: 1000 },
+    { slug: 'z', qty: 10_001 },
     { slug: 'w', qty: 1, plan: -1 },
     null, 'text',
   ]), [
