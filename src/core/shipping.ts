@@ -120,7 +120,8 @@ export function quoteShipping(zones: Zone[], country: string, subtotalCents: num
   const own = rates.length ? [] : zone.rates.filter((r) => r.local && fits(r, subtotalCents, weightG)).map((r) => r.localState);
   if (own.includes('ask')) return { ok: false, code, zone, error: LOCAL_ASK };
   if (own.includes('full')) return { ok: false, code, zone, error: LOCAL_FULL };
-  if (own.includes('far')) return { ok: false, code, zone, error: LOCAL_FAR };
+  // With other rates in the zone, it is the order that fits none of them.
+  if (own.includes('far') && zone.rates.every((r) => r.local)) return { ok: false, code, zone, error: LOCAL_FAR };
   if (!rates.length) return { ok: false, code, error: `No shipping option fits this order for ${label}. Email us and we’ll quote it.` };
   return { ok: true, code, zone, rates: rates.map((r) => ({ id: r.id, name: r.name, priceCents: freeShipping ? 0 : r.priceCents, kind: r.kind, area: r.area, ...(r.live ? { live: true as const } : {}), ...(Array.isArray(r.localState) ? { local: r.localState } : {}) })) };
 }

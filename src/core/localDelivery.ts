@@ -110,7 +110,7 @@ export function openTimes(r: Pick<LocalRule, 'windows' | 'noticeHours' | 'daysAh
 export function parseTime(v: unknown): DeliveryTime | null | 'bad' {
   if (v == null) return null;
   const t = v as Record<string, unknown>;
-  return typeof t === 'object' && typeof t.on === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.on) && !Number.isNaN(noon(t.on)) && [t.from, t.to].every((x) => typeof x === 'string' && /^\d{2}:\d{2}$/.test(x))
+  return typeof t === 'object' && typeof t.on === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.on) && !Number.isNaN(noon(t.on)) && [t.from, t.to].every((x) => typeof x === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$|^24:00$/.test(x))
     ? { on: t.on, from: t.from as string, to: t.to as string } : 'bad';
 }
 export const sameTime = (a: DeliveryTime, b: DeliveryTime) => a.on === b.on && a.from === b.from && a.to === b.to;

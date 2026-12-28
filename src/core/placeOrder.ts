@@ -828,7 +828,9 @@ async function takeOrder(input: PlaceOrderInput, parsed: ParsedOrder, db: import
     }
     // The last place of that time went to someone else.
     if (error instanceof StockError && error.code === "delivery_time") {
-      return json(409, { error: "delivery_changed" });
+      const now = await withLocalRates(db, savedZones, { country: parsed.buyerCountry, postalCode: parsed.buyerPostalCode ?? "" });
+      const state = now.flatMap((z) => z.rates).find((r) => r.id === rate?.id)?.localState;
+      return json(409, { error: "delivery_changed", times: Array.isArray(state) ? state : [] });
     }
     if (error instanceof StockError && error.code === "duty") {
       return json(409, { error: "duty_changed" });

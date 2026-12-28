@@ -47,7 +47,7 @@ test("open times: with the notice, not too far ahead, not on closed days, and on
   assert.deepEqual(at(), ["2027-01-02 10:00", "2027-01-04 17:00", "2027-01-05 17:00"], "today is 2 hours away");
   assert.deepEqual(at({ noticeHours: 2, closed: [] })[0], "2026-12-31 17:00");
   assert.deepEqual(at({}, new Map([["2027-01-04 17:00-20:00", 2], ["2027-01-05 17:00-20:00", 1]])), ["2027-01-02 10:00", "2027-01-05 17:00"]);
-  assert.deepEqual([parseTime(null), parseTime({ on: "2027-13-99", from: "10:00", to: "11:00" }), parseTime("x"), parseTime({ on: "2027-01-02", from: "10:00", to: "12:00" })], [null, "bad", "bad", { on: "2027-01-02", from: "10:00", to: "12:00" }]);
+  assert.deepEqual([parseTime(null), parseTime({ on: "2027-13-99", from: "10:00", to: "11:00" }), parseTime("x"), parseTime({ on: "2027-01-02", from: "99:99", to: "12:60" }), parseTime({ on: "2027-01-02", from: "10:00", to: "12:00" })], [null, "bad", "bad", "bad", { on: "2027-01-02", from: "10:00", to: "12:00" }]);
   assert.equal(timeText({ local_delivery: "2027-01-02 10:00-12:00" }, "de"), "Samstag, 2. Januar, 10:00–12:00");
 });
 
@@ -87,7 +87,9 @@ test("only buyers at these postal codes are offered it; everyone else sees the o
   assert.deepEqual([far.rates.map((r) => r.name), none.rates.map((r) => r.name)], [["Parcel"], ["Parcel"]]);
   assert.deepEqual((quoteShipping(await loadZones(db), "Germany", 5000) as any).rates.map((r: any) => r.name), ["Parcel"], "code that doesn't ask never gets it");
   await db.prepare("UPDATE shipping_rates SET min_subtotal_cents = 999999 WHERE id = ?1").bind(POST).run();
-  assert.deepEqual([(await quote("") as any).error, (await quote("80331") as any).error], [LOCAL_ASK, LOCAL_FAR]);
+  assert.equal((await quote("") as any).error, LOCAL_ASK);
+  assert.match((await quote("80331") as any).error, /No shipping option fits this order/, "the parcel exists, but not for this order");
+  assert.equal((quoteShipping(await withLocalRates(db, (await loadZones(db)).map((z) => ({ ...z, rates: z.rates.filter((r) => r.local) })), { country: "Germany", postalCode: "80331" }), "Germany", 5000) as any).error, LOCAL_FAR);
   await db.prepare("UPDATE shipping_rates SET min_subtotal_cents = NULL WHERE id = ?1").bind(POST).run();
 });
 
@@ -102,6 +104,7 @@ test("checkout: a time is needed, has to be open, and holds as many orders as it
   // Three at once for the last place.
   const rest = await Promise.all([buy(at), buy(at), buy(at)]);
   assert.deepEqual(rest.map((x) => x.status).sort(), [201, 409, 409]);
+  for (const x of rest.filter((x) => x.status === 409)) assert.ok(x.body.error === "delivery_changed" && x.body.times.length > 0 && !x.body.times.some((y: any) => y.on === t.on), "with the times left");
   assert.equal((await takenTimes(db, LOCAL, t.on)).get(`${t.on} 00:01-24:00`), 2);
   assert.ok(!((await quote("10115")) as any).rates[0].local.some((x: any) => x.on === t.on));
   // A cancelled order gives its place back; staff may still put a third order there.
