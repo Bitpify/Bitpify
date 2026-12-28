@@ -54,6 +54,21 @@ A shop can have up to 20 locations. At least one active location must sell onlin
 2. Pick the item, where it moves **From** and **To**, and the number of **Units**.
 3. Choose **Move units**. All of the units move, or none if the first location doesn't hold that many.
 
+## Send units that travel
+
+If the units take time to arrive, use a transfer. Buyers can't order them while they are on the way, and you tick them off when they arrive.
+
+1. On **Inventory**, choose **Transfers**, then **Create transfer**.
+2. Pick where the units go **From** and **To**, and choose **Create draft**.
+3. Add the items and enter how many **Units** of each. Save the items.
+4. Under **Details**, enter the **Tracking** number and the day you expect them, if you want.
+5. Choose **Mark as sent**. The units leave the first location. **Inventory** counts them under **In transfer**.
+6. When they arrive, open the transfer and choose **Receive units**. Enter what really came.
+
+If only a part came, receive the rest later. If the rest isn't arriving, choose **Back to** the first location, or **They are lost** to write them off.
+
+**Packing list** prints what is in the parcel.
+
 ## Where an order ships from
 
 - Buyers can order what active locations that sell online hold.

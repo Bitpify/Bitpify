@@ -93,7 +93,7 @@ Set a product's status to **Scheduled** and pick when it *goes live*, in the sho
 
 ## Stock in several locations
 
-A shop has one count per item until you add a location under *Settings → Locations*. The first one takes over all the stock you have. *Admin → Inventory* then shows a count per location and moves units between them.
+A shop has one count per item until you add a location under *Settings → Locations*. The first one takes over all the stock you have. *Admin → Inventory* then shows a count per location and moves units between them, at once or as a [transfer](purchasing.md#transfers) that you can follow.
 
 - **What can be ordered:** the stock at active locations that sell online. A location that is off, or does not sell online, keeps its count, but buyers can't order it. At least one active location must sell online.
 - **Where it ships:** a location ships everywhere, or only to the countries you pick. Checkout refuses a line when no location that ships to the buyer's country has enough of it, also if there is stock elsewhere. The product page shows the count for all countries together. Pickup orders and digital items may use any location that sells online: the shop does not match a pickup rate to a location.

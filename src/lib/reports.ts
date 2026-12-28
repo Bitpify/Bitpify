@@ -242,17 +242,17 @@ async function buyersReport(db: D1Database, p: Period, off: number): Promise<Tab
   };
 }
 
-/** What is in stock now (at every location, also those that don't sell online), and how long it lasts at the rate it sold during the period. */
+/** What is in stock now (at every location, also those that don't sell online, and on the way between them), and how long it lasts at the rate it sold during the period. */
 async function stockReport(db: D1Database, p: Period, off: number, cost: boolean, perBtc: number | null): Promise<Table> {
   const [items, sold] = await Promise.all([
     all<{ key: string; name: string; variant: string; sku: string; price: number; unit: string; cost: number | null; units: number }>(db,
-      `SELECT i.*, COALESCE((SELECT SUM(l.qty) FROM stock_levels l WHERE l.slug = i.key), s.qty, 0) AS units FROM (
+      `SELECT i.*, COALESCE((SELECT SUM(l.qty) FROM stock_levels l WHERE l.slug = i.key), s.qty, 0) + COALESCE(w.units, 0) AS units FROM (
          SELECT p.slug AS key, p.name, '' AS variant, '' AS sku, p.price_cents AS price, p.price_unit AS unit, p.cost_cents AS cost
            FROM products p WHERE p.options = '[]' AND p.status <> 'archived' AND p.gift_card = 0 AND p.slug NOT IN (SELECT bundle_slug FROM bundle_items)
          UNION ALL
          SELECT p.slug || ':' || v.id, p.name, v.option1 || COALESCE(' / ' || v.option2, '') || COALESCE(' / ' || v.option3, ''), v.sku, v.price_cents, p.price_unit, COALESCE(v.cost_cents, p.cost_cents)
            FROM products p JOIN product_variants v ON v.product_slug = p.slug WHERE p.options <> '[]' AND p.status <> 'archived' AND p.gift_card = 0
-       ) i LEFT JOIN stock s ON s.slug = i.key`),
+       ) i LEFT JOIN stock s ON s.slug = i.key LEFT JOIN units_moving w ON w.slug = i.key`),
     // Units that left stock, bundle contents included (the order_line_stock view, written out so the period is read first).
     all<{ slug: string; units: number }>(db, `WITH s AS MATERIALIZED (SELECT o.id ${PAID})
       SELECT slug, SUM(units) AS units FROM (

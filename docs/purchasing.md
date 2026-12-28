@@ -1,6 +1,6 @@
-# Buying stock
+# Buying and moving stock
 
-Suppliers, purchase orders and what arrived, and what each item costs you. *Products → Purchase orders*. It needs the permissions *Products and stock* and *Cost per item*. Code: `src/core/purchasing.ts` (arithmetic), `src/lib/purchases.ts` (database), `src/routes/admin/purchases.tsx`; migrations `0091` and `0092`. Tests: `test/purchases.test.ts` and *Purchase orders* in `test/run.mjs`.
+Suppliers, purchase orders and what arrived, what each item costs you, and [transfers](#transfers) between your locations. *Products → Purchase orders*. It needs the permissions *Products and stock* and *Cost per item*. Code: `src/core/purchasing.ts` (arithmetic), `src/lib/purchases.ts` (database), `src/routes/admin/purchases.tsx`; migrations `0091` and `0092`. Tests: `test/purchases.test.ts` and *Purchase orders* in `test/run.mjs`.
 
 ## A purchase order
 
@@ -35,3 +35,16 @@ In the product CSV, `cost_per_item` is the product's cost and `variant_cost` a v
 ## Suppliers
 
 A name, a contact person, an email address, a phone number, an address, a note for staff and the currency you pay in. These are business contacts and are stored as they are, not sealed like buyer data. A supplier you ordered from is archived, not deleted.
+
+## Transfers
+
+For a shop with [several locations](selling.md#stock-in-several-locations): *Inventory → Transfers*. Units that travel are at neither place. Needs the permission *Products and stock*. Code: `src/lib/transfers.ts`, `src/routes/admin/transfers.tsx`, migration `0093`. Tests: `test/transfers.test.ts` and *Transfers between locations* in `test/run.mjs`.
+
+1. **Draft:** pick the two locations, then the items and how many. The stock doesn't change yet.
+2. **Sent:** all units leave the first location, or none when it doesn't hold enough of one item. Buyers can't order them while they are on the way. *Inventory* counts them under *In transfer*, and the stock report and the average cost still include them.
+3. **Received,** at once or in parts. They join the second location, and waiting [backorders](selling.md#backorders) get theirs first. More than was sent can't arrive.
+4. **The rest** goes back to where it came from, or is written off as lost.
+
+A packing list can be printed. Each step and the units it moves are written together, so units are never counted twice or lost in between. A form that is sent twice counts once.
+
+To correct a count, or for places next to each other, *Move units between locations* on the inventory page still moves them at once.

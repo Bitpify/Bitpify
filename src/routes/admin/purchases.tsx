@@ -35,9 +35,9 @@ const knownCurrency = (x: string) => /^[A-Z]{3}$/.test(x) && (!CURRENCIES.length
 const back = (c: Context<AppEnv>, to: string, tone: 'ok' | 'err', msg: string) => { flash(c, tone, msg); return c.redirect(to, 303); };
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** What the shop can buy: things it keeps stock of. A bundle is made of its items; downloads and gift cards don't arrive. */
+/** What the shop can buy, or move between locations: things it keeps stock of. A bundle is made of its items; downloads and gift cards don't arrive. */
 type Item = { slug: string; title: string; sku: string };
-const itemsOf = (products: readonly Product[]): Item[] => products
+export const stockItems = (products: readonly Product[]): Item[] => products
   .filter((p) => p.status !== 'archived' && !p.bundle && p.kind === 'physical' && !p.giftCard)
   .flatMap((p) => purchaseKeys(p).map((slug) => { const v = p.variants.find((x) => x.key === slug); return { slug, title: v ? `${p.name} — ${v.title}` : p.name, sku: v?.sku ?? '' }; }));
 
@@ -217,7 +217,7 @@ r.get('/:id{[0-9]+}', async (c) => {
   const p = await load(c), db = c.env.DB;
   if (!p) return c.notFound();
   const [lines, receipts, locations, products, supplier, stock] = await Promise.all([linesOf(db, p.id), receiptsOf(db, p.id), loadLocations(db), loadProducts(db), getSupplier(db, p.supplier_id), readAllStock(db)]);
-  const open = p.status === 'draft' || p.status === 'ordered', on = new Set(lines.map((l) => l.slug)), all = itemsOf(products), known = new Set(all.map((x) => x.slug));
+  const open = p.status === 'draft' || p.status === 'ordered', on = new Set(lines.map((l) => l.slug)), all = stockItems(products), known = new Set(all.map((x) => x.slug));
   const landed = p.rate === null ? new Map<string, number | null>() : landedCosts(lines.map((l) => ({ slug: l.slug, qty: l.qty, unitCents: l.unit_cents })), { rate: p.rate, freightCents: p.freight_cents, otherCents: p.other_cents });
   const goods = lines.reduce((n, l) => n + l.qty * (l.unit_cents ?? 0), 0), sums = { qty: lines.reduce((n, l) => n + l.qty, 0), received: lines.reduce((n, l) => n + Math.min(l.received, l.qty), 0) };
   const foreign = p.currency !== CURRENCY, noRate = p.rate === null, left = all.filter((x) => !on.has(x.slug)), low = left.filter((x) => (stock[x.slug] ?? 0) <= c.var.settings.low_stock_threshold);
@@ -351,7 +351,7 @@ r.post('/:id{[0-9]+}/add', async (c) => {
   const b = await c.req.parseBody({ all: true }), wanted = new Set((Array.isArray(b.items) ? b.items : b.items === undefined ? [] : [b.items]).map(String));
   const [products, before, stock, lines, coming] = await Promise.all([loadProducts(db), lastBought(db, p.supplier_id, p.currency), readAllStock(db), linesOf(db, p.id), incoming(db)]);
   const on = new Set(lines.map((l) => l.slug)), limit = c.var.settings.low_stock_threshold;
-  const items = itemsOf(products).filter((x) => !on.has(x.slug) && (b.low ? (stock[x.slug] ?? 0) <= limit : wanted.has(x.slug)));
+  const items = stockItems(products).filter((x) => !on.has(x.slug) && (b.low ? (stock[x.slug] ?? 0) <= limit : wanted.has(x.slug)));
   if (!items.length) return back(c, `${BASE}/${p.id}`, 'err', 'Pick at least one item.');
   const added = await addLines(db, p.id, items.map((x) => {
     const old = before.get(x.slug);

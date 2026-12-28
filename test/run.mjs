@@ -1719,6 +1719,42 @@ console.log('Purchase orders');
   ok((await new Browser().get(BASE)).loc?.startsWith('/admin/login'), 'purchases: for staff only');
 }
 
+console.log('Transfers between locations');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const BASE = '/admin/transfers', JAR = 'moved-jar', at = (name) => one(`SELECT COALESCE((SELECT v.qty FROM stock_levels v JOIN stock_locations l ON l.id = v.location_id WHERE v.slug = '${JAR}' AND l.name = '${name}'), 0) q`).q;
+  await admin.post('/admin/products/new', { ...newProduct, name: 'Moved Jar', slug: JAR, price: '49.00', status: 'active' });
+  sql(`UPDATE stock SET qty = 20 WHERE slug = '${JAR}'`);
+  ok((await admin.get(BASE)).text.includes('Transfers need two locations') && (await admin.get(`${BASE}/new`)).loc === '/admin/settings/locations', 'transfers: they need two locations');
+  for (const name of ['Warehouse', 'Stall']) await admin.post('/admin/settings/locations/new', { name, scope: 'rest', active: '1', ...(name === 'Warehouse' ? { online: '1' } : {}) });
+  const [w, st] = sql('SELECT id FROM stock_locations ORDER BY id').map((x) => String(x.id));
+  ok((await admin.get('/admin/stock')).text.includes('href="/admin/transfers"') && at('Warehouse') === 20, 'transfers: reached from the inventory');
+  ok((await admin.post(`${BASE}/new`, { from: w, to: w })).loc === `${BASE}/new`, 'transfers: not to itself');
+  const t = (await admin.post(`${BASE}/new`, { from: w, to: st })).loc, S = () => one(`SELECT status s FROM stock_transfers WHERE id = ${t.split('/').pop()}`).s;
+  await admin.post(`${t}/add`, { items: [JAR] });
+  await admin.post(`${t}/lines`, { [`qty_${JAR}`]: '50' });
+  r = await admin.get(t);
+  ok(r.text.includes('Too few') && /<button[^>]*disabled[^>]*>Mark as sent/.test(r.text), 'transfers: it says when there are too few');
+  await admin.post(`${t}/send`, {});
+  ok(S() === 'draft' && at('Warehouse') === 20, 'transfers: and nothing leaves');
+  await admin.post(`${t}/lines`, { [`qty_${JAR}`]: '12' });
+  await admin.post(t, { tracking: 'TRACK-9', expected: '2020-01-01', note: 'Handle with care' });
+  await admin.post(`${t}/send`, {});
+  ok(S() === 'sent' && at('Warehouse') === 8 && qty(JAR) === 8 && (await visitor.get(`/shop/${JAR}`)).text.includes('8 '), 'transfers: sent, they left');
+  ok((await admin.get('/admin/stock')).text.includes('In transfer') && (await admin.get(`${BASE}?tab=sent`)).text.includes('Late'), 'transfers: the inventory shows them, and one that is late');
+  r = await admin.get(`${t}/print`);
+  ok(r.text.includes('TRACK-9') && r.text.includes('Handle with care') && r.text.includes('Moved Jar'), 'transfers: a packing list');
+  const token = (await admin.get(`${t}/receive`)).text.match(/name="token" value="([^"]+)"/)[1];
+  await admin.post(`${t}/receive`, { token, [`got_${JAR}`]: '7' });
+  await admin.post(`${t}/receive`, { token, [`got_${JAR}`]: '7' });
+  ok(at('Stall') === 7 && (await admin.get(t)).text.includes('Partly received'), 'transfers: received in part, once');
+  await admin.post(`${t}/back`, {});
+  ok(at('Warehouse') === 13 && S() === 'cancelled' && (await admin.get(t)).text.includes('5 went back'), 'transfers: the rest went back');
+  ok((await new Browser().get(BASE)).loc?.startsWith('/admin/login'), 'transfers: for staff only');
+  // The other sections test a shop with one count per item.
+  for (const table of ['stock_transfer_receipts', 'stock_transfer_lines', 'stock_transfers', 'stock_levels', 'stock_locations']) sql(`DELETE FROM ${table}`);
+}
+
 console.log('A market with its own address');
 {
   sql('DELETE FROM cms_login_attempts');
@@ -3175,7 +3211,7 @@ ok(r.status === 404 && r.text.includes('Page not found') && r.text.includes('cla
 
 console.log('Pages render');
 for (const p of ['/admin', '/admin/theme', '/admin/theme/editor', '/admin/collections', '/admin/collections/new', '/admin/pages', '/admin/pages/new', '/admin/pages/about-us', '/admin/blog', '/admin/blog/new', '/admin/blog/blogs', '/admin/blog/posts/1', '/admin/settings/policies', '/blogs/news', '/admin/discounts', '/admin/redirects', '/admin/discounts/new?type=products', '/admin/discounts/new?type=bxgy', '/admin/discounts/new?type=shipping', '/admin/collections/staff-picks', '/admin/products', '/admin/products/new', '/admin/products/silver-bar-1oz', '/admin/orders', '/admin/orders?tab=to_ship', '/admin/orders/new', `/admin/orders/${A}`, `/admin/orders/${A}/address`, `/admin/orders/${C}`,
-  '/admin/stock', '/admin/purchases', '/admin/purchases/1', '/admin/purchases/suppliers', '/admin/purchases/suppliers/1', '/admin/subscriptions', '/admin/customers', '/admin/customers/segments', '/admin/customers/segments/new', `/admin/customers/segments/${segKeep}`, '/admin/newsletter', '/admin/newsletter?tab=automations', '/admin/newsletter/campaigns/new', '/admin/newsletter/automations/welcome', '/admin/newsletter/automations/winback', '/admin/newsletter?tab=subscribers', `/admin/newsletter/campaigns/${camp.id}`,
+  '/admin/stock', '/admin/purchases', '/admin/purchases/1', '/admin/purchases/suppliers', '/admin/purchases/suppliers/1', '/admin/transfers', '/admin/subscriptions', '/admin/customers', '/admin/customers/segments', '/admin/customers/segments/new', `/admin/customers/segments/${segKeep}`, '/admin/newsletter', '/admin/newsletter?tab=automations', '/admin/newsletter/campaigns/new', '/admin/newsletter/automations/welcome', '/admin/newsletter/automations/winback', '/admin/newsletter?tab=subscribers', `/admin/newsletter/campaigns/${camp.id}`,
   '/admin/settings', '/admin/settings/privacy', '/admin/settings/general', '/admin/settings/shipping', '/admin/settings/shipping/new', '/admin/settings/taxes', '/admin/analytics', '/admin/settings/checkout', '/admin/settings/notifications', '/admin/settings/staff',
   '/admin/search?q=Ivan', '/admin/orders/export.csv', '/admin/customers/export.csv']) {
   const x = await admin.get(p);
