@@ -60,7 +60,7 @@ Lists take `limit` (1 to 100, default 50). Products and inventory return `next_a
 | `GET /products/{slug}` | `products:read` |
 | `PATCH /products/{slug}` | `products:write` |
 
-A product has `slug`, `name`, `status`, `publish_at` (when a scheduled draft goes on sale, or `null`), `preorder_note` and `deposit_percent` (read-only; `null` for none), `min_quantity`, `case_size` and `max_quantity` (how many a buyer can order at once; `max_quantity` is `null` for the shop's own limit), `kind` (`physical`, `digital`, `gift_card`), `description` (Markdown), `price_unit`, `currency`, `price_cents`, `compare_at_price_cents`, `pay_what_you_want`, `barcode`, `vendor`, `product_type`, `tags`, `options`, `addons` (read only: `id`, `kind`, `name`, `required`, `price` or `choices`, in the product's price unit), `variants` (`id`, `key`, `title`, `sku`, `barcode`, prices), `custom_fields` and `updated_at`. A product priced in BTC has `price_sats` and `compare_at_price_sats` instead. Cost per item is never included.
+A product has `slug`, `name`, `status`, `publish_at` (when a scheduled draft goes on sale, or `null`), `preorder_note` and `deposit_percent` (read-only; `null` for none), `min_quantity`, `case_size` and `max_quantity` (how many a buyer can order at once; `max_quantity` is `null` for the shop's own limit), `company_only` (only [companies with it in their catalog](business.md#catalogs) see it), `kind` (`physical`, `digital`, `gift_card`), `description` (Markdown), `price_unit`, `currency`, `price_cents`, `compare_at_price_cents`, `pay_what_you_want`, `barcode`, `vendor`, `product_type`, `tags`, `options`, `addons` (read only: `id`, `kind`, `name`, `required`, `price` or `choices`, in the product's price unit), `variants` (`id`, `key`, `title`, `sku`, `barcode`, prices), `custom_fields` and `updated_at`. A product priced in BTC has `price_sats` and `compare_at_price_sats` instead. Cost per item is never included.
 
 `PATCH` takes any of these and leaves the rest:
 
@@ -79,7 +79,7 @@ A product has `slug`, `name`, `status`, `publish_at` (when a scheduled draft goe
 
 - Prices are from 1 to 100000000; `compare_at_price_cents` is higher than the price, or `null`. A product with variants is priced under `variants`.
 - `publish_at` schedules a draft: a future time with its offset, like `"2027-03-31T09:00:00Z"`, sent with `"status": "draft"` unless the product already is one; `null` removes it. Any other status drops it.
-- `min_quantity`, `case_size` and `max_quantity` follow the [quantity rules](selling.md#quantity-rules) of the admin; `null` puts one back to its default.
+- `min_quantity`, `case_size` and `max_quantity` follow the [quantity rules](selling.md#quantity-rules) of the admin; `null` puts one back to its default. `company_only` is `true` or `false`.
 - A [custom field](selling.md#custom-fields) is checked as in the admin; `null` or `""` clears it.
 - With `if_updated_at`, the change is made only if the product has not changed since you read it (else 409).
 - An unknown field is refused, so a typing mistake does not pass silently. One wrong value refuses the whole request.

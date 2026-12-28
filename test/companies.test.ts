@@ -69,7 +69,7 @@ test("what names someone is stored sealed", async () => {
     ...(await db.prepare("SELECT * FROM companies").all()).results, ...(await db.prepare("SELECT * FROM company_invites").all()).results, ...(await db.prepare("SELECT * FROM company_addresses").all()).results,
   ]);
   for (const s of ["Acme", "DE123456789", "good payer", "new.person", "Berlin", "Dock", "Warehouse"]) assert.ok(!raw.includes(s), s);
-  assert.deepEqual({ ...(await getCompany(db, id))!, id: 0, created_at: 0, updated_at: 0 }, { ...ACME, id: 0, created_at: 0, updated_at: 0 });
+  assert.deepEqual({ ...(await getCompany(db, id))!, id: 0, created_at: 0, updated_at: 0 }, { ...ACME, id: 0, catalogId: null, created_at: 0, updated_at: 0 });
 });
 
 test("someone joins only by accepting their own open invitation", async () => {
@@ -79,6 +79,10 @@ test("someone joins only by accepting their own open invitation", async () => {
   assert.deepEqual([inv.companyName, inv.role, inv.email], [ACME.name, "manager", ann.email]);
   assert.equal(await membershipOf(db, ann.id), null, "an invitation alone changes nothing");
   assert.equal(await acceptInvite(db, eve, inv.id), "gone", "someone else's");
+  await db.prepare("UPDATE cms_customers SET email_verified_at = NULL WHERE id = 'ann'").run();
+  assert.notEqual(await acceptInvite(db, ann, inv.id), "ok", "not before the email is confirmed");
+  assert.equal(await membershipOf(db, ann.id), null);
+  await db.prepare("UPDATE cms_customers SET email_verified_at = 1 WHERE id = 'ann'").run();
   assert.equal(await acceptInvite(db, { id: eve.id }, inv.id), "gone");
   assert.equal(await acceptInvite(db, ann, inv.id), "ok");
   assert.deepEqual([(await membershipOf(db, ann.id))!.role, (await membershipOf(db, ann.id))!.company.name], ["manager", ACME.name]);

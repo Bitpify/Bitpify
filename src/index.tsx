@@ -23,6 +23,8 @@ import { setLocalRateSource } from './lib/btcRate';
 import { now } from './lib/util';
 import { StoreLayout } from './views/ui';
 import { renderAccountPage } from './views/shell';
+import { withCatalog } from './core/catalogView';
+import { catalogView } from './lib/catalogs';
 import companyAccount from './routes/companyAccount';
 import account from './routes/account';
 import admin from './routes/admin';
@@ -171,6 +173,11 @@ app.use('*', async (c, next) => {
   c.res = localizeHtml(res, { prefix, origin: base, head, switcher });
 });
 
+// Every visitor sees the public shop: products for companies only are not there (core/catalogView.ts). That includes
+// the feed, the agent catalog and the sitemap. The admin, its API and payment notices work with all products.
+const BACK_ROOM = /^\/(?:admin|api\/admin|api\/cms\/btcpay|api\/cms\/email)(?:\/|$)/;
+app.use('*', (c, next) => (BACK_ROOM.test(c.req.path) ? next() : withCatalog(null, () => next())));
+
 // Storefront HTML caching, off by default (lib/htmlCache.ts, docs/html-caching.md). After the settings, before the
 // theme and every page's own reads, so a cached page costs only the configuration and settings reads above. It wraps
 // everything registered below, so the copy it stores carries their headers.
@@ -240,6 +247,10 @@ app.use('*', storefrontLock);
 app.use('*', loadFlash);
 app.use('*', loadCustomer);
 app.use('*', loadCompany);
+// A buyer of a company with a catalog sees its products and prices from here on (core/catalogView.ts). The admin sees everything.
+app.use('*', (c, next) => (c.var.company?.company.catalogId && !BACK_ROOM.test(c.req.path)
+  ? catalogView(c.env.DB, c.var.company.company.catalogId).then((view) => withCatalog(view, () => next()))
+  : next()));
 // Webhook events queued by a payment notice or an admin action go out right away instead of waiting for the next cron minute.
 app.use('*', async (c, next) => {
   await next();

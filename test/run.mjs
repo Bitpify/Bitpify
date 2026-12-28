@@ -1393,6 +1393,72 @@ console.log('Company accounts');
   ok((await boss.get('/account/company')).loc === '/account' && order(oid).company_id === null && (await admin.get(`/admin/orders/${oid}`)).text.includes('Acme Example GmbH'), 'companies: deleted, its orders stay as they were made out');
 }
 
+console.log('Catalogs');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const PW = 'company-long-password-1', BAR = 'silver-bar-1oz', RND = 'silver-round', TRADE = 'trade-pack';
+  await admin.post('/admin/products/new', { ...newProduct, name: 'Trade Pack', slug: TRADE, price: '80.00', status: 'active', visible_to: 'companies' });
+  sql(`UPDATE stock SET qty = 500 WHERE slug IN ('${TRADE}', '${BAR}', '${RND}')`);
+  ok((await visitor.get(`/shop/${TRADE}`)).status === 404 && !(await visitor.get('/shop')).text.includes('Trade Pack') && !(await visitor.get('/sitemap.xml')).text.includes(TRADE) && !(await visitor.get('/search?q=Trade')).text.includes(`/shop/${TRADE}`), 'catalogs: a product for companies only is nowhere in the shop');
+  ok(!JSON.parse((await visitor.get(`/api/cms/cart-lines?keys=${TRADE}`)).text).products[TRADE], 'catalogs: nor through the cart');
+  r = await visitor.req('POST', '/api/cms/orders', { json: { ...shopOrder(), lines: [{ slug: TRADE, qty: 1 }], buyer: { ...shopOrder().buyer, email: 'trade0@example.com' } }, origin: W });
+  ok(r.status === 400 && r.text.includes('lines.slug'), 'catalogs: nor can it be ordered', r.text);
+  ok((await admin.get(`/admin/products/${TRADE}`)).text.includes('value="companies" selected'), 'catalogs: the product form shows who sees it');
+  await admin.post('/admin/catalogs/new', { title: 'Broken', target_kind: 'products', percent: '10' });
+  await admin.post('/admin/catalogs/new', { title: 'Broken', target_kind: 'all', percent: '120' });
+  ok(one('SELECT COUNT(*) n FROM catalogs').n === 0, 'catalogs: one without products, or with an odd percentage, is refused');
+  r = await admin.post('/admin/catalogs/new', { title: 'Wholesale EU', target_kind: 'products', target_products: [TRADE, BAR], percent: '10', min_order: '200' });
+  const cat = r.loc, cid = Number(cat.split('/').pop());
+  r = await admin.get(cat);
+  ok(r.text.includes('Trade Pack') && r.text.includes(`name="price_${BAR}"`) && !r.text.includes(`name="price_${RND}"`), 'catalogs: its page lists the prices of its products');
+  await admin.post(`${cat}/items`, { [`price_${BAR}`]: 'abc' });
+  ok(one('SELECT COUNT(*) n FROM catalog_items').n === 0, 'catalogs: a price that isn’t one is refused');
+  await admin.post(`${cat}/items`, { [`price_${BAR}`]: '30.00', [`min_${BAR}`]: '10', [`step_${BAR}`]: '5', [`max_${BAR}`]: '', [`price_${TRADE}`]: '', [`min_${TRADE}`]: '', [`step_${TRADE}`]: '', [`max_${TRADE}`]: '' });
+  ok(one(`SELECT price p FROM catalog_items WHERE item_key = '${BAR}'`)?.p === 3000 && one('SELECT COUNT(*) n FROM catalog_items').n === 1, 'catalogs: prices and quantities are saved, empty rows are not');
+
+  r = await admin.post('/admin/companies/new', { name: 'Trade Example Ltd', catalog: String(cid) });
+  const co = r.loc;
+  ok(one('SELECT catalog_id c FROM companies').c === cid, 'catalogs: picked for a company');
+  const tina = new Browser();
+  await tina.post('/account/register', { email: 'tina@example.com', password: PW, first_name: 'Tina', last_name: 'Example' });
+  await tina.post('/account/verify', { t: new URL(lastLink('http://localhost:8787/account/verify\\?t=[\\w-]+')).searchParams.get('t'), password: PW });
+  ok((await tina.get(`/shop/${TRADE}`)).status === 404, 'catalogs: signed in is not enough');
+  await admin.post(`${co}/invite`, { email: 'tina@example.com', role: 'buyer' });
+  await tina.post(`/account/invites/${(await tina.get('/account')).text.match(/\/account\/invites\/([\w-]+)/)[1]}`, { action: 'accept' });
+  r = await tina.get('/shop');
+  ok(r.text.includes('Trade Pack') && !r.text.includes(`href="/shop/${RND}"`), 'catalogs: its buyer sees its products and no others');
+  ok((await tina.get(`/shop/${RND}`)).status === 404, 'catalogs: a product outside it is not found');
+  r = await tina.get(`/shop/${BAR}`);
+  ok(r.text.includes('€30.00') && r.text.includes('Sold in cases of 5. Minimum order: 10.'), 'catalogs: at its prices and quantities');
+  ok((await tina.get(`/shop/${TRADE}`)).text.includes('€72.00'), 'catalogs: and its percentage elsewhere');
+  ok(!(await visitor.get(`/shop/${BAR}`)).text.includes('€30.00'), 'catalogs: everyone else sees the normal price');
+  const ask = async (lines, over = {}) => JSON.parse((await tina.req('POST', '/api/cms/discounts/preview', { json: { lines, country: 'Germany', ...over }, origin: W })).text);
+  let pv = await ask([{ slug: TRADE, qty: 1 }]);
+  ok(pv.subtotalCents === 7200 && pv.minOrderCents === 20000, 'catalogs: the cart says the smallest order', JSON.stringify(pv).slice(0, 200));
+  const place = (lines) => tina.req('POST', '/api/cms/orders', { json: { ...shopOrder(), lines, buyer: { ...shopOrder().buyer, name: 'Tina', email: 'tina@example.com' } }, origin: W });
+  r = await place([{ slug: TRADE, qty: 1 }]);
+  ok(r.status === 400 && JSON.parse(r.text).field === 'lines.total', 'catalogs: checkout refuses less', r.text);
+  r = await place([{ slug: BAR, qty: 10 }]);
+  const oid = JSON.parse(r.text).orderId;
+  ok(r.status === 201 && order(oid).subtotal_cents === 30000, 'catalogs: the order is made at its prices', r.text);
+  // Its own quantity discount, and staff at the same prices.
+  await admin.post('/admin/discounts/price-rules/new', { title: 'Trade volume', segment: `catalog:${cid}`, target_kind: 'all', value_kind: 'percent', tiers: '20 = 10', active: '1' });
+  pv = await ask([{ slug: BAR, qty: 20 }]);
+  ok(pv.subtotalCents === 60000 && pv.discountCents === 6000, 'catalogs: a price rule for it lowers its price', JSON.stringify(pv).slice(0, 200));
+  ok(!(await visitor.get(`/shop/${BAR}`)).text.includes('Trade volume') && (await tina.get(`/shop/${BAR}`)).text.includes('Trade volume'), 'catalogs: and only its buyers see that');
+  r = await admin.get(`/admin/orders/new?company=${co.split('/').pop()}`);
+  ok(r.text.includes('€30.00'), 'catalogs: a staff order shows its prices');
+  await admin.post('/admin/orders/new', { company_id: co.split('/').pop(), [`qty_${RND}`]: '1', name: 'Tina', email: 'tina2@example.com', country: 'Germany', next: 'request' });
+  ok(one(`SELECT subtotal_cents n FROM orders WHERE company_id = '${co.split('/').pop()}' ORDER BY created_at DESC LIMIT 1`).n === Math.round(one(`SELECT price_cents n FROM products WHERE slug = '${RND}'`).n * 0.9), 'catalogs: also on a product outside it');
+  await admin.post(`${cat}/delete`, {});
+  ok(one('SELECT COUNT(*) n FROM catalogs').n === 1, 'catalogs: one in use can’t be deleted');
+  await admin.post(`${co}/delete`, {});
+  ok((await tina.get(`/shop/${TRADE}`)).status === 404 && (await tina.get(`/shop/${RND}`)).status === 200, 'catalogs: without the company, the shop is as for everyone');
+  await admin.post(`${cat}/delete`, {});
+  ok(one('SELECT COUNT(*) n FROM catalogs').n === 0 && one("SELECT COUNT(*) n FROM price_rules WHERE title = 'Trade volume'").n === 0, 'catalogs: deleted, with its price rule');
+  sql(`UPDATE products SET status = 'archived' WHERE slug = '${TRADE}'`);
+}
+
 console.log('Pre-order deposits');
 {
   const CUP = 'preorder-cup', page = `/admin/products/${CUP}`;

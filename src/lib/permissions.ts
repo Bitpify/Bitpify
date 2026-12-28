@@ -19,7 +19,7 @@ export const PERMISSIONS = [
   ['export', 'Export customer data', 'Download orders, customers or subscribers as CSV, for the areas above they can open.'],
   ['products', 'Products and stock', 'Products, variants, photos, stock and collections.'],
   ['cost', 'Cost per item', 'See and edit what products cost you, and the margin. Also controls that column in CSV export and import.'],
-  ['discounts', 'Discounts', 'Discount codes and automatic discounts.'],
+  ['discounts', 'Discounts', 'Discount codes, automatic discounts, price rules and company catalogs.'],
   ['content', 'Pages, blog and policies', 'Write and publish pages, blog posts and store policies.'],
   ['theme', 'Theme', 'The theme editor. Custom CSS stays with the owner.'],
   ['shipping', 'Shipping', 'Shipping zones and rates.'],
@@ -109,7 +109,7 @@ export function required(path: string): null | Permission[] | 'owner' {
   if (under('/gift-cards')) return ['credit'];
   if (under('/customers') || under('/companies')) return ['customers'];
   if (under('/products') || under('/stock') || under('/collections')) return ['products'];
-  if (under('/discounts')) return ['discounts'];
+  if (under('/discounts') || under('/catalogs')) return ['discounts'];
   if (under('/pages') || under('/blog') || under('/content') || under('/redirects') || under('/settings/policies')) return ['content'];
   if (under('/theme')) return ['theme'];
   if (under('/settings/shipping')) return ['shipping'];

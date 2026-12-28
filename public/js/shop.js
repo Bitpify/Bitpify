@@ -981,10 +981,16 @@ function safeUrl(u) {
   }
   function storedCodes() { try { return codeList(sessionStorage.getItem(CODE_KEY)); } catch (e) { return []; } }
   function storeCodes(codes) { try { if (codes.length) sessionStorage.setItem(CODE_KEY, codes.join(',')); else sessionStorage.removeItem(CODE_KEY); } catch (e) { /* private mode */ } }
+  // What the server says to a company's buyers (src/core/placeOrder.ts), in the page's language.
+  function said(m) {
+    return m === 'Discount codes can’t be used with your company’s prices.' ? tr('Discount codes can’t be used with your company’s prices.')
+      : m === 'Subscriptions aren’t offered with your company’s prices. Buy it once.' ? tr('Subscriptions aren’t offered with your company’s prices. Buy it once.') : m;
+  }
+  function minOrderText(cents) { return tr('The smallest order is {amount}.', { amount: fiatText(cents) }); }
   function codeMessages(r) {
     // Each message says which code it is about: it may not be the one just typed.
-    var all = (r.codeErrors || []).map(function (e) { return e.code + ': ' + e.message; });
-    return all.length ? all.join(' ') : r.codeError || '';
+    var all = (r.codeErrors || []).map(function (e) { return e.code + ': ' + said(e.message); });
+    return all.length ? all.join(' ') : said(r.codeError || '');
   }
   /** The entered codes, each with its Remove button. */
   function showCodeTags(box, codes, onRemove) {
@@ -1080,6 +1086,7 @@ function safeUrl(u) {
         var on = r.discountCents > 0;
         if (dRow) { if (on) showDiscounts(dRow, r, 'spread summary-discount', 'muted'); else dRow.hidden = true; }
         if (on && totalEl) totalEl.textContent = fiat(r.totalCents);
+        if (r.minOrderCents && message && message.hidden) show(message, minOrderText(r.minOrderCents));
         showFreeShipping(r);
       });
     };
@@ -1557,6 +1564,7 @@ function safeUrl(u) {
           var f = r.body.field || '';
           if (f === 'lines.amount') { lineError(r.body.slug || '', (r.body.message || tr('Check the price you entered.')) + ' ' + tr('Change it on the product page.')); return; }
           if (f === 'lines.qty' && r.body.rule) { newRule(r.body.slug, r.body.rule); lineError(r.body.slug, changeInCart(ruleText(r.body.rule, qtyOf(r.body.slug)) || r.body.message)); return; }
+          if (f === 'lines.total') { show(linesError, minOrderText(r.body.minOrderCents) + ' ' + tr('Add more to your cart.')); linesError.scrollIntoView({ block: 'nearest' }); return; }
           if (f === 'lines.addons') { lineError(r.body.slug || '', extrasProblem(r.body.message || tr('An extra on this item is no longer offered.'))); return; }
           if (f === 'tip') { show(document.getElementById('tip-error'), r.body.message || tr('Check the tip.')); refreshTotals(); return; }
           if (f === 'discountCode') {
@@ -1579,7 +1587,7 @@ function safeUrl(u) {
           var signIn = document.createElement('a'); signIn.href = here('/account/login') + '?next=' + encodeURIComponent(here('/shop/checkout')); signIn.textContent = ' ' + tr('Sign in →'); formError.appendChild(signIn);
           return;
         }
-        if (r.status === 400 && r.body.field === 'lines.plan') { lineError(r.body.slug || '', r.body.message || tr('That subscription option isn’t available any more.')); return; }
+        if (r.status === 400 && r.body.field === 'lines.plan') { lineError(r.body.slug || '', said(r.body.message) || tr('That subscription option isn’t available any more.')); return; }
         if (r.status === 403) { show(document.getElementById('turnstile-error') || formError, tr('The check failed. Please retry it.')); if (window.turnstile) window.turnstile.reset(); return; }
         if (r.status === 429 && r.body.error === 'rate_limited') { show(formError, tr('Too many orders from this connection in the last hour. Please try again later, or email us.')); return; }
         if (r.status === 429) { show(formError, tr('You already have orders waiting for an invoice or payment. Pay or cancel one first, or email us.')); return; }
@@ -1643,7 +1651,8 @@ function safeUrl(u) {
         var tipRow = document.getElementById('tip-row');
         if (tipRow) { tipRow.hidden = !tipOn; if (tipOn) document.getElementById('tip-fiat').textContent = fiat(r.tipCents); }
         if (r.tipError) show(document.getElementById('tip-error'), r.tipError);
-        (r.lineErrors || []).forEach(function (x) { if (x.rule) newRule(x.slug, x.rule); lineError(x.slug, x.rule ? changeInCart(ruleText(x.rule, qtyOf(x.slug)) || x.message) : x.addon !== undefined ? extrasProblem(x.message) : x.message + ' ' + tr('Change it on the product page.')); });
+        (r.lineErrors || []).forEach(function (x) { if (x.rule) newRule(x.slug, x.rule); lineError(x.slug, x.rule ? changeInCart(ruleText(x.rule, qtyOf(x.slug)) || x.message) : x.addon !== undefined ? extrasProblem(x.message) : said(x.message) + ' ' + tr('Change it on the product page.')); });
+        if (r.minOrderCents) { show(linesError, minOrderText(r.minOrderCents) + ' ' + tr('Add more to your cart.')); linesError.dataset.min = '1'; } else if (linesError.dataset.min) { delete linesError.dataset.min; show(linesError, ''); }
         document.getElementById('subtotal-fiat').textContent = fiat(r.subtotalCents);
         var dRow = document.getElementById('discount-row');
         if (dRow) { if (on) showDiscounts(dRow, r, 'spread discount-line', 'muted'); else dRow.hidden = true; }

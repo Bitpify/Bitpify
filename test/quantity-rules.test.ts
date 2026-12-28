@@ -71,6 +71,12 @@ test("a rule in numbers: every bound is a multiple of the case size", () => {
   assert.ok(!hasQuantityRule(NO_RULE) && hasQuantityRule({ ...NO_RULE, maxQty: 50 }));
 });
 
+test("license keys turned on after a large minimum: the item can still be bought", () => {
+  const r = quantityRule({ minQty: 300, qtyStep: 12, maxQty: null, licenseKeys: true });
+  assert.deepEqual(r, { min: 192, step: 12, max: 192 });
+  assert.deepEqual(quantityRule({ minQty: 500, qtyStep: 500, maxQty: null, giftCard: true }), { min: 200, step: 200, max: 200 });
+});
+
 test("fitting a quantity: up to the next case, down to what is left", () => {
   const r = { min: 24, step: 12, max: 120 };
   assert.deepEqual([1, 24, 25, 500].map((n) => fitQuantity(r, n)), [24, 24, 36, 120]);
@@ -168,7 +174,7 @@ test("the product CSV imports, exports, checks and leaves alone", async () => {
   const rule = async (slug: string) => { const p = (await getProduct(db as never, slug))!; return [p.minQty, p.qtyStep, p.maxQty]; };
   await run("handle,title,price,min_quantity,case_size,max_quantity\r\ncase-bar,Case bar,5.00,24,12,240\r\nany-bar,Any bar,5.00,,,\r\n");
   assert.deepEqual([await rule("case-bar"), await rule("any-bar")], [[24, 12, 240], [1, 1, null]]);
-  assert.ok(exportCsv(await loadProducts(db as never), await readAllStock(db as never)).split("\r\n").some((l) => l.startsWith("case-bar,") && l.endsWith(",24,12,240")));
+  assert.ok(exportCsv(await loadProducts(db as never), await readAllStock(db as never)).split("\r\n").some((l) => l.startsWith("case-bar,") && l.endsWith(",24,12,240,")));
   await run("handle,title\r\ncase-bar,Renamed\r\n");
   assert.deepEqual(await rule("case-bar"), [24, 12, 240], "absent columns change nothing");
   await run("handle,max_quantity\r\ncase-bar,\r\n");

@@ -28,9 +28,10 @@ export const mostOf = (p: Coded) => (p.giftCard || p.licenseKeys ? MAX_CODED_QTY
 
 /** What buyers are held to. Every number is a multiple of `step`, and at least one quantity can always be ordered. */
 export function quantityRule(p: QuantitySetting & Coded): QuantityRule {
-  const step = Math.max(1, p.qtyStep);
-  const min = Math.ceil(Math.max(1, p.minQty) / step) * step;
-  const top = Math.min(mostOf(p), p.maxQty ?? LIMITS.maxPerPiece);
+  const most = mostOf(p), step = Math.min(most, Math.max(1, p.qtyStep));
+  // License keys turned on after a large minimum was set: what an order can hold is the most it can ask for.
+  const min = Math.min(Math.floor(most / step), Math.ceil(Math.max(1, p.minQty) / step)) * step;
+  const top = Math.min(most, p.maxQty ?? LIMITS.maxPerPiece);
   // A shop limit below the smallest order (lowered later, say) does not make the item impossible to buy.
   return { min, step, max: Math.max(min, Math.floor(top / step) * step) };
 }

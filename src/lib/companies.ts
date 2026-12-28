@@ -18,7 +18,7 @@ import { now } from './util';
 
 export type Role = 'buyer' | 'manager';
 export type CompanyPii = { name: string; vatId: string; phone: string; note: string };
-export type Company = CompanyPii & { id: string; created_at: number; updated_at: number };
+export type Company = CompanyPii & { id: string; /** Its products and prices (lib/catalogs.ts); null: as in the shop. */ catalogId: number | null; created_at: number; updated_at: number };
 export type Membership = { company: Company; role: Role };
 export type Invite = { id: string; companyId: string; companyName: string; email: string; role: Role; created_at: number; expires_at: number };
 export type CompanyAddress = AddressPii & { id: string; label: string; is_default: number };
@@ -28,10 +28,10 @@ export const INVITE_DAYS = 30;
 export const MAX_PEOPLE = 100;
 export const MAX_COMPANY_ADDRESSES = 50;
 const DAY = 86_400_000;
-type Row = { id: string; pii: string; created_at: number; updated_at: number };
+type Row = { id: string; pii: string; catalog_id: number | null; created_at: number; updated_at: number };
 
 export const isRole = (v: unknown): v is Role => v === 'buyer' || v === 'manager';
-const openCompany = async (r: Row): Promise<Company> => ({ id: r.id, created_at: r.created_at, updated_at: r.updated_at, ...(await openRow<CompanyPii>('companies', r.id, r.pii)) });
+const openCompany = async (r: Row): Promise<Company> => ({ id: r.id, catalogId: r.catalog_id, created_at: r.created_at, updated_at: r.updated_at, ...(await openRow<CompanyPii>('companies', r.id, r.pii)) });
 
 export async function getCompany(db: D1Database, id: string): Promise<Company | null> {
   const r = await db.prepare('SELECT * FROM companies WHERE id = ?1').bind(id).first<Row>();
@@ -129,7 +129,8 @@ export async function acceptInvite(db: D1Database, customer: { id: string; email
   const [added, used] = await db.batch([
     db.prepare(
       `INSERT OR IGNORE INTO company_members (customer_id, company_id, role, created_at)
-       SELECT ?1, i.company_id, i.role, ?4 FROM company_invites i WHERE i.id = ?2 AND i.email_idx = ?3 AND i.expires_at > ?4`,
+       SELECT ?1, i.company_id, i.role, ?4 FROM company_invites i WHERE i.id = ?2 AND i.email_idx = ?3 AND i.expires_at > ?4
+         AND EXISTS (SELECT 1 FROM cms_customers c WHERE c.id = ?1 AND c.email_verified_at IS NOT NULL)`,
     ).bind(customer.id, id, customer.email_key ?? '', t),
     db.prepare('DELETE FROM company_invites WHERE id = ?1 AND email_idx = ?2 AND EXISTS (SELECT 1 FROM company_members m WHERE m.customer_id = ?3 AND m.company_id = company_invites.company_id)')
       .bind(id, customer.email_key ?? '', customer.id),

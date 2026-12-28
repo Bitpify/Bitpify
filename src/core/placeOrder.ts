@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
-import { chosenPrice, getProducts, resolveKey, splitKey, STOCK_KEY_RE, type Product } from "./catalog.ts";
+import { formatMoney, chosenPrice, getProducts, resolveKey, splitKey, STOCK_KEY_RE, type Product } from "./catalog.ts";
 import { depositPcts } from "./deposits.ts";
+import { currentCatalog } from "./catalogView.ts";
 import { fitsRule, MAX_ORDER_QTY, MAX_PLAN_QTY, quantityError, quantityRule } from "./quantityRules.ts";
 import { cleanPicks, MAX_CART_BYTES, mergeLines, resolveLine, type LineAddons, type Picks } from "./addons.ts";
 import { parseTipChoice, priceTip, tipSettings, type TipChoice } from "./pwyw.ts";
@@ -286,6 +287,16 @@ export function unitPriceOf(p: Product | undefined, l: { slug: string; amount?: 
   return priced.ok ? { cents: priced.unitCents, chosen: true } : null;
 }
 
+/** Said to a company's buyers; shop.js has both in the page's language. */
+export const NO_CODES = "Discount codes can’t be used with your company’s prices.";
+export const NO_PLANS = "Subscriptions aren’t offered with your company’s prices. Buy it once.";
+
+/** The smallest order of the buyer's catalog when these goods, at its prices, are under it; else null. */
+export const belowMinimum = (goodsCents: number): number | null => {
+  const min = currentCatalog()?.minOrderCents ?? 0;
+  return goodsCents < min ? min : null;
+};
+
 /**
  * The price breaks (core/priceRules.ts) and discounts (core/discounts.ts) these
  * lines get. Shared by checkout and the cart/checkout preview, so the buyer sees
@@ -326,9 +337,12 @@ export async function pickDiscounts(
   const lineCents = priced.map((l) => (isGift(l.slug) ? 0 : l.unitPriceCents * l.quantity));
   const lineSlugs = priced.map((l) => l.slug);
   const [all, rules] = await Promise.all([loadLiveDiscounts(db), loadPriceRules(db)]);
-  const live = anonymous ? all.filter((d) => !d.oncePerCustomer) : all;
+  // A company's catalog has its own prices: codes and automatic discounts only on top where it says so.
+  const catalog = currentCatalog(), ownPrices = !!catalog && !catalog.allowDiscounts;
+  const refused = ownPrices ? NO_CODES : "This code isn’t valid.";
+  const live = ownPrices ? [] : anonymous ? all.filter((d) => !d.oncePerCustomer) : all;
   if (!live.length && !rules.length) {
-    const codeErrors = codes.map((code) => ({ code, message: "This code isn’t valid." }));
+    const codeErrors = codes.map((code) => ({ code, message: refused }));
     return { applied: [], waiting: [], codeErrors, subtotalCents, goodsCents, lineExtras, discountCents: 0, breaks: [], breakCents: 0, lineBreaks: {}, freeShipping: false, lineCents, lineSlugs };
   }
   // A price the buyer named is not lowered again: those lines neither count towards a discount nor receive one.
@@ -346,7 +360,7 @@ export async function pickDiscounts(
   const forDiscounts = cart.map((l) => soldAt.get(l.key) ?? l).filter((l) => !breaks.noDiscount.has(l.key));
   const r = chooseDiscounts(live, codes, forDiscounts, Date.now(), usage, shippingCentsFor(subtotalCents - breaks.breakCents));
   const discountCents = Math.min(goodsCents - breaks.breakCents, r.applied.reduce((n, a) => n + a.amountCents, 0));
-  return { applied: r.applied, waiting: r.waiting, codeErrors: r.errors, subtotalCents, goodsCents, lineExtras, discountCents, breaks: breaks.breaks, breakCents: breaks.breakCents, lineBreaks: breaks.lineBreaks, freeShipping: r.applied.some((a) => a.freeShipping), lineCents, lineSlugs };
+  return { applied: r.applied, waiting: r.waiting, codeErrors: ownPrices ? r.errors.map((e) => ({ ...e, message: refused })) : r.errors, subtotalCents, goodsCents, lineExtras, discountCents, breaks: breaks.breaks, breakCents: breaks.breakCents, lineBreaks: breaks.lineBreaks, freeShipping: r.applied.some((a) => a.freeShipping), lineCents, lineSlugs };
 }
 
 /**
@@ -497,6 +511,11 @@ export async function placeOrder(input: {
     parsed.buyerAddress = null; parsed.buyerCity = null; parsed.buyerPostalCode = null; parsed.buyerPhone = null; parsed.buyerLocker = null;
   }
 
+  const catalog = currentCatalog();
+  if (catalog && parsed.lines.some((l) => l.plan != null)) {
+    return json(400, { error: "invalid", field: "lines.plan", slug: parsed.lines.find((l) => l.plan != null)!.slug, message: NO_PLANS });
+  }
+
   // Subscription lines: a verified account (renewal invoices go to its email),
   // and a live plan of that very product. The saving is computed here.
   const planLines = parsed.lines.filter((l) => l.plan != null);
@@ -547,6 +566,8 @@ export async function placeOrder(input: {
   const picked = await pickDiscounts(db, [...products.values()], parsed.lines, parsed.discountCodes, emailIdx, (goodsCents) =>
     digitalOnly ? 0 : freeShippingValue(zones, parsed.buyerCountry, goodsCents - planCents, weightG, parsed.shippingRate, planLines.length > 0),
     input.customer?.verified ? input.customer.id : null);
+  const short = belowMinimum(picked.goodsCents);
+  if (short) return json(400, { error: "invalid", field: "lines.total", minOrderCents: short, message: `The smallest order is ${formatMoney(short)}.` });
   const refused = picked.codeErrors[0];
   if (refused) return json(400, { error: "invalid", field: "discountCode", code: refused.code, message: refused.message });
   // Price breaks, then codes and automatic discounts, then the subscription saving; never below zero.

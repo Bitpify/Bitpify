@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { asCustomer } from '../../lib/catalogs';
 import { Hono } from 'hono';
 import type { AppEnv } from '../../types';
 import { flash } from '../../lib/auth';
@@ -105,7 +106,7 @@ r.get('/:id', async (c) => {
   const x = await load(c);
   if (!x) return c.notFound();
   const pii = await openCheckoutPii(x);
-  const priced = await priceLines(c.env.DB, savedLines(x, pii));
+  const priced = await asCustomer(c.env.DB, x.customer_id, () => priceLines(c.env.DB, savedLines(x, pii)));
   const canEmail = !x.completed_at && !!pii && mailConfigured(c.env);
   return render(c, `Checkout ${shortId(x.id)}`, 'abandoned', (
     <div class="page">
@@ -168,7 +169,7 @@ r.post('/:id/email', async (c) => {
   if (x.completed_at || !pii) { flash(c, 'err', 'This checkout is already an order.'); return c.redirect(back, 303); }
   if (!mailConfigured(c.env)) { flash(c, 'err', 'Set up email first, in Settings → Notifications.'); return c.redirect(back, 303); }
   if (x.recovery_sent_at && now() - x.recovery_sent_at < 10 * 60_000) { flash(c, 'err', 'A recovery email was sent less than 10 minutes ago.'); return c.redirect(back, 303); }
-  const priced = await priceLines(c.env.DB, savedLines(x, pii));
+  const priced = await asCustomer(c.env.DB, x.customer_id, () => priceLines(c.env.DB, savedLines(x, pii)));
   const lines = priced.lines.filter((l) => l.available);
   if (!lines.length) { flash(c, 'err', 'None of these items are on sale any more, so there is nothing to bring back.'); return c.redirect(back, 303); }
   const token = await newRecoveryToken(c.env.DB, x.id, now());

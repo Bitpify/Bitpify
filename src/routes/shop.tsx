@@ -12,6 +12,7 @@ import { CURRENCY, getProduct, getProducts, loadProducts, productImageUrl, seedC
 import { paginate } from '../core/paging';
 import { applyFilters, facetsOf, filterParams, isNarrowed, parseFilters, type Filters } from '../core/filters';
 import { breadcrumbLd, organizationLd, productLd, productSeo, websiteLd } from '../core/seo';
+import { currentCatalog, outsideCatalog } from '../core/catalogView';
 import { readShopStock } from '../core/stock';
 import { cartLines } from '../core/discounts';
 import { customerSegments, loadPriceRules, productOffers } from '../core/priceRules';
@@ -358,7 +359,7 @@ async function productPage(c: Context<AppEnv>, attempt?: ReviewAttempt, status =
       };
     });
   }
-  const main = <ProductPage contents={contents} offers={offers} fields={fields} p={p} stock={stock.bySlug} backorder={stock.backorder} rate={rate} variant={c.req.query('variant')} layout={layout} plans={p.pwyw ? [] : plans} signedIn={!!c.var.customer?.email_verified_at} />;
+  const main = <ProductPage contents={contents} offers={offers} fields={fields} p={p} stock={stock.bySlug} backorder={stock.backorder} rate={rate} variant={c.req.query('variant')} layout={layout} plans={p.pwyw || currentCatalog() ? [] : plans} signedIn={!!c.var.customer?.email_verified_at} />;
   // Automatic related products (core/related.ts): from the full catalog, with their own stock.
   const catalog = d ? d.products : await loadProducts(db, { status: 'active' });
   const rel = d ? stock : await readShopStock(db, catalog);
@@ -395,7 +396,8 @@ async function reviewLinkPage(c: Context<AppEnv>, attempt?: ReviewAttempt, statu
   const orderId = c.req.param('order') ?? '', slug = c.req.param('slug') ?? '';
   const bad = (msg: string) => page(c, t('Write a review'), <section class="section narrow"><h1>{t('Write a review')}</h1><p class="muted">{msg}</p><p><a href="/shop">{t('Back to the shop')}</a></p></section>, { noindex: true, status: 404 });
   if (!(await checkReviewToken(c.env.ORDER_LINK_SECRET, orderId, slug, c.req.query('t')))) return bad(t('This review link isn’t valid. Use the link from your email or your order page.'));
-  const [p, ord] = await Promise.all([getProduct(db, slug), reviewableOrder(db, orderId, slug)]);
+  // They bought it, so they can review it, whoever may buy it now.
+  const [p, ord] = await Promise.all([outsideCatalog(() => getProduct(db, slug)), reviewableOrder(db, orderId, slug)]);
   if (!p || p.status !== 'active' || !ord) return bad(t('This product can be reviewed once your order has been delivered.'));
   const existing = await db.prepare('SELECT rating, title, body, display_name FROM product_reviews WHERE product_slug = ?1 AND email_idx = ?2').bind(slug, ord.emailIdx).first<{ rating: number; title: string; body: string; display_name: string }>();
   let name = existing?.display_name ?? '';
@@ -418,7 +420,7 @@ shop.post('/reviews/write/:order/:slug', async (c) => {
   const orderId = c.req.param('order'), slug = c.req.param('slug');
   if (!(await checkReviewToken(c.env.ORDER_LINK_SECRET, orderId, slug, c.req.query('t')))) return reviewLinkPage(c);
   const ord = await reviewableOrder(db, orderId, slug);
-  const p = await getProduct(db, slug);
+  const p = await outsideCatalog(() => getProduct(db, slug));
   if (!ord || !p || p.status !== 'active') return reviewLinkPage(c);
   const f = await c.req.parseBody();
   const one = (x: unknown) => String(Array.isArray(x) ? x[0] : x ?? '');

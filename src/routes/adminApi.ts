@@ -172,6 +172,8 @@ function productJson(p: Product, custom: Record<string, string>, defs: readonly 
     preorder_note: p.preorderNote || null, deposit_percent: p.depositPct || null,
     // How many a buyer can order at once; max_quantity null: the shop's own limit.
     min_quantity: p.minQty, case_size: p.qtyStep, max_quantity: p.maxQty,
+    // Only companies with it in their catalog see it.
+    company_only: p.companyOnly,
     // Read only here; set up in the admin. Prices are in the product's own price unit.
     addons: parseAddons(p.addonsRaw).map(({ id, kind, name, required, price, max, choices }) => ({ id, kind, name, required, ...(kind === 'choice' ? { choices } : { price }), ...(kind === 'text' ? { max_length: max } : {}) })),
     variants: p.variants.map((v) => ({ id: v.id, key: v.key, title: v.title, sku: v.sku, barcode: v.barcode, ...prices(v.priceCents, v.priceSats, v.compareAtCents, v.compareAtSats) })),
@@ -200,7 +202,7 @@ api.get('/products/:slug', need('products:read'), async (c) => {
   return c.json({ product: productJson(p, await fieldValuesOf(c.env.DB, 'product', p.slug), await loadFieldDefs(c.env.DB, 'product')) });
 });
 
-const PRODUCT_KEYS = ['name', 'description', 'status', 'publish_at', 'price_cents', 'compare_at_price_cents', 'min_quantity', 'case_size', 'max_quantity', 'custom_fields', 'variants', 'if_updated_at'];
+const PRODUCT_KEYS = ['name', 'description', 'status', 'publish_at', 'price_cents', 'compare_at_price_cents', 'min_quantity', 'case_size', 'max_quantity', 'company_only', 'custom_fields', 'variants', 'if_updated_at'];
 const VARIANT_KEYS = ['id', 'price_cents', 'compare_at_price_cents', 'sku', 'barcode'];
 const isPrice = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= MAX_PRICE_CENTS;
 const oneLine = (v: string) => v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -252,6 +254,10 @@ function planProduct(p: Product, body: Record<string, unknown>, defs: readonly F
   // A date that has passed but is not written down yet (core/catalog.ts publishDueProducts) must not outlive a new status.
   else if (has(body, 'status') && sets.some(([k]) => k === 'status')) sets.push(['publish_at', goesLive]);
 
+  if (has(body, 'company_only')) {
+    if (typeof body.company_only !== 'boolean') return bad('company_only is true or false.');
+    if (body.company_only !== p.companyOnly) { sets.push(['company_only', body.company_only ? 1 : 0]); changes.push(body.company_only ? 'for companies only' : 'for everyone'); }
+  }
   // How many a buyer can order at once (core/quantityRules.ts). null puts one back to its default.
   if (has(body, 'min_quantity') || has(body, 'case_size') || has(body, 'max_quantity')) {
     const given = (k: string, now: number | null, none: number | null) => (!has(body, k) ? now : body[k] === null ? none : typeof body[k] === 'number' ? (body[k] as number) : NaN);

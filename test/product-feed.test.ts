@@ -10,7 +10,7 @@ import { feedId, gtin, productFeed, xmlText, type FeedInput } from "../src/core/
 const SHOP = "https://shop.example.com";
 const product = (slug: string, over: Partial<Product> = {}): Product => ({
   slug, name: slug, priceCents: 5900, description: "A **fine** thing.", status: "active", sortKey: 0, mintage: null, weightG: null, specs: [], images: ["/site/a.webp"], image: "/site/a.webp",
-  tags: [], productType: "", seoTitle: "", seoDescription: "", preorderNote: "", depositPct: 0, minQty: 1, qtyStep: 1, maxQty: null, vendor: "", compareAtCents: null, costCents: null, barcode: "", options: [], variants: [], minPriceCents: 5900, maxPriceCents: 5900, createdAt: 0, updatedAt: 0, priceUnit: "fiat", unpriced: false, priceSats: null, compareAtSats: null, kind: "physical", downloadDays: 30, downloadLimit: 5, licenseKeys: false, pwyw: null, perBtc: null, ...over,
+  tags: [], productType: "", seoTitle: "", seoDescription: "", preorderNote: "", depositPct: 0, minQty: 1, qtyStep: 1, maxQty: null, companyOnly: false, vendor: "", compareAtCents: null, costCents: null, barcode: "", options: [], variants: [], minPriceCents: 5900, maxPriceCents: 5900, createdAt: 0, updatedAt: 0, priceUnit: "fiat", unpriced: false, priceSats: null, compareAtSats: null, kind: "physical", downloadDays: 30, downloadLimit: 5, licenseKeys: false, pwyw: null, perBtc: null, ...over,
 });
 const feed = (products: Product[], stock: FeedInput["stock"] = {}) =>
   productFeed({ products, stock, shopUrl: SHOP, currency: "EUR", storeName: "Example <Mint>", storeDescription: "Coins & bars" });

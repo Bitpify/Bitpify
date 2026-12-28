@@ -52,7 +52,7 @@ A price rule lowers the price of some products from a set quantity up. Rules are
 1. Go to **Discounts** and choose **Price rules**.
 2. Choose **Create price rule**.
 3. Enter a **Title**. Buyers see it on the product page, at checkout and on the order.
-4. Choose who gets it: **Everyone**, or customers in one segment.
+4. Choose who gets it: **Everyone**, customers in one segment, or companies with one [catalog](/sell/business-customers/#give-a-company-its-own-products-and-prices).
 5. Choose which products it applies to: all products, specific collections, or specific products.
 6. Choose a **Type**. **Percentage off** works for any number of products. **Price each** works for one product only.
 7. Enter the **Breaks**, one per line, such as `10 = 5` for 5% off from 10 items. Up to 10 breaks are allowed. Use `1 = …` for a wholesale price from the first item.
