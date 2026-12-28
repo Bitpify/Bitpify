@@ -4,6 +4,19 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+## 1.9.0 — 2026-12-28
+
+Business buyers: company accounts with several buyers, products and prices of their own, orders paid later by a due date, and minimums and case sizes. Nothing changes until you set one up.
+
+### Upgrading from 1.8.0
+1. `git pull && npm ci`, then `npm run upgrade:check`.
+2. **Migrations `0084` to `0087`** (all additive): run `wrangler d1 migrations apply` **before** `deploy`.
+3. **If a program of yours reads the status `paid` as money received:** before you give a company payment terms, make it check `balance_due_cents`, or use the webhook `order.paid`. An order on terms has the status `paid` as soon as it is accepted.
+4. **If you read a CSV by column position:** four columns were added at the end of the orders CSV, and four at the end of the products CSV.
+5. **If you charge VAT and want to let companies pay later:** these orders count in the VAT report on the day they are paid, and unpaid ones are listed apart. In many countries the VAT is due earlier: ask your accountant first.
+
+### Changes
+
 - **Quantity rules: a minimum, a case size and a maximum per product.** Sell by the case (12, 24, 36), from a smallest order up, or more of one item than the shop's own limit. The product page says the rule, its quantity box and the cart follow it, and checkout enforces it. Fewer left than the smallest order shows as sold out. Orders you create yourself and the counter can be for any number. In the product CSV and the Admin API too. Nothing changes for products without a rule. See [docs/selling.md](docs/selling.md#quantity-rules). *Migration 0084.*
 - **Company accounts.** *Customers → Companies*: a business customer with several buyers. You add the company and invite its people by email; each accepts in their own account. Their orders are then made out to the company, with its own name and VAT number. Managers see all orders of the company and keep its people and delivery addresses. Checkout offers those addresses. You can start an order for a company from its page. Everything that names someone is stored encrypted. Nothing changes for a shop without companies. See [docs/business.md](docs/business.md). *Migration 0085.*
 - **Catalogs: products and prices per company.** *Discounts → Catalogs*: choose the products a company's buyers see, a percentage off, a price of its own for any item, quantities per product and a smallest order. Pick the catalog on the company's page. A price rule can be for one catalog, and codes and other discounts apply only where the catalog allows them. A product can also be *for companies only*: nobody else finds it. In the product CSV and the Admin API as `company_only`. See [docs/business.md](docs/business.md#catalogs). *Migration 0086.*
