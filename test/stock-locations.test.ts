@@ -330,6 +330,13 @@ test("an edit or a reopening says why: in stock, but not for that country", asyn
   const set = await no([{ slug: SET, quantity: 2 }]);
   assert.deepEqual([set.code, set.slug], ["unreachable", SET], "a bundle is named, not its item");
   assert.deepEqual(await checkStock(db), before, "refused edits moved nothing");
+  // Another line waits on backorder, on purpose: the one that was refused is named.
+  await stockAt(ROUND, 0, 9);
+  await stockAt(CHIP, 1, 9);
+  await raw.prepare("UPDATE stock SET backorder_date = '2099-01-31' WHERE slug = ?1").bind(ROUND).run();
+  const mixed = await no([{ slug: ROUND, quantity: 3 }, { slug: CHIP, quantity: 4 }]);
+  assert.deepEqual([mixed.code, mixed.slug], ["unreachable", CHIP]);
+  await stockAt(CHIP, 9, 0);
   await editReservedOrder(db, id, [{ slug: BAR, quantity: 3 }]); // what it holds counts
 
   // What the edit page shows for this order.

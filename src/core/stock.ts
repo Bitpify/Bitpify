@@ -695,15 +695,15 @@ async function unreachableLine(db: D1Database, lines: ReservedOrder["lines"], co
 
 /**
  * After an edit or a reopening was refused for stock: there is enough, but not where it can ship to the buyer. Null when
- * something is short everywhere, or the shop has no locations.
+ * it is short everywhere, or the shop has no locations. `failed` is the line that was refused and `items` the stock it
+ * takes: another line of the order may be short on purpose, waiting on backorder.
  */
-async function farFromOrder(db: D1Database, orderId: string, need: ReadonlyMap<string, number>, nameOf: (key: string) => string): Promise<StockError | null> {
+async function farFromOrder(db: D1Database, orderId: string, need: ReadonlyMap<string, number>, failed: string, items: readonly string[]): Promise<StockError | null> {
   const around = await stockAroundOrder(db, orderId);
-  const short = [...need].filter(([slug, n]) => (around.get(slug)?.near ?? 0) < n);
+  const short = items.map((slug) => [slug, need.get(slug) ?? 0] as const).filter(([slug, n]) => (around.get(slug)?.near ?? 0) < n);
   if (!short.length || short.some(([slug, n]) => (around.get(slug)?.all ?? 0) < n)) return null;
   const to = (await db.prepare("SELECT buyer_country AS country FROM orders WHERE id = ?1").bind(orderId).first<{ country: string | null }>())?.country;
-  const item = nameOf(short[0][0]);
-  return new StockError("unreachable", `No location that ships to ${to || "the buyer's country"} has enough of ${item} in stock. Nothing was changed.`, item);
+  return new StockError("unreachable", `No location that ships to ${to || "the buyer's country"} has enough of ${failed} in stock. Nothing was changed.`, failed);
 }
 
 /**
@@ -884,7 +884,7 @@ export async function reopenExpiredOrder(
     const guard = readGuardFailure(error);
     if (!guard.failed) throw error;
     if (guard.slug === "order-moved-on") throw new StockError("invalid", "This order is not expired any more.");
-    const far = at === null ? await farFromOrder(db, orderId, new Map((held ?? []).filter((s) => s.units > 0).map((s) => [s.slug, s.units])), (k) => k).catch(() => null) : null;
+    const far = at === null && guard.slug ? await farFromOrder(db, orderId, new Map((held ?? []).map((s) => [s.slug, s.units])), guard.slug, [guard.slug]).catch(() => null) : null;
     if (far) throw far;
     throw new StockError("unavailable", "Not enough stock to reopen this order.", guard.slug);
   }
@@ -1009,8 +1009,10 @@ export async function editReservedOrder(
     if (guard.failed) {
       const need = new Map<string, number>();
       for (const s of lines.flatMap((l) => lineStock(l))) need.set(s.slug, (need.get(s.slug) ?? 0) + s.quantity);
-      const far = current.stock_location_id === null ? await farFromOrder(db, orderId, need, (k) => lineOf(lines, k) ?? k).catch(() => null) : null;
-      throw far ?? new StockError("unavailable", "Not enough stock for this change.", lineOf(lines, guard.slug));
+      const failed = lineOf(lines, guard.slug);
+      const items = lines.filter((l) => l.slug === failed).flatMap((l) => lineStock(l)).map((s) => s.slug);
+      const far = current.stock_location_id === null && failed ? await farFromOrder(db, orderId, need, failed, items).catch(() => null) : null;
+      throw far ?? new StockError("unavailable", "Not enough stock for this change.", failed);
     }
     throw error;
   }
