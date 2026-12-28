@@ -138,7 +138,7 @@ export async function quoteSale(env: Env, s: Settings, sale: Sale, by?: Pick<Sel
   if (!tip.ok) return refuse(400, 'tip', tip.error);
   const { terms, taxLines } = await counterVat(db, s, country, picked);
   const back = sale.exchange ? await counterCredit(db, s, sale.exchange, !!by?.orders, { terms, lines: taxLines, discountCents }) : null;
-  if (back && !back.ok) return refuse(409, 'exchange', back.error);
+  if (back && !back.ok) return refuse(409, back.unknown ? 'exchange_unknown' : 'exchange', back.error);
   const credit = back?.credit ?? null;
   const vat = orderTax(terms, taxLines, discountCents + (credit?.discountCents ?? 0), 0);
   const added = terms.mode === 'exclusive';

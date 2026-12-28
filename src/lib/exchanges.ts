@@ -73,7 +73,7 @@ export async function exchangeLinks(db: D1Database, orderId: string): Promise<{ 
 
 /** Why this order can't have an exchange, or null. Staff text. `counter`: at the till, where the goods change hands and nothing is sent. */
 export async function exchangeBlocked(db: D1Database, o: OrderView, counter = false): Promise<string | null> {
-  if (o.channel === 'pos' && !counter) return 'This was sold at the counter. Exchange it at the till: Point of sale → Exchange.';
+  if (o.channel === 'pos' && !counter) return 'This was sold at the counter. Exchange it at the till, once that is on in Settings → Point of sale. Or record a return.';
   if (o.status !== 'shipped') return 'Exchanges start once the whole order has shipped. Before that, record a return or cancel.';
   if (onTerms(o)) return 'This order is on payment terms and not paid yet. Record a return and take it off what is owed, then create a new order.';
   if (o.shipping_kind === 'pickup' && !o.delivered_at) return 'This order has not been picked up yet.';
