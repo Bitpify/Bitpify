@@ -415,7 +415,7 @@ r.post('/:id/return', async (c) => {
 });
 
 // ── Packing slips and invoices (printable) ──────────────────────────────
-const PRINT_CSS = `
+export const PRINT_CSS = `
 *{box-sizing:border-box}body{font:13px/1.5 -apple-system,"Segoe UI",Inter,Helvetica,Arial,sans-serif;color:#111;margin:0;background:#f4f4f5}
 .doc{background:#fff;max-width:780px;margin:24px auto;padding:40px 44px;box-shadow:0 2px 12px rgba(0,0,0,.08);page-break-after:always}
 .doc:last-child{page-break-after:auto}

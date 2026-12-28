@@ -4,6 +4,10 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Purchase orders.** *Products → Purchase orders*: suppliers, orders in their currency, and what arrived. Print an order, email it or download it as CSV. *Inventory* shows what is incoming. Goods can be received in parts; each item's cost becomes the average of what you held and what came, with its share of freight and customs. See [docs/purchasing.md](docs/purchasing.md). Migration `0092`.
+- **A cost per variant,** in the variants table and as `variant_cost`, a new last column of the product CSV. Empty: the product's cost. Migration `0091`.
+- **Profit keeps the cost of the day of the sale.** Reports used today's cost for every sale. Sales from before this version, and items that had no cost when they were sold, still do.
+
 ## 1.10.0 — 2026-12-28
 
 Selling abroad: prices and currency by country, import duties at checkout, and an address, a language and a product feed per market. Nothing changes until you set one up.

@@ -16,7 +16,7 @@ const product = (slug: string, name: string, extra: Partial<Product> = {}): Prod
 const bar = product("silver-bar-1oz", "Silver Bar 1 oz", { sortKey: 2, description: "Fine silver, .999, minted in Switzerland.", specs: [{ label: "Metal", value: "Silver 999" }], tags: ["silver"], productType: "Bar" });
 const chip = product("gold-chip", "Gold Poker Chip", { sortKey: 1, description: "A casino chip with a gold inlay.", tags: ["casino"], productType: "Chip" });
 const ingot = product("legacy-vault", "Legacy Vault Ingot", {
-  sortKey: 3, description: "Hand-poured.", variants: [{ id: "a", key: "legacy-vault:a", options: ["Proof"], title: "Proof", priceCents: 1, sku: "LV-PRF-01", image: null, compareAtCents: null, priceSats: null, compareAtSats: null, barcode: "" }],
+  sortKey: 3, description: "Hand-poured.", variants: [{ id: "a", key: "legacy-vault:a", options: ["Proof"], title: "Proof", priceCents: 1, sku: "LV-PRF-01", image: null, compareAtCents: null, priceSats: null, compareAtSats: null, costCents: null, barcode: "" }],
 });
 
 test("normalize folds case, accents and punctuation", () => {

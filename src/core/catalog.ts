@@ -48,6 +48,8 @@ export type Variant = {
   sku: string;
   barcode: string;
   image: string | null;
+  /** What one costs the shop, in the store currency; null: what the product costs. Never sent to a buyer. */
+  costCents: number | null;
 };
 
 export type PriceUnit = 'fiat' | 'btc';
@@ -207,6 +209,7 @@ type VariantRow = {
   sku: string;
   barcode?: string;
   image: string | null;
+  cost_cents?: number | null;
 };
 
 type ProductRow = {
@@ -328,7 +331,7 @@ function rowToVariant(r: VariantRow): Variant {
   const options = [r.option1, r.option2, r.option3].filter((x): x is string => typeof x === 'string');
   return {
     id: r.id, key: `${r.product_slug}:${r.id}`, options, title: options.join(' / '), priceCents: r.price_cents, compareAtCents: r.compare_at_cents ?? null, priceSats: null, compareAtSats: null, sku: r.sku, barcode: r.barcode ?? '',
-    image: r.image && IMAGE_REF_RE.test(r.image) ? r.image : null,
+    image: r.image && IMAGE_REF_RE.test(r.image) ? r.image : null, costCents: r.cost_cents ?? null,
   };
 }
 

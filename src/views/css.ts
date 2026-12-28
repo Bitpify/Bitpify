@@ -60,7 +60,7 @@ input[type=file]{color:var(--text-2);font-size:13px}
 .perm-grid{border:0;margin:0 0 12px;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 18px}.perm-grid legend{font-weight:600;margin-bottom:8px;padding:0}.perm-grid .hint{font-weight:400}.perm-grid>p{grid-column:1/-1}@media(max-width:700px){.perm-grid{grid-template-columns:1fr}}.check{display:flex;align-items:flex-start;gap:9px;cursor:pointer;color:var(--text);font-size:14px}
 .check input{margin-top:2px}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.catalog-items input{min-width:76px;width:90px}.person-row{padding:10px 0;border-bottom:1px solid var(--border);gap:12px;flex-wrap:wrap}.addr-row{padding:10px 0;border-bottom:1px solid var(--border)}.person-row+.card-section,.addr-row+.card-section{border-top:0}
+.catalog-items input{min-width:76px;width:90px}.po-items input{min-width:76px}.po-items td:first-child{min-width:170px}.person-row{padding:10px 0;border-bottom:1px solid var(--border);gap:12px;flex-wrap:wrap}.addr-row{padding:10px 0;border-bottom:1px solid var(--border)}.person-row+.card-section,.addr-row+.card-section{border-top:0}
 .row3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
 .stack{display:flex;flex-direction:column;gap:16px}
 .hstack{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -190,7 +190,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
 .thumb svg{width:18px;height:18px}
 
 .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13.5px}
-.kv dt{color:var(--text-2)}.kv dd{margin:0}
+.kv dt{color:var(--text-2)}.kv dd{margin:0}.kv dd.num{text-align:right}
 .dl-item{padding:10px 0;border-top:1px solid var(--border)}.card-h+.dl-item{border-top:0;padding-top:0}.dl-files{margin:6px 0;padding-left:18px}.dl-files li{margin:3px 0}.dl-keys{margin-top:8px}.dl-key{display:block;font-family:var(--mono,ui-monospace,monospace);font-size:13.5px;background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin:4px 0;word-break:break-all;user-select:all}
 .lines .line{display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)}
 .lines .line:last-child{border-bottom:0}

@@ -44,7 +44,7 @@ test(`a product at the limit of ${MAX_VARIANTS}: create, edit, buy one, remove s
   assert.deepEqual(p.variants[0].options, ["S1", "C1", "F1"]);
   assert.equal(Object.keys(await readAllStock(db)).filter((k) => k.startsWith("big:")).length, 500);
 
-  await db.batch([variantUpdate(db, "big", p.variants.map((v, i) => ({ id: v.id, priceCents: 1000 + i, compareAtCents: i ? null : 5000, sku: `SKU-${i}`, barcode: "", image: null })))]);
+  await db.batch([variantUpdate(db, "big", p.variants.map((v, i) => ({ id: v.id, priceCents: 1000 + i, compareAtCents: i ? null : 5000, sku: `SKU-${i}`, barcode: "", image: null, costCents: i === 1 ? 700 : null })))]);
   const counts = p.variants.map((v) => ({ slug: v.key, qty: 7, was: 0 }));
   // One count moved since the form was shown: it stays, the others are written.
   await db.prepare("UPDATE stock SET qty = 3 WHERE slug = ?1").bind(counts[1].slug).run();

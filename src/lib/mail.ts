@@ -755,3 +755,18 @@ export const marketingEmail = inShopLang(function marketingEmail(s: Settings, m:
     headers: unsubHeaders(unsubLink),
   };
 });
+
+export type PurchaseMail = { number: string; lines: { title: string; sku: string; qty: number; unit: string; total: string }[]; total: string; message: string; deliverTo: string; expected: string; reference: string };
+/** A purchase order to a supplier. English, like everything between the shop and those it works with. */
+export const purchaseOrderEmail = english(function purchaseOrderEmail(s: Settings, p: PurchaseMail): Omit<Mail, 'to'> {
+  const cell = 'padding:6px 0;border-bottom:1px solid #eee;vertical-align:top', note = `Reply to this email to answer ${s.store_name}.`;
+  const facts = [p.expected && `Expected by ${p.expected}`, p.reference && `Your reference: ${p.reference}`].filter(Boolean) as string[];
+  return {
+    subject: `Purchase order ${p.number} from ${s.store_name}`,
+    html: shell(s, `Purchase order ${p.number}`, `${p.message ? `<p style="white-space:pre-wrap">${esc(p.message)}</p>` : ''}
+<table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:14px">${p.lines.map((l) => `<tr><td style="${cell}">${esc(l.title)}${l.sku ? `<br><span style="color:#71717a">${esc(l.sku)}</span>` : ''}</td><td style="${cell};text-align:right;white-space:nowrap;padding-left:12px">${l.qty}${l.unit ? ` × ${esc(l.unit)}` : ''}</td><td style="${cell};text-align:right;white-space:nowrap;padding-left:12px">${esc(l.total)}</td></tr>`).join('')}</table>
+${p.total ? `<p style="text-align:right"><b>Total ${esc(p.total)}</b></p>` : ''}${facts.map((f) => `<p>${esc(f)}</p>`).join('')}${p.deliverTo ? `<p><b>Deliver to</b><br><span style="white-space:pre-wrap">${esc(p.deliverTo)}</span></p>` : ''}`, note),
+    text: [p.message, p.lines.map((l) => `${l.qty} × ${l.title}${l.sku ? ` (${l.sku})` : ''}${l.unit ? ` at ${l.unit}` : ''}${l.total ? ` = ${l.total}` : ''}`).join('\n'), p.total && `Total ${p.total}`, ...facts, p.deliverTo && `Deliver to:\n${p.deliverTo}`, note].filter(Boolean).join('\n\n'),
+    replyTo: s.contact_email,
+  };
+});

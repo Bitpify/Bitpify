@@ -220,7 +220,7 @@ function unchanged(p: PlannedProduct, old: Product, stock: Record<string, number
   if (JSON.stringify(p.options) !== JSON.stringify(old.options) || p.removedVariants || (p.variants?.length ?? 0) !== old.variants.length) return false;
   return (p.variants ?? []).every((v, i) => {
     const o = old.variants[i];
-    return v.id === o.id && v.priceCents === o.priceCents && v.sku === o.sku && same(v.compareAtCents, o.compareAtCents) && same(v.barcode, o.barcode)
+    return v.id === o.id && v.priceCents === o.priceCents && v.sku === o.sku && same(v.compareAtCents, o.compareAtCents) && same(v.barcode, o.barcode) && same(v.costCents, o.costCents)
       && (v.qty === null || v.qty === stock[o.key]);
   });
 }
@@ -303,6 +303,8 @@ export function planProduct(src: SourceProduct, map: Mapping, existing: Readonly
     : [{ ...head, ...variantRow(first, []) }];
   const cost = normalizeMoney(get(first, 'cost'));
   if (cost) lines[0].cost_per_item = cost;
+  // A variant that costs something else than the first keeps its own cost.
+  if (names.length) rows.forEach((r, i) => { const own = normalizeMoney(get(r, 'cost')); if (own && own !== cost) lines[i].variant_cost = own; });
   if (untracked) note('Stock is not tracked for this product in the file, so it starts at 0.');
 
   // A column that is empty on every row is left out. Within a column that is there, an update must not clear
@@ -315,6 +317,7 @@ export function planProduct(src: SourceProduct, map: Mapping, existing: Readonly
       if (columns.includes('compare_at_price') && !l.compare_at_price && v.compareAtCents != null && v.compareAtCents > Number(l.price) * 100) l.compare_at_price = (v.compareAtCents / 100).toFixed(2);
       if (columns.includes('barcode') && !l.barcode) l.barcode = v.barcode;
       if (columns.includes('sku') && !l.sku && 'sku' in v) l.sku = v.sku;
+      if (columns.includes('variant_cost') && !l.variant_cost && names.length && v.costCents != null) l.variant_cost = (v.costCents / 100).toFixed(2);
     });
   }
   const csv = [csvLine(columns), ...lines.map((l) => csvLine(columns.map((c) => l[c] ?? '')))].join('\n');

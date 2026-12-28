@@ -48,7 +48,7 @@ If you pick another status, the date is dropped. An active product can be schedu
 
 - **Compare-at price** is the old price. It is shown struck through beside the price, with a Sale badge. It must be higher than the price.
 - **Pay what you want** lets the buyer enter an amount. The price becomes the minimum. The suggested price and the maximum are optional. A pay-what-you-want product has no compare-at price, and it cannot be a bundle.
-- **Cost per item** is what the item costs you. Customers never see it. Only staff with the cost permission can see the field.
+- **Cost per item** is what the item costs you. Customers never see it. Only staff with the cost permission can see the field. A variant can have its own cost, in the variants table. When you [buy stock with a purchase order](/sell/purchasing/), it is worked out for you.
 
 ## Variants and options
 
