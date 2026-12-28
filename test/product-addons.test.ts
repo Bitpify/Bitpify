@@ -229,6 +229,13 @@ test("a line that says nothing of add-ons is refused where one is required, also
   assert.equal((await order(id)).subtotal_cents, 5900);
 });
 
+test("a product that had add-ons before it became a gift card can be ordered", async () => {
+  await db.prepare("UPDATE products SET gift_card = 1, kind = 'digital' WHERE slug = ?1").bind(BAR).run();
+  const id = await reserve(1, [], { shipping: null });
+  assert.equal((await order(id)).subtotal_cents, 5900);
+  await db.prepare("UPDATE products SET gift_card = 0, kind = 'physical' WHERE slug = ?1").bind(BAR).run();
+});
+
 test("an order with a tip and add-ons is invoiced: its amounts add up", async () => {
   const id = await reserve(1, [{ units: 1, picks: anna }], { tip: { cents: 690, maxPct: 20 } });
   const r = await ensureInvoice(env(), S, await order(id), { shippingCents: 500, fetchImpl: app });
