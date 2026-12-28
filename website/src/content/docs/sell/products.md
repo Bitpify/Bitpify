@@ -92,7 +92,7 @@ Leave a field empty when it does not matter. The minimum and the maximum must be
 
 The product page tells buyers, for example "Sold in cases of 12. Minimum order: 24." The quantity box and the cart move to the next quantity that fits. Each variant counts by itself. When fewer are left than the smallest order, the item shows as sold out, unless it takes backorders.
 
-These rules are for buyers. In an order you create yourself, or at the counter, you can sell any number up to the maximum.
+These rules are for buyers. In an order you create yourself you can sell any number. At the counter only the maximum counts.
 
 ## Pre-orders and deposits
 

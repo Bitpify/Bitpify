@@ -827,6 +827,8 @@ r.post('/:slug', async (c) => {
   // The product went live while this form was open: an untouched date means it stays on sale, not that a new one is missing.
   const untouched = f.status === 'scheduled' && !!f.publishWas && f.publishAt === f.publishWas;
   if (untouched && p.status === 'active' && (fromTzInput(f.publishAt) ?? Infinity) <= Date.now()) f.status = 'active';
+  // Without the download terms on the page, the stored license-key setting stays (below), and limits the quantities too.
+  if (!f.termsSent) f.licenseKeys = p.licenseKeys;
   const res = validate(f, false);
   if (!res.ok) { flash(c, 'err', res.error); return c.redirect(`/admin/products/${p.slug}`, 303); }
   const custom = parseFieldForm(await loadFieldDefs(c.env.DB, 'product'), f.custom);

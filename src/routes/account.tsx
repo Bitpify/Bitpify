@@ -546,8 +546,12 @@ async function buyAgainLines(db: D1Database, orderId: string) {
     if (!room) { skipped++; continue; }
     const sets = againAddons(l);
     if (!sets || sets.some((x) => !resolvePicks(p, x.picks).ok)) { skipped++; continue; }
+    // What a full case adds goes to pieces without extras when the product sells them so, not to one more "ANNA".
+    const more = Math.max(0, room - l.quantity);
+    if (more && !sets.some((x) => !Object.keys(x.picks).length) && resolvePicks(p, {}).ok) sets.push({ units: 0, picks: {} });
+    const extra = more ? Math.max(0, sets.findIndex((x) => !Object.keys(x.picks).length)) : -1;
     for (const [i, x] of sets.entries()) {
-      const quantity = i === sets.length - 1 ? room : Math.min(x.units, room);
+      const quantity = Math.min(x.units + (i === extra ? more : 0), room);
       if (quantity > 0) add.push({ slug: l.slug, quantity, max: rule.max, ...(Object.keys(x.picks).length ? { addons: x.picks } : {}) });
       room -= quantity;
     }

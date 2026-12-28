@@ -19,7 +19,7 @@ A product can have a *Minimum quantity*, a *Case size* and a *Maximum quantity* 
 - **What counts:** one item, so each variant by itself. Cart lines of the same item with other [add-ons](#add-ons) count together.
 - **In the shop:** the product page says the rule and its quantity box follows it. The cart moves to the next quantity that fits, and says so. An item from before the rule stays in the cart as it was, with a message; checkout refuses it until it fits.
 - **Stock:** when fewer are left than the smallest order, the item shows as sold out, unless it takes [backorders](#backorders).
-- **Buyers only:** orders you create or change yourself, exchanges and the counter can be for any number up to the maximum. Renewals of a running subscription keep their quantity.
+- **Buyers only:** orders you create or change yourself and exchanges can be for any number (up to 10,000 of an item, or 200 where each one gets a code). A sale at the counter ignores the minimum and the case size, and stops at the maximum. Renewals of a running subscription keep their quantity.
 - **Elsewhere:** the [product feed](../README.md#features) gives the price of the smallest order and says so in the title, the structured data has `eligibleQuantity`, and AI agents read the rule in the description.
 - **Programs:** `POST /api/cms/discounts/preview` names a line that does not fit in `lineErrors`, with its `rule` (`min`, `step`, `max`). `POST /api/cms/orders` refuses it with `400` and the field `lines.qty`. The CSV columns are `min_quantity`, `case_size` and `max_quantity`; the [Admin API](api.md) uses the same names.
 

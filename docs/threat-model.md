@@ -61,7 +61,7 @@ In order of how bad a loss is:
 
 1. **Buyer and customer personal data:** names, emails, street addresses, phone numbers, order notes, saved addresses, staff notes about buyers. Sealed at rest (see SECURITY.md).
 2. **Payment correctness:** an order must only become "paid" when the buyer paid what the shop asked, on an invoice the shop created.
-3. **Stock of limited drops:** reservations hold stock before payment; a drop of 21 pieces can be emptied without paying anything.
+3. **Stock of limited drops:** reservations hold stock before payment; a drop of 21 pieces can be emptied without paying anything. The most of one item per order limits this (10 by default). A product's own maximum ([quantity rules](selling.md#quantity-rules)) replaces that limit, so a high one on scarce stock lets one unpaid order hold more of it.
 4. **Staff accounts and sessions:** they can read customer data and change everything else.
 5. **Secrets:** `PII_SEAL_PRIVATE_KEY`, `PII_INDEX_KEY`, `PASSWORD_PEPPER`, `ORDER_LINK_SECRET`, `BTCPAY_API_KEY`, `BTCPAY_WEBHOOK_SECRET`, `ADMIN_SETUP_TOKEN`, `ADMIN_CLAIM_SECRET`, `RESEND_API_KEY`, `TURNSTILE_SECRET_KEY`. Keys for Resend, ntfy, Telegram and Nova Poshta may instead be saved in Settings: AES-256-GCM in `integration_secrets`, key derived from `PASSWORD_PEPPER`, name as authenticated data, owner-only, password re-entry, write-only, access-logged and announced on the owner's alert channels (`src/lib/secrets.ts`, `test/secrets.test.ts`). Payment, customer-data and sign-in secrets are deliberately not settable there.
 6. **Store integrity:** products, prices, pages, theme. Defacement or a malicious script on the store.

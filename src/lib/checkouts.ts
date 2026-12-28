@@ -18,6 +18,7 @@
 import type { Env } from '../types';
 import { chosenPrice, getProducts, resolveKey, STOCK_KEY_RE, type Product } from '../core/catalog';
 import { addonText, cleanPicks, resolvePicks, type Picks } from '../core/addons';
+import { MAX_ORDER_QTY } from '../core/quantityRules';
 import { splitTyped, TYPED } from './addons';
 import { money } from './util';
 import { planLabel, type Plan } from '../core/subscriptions';
@@ -52,7 +53,7 @@ export function cleanLines(raw: unknown): CheckoutLine[] {
     if (!l || typeof l !== 'object') continue;
     const slug = (l as any).slug, qty = (l as any).qty ?? (l as any).quantity, plan = (l as any).plan;
     if (typeof slug !== 'string' || slug.length > 100 || !STOCK_KEY_RE.test(slug)) continue;
-    if (!Number.isInteger(qty) || qty < 1 || qty > 999) continue;
+    if (!Number.isInteger(qty) || qty < 1 || qty > MAX_ORDER_QTY) continue;
     const line: CheckoutLine = { slug, quantity: qty };
     if (Number.isInteger(plan) && plan > 0) line.plan = plan;
     // Only a whole, positive number is kept; the product's bounds are checked whenever the line is priced.

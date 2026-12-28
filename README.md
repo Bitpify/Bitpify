@@ -431,7 +431,7 @@ Route only `/admin*`, `/account*` and `/api/cms/*` to the Worker. Your checkout 
 | Response | Meaning |
 |---|---|
 | `201 {orderId, receiptToken}` | Stock reserved. `GET /api/cms/orders/<id>/summary?t=<receiptToken>` returns the lines and total for the thank-you page, with no buyer data |
-| `400 invalid` + `field` | A field failed validation. `lines.slug` means the product isn't for sale; `lines.addons` (with `slug` and a `message`) means an [add-on](docs/selling.md#add-ons) is missing, too long or no longer offered; `lines.qty` (with `slug`, `rule` and a `message`) means the quantity does not fit the item's [quantity rule](docs/selling.md#quantity-rules) |
+| `400 invalid` + `field` | A field failed validation. `lines.slug` means the product isn't for sale; `lines.addons` (with `slug` and a `message`) means an [add-on](docs/selling.md#add-ons) is missing, too long or no longer offered; `lines.qty` means the quantity does not fit the item's [quantity rule](docs/selling.md#quantity-rules) (then with `slug`, `rule` and a `message`), or is not a whole number from 1 to 10,000 |
 | `409 deposit_changed` | `deposit` is not what these items ask for now. Ask `POST /api/cms/discounts/preview` again, show the buyer `deposit.nowCents`, then retry |
 | `403 turnstile_failed` | The bot check failed |
 | `409 out_of_stock` + `slug` | Not enough stock; nothing was reserved |

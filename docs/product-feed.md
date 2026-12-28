@@ -16,7 +16,7 @@ One item for each thing that can be bought: a product, or each of its variants (
 | `title`, `description` | Name (with the variant), and the description as plain text, in the shop's default language |
 | `link` | The product page, opened on that variant |
 | `g:image_link`, `g:additional_image_link` | Full addresses of the pictures (the variant's own first) |
-| `g:price`, `g:sale_price` | The price the shop shows, in the store currency; a struck-through price becomes `g:price` and the current one `g:sale_price` |
+| `g:price`, `g:sale_price` | The price the shop shows, in the store currency; a struck-through price becomes `g:price` and the current one `g:sale_price`. An item with a [minimum or a case size](selling.md#quantity-rules) has the price of the smallest order, and `× 12` in its title |
 | `g:availability` | `in_stock` or `out_of_stock`; a product with a pre-order note that is in stock is sent as `preorder`; a sold-out item that takes [backorders](selling.md#backorders) is `backorder` |
 | `g:availability_date` | The ship date, for `backorder` items only |
 | `g:brand`, `g:gtin`, `g:product_type` | Vendor, the barcode when it is a valid GTIN, product type |
