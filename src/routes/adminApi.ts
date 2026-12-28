@@ -508,7 +508,7 @@ async function orderJson(db: D1Database, rows: OrderRow[]) {
     tender_cents: o.tender_cents ?? 0,
     ...(o.deposit_cents != null ? { deposit_cents: o.deposit_cents, balance_due_cents: balanceCents(o) } : {}),
     // On payment terms: it ships before it is paid. balance_due_cents is 0 once it is.
-    ...(o.terms_days != null ? { terms_days: o.terms_days, balance_due_cents: balanceCents(o), due_at: o.due_at ? new Date(o.due_at).toISOString() : null } : {}),
+    ...(o.terms_days != null ? { terms_days: o.terms_days, balance_due_cents: balanceCents(o), due_at: o.due_at ? new Date(o.due_at).toISOString() : null, taken_off_cents: o.owed_less_cents } : {}),
     ...(o.po_number ? { po_number: o.po_number } : {}),
     company_id: o.company_id, country: o.buyer_country, created_at: o.created_at, updated_at: o.updated_at,
     items: results.filter((l) => l.order_id === o.id).map((l) => ({

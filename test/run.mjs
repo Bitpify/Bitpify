@@ -2944,6 +2944,29 @@ await admin.post(`/admin/settings/staff/${samId}`, { perm: ['orders'] });
 ok((await staff.get('/admin/orders')).status === 200 && (await staff.get(`/admin/orders/${A}`)).status === 200, 'with Orders, they open orders');
 ok((await staff.get('/admin/orders/export.csv')).status === 403 && !(await staff.get('/admin/orders')).text.includes('/admin/orders/export.csv'), '…but exporting needs Export too, and the button is hidden');
 ok((await staff.get('/admin/customers')).status === 403, '…and customers are a separate area');
+{
+  // Payment terms: staff accept what the owner gave a company, and no more.
+  sql("UPDATE stock SET qty = 50 WHERE slug = 'silver-bar-1oz'");
+  const co = (await admin.post('/admin/companies/new', { name: 'Credit Example Ltd' })).loc.split('/').pop();
+  const draft = async (email) => { await admin.post('/admin/orders/new', { company_id: co, 'qty_silver-bar-1oz': '1', name: 'Kim', email, address: '1 Example St', city: 'Berlin', postal: '10115', country: 'Germany', next: 'request' }); return one(`SELECT id FROM orders WHERE company_id = '${co}' AND status = 'reserved'`).id; };
+  const o1 = await draft('kim1@example.com'), at = (id) => one(`SELECT status, owed_less_cents less, (SELECT due_at FROM order_balances b WHERE b.order_id = o.id) due FROM orders o WHERE id = '${id}'`);
+  await staff.post(`/admin/orders/${o1}/terms/accept`, { days: '30', shipping: '0' });
+  ok(at(o1).status === 'reserved', 'terms: staff can’t give terms to a company that has none');
+  await staff.post(`/admin/companies/${co}/terms`, { days: '30' });
+  await admin.post(`/admin/companies/${co}/terms`, { days: '30', limit: '500', pause: '1' });
+  await staff.post(`/admin/orders/${o1}/terms/accept`, { days: '60', shipping: '0' });
+  await staff.post(`/admin/orders/${o1}/terms/accept`, { days: '30', shipping: '450.00' });
+  ok(at(o1).status === 'reserved', 'terms: nor more days, or more than its limit');
+  await staff.post(`/admin/orders/${o1}/terms/accept`, { days: '30', shipping: '0' });
+  ok(at(o1).status === 'paid', 'terms: staff accept an order within them');
+  const due = at(o1).due, page = (await staff.get(`/admin/orders/${o1}`)).text;
+  await staff.post(`/admin/orders/${o1}/terms/less`, { amount: '10.00' });
+  await staff.post(`/admin/orders/${o1}/terms/due`, { days: '200' });
+  await staff.post(`/admin/orders/${o1}/return`, { 'ret_silver-bar-1oz': '1', reason: 'damaged', refund: '10.00' });
+  ok(at(o1).less === 0 && at(o1).due === due && !one(`SELECT 1 x FROM order_returns WHERE order_id = '${o1}'`) && !page.includes('Take something off'), 'terms: only the owner lowers or delays what is owed');
+  await admin.post(`/admin/orders/${o1}/close`, { to: 'cancelled', restock: '1' });
+  await admin.post(`/admin/companies/${co}/delete`, {});
+}
 // Hono routes on the decoded path: an escaped letter must not move a request into a looser rule.
 ok((await staff.get('/admin/orders/%65xport.csv')).status === 403, 'an escaped export path is checked as the export it routes to, not as a plain orders page');
 ok((await staff.get('/admin/orders%2Fexport.csv')).status === 400 && (await staff.get(`/admin/orders/${A}%3F`)).status === 400, 'anything still escaped after decoding is refused');

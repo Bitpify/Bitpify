@@ -662,7 +662,7 @@ export async function erasePii(db: D1Database, orderId: string, author: string, 
   stmts.push(
     db.prepare(
       `UPDATE orders SET buyer_name = '[erased]', buyer_email = '[erased]', buyer_address = NULL, buyer_city = NULL,
-         buyer_postal_code = NULL, buyer_phone = NULL, buyer_note = NULL, buyer_pii = NULL, buyer_email_idx = NULL, pickup_code_idx = NULL, updated_at = ? WHERE id = ?`,
+         buyer_postal_code = NULL, buyer_phone = NULL, buyer_note = NULL, buyer_pii = NULL, buyer_email_idx = NULL, pickup_code_idx = NULL, po_number = NULL, updated_at = ? WHERE id = ?`,
     ).bind(new Date(t).toISOString(), orderId),
   );
   if (key) {

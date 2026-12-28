@@ -56,17 +56,21 @@ export async function acceptOnTerms(env: Env, s: Settings, o: OrderView, opts: {
   const { terms, tax } = await invoiceTax(db, taxMode(s), o, lines, shippingCents);
   const due = dueDate(at, opts.days);
   await db.prepare("INSERT OR IGNORE INTO cms_order_meta (order_id, source, updated_at) VALUES (?1, 'web', ?2)").bind(o.id, at).run();
-  const [moved] = await db.batch([
+  // All of it or nothing: an order that ships has its due date and the VAT it was sold with.
+  const accept = db.batch([
     db.prepare(
       `UPDATE orders SET status = 'paid', balance_open = 1, terms_days = ?2, po_number = COALESCE(?3, po_number), updated_at = ?4 WHERE id = ?1 AND status = 'reserved' AND company_id IS NOT NULL
          AND NOT EXISTS (SELECT 1 FROM cms_order_meta m WHERE m.order_id = ?1 AND (COALESCE(m.btcpay_invoice_id, '') <> '' OR (m.invoice_claim IS NOT NULL AND m.invoice_claim_at > ?5)))`,
     ).bind(o.id, opts.days, opts.po ?? null, new Date(at).toISOString(), at - CLAIM_MS),
-    // Each statement only runs when the one before it changed a row.
-    db.prepare("INSERT INTO order_balances (order_id, pcts, requested_at, due_at) SELECT ?1, '{}', ?2, ?3 WHERE changes() = 1").bind(o.id, at, due),
-    db.prepare("UPDATE cms_order_meta SET shipping_cents = ?2, flag = '', flag_note = '', invoice_next_at = NULL, stock_release_at = NULL, updated_at = ?3 WHERE order_id = ?1 AND changes() = 1").bind(o.id, shippingCents, at),
+    db.prepare('INSERT INTO order_edit_guard (sentinel) SELECT 1 WHERE changes() <> 1'),
+    db.prepare("INSERT INTO order_balances (order_id, pcts, requested_at, due_at) VALUES (?1, '{}', ?2, ?3)").bind(o.id, at, due),
+    db.prepare("UPDATE cms_order_meta SET shipping_cents = ?2, flag = '', flag_note = '', invoice_next_at = NULL, stock_release_at = NULL, updated_at = ?3 WHERE order_id = ?1").bind(o.id, shippingCents, at),
+    ...taxStatements(db, o.id, terms, tax, true),
   ]);
-  if (!moved.meta.changes) return { ok: false, error: 'This order has moved on, or an invoice is being made for it. Reload the page.' };
-  await db.batch(taxStatements(db, o.id, terms, tax, true));
+  try { await accept; } catch (e) {
+    if (!String(e instanceof Error ? e.message : e).includes('order_not_editable')) throw e;
+    return { ok: false, error: 'This order has moved on, or an invoice is being made for it. Reload the page.' };
+  }
   const fresh = (await getOrder(db, o.id))!;
   await addEvent(db, o.id, 'payment', `${author ? `Accepted by ${author}` : 'Accepted'} on payment terms: ${money(balanceCents(fresh))} due ${fmtDate(due, false)} (${opts.days} days)`, author);
   const emailed = await mailBuyer(env, fresh, 'Order accepted', termsEmail(s, fresh, lines, await orderLink(env, o.id), 'accepted'));
@@ -111,9 +115,11 @@ export async function takeOff(env: Env, s: Settings, o: OrderView, opts: { cents
   const stopped = await stopBalance(env, s, o, opts.fetchImpl);
   if (!stopped.ok) return stopped;
   const r = await env.DB.prepare(
-    "UPDATE orders SET owed_less_cents = owed_less_cents + ?2, updated_at = ?3 WHERE id = ?1 AND status IN ('paid', 'shipped') AND balance_open = 1 AND terms_days IS NOT NULL AND owed_less_cents = ?4",
+    `UPDATE orders SET owed_less_cents = owed_less_cents + ?2, updated_at = ?3 WHERE id = ?1 AND status IN ('paid', 'shipped') AND balance_open = 1 AND terms_days IS NOT NULL AND owed_less_cents = ?4
+       -- The buyer may have opened a new invoice since the last one was voided: it is for the old amount.
+       AND NOT EXISTS (SELECT 1 FROM order_balance_invoices i WHERE i.order_id = ?1 AND i.status IN ('New', 'Processing'))`,
   ).bind(o.id, cents, new Date().toISOString(), o.owed_less_cents ?? 0).run();
-  if (!r.meta.changes) return { ok: false, error: 'The order changed meanwhile. Reload the page and look again.' };
+  if (!r.meta.changes) return { ok: false, error: 'The order changed meanwhile, or the buyer has just opened a new invoice. Reload the page and try again.' };
   const note = opts.note ? ` · ${opts.note}` : '';
   await addEvent(env.DB, o.id, 'payment', `${opts.author} took ${money(cents)} off what is owed (${money(owed - cents)} left)${note}`, opts.author);
   if (owed === cents) {

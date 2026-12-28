@@ -3,6 +3,7 @@
 
 /** @jsxImportSource hono/jsx */
 import { awaitsBalance, balanceCents, onTerms } from '../../core/deposits';
+import { isOwner } from '../../lib/permissions';
 import { takeOff } from '../../lib/terms';
 import { MAX_ORDER_QTY } from '../../core/quantityRules';
 import { AddonDefs, AddonFields, LineQuantity, readPicks, readQuantity } from '../../views/addonForm';
@@ -392,6 +393,7 @@ r.post('/:id/return', async (c) => {
   const refund = parseMoney(b.refund) ?? -1;
   const most = onTerms(o) ? balanceCents(o) : invoiceTotal(o);
   if (refund < 0 || refund > most) { flash(c, 'err', `Enter an amount between 0 and ${money(most)}.`); return c.redirect(`/admin/orders/${o.id}/return`, 303); }
+  if (refund && onTerms(o) && !isOwner(c.var.admin)) { flash(c, 'err', 'Only the owner can take something off what is owed. Record the return with 0, and ask the owner to lower the amount.'); return c.redirect(`/admin/orders/${o.id}/return`, 303); }
   try {
     const res = await recordReturn(c.env.DB, o.id, {
       lines: lines.map((l) => ({ slug: l.slug, quantity: Math.floor(Number(b[`ret_${l.slug}`] ?? 0)) || 0 })),

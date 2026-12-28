@@ -67,9 +67,9 @@ At checkout its buyers now choose between a due date and paying now. They can al
 - They get a reminder three days before the date, and again when it has passed, a week later and a month later. You are told when it is overdue.
 - Under **Orders**, the tabs **Payment due** and **Overdue** list what is open. The company's page says how much it owes.
 
-On the order page, under **Payment**, you can send a reminder, change the due date, or take something off, for example when goods came back. If the money arrived another way, the owner chooses **Mark as paid**.
+On the order page, under **Payment**, you can send a reminder. The owner can also change the due date, take something off, for example when goods came back, or choose **Mark as paid** if the money arrived another way.
 
-You can also put an order you created for a company on payment terms: open it and use **Let the company pay later**.
+You can also put an order you created for a company on payment terms: open it and use **Let the company pay later**. Staff can do this within the days and limit of the company; only the owner can go further.
 
 :::caution[VAT]
 These orders count as sales on the day they are paid. In many countries VAT is due earlier, when you deliver or invoice. The [tax report](/orders/taxes/) lists them apart, with their VAT. Ask your accountant.

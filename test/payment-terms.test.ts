@@ -316,6 +316,29 @@ test("an invoice made while something is taken off is not kept", async () => {
   assert.equal([...invoices.values()].filter((x) => x.status === "New").length, 0);
 });
 
+test("an invoice opened just after the old one was voided stops the change: it is for the old amount", async () => {
+  const co = await company(), id = await accepted(co), before = await order(id);
+  await open(id);
+  // The buyer opens a new one while the shop is asking the payment app to void the first.
+  const sneaky: typeof fetch = async (input, init) => {
+    const res = await app(input, init);
+    if (String(input).endsWith("/status")) await db.prepare("INSERT INTO order_balance_invoices (invoice_id, order_id, amount_cents, currency, connection, checkout_link, status, additional, created_at) VALUES ('NEW1', ?1, 6400, 'EUR', 'x', 'x', 'New', 'None', 1)").bind(id).run();
+    return res;
+  };
+  const r = await takeOff(env(), S, before, { cents: 1000, note: "", author: "O", email: false, fetchImpl: sneaky });
+  assert.equal(r.ok, false);
+  assert.equal((await order(id)).owed_less_cents, 0);
+});
+
+test("accepting is all or nothing: without its VAT nothing changes", async () => {
+  const co = await company(), id = await reserve(co);
+  await db.prepare("CREATE TRIGGER boom BEFORE UPDATE OF vat_bands ON orders BEGIN SELECT RAISE(ABORT, 'boom'); END").run();
+  await assert.rejects(acceptOnTerms(env(), S, await order(id), { days: 30 }), /boom/);
+  await db.prepare("DROP TRIGGER boom").run();
+  const o = await order(id);
+  assert.deepEqual([o.status, o.balance_open, o.balance_due_at], ["reserved", 0, null]);
+});
+
 test("all of it taken off: settled, with nothing left to refund", async () => {
   const co = await company(), id = await accepted(co);
   assert.ok((await takeOff(env(), S, await order(id), { cents: 6400, note: "", author: "Owner", email: true, fetchImpl: app })).ok);
@@ -360,7 +383,7 @@ test("no reminder on the day it is accepted, and none while a payment is on its 
 });
 
 test("the buyer's details are kept until it is paid", async () => {
-  const co = await company(), id = await accepted(co), long = Date.now() + 400 * DAY;
+  const co = await company(), id = await accepted(co, {}, { poNumber: "PO 1" }), long = Date.now() + 400 * DAY;
   await ship(id);
   await db.prepare("UPDATE cms_order_meta SET shipped_at = 1, delivered_at = 1 WHERE order_id = ?1").bind(id).run();
   await runRetention(env(), S, long);
@@ -368,6 +391,7 @@ test("the buyer's details are kept until it is paid", async () => {
   assert.ok((await markBalancePaid(env(), S, await order(id), "Owner", app)).ok);
   await runRetention(env(), S, long);
   assert.ok((await order(id)).pii_erased_at);
+  assert.equal((await order(id)).po_number, null);
 });
 
 test("the VAT report lists it apart until the day it is paid", async () => {

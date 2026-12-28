@@ -4,12 +4,12 @@
 /** @jsxImportSource hono/jsx */
 /** An order on payment terms (lib/terms.ts), on the order page. Mounted at /admin/orders. The payment is lib/balances.ts, shared with deposits (./balance.tsx). */
 import { Hono } from 'hono';
-import { balanceCents, onTerms } from '../../core/deposits';
-import { cleanPo, owedBy, TERMS_DAYS, type Owed } from '../../core/terms';
+import { balanceCents, fullValue, onTerms } from '../../core/deposits';
+import { cleanPo, owedBy, TERMS_DAYS, termsOffer, type Owed } from '../../core/terms';
 import { flash } from '../../lib/auth';
 import type { BalanceInvoice } from '../../lib/balances';
 import { getCompany, type Company } from '../../lib/companies';
-import { getOrder } from '../../lib/orders';
+import { getLines, getOrder } from '../../lib/orders';
 import { isOwner } from '../../lib/permissions';
 import { acceptOnTerms, moveDueDate, remindNow, takeOff, termsBlocked } from '../../lib/terms';
 import { centsToInput, fmtDate, money, parseMoney, str } from '../../lib/util';
@@ -25,6 +25,16 @@ export async function loadTerms(db: D1Database, o: OrderView, lines: OrderLine[]
   const company = await getCompany(db, o.company_id!);
   return company && { company, owed: await owedBy(db, company.id) };
 }
+
+/**
+ * Giving credit is the owner's decision. Staff can accept what the company was already given: at most its own days, within
+ * its limit, with nothing overdue. The order itself is one of those waiting, so it is not counted twice.
+ */
+const withinTerms = (o: OrderView, d: { company: Company; owed: Owed }, days: number, shippingCents: number) => {
+  const value = fullValue({ ...o, shipping_cents: shippingCents }), waiting = o.terms_days == null ? d.owed.waitingCents : Math.max(0, d.owed.waitingCents - fullValue(o));
+  return days <= (d.company.termsDays ?? 0) && !!termsOffer(d.company, { ...d.owed, waitingCents: waiting }, value, true)?.ok;
+};
+const OWNER_ONLY = 'Only the owner can do this: it lowers or delays what a company owes.';
 
 /** What a company owes, in one line. */
 export const owedText = (t: Pick<Company, 'creditLimitCents'>, owed: Owed): string =>
@@ -68,7 +78,7 @@ export const TermsSection = ({ o, invoices, admin, ready, link }: { o: OrderView
             {invoices.some((x) => x.status === 'New' || x.status === 'Processing') ? <form class="inline" method="post" action={`/admin/orders/${o.id}/balance/recheck`}><button class="btn" type="submit">Re-check payment</button></form> : null}
             {isOwner(admin) ? <form class="inline" method="post" action={`/admin/orders/${o.id}/balance/mark-paid`} data-confirm="Mark this order as paid? Only if the money arrived outside the payment app. The buyer gets a confirmation email."><button class="btn btn-plain" type="submit">Mark as paid</button></form> : null}
           </div>
-          <details class="mt-8"><summary class="link">Change the due date</summary>
+          {isOwner(admin) ? <><details class="mt-8"><summary class="link">Change the due date</summary>
             <form method="post" action={`${base}/due`} class="hstack mt-8" style="align-items:flex-end;flex-wrap:wrap">
               <div class="field m-0"><label for="due-days">Days from today</label><input id="due-days" type="number" name="days" min={TERMS_DAYS.min} max={TERMS_DAYS.max} value="14" required style="width:120px" /></div>
               <label class="check" style="height:36px;align-items:center"><input type="checkbox" name="email" value="1" checked /> Email the buyer</label>
@@ -84,7 +94,7 @@ export const TermsSection = ({ o, invoices, admin, ready, link }: { o: OrderView
               </div>
               <div class="hstack"><button class="btn" type="submit">Take off</button><label class="check"><input type="checkbox" name="email" value="1" checked /> Email the buyer the new amount</label></div>
             </form>
-          </details>
+          </details></> : null}
         </>
       ) : null}
     </div>
@@ -106,10 +116,13 @@ r.post('/:id/terms/accept', act('accepted on payment terms:', async (c, o, f) =>
   const po = cleanPo(f.po), shippingCents = parseMoney(f.shipping);
   if (po === 'bad') return { ok: false, error: 'The buyer’s order number can have letters, digits, spaces and . _ - / # : (up to 40).' };
   if (shippingCents === null) return { ok: false, error: 'Enter the shipping cost, e.g. 3.00 (0 for free).' };
-  const res = await acceptOnTerms(c.env, c.var.settings, o, { days: Number(f.days), author: who(c), shippingCents, po, quiet: true });
+  const lines = await getLines(c.env.DB, o.id), d = await loadTerms(c.env.DB, o, lines), days = Number(f.days);
+  if (!isOwner(c.var.admin) && d && !withinTerms(o, d, days, shippingCents)) return { ok: false, error: 'This is more than the company’s payment terms allow: more days, over its limit, or something is overdue. Only the owner can accept it.' };
+  const res = await acceptOnTerms(c.env, c.var.settings, o, { days, author: who(c), shippingCents, po, quiet: true });
   return res.ok ? { ...res, said: 'Accepted. The order can ship, and is paid later.' } : res;
 }));
 r.post('/:id/terms/due', act('moved the due date of', async (c, o, f) => {
+  if (!isOwner(c.var.admin)) return { ok: false, error: OWNER_ONLY };
   const res = await moveDueDate(c.env, c.var.settings, o, { days: Number(f.days), author: who(c), email: !!f.email });
   return res.ok ? { ok: true, emailed: f.email ? res.emailed : undefined, said: 'Due date changed.' } : res;
 }));
@@ -118,6 +131,7 @@ r.post('/:id/terms/remind', act('reminded the buyer of', async (c, o) => {
   return res.ok ? { ...res, said: res.emailed ? 'Reminder sent.' : '' } : res;
 }));
 r.post('/:id/terms/less', act('lowered what is owed on', async (c, o, f) => {
+  if (!isOwner(c.var.admin)) return { ok: false, error: OWNER_ONLY };
   const res = await takeOff(c.env, c.var.settings, o, { cents: parseMoney(f.amount), note: str(f.note, 300), author: who(c), email: !!f.email });
   return res.ok ? { ok: true, emailed: f.email ? res.emailed : undefined, said: 'Taken off what is owed.' } : res;
 }));
