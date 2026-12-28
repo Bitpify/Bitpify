@@ -31,6 +31,15 @@ Your shop can run in more than one language. The default language keeps your cur
 
 The shop's own text, such as buttons, cart and checkout, is translated by Bitpify. Your products, collections, pages, blog posts and policies are translated on each item's own page, with the **Translate** button.
 
+## Translate options, add-ons and the theme
+
+- **Options, add-ons and details** are on the product's **Translate** page, below the description. Each word is translated once: "Large" in one product is "Large" in all of them. Variant names follow from their options.
+- **Your theme and menus**: open **Online store**, then **Themes**, and select **Translate**. The page lists every heading, button, announcement and menu link of your live theme and your draft, and the store description.
+- When you change a text, its translation stops applying. The shop shows the default language until you translate the new text.
+- Orders keep the default language for you and your invoices. Buyers read product and variant names in their own language on their order page and in order emails.
+
+Shipping method names, pickup instructions and custom fields are shown as you wrote them.
+
 Some languages are marked **beta**. Their text was drafted by Claude and has not yet been checked by a native speaker.
 
 ## Machine drafts

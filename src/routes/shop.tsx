@@ -16,7 +16,7 @@ import { readShopStock } from '../core/stock';
 import { cartLines } from '../core/discounts';
 import { customerSegments, loadPriceRules, productOffers } from '../core/priceRules';
 import { relatedProducts } from '../core/related';
-import { SHOP_URL, STORE_DESCRIPTION } from '../core/store';
+import { SHOP_URL } from '../core/store';
 import { getBtcRate, type BtcRate } from '../lib/btcRate';
 import { serveMedia } from '../lib/media';
 import { skipTurnstile } from '../lib/devmode';
@@ -133,7 +133,7 @@ shop.get('/', async (c) => {
     <GroupSections group="home" ctx={ctx} />
     <ShopDataScript data={shopData(d.products, d.stock, d.rate, d.backorder)} />
   </>, {
-    description: STORE_DESCRIPTION, active: 'home', sections: true,
+    description: c.var.storeDescription, active: 'home', sections: true,
     jsonLd: [organizationLd({ name: c.var.settings.store_name, url: SHOP_URL, email: c.var.settings.contact_email || undefined }), websiteLd({ name: c.var.settings.store_name, url: SHOP_URL })],
   });
 });
@@ -163,7 +163,7 @@ shop.get('/shop', async (c) => {
   return page(c, pg.page > 1 ? t('Shop · Page {n}', { n: pg.page }) : t('Shop'), <>
     <GroupSections group="collection" ctx={{ ...ctx, main }} />
     <ShopDataScript data={shopData(d.products, d.stock, d.rate, d.backorder)} />
-  </>, { description: STORE_DESCRIPTION, active: 'shop', noindex: c.req.query('sort') !== undefined || filters.available || isNarrowed(filters), canonicalQuery: pg.page > 1 ? `?page=${pg.page}` : '', sections: true });
+  </>, { description: c.var.storeDescription, active: 'shop', noindex: c.req.query('sort') !== undefined || filters.available || isNarrowed(filters), canonicalQuery: pg.page > 1 ? `?page=${pg.page}` : '', sections: true });
 });
 
 shop.get('/collections', async (c) => {
@@ -173,7 +173,7 @@ shop.get('/collections', async (c) => {
     const list = collectionProducts(col, d.products, d.stock);
     return { c: col, count: list.length, image: col.image ?? list[0]?.image ?? null };
   });
-  return page(c, t('Collections'), <CollectionsPage items={items} />, { description: STORE_DESCRIPTION, active: 'shop' });
+  return page(c, t('Collections'), <CollectionsPage items={items} />, { description: c.var.storeDescription, active: 'shop' });
 });
 
 shop.get('/collections/all', (c) => c.redirect('/shop', 301));
@@ -219,7 +219,7 @@ shop.get('/collections/:handle', async (c) => {
     <ShopDataScript data={shopData(d.products, d.stock, d.rate, d.backorder)} />
   </>, {
     sections: true,
-    description: col.seoDescription || col.description.split('\n')[0]?.slice(0, 200) || STORE_DESCRIPTION,
+    description: col.seoDescription || col.description.split('\n')[0]?.slice(0, 200) || c.var.storeDescription,
     image: col.image ? `${SHOP_URL}${productImageUrl(col.image)}` : undefined,
     active: 'shop', noindex: c.req.query('sort') !== undefined || filters.available || isNarrowed(filters), canonicalQuery: pg.page > 1 ? `?page=${pg.page}` : '',
   });
@@ -364,7 +364,7 @@ async function productPage(c: Context<AppEnv>, attempt?: ReviewAttempt, status =
   const rel = d ? stock : await readShopStock(db, catalog);
   const relStock = rel.bySlug;
   const related = await withRatings(db, c.var.settings, relatedProducts(p, catalog, (x) => (x.variants.length ? x.variants.map((vv) => vv.key) : [x.slug]).some((k) => (relStock[k] ?? 1) > 0 || !!rel.backorder[k])));
-  const seo = productSeo(p, STORE_DESCRIPTION);
+  const seo = productSeo(p, c.var.storeDescription);
   const url = `${SHOP_URL}/shop/${p.slug}`;
   const image = p.image ? `${SHOP_URL}${productImageUrl(p.image)}` : undefined;
   const inStock = (p.variants.length ? p.variants.map((v) => v.key) : [p.slug]).some((k) => (stock.bySlug[k] ?? 1) > 0);

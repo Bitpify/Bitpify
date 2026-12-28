@@ -12,7 +12,9 @@ import type { ProductKind } from './digital.ts';
 import { parseAddons, type Addon } from './addons.ts';
 import { checkAmount, termsOf, type PwywTerms } from './pwyw.ts';
 import { numberLocale } from '../i18n/index.ts';
-import { localize, localizeOne } from './translations.ts';
+import { localize } from './translations.ts';
+import { localizeCatalogTexts } from './textTranslations.ts';
+import { contentLang, contentShowsMachine } from '../i18n/index.ts';
 import { loadBundles, type Bundle } from './bundles.ts';
 import { MAX_DUE_PER_RUN } from './schedule.ts';
 import { HTML_CACHE_BUMP_SQL } from './htmlCacheVersion.ts';
@@ -22,7 +24,8 @@ type D1Database = import('@cloudflare/workers-types').D1Database;
 export type ProductStatus = 'active' | 'draft' | 'archived';
 export const PRODUCT_STATUSES: readonly ProductStatus[] = ['active', 'draft', 'archived'];
 
-export type ProductOption = { name: string; values: string[] };
+/** `label` and `valueLabels` (in the order of `values`): the same in the page's language (core/textTranslations.ts). Variants are found by `values`. */
+export type ProductOption = { name: string; values: string[]; label?: string; valueLabels?: string[] };
 
 /** One purchasable combination of a product's options. */
 export type Variant = {
@@ -31,7 +34,7 @@ export type Variant = {
   key: string;
   /** One value per option, in option order. */
   options: string[];
-  /** "Proof / 1 oz" */
+  /** "Proof / 1 oz", in the page's language. */
   title: string;
   /** Price in the store currency (converted at the current rate when the product is priced in BTC). */
   priceCents: number;
@@ -392,6 +395,13 @@ export async function withBtcPrices(products: Product[], perBtc?: number | null)
 const bySlug = (p: Product) => p.slug;
 const byDisplayOrder = (a: Product, b: Product) => a.sortKey - b.sortKey || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0);
 
+/** Names and long texts, then options, add-ons and details, in the page's language. */
+async function inPageLanguage(db: D1Database, products: Product[]): Promise<Product[]> {
+  const lang = contentLang();
+  if (!lang || !products.length) return products;
+  return localizeCatalogTexts(db, await localize(db, 'product', products, bySlug), lang, !contentShowsMachine());
+}
+
 /** Every product (any status), in display order. */
 export async function loadProducts(db: D1Database, opts: { status?: ProductStatus } = {}): Promise<Product[]> {
   // A scheduled draft may be on sale already (rowToProduct), so both ask for the dated drafts and let the row decide.
@@ -403,13 +413,13 @@ export async function loadProducts(db: D1Database, opts: { status?: ProductStatu
   const { results } = await stmt.all<ProductRow>();
   const now = Date.now();
   const rows = (results ?? []).map((x) => rowToProduct(x, now)).filter((p) => !opts.status || p.status === opts.status);
-  return localize(db, 'product', await withBtcPrices(await withBundles(db, await withVariants(db, rows.sort(byDisplayOrder)), true)), bySlug);
+  return inPageLanguage(db, await withBtcPrices(await withBundles(db, await withVariants(db, rows.sort(byDisplayOrder)), true)));
 }
 
 export async function getProduct(db: D1Database, slug: string): Promise<Product | null> {
   if (!SLUG_RE.test(slug)) return null;
   const row = await db.prepare('SELECT * FROM products WHERE slug = ?1').bind(slug).first<ProductRow>();
-  return row ? localizeOne(db, 'product', (await withBtcPrices(await withBundles(db, await withVariants(db, [rowToProduct(row)]))))[0], bySlug) : null;
+  return row ? (await inPageLanguage(db, await withBtcPrices(await withBundles(db, await withVariants(db, [rowToProduct(row)])))))[0] : null;
 }
 
 /** Products by slug, for the given slugs only. */
@@ -420,7 +430,7 @@ export async function getProducts(db: D1Database, slugs: readonly string[]): Pro
     .prepare('SELECT * FROM products WHERE slug IN (SELECT value FROM json_each(?1))')
     .bind(JSON.stringify(wanted))
     .all<ProductRow>();
-  const list = await localize(db, 'product', await withBtcPrices(await withBundles(db, await withVariants(db, (results ?? []).map((x) => rowToProduct(x))))), bySlug);
+  const list = await inPageLanguage(db, await withBtcPrices(await withBundles(db, await withVariants(db, (results ?? []).map((x) => rowToProduct(x))))));
   return new Map(list.map((p) => [p.slug, p]));
 }
 

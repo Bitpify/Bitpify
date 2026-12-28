@@ -40,7 +40,13 @@ export function orderLang(s: Settings, o: { lang?: string | null }): Lang {
   return isLang(o.lang) && (o.lang === def || others.includes(o.lang)) ? o.lang : def;
 }
 const inOrderLang = <A extends [Settings, { lang?: string | null }, ...unknown[]], R>(f: (...a: A) => R) =>
-  (...a: A): R => withLang(orderLang(a[0], a[1]), () => f(...a));
+  (...a: A): R => {
+    const lang = orderLang(a[0], a[1]);
+    return withLang(lang, () => f(...(lang === shopLanguages(a[0]).def ? a : a.map((x) => (isLines(x) ? inLanguage(x, lang) : x))) as A));
+  };
+const isLines = (x: unknown): x is OrderLine[] => Array.isArray(x) && !!x.length && typeof x[0]?.slug === 'string' && 'line_cents' in x[0];
+/** The lines with their names in the email's language, where they have them (lib/orders.ts getLines). */
+const inLanguage = (lines: OrderLine[], lang: Lang): OrderLine[] => lines.map((l) => (l.inLang?.lang === lang ? { ...l, name: l.inLang.name, ...(l.inLang.addons ? { addons: l.inLang.addons } : {}) } : l));
 const inShopLang = <A extends [Settings, ...unknown[]], R>(f: (...a: A) => R) =>
   (...a: A): R => withLang(shopLanguages(a[0]).def, () => f(...a));
 

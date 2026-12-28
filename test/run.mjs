@@ -4763,6 +4763,49 @@ console.log('Languages (src/i18n)');
   await v.get(`/fr${P}`); ok((await v.get(`/fr${P}`)).headers.get('x-bitpify-cache') === 'hit', 'the French page is cached');
   await admin.post('/admin/products/silver-bar-1oz/translate', { lang: 'fr', name: 'Lingot fin 1 oz' });
   ok((await v.get(`/fr${P}`)).text.includes('Lingot fin 1 oz'), 'a saved translation shows at once, cache or not');
+  // Short texts (core/textTranslations.ts): options, add-ons, details and the theme, by the text itself.
+  {
+    const TEE = 'words-tee', tr = `/admin/products/${TEE}/translate`;
+    await admin.post('/admin/products/new', { ...newProduct, name: 'Words Tee', slug: TEE, price: '20.00', status: 'active' });
+    await admin.post(`/admin/products/${TEE}/options`, { name_0: 'Size', values_0: 'Small, Large' });
+    await admin.post(`/admin/products/${TEE}/addons`, { was: '[]', name_0: 'Gift note', kind_0: 'text', max_0: '20', help_0: 'Up to you' });
+    const big = one(`SELECT id FROM product_variants WHERE product_slug = '${TEE}' AND option1 = 'Large'`).id;
+    sql(`UPDATE stock SET qty = 5 WHERE slug LIKE '${TEE}:%'`);
+    let f = await admin.get(`${tr}?lang=fr`);
+    // The box of a text: its label is the text itself.
+    const boxFor = (html, text) => (html.match(new RegExp(`<label for="tr-(x\\.[0-9a-f]{32})">${text} <span`)) || [])[1];
+    const F = Object.fromEntries(['Size', 'Large', 'Gift note', 'Up to you', 'Metal', 'Copper'].map((w) => [w, boxFor(f.text, w)]));
+    ok(Object.values(F).every(Boolean), 'short texts: the Translate page has a box for each option, value, add-on and detail', JSON.stringify(F));
+    await admin.post(tr, { lang: 'fr', [F.Size]: 'Taille', [F.Large]: 'Grand', [F['Gift note']]: 'Mot cadeau', [F.Copper]: 'Cuivre', 'x.00000000000000000000000000000000': 'nope' });
+    ok(sql("SELECT 1 FROM text_translations WHERE scope = 'catalog'").length === 4, 'short texts: saved, and a box the page did not have is ignored');
+    x = await v.get(`/fr/shop/${TEE}?variant=${big}`);
+    ok(x.text.includes('<legend>Taille<span class="muted" data-opt-value="0">: Grand</span>') && /value="Large"[^>]*data-opt="0"[^>]*\/?>\s*<span>Grand<\/span>/.test(x.text) && x.text.includes('Mot cadeau') && x.text.includes('<dd>Cuivre</dd>'), 'short texts: the French page shows them, and a pill keeps the value it is found by');
+    ok(x.text.includes('"variant":"Grand"') && !(await v.get(`/shop/${TEE}`)).text.includes('Grand'), 'short texts: the cart data is French too, the English page is as before');
+    ok(JSON.parse((await v.get(`/api/cms/cart-lines?lang=fr&keys=${TEE}:${big}`)).text).products[`${TEE}:${big}`].variant === 'Grand' && JSON.parse((await v.get(`/api/cms/cart-lines?lang=de&keys=${TEE}:${big}`)).text).products[`${TEE}:${big}`].variant === 'Large', 'short texts: the cart drawer is given names in the language of its page, when that language is on');
+    ok(/name="o\.Size" value="Large"[^>]*\/?>\s*Grand/.test((await v.get('/fr/shop')).text), 'short texts: the filter reads Grand and asks for Large');
+    r = await checkout(shopOrder({ lines: [{ slug: `${TEE}:${big}`, qty: 1 }], lang: 'fr', buyer: { ...shopOrder().buyer, email: 'mots@example.com' } }));
+    const o = JSON.parse(r.text);
+    ok(r.status === 201 && one(`SELECT variant_title t FROM order_lines WHERE order_id = '${o.orderId}'`).t === 'Large', 'short texts: the order keeps the shop’s own word', r.text);
+    ok((await v.get(`/fr${guestLinkFor(o.orderId)}`)).text.includes('Words Tee — Grand') && (await admin.get(`/admin/orders/${o.orderId}`)).text.includes('Words Tee — Large'), 'short texts: the buyer reads theirs on the order page, staff the shop’s');
+    ok(JSON.parse((await v.get(`/api/cms/orders/${o.orderId}/summary?lang=fr&t=${encodeURIComponent(o.receiptToken)}`)).text).lines[0].name === 'Words Tee — Grand', 'short texts: also right after ordering');
+    await admin.post(`/admin/orders/${o.orderId}/cancel`, {});
+    await admin.post(tr, { lang: 'fr', [F.Large]: '', [`had_${F.Large}`]: '1' });
+    ok((await v.get(`/fr/shop/${TEE}`)).text.includes('<span>Large</span>'), 'short texts: emptied, the value shows as the shop wrote it');
+
+    // The theme and its menus.
+    const page = '/admin/theme/text/translate';
+    ok((await admin.get('/admin/theme')).text.includes(`href="${page}"`), 'theme text: a Translate button on Themes');
+    f = await admin.get(`${page}?lang=fr`);
+    const words = [...f.text.matchAll(/<label for="tr-(x\.[0-9a-f]{32})">([^<]+) <span/g)].map((m) => [m[1], m[2]]);
+    const home = (await v.get('/')).text, [key, text] = words.find(([, w]) => home.includes(`>${w}<`)) ?? [];
+    ok(!!key, 'theme text: the page lists what the storefront shows', words.slice(0, 5).join(' | '));
+    await admin.post(page, { lang: 'fr', [key]: 'Texte de la boutique' });
+    ok((await v.get('/fr/')).text.includes('Texte de la boutique') && (await v.get('/')).text.includes(`>${text}<`), 'theme text: shown on the French page only');
+    ok(!!one("SELECT 1 x FROM cms_activity WHERE what = 'theme translated: text (fr)'"), 'theme text: logged');
+    ok((await admin.get('/admin/theme/other/translate')).status === 404, 'theme text: there is one such page');
+    ok((await new Browser().get(page)).loc === '/admin/login', 'theme text: staff only');
+    sql('DELETE FROM text_translations');
+  }
   // 1.4.1: the switcher never links to another site, and a POST under a language that is off is a plain 404.
   for (const evil of ['//evil.example/x', '/%5Cevil.example']) {
     x = await v.get(evil);

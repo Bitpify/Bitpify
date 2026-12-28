@@ -23,8 +23,8 @@ import { FONT_LIBRARY, SYSTEM_FONT } from './fonts.ts';
 // ── Types ────────────────────────────────────────────────────────────────
 export type Opt = { value: string; label: string };
 export type Setting =
-  | { id: string; type: 'text'; label: string; default?: string; max?: number; placeholder?: string; info?: string }
-  | { id: string; type: 'textarea'; label: string; default?: string; max?: number; info?: string; /** Only the store owner may change it (the editor disables it for staff). */ ownerOnly?: boolean }
+  | { id: string; type: 'text'; label: string; default?: string; max?: number; placeholder?: string; info?: string; /** The same in every language: a command, a tag for the shop itself (theme/texts.ts). */ same?: true }
+  | { id: string; type: 'textarea'; label: string; default?: string; max?: number; info?: string; /** Only the store owner may change it (the editor disables it for staff). */ ownerOnly?: boolean; same?: true }
   | { id: string; type: 'url'; label: string; default?: string; info?: string }
   | { id: string; type: 'image'; label: string; info?: string }
   | { id: string; type: 'checkbox'; label: string; default: boolean; info?: string }
@@ -373,7 +373,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
       { id: 'heading', type: 'text', label: 'Heading', default: 'Subscribe to our emails', max: 120 },
       { id: 'text', type: 'textarea', label: 'Text', default: 'New arrivals and restocks. No spam, unsubscribe anytime.', max: 400 },
       { id: 'button_label', type: 'text', label: 'Button label', default: 'Subscribe', max: 30 },
-      { id: 'tag', type: 'text', label: 'Tag sign-ups as', default: '', max: 24, info: 'Optional, e.g. "waitlist". Shown as the source in Email → Subscribers, so you can tell this list apart. Lowercase letters, numbers and dashes.' },
+      { id: 'tag', type: 'text', label: 'Tag sign-ups as', same: true, default: '', max: 24, info: 'Optional, e.g. "waitlist". Shown as the source in Email → Subscribers, so you can tell this list apart. Lowercase letters, numbers and dashes.' },
       scheme('scheme-2'),
     ],
   },
@@ -398,7 +398,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
       { id: 'link_1', type: 'url', label: 'First button link', default: '/' },
       { id: 'label_2', type: 'text', label: 'Second button label', default: '', max: 40 },
       { id: 'link_2', type: 'url', label: 'Second button link', default: '' },
-      { id: 'command', type: 'text', label: 'Command with a Copy button', default: '', max: 160, info: 'One line of code, such as an install command, shown under the buttons with a Copy button. Leave empty to hide it.' },
+      { id: 'command', type: 'text', label: 'Command with a Copy button', same: true, default: '', max: 160, info: 'One line of code, such as an install command, shown under the buttons with a Copy button. Leave empty to hide it.' },
       { id: 'note', type: 'text', label: 'Small print under the buttons', default: '', max: 120 },
       { id: 'image', type: 'image', label: 'Screenshot or image' },
       { id: 'image_alt', type: 'text', label: 'Image description (alt text)', max: 140 },
@@ -535,7 +535,7 @@ export const SECTIONS: Record<string, SectionSchema> = {
     blocks: [{ type: 'step', name: 'Step', settings: [
       { id: 'title', type: 'text', label: 'Title', default: 'Step', max: 80 },
       { id: 'text', type: 'textarea', label: 'Text', default: '', max: 600, info: 'A blank line starts a new paragraph.' },
-      { id: 'code', type: 'textarea', label: 'Code', default: '', max: 1200, info: 'Optional commands, shown with a Copy button.' },
+      { id: 'code', type: 'textarea', label: 'Code', same: true, default: '', max: 1200, info: 'Optional commands, shown with a Copy button.' },
       { id: 'image', type: 'image', label: 'Picture', info: 'Optional. Shown beside the step on wide screens.' },
       { id: 'alt', type: 'text', label: 'Picture description (alt text)', default: '', max: 160 },
       { id: 'link_label', type: 'text', label: 'Link label', default: '', max: 40 },
@@ -608,13 +608,13 @@ export const SECTIONS: Record<string, SectionSchema> = {
     settings: [
       { id: 'heading', type: 'text', label: 'Heading', default: 'Try it', max: 120 },
       { id: 'text', type: 'textarea', label: 'Text', default: '', max: 400 },
-      { id: 'code', type: 'textarea', label: 'Code', default: 'npm install', max: 2000, info: 'Shown as written, with a Copy button.' },
+      { id: 'code', type: 'textarea', label: 'Code', same: true, default: 'npm install', max: 2000, info: 'Shown as written, with a Copy button.' },
       { id: 'caption', type: 'text', label: 'Caption under the code', default: '', max: 160 },
       scheme('scheme-2'),
     ],
     blocks: [{ type: 'tab', name: 'Tab', settings: [
       { id: 'label', type: 'text', label: 'Tab name', default: 'Tab', max: 30 },
-      { id: 'code', type: 'textarea', label: 'Code', default: '', max: 2000, info: 'Add tabs to show several versions of the code (for example one per language). A tab needs a name and code to appear. With no tabs that appear, the Code field above is shown.' },
+      { id: 'code', type: 'textarea', label: 'Code', same: true, default: '', max: 2000, info: 'Add tabs to show several versions of the code (for example one per language). A tab needs a name and code to appear. With no tabs that appear, the Code field above is shown.' },
     ] }],
   },
   html: {

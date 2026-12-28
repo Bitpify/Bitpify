@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
+import { linesIn } from './lineText.ts';
+import { contentLang, contentShowsMachine } from '../i18n/index.ts';
 import { orderAddons, type OrderAddons } from './addons.ts';
 import { keySlugSql } from "./catalog.ts";
 import type { D1Database } from "@cloudflare/workers-types";
@@ -79,6 +81,7 @@ type LineRow = {
   name: string | null;
   backorder_qty: number;
   backorder_date: string | null;
+  variant_title: string | null;
 };
 
 function summaryResponse(status: number, body: unknown): Response {
@@ -119,7 +122,7 @@ export async function readOrderSummary(db: D1Database | null, id: string, token:
       .bind(id)
       .first<SummaryRow>();
     const lines = await db
-      .prepare(`SELECT l.slug, l.quantity, l.line_cents, l.addon_cents, l.backorder_qty, l.backorder_date, CASE WHEN l.variant_title IS NOT NULL THEN p.name || ' — ' || l.variant_title ELSE p.name END AS name
+      .prepare(`SELECT l.slug, l.quantity, l.line_cents, l.addon_cents, l.backorder_qty, l.backorder_date, l.variant_title, CASE WHEN l.variant_title IS NOT NULL THEN p.name || ' — ' || l.variant_title ELSE p.name END AS name
                 FROM order_lines l LEFT JOIN products p ON p.slug = ${keySlugSql('l.slug')} WHERE l.order_id = ?1 ORDER BY l.slug`)
       .bind(id)
       .all<LineRow>();
@@ -134,6 +137,8 @@ export async function readOrderSummary(db: D1Database | null, id: string, token:
   if (!row || !matches || expired(row.receipt_expires_at, Date.now())) {
     return orderSummaryNotFound();
   }
+
+  const named = await linesIn(db, lineRows.map((l) => ({ ...l, name: l.name ?? l.slug, addons: addons.filter((a) => a.line_slug === l.slug) })), contentLang(), !contentShowsMachine());
 
   const summary: OrderSummary = {
     orderId: row.id,
@@ -152,13 +157,13 @@ export async function readOrderSummary(db: D1Database | null, id: string, token:
       rateBps: row.vat_rate_bps ?? 0, vatCents: row.vat_cents ?? 0, added: row.vat_mode === 'exclusive',
       reverse: row.vat_reverse === 1, reliefCents: row.vat_relief_cents ?? 0, bands: parseBands(row.vat_bands),
     }),
-    lines: lineRows.map((line) => ({
+    lines: named.map((line) => ({
       slug: line.slug,
-      name: line.name ?? line.slug,
+      name: line.name,
       qty: line.quantity,
       lineCents: line.line_cents + line.addon_cents,
-      ...(addons.some((a) => a.line_slug === line.slug) ? {
-        addons: addons.filter((a) => a.line_slug === line.slug).map((a) => `${a.units === line.quantity ? '' : `${a.units} × `}${a.items.map((i) => (i.choice ? `${i.name}: ${i.choice}` : i.name)).join(', ')}`),
+      ...(line.addons.length ? {
+        addons: line.addons.map((a) => `${a.units === line.quantity ? '' : `${a.units} × `}${a.items.map((i) => (i.choice ? `${i.name}: ${i.choice}` : i.name)).join(', ')}`),
       } : {}),
       ...(line.backorder_qty && line.backorder_date ? { backorderQty: line.backorder_qty, backorderDate: line.backorder_date } : {}),
     })),
