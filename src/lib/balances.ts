@@ -282,8 +282,10 @@ export async function runBalances(env: Env, s: Settings, t = Date.now(), fetchIm
     const late = r.due_at <= t;
     // Asked with a short date: no reminder within a day of the request itself.
     if (!late && t - r.requested_at < DAY) continue;
+    // Being paid right now: nothing to say yet, and nothing is used up. If it fails, the next run says it.
+    if (await balanceProcessing(db, r.order_id)) continue;
     const claim = await db.prepare('UPDATE order_balances SET reminded = ?2 WHERE order_id = ?1 AND reminded = ?3 AND due_at = ?4').bind(r.order_id, late ? 2 : 1, r.reminded, r.due_at).run();
-    if (claim.meta.changes !== 1 || await balanceProcessing(db, r.order_id)) continue;
+    if (claim.meta.changes !== 1) continue;
     const o = (await getOrder(db, r.order_id))!;
     if (late) {
       out.late++;
