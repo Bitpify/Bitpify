@@ -1852,6 +1852,41 @@ console.log('Exchange at the counter');
   sql("DELETE FROM cms_settings WHERE key LIKE 'pos_%'"); for (const k of keep) sql(`INSERT INTO cms_settings (key, value) VALUES ('${k.key}', '${k.value}')`);
 }
 
+console.log('Rules');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const HOME = '/admin/settings/rules', JAR = 'rule-jar', LOGLEN = fs.readFileSync(LOG, 'utf8').length, mailed = () => fs.readFileSync(LOG, 'utf8').slice(LOGLEN), cron = () => fetch(`${W}/__scheduled?cron=*+*+*+*+*`);
+  await admin.post('/admin/products/new', { ...newProduct, name: 'Rule Jar', slug: JAR, price: '30.00', status: 'active' });
+  sql(`UPDATE stock SET qty = 9 WHERE slug = '${JAR}'`);
+  ok((await admin.get(HOME)).text.includes('No rules yet') && (await admin.get('/admin/settings')).text.includes(HOME), 'rules: none to start with');
+  ok((await admin.get(`${HOME}/new?start=loyal`)).text.includes('value="regular"') && (await admin.get(`${HOME}/new?start=constructor`)).status === 200, 'rules: examples to start from');
+  const f = { name: 'Big jar', event: 'order.paid', stock_at: '', products: JAR, min: '70', max: '', code: '', buyer: '', orders: '', spent: '', company: '', countries: 'DE', owner: '1', note: 'Pack it well', order_tags: 'big, jar', customer_tags: 'jar fan' };
+  r = await admin.post(`${HOME}/new`, { ...f, min: 'lots' });
+  ok(r.status === 200 && r.text.includes('smallest total') && r.text.includes('value="lots"') && r.text.includes('value="big, jar"'), 'rules: a mistake is named and nothing typed is lost');
+  r = await admin.post(`${HOME}/new`, f);
+  const id = one("SELECT id FROM auto_rules WHERE name = 'Big jar'")?.id;
+  r = await admin.get(HOME);
+  ok(!!id && r.text.includes('the total is at least €70.00') && r.text.includes('it has Rule Jar') && r.text.includes('tag the customer jar fan'), 'rules: the list says it in words', r.text.match(/When:[\s\S]{0,300}/)?.[0]);
+  await admin.post(`${HOME}/new`, { ...f, name: 'Jars low', event: 'stock.low', stock_at: '7', owner: '1' });
+  const low = one("SELECT * FROM auto_rules WHERE name = 'Jars low'");
+  ok(low.stock_at === 7 && low.conditions === `{"products":["${JAR}"]}`, 'rules: low stock keeps only its own conditions', JSON.stringify(low));
+  const place = async (qty) => JSON.parse((await checkout(shopOrder({ lines: [{ slug: JAR, qty }], buyer: { ...shopOrder().buyer, email: 'jar@example.com' } }))).text).orderId;
+  const a = await place(1), b = await place(2);
+  for (const o of [a, b]) await admin.post(`/admin/orders/${o}/mark-paid`, {});
+  ok((await cron()).status === 200, 'rules: the every-minute job runs');
+  for (let i = 0; i < 20 && !(/Rule Jar: 6 left/.test(mailed()) && mailed().includes('Pack it well')); i++) await sleep(500);
+  const log = mailed();
+  ok(log.includes(`- ${b}: €`) && !log.includes(`- ${a}: €`) && log.includes('Pack it well') && /Rule Jar: 6 left/.test(log), 'rules: the large order and the low item are emailed', log.slice(-900));
+  ok(sql(`SELECT tag FROM order_tags WHERE order_id = '${b}'`).length === 2 && !sql(`SELECT tag FROM order_tags WHERE order_id = '${a}'`).length, 'rules: only the one that fits is tagged');
+  ok((await admin.get(`/admin/orders/${b}`)).text.includes('Rule “Big jar”: order tagged big, jar; customer tagged jar fan'), 'rules: the timeline says so');
+  r = await admin.get(`${HOME}/${id}?try=1`);
+  ok(r.text.includes('of your last') && r.text.includes(b) && !r.text.includes(a), 'rules: tried on the last orders, nothing sent');
+  await admin.post(`${HOME}/${id}/off`, {}); await admin.post(`${HOME}/${low.id}/delete`, {});
+  ok(one(`SELECT enabled e FROM auto_rules WHERE id = ${id}`).e === 0 && one('SELECT COUNT(*) n FROM auto_rules').n === 1, 'rules: turned off, deleted');
+  ok((await new Browser().get(HOME)).loc?.startsWith('/admin/login'), 'rules: for the owner only');
+  await admin.post(`${HOME}/${id}/delete`, {}); sql(`UPDATE products SET status = 'archived' WHERE slug = '${JAR}'`);
+}
+
 console.log('A market with its own address');
 {
   sql('DELETE FROM cms_login_attempts');
@@ -3309,7 +3344,7 @@ ok(r.status === 404 && r.text.includes('Page not found') && r.text.includes('cla
 console.log('Pages render');
 for (const p of ['/admin', '/admin/theme', '/admin/theme/editor', '/admin/collections', '/admin/collections/new', '/admin/pages', '/admin/pages/new', '/admin/pages/about-us', '/admin/blog', '/admin/blog/new', '/admin/blog/blogs', '/admin/blog/posts/1', '/admin/settings/policies', '/blogs/news', '/admin/discounts', '/admin/redirects', '/admin/discounts/new?type=products', '/admin/discounts/new?type=bxgy', '/admin/discounts/new?type=shipping', '/admin/collections/staff-picks', '/admin/products', '/admin/products/new', '/admin/products/silver-bar-1oz', '/admin/orders', '/admin/orders?tab=to_ship', '/admin/orders/new', `/admin/orders/${A}`, `/admin/orders/${A}/address`, `/admin/orders/${C}`,
   '/admin/orders/deliveries', '/admin/stock', '/admin/purchases', '/admin/purchases/1', '/admin/purchases/suppliers', '/admin/purchases/suppliers/1', '/admin/transfers', '/admin/subscriptions', '/admin/customers', '/admin/customers/segments', '/admin/customers/segments/new', `/admin/customers/segments/${segKeep}`, '/admin/newsletter', '/admin/newsletter?tab=automations', '/admin/newsletter/campaigns/new', '/admin/newsletter/automations/welcome', '/admin/newsletter/automations/winback', '/admin/newsletter?tab=subscribers', `/admin/newsletter/campaigns/${camp.id}`,
-  '/admin/settings', '/admin/settings/privacy', '/admin/settings/general', '/admin/settings/shipping', '/admin/settings/shipping/new', '/admin/settings/taxes', '/admin/analytics', '/admin/settings/checkout', '/admin/settings/notifications', '/admin/settings/staff',
+  '/admin/settings', '/admin/settings/rules', '/admin/settings/rules/new', '/admin/settings/privacy', '/admin/settings/general', '/admin/settings/shipping', '/admin/settings/shipping/new', '/admin/settings/taxes', '/admin/analytics', '/admin/settings/checkout', '/admin/settings/notifications', '/admin/settings/staff',
   '/admin/search?q=Ivan', '/admin/orders/export.csv', '/admin/customers/export.csv']) {
   const x = await admin.get(p);
   ok(x.status === 200, `GET ${p}`, String(x.status));

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { runRules } from './lib/rules';
 import { Hono, type Context } from 'hono';
 import { policyLinks } from './core/content';
 import type { AppEnv, Env, OrderView } from './types';
@@ -432,6 +433,7 @@ async function scheduled(ev: ScheduledController, env: Env) {
   await runPos(env, s, t).catch((e) => console.error('point of sale', e instanceof Error ? e.name : 'Error'));
   await issuePendingGiftCards(env, s).catch((e) => console.error('gift cards', e instanceof Error ? e.name : 'Error'));
   if (!suspended) await runSubscriptions(env, s, t).catch((e) => console.error('subscriptions', e instanceof Error ? e.name : 'Error'));
+  await runRules(env, s, t).catch((e) => console.error('rules', e instanceof Error ? e.name : 'Error'));
   await deliverDueWebhooks(env).catch((e) => console.error('webhooks', e instanceof Error ? e.name : 'Error'));
   if (minute % 5 === 0) await sendOrderEmails(env, s, t).catch((e) => console.error('order emails', e instanceof Error ? e.name : 'Error'));
 

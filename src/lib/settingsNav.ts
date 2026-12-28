@@ -20,6 +20,7 @@ export const SETTINGS_SECTIONS: readonly (readonly [string, string, string])[] =
   ['store-credit', 'Store credit', 'Balances customers can pay with, and what is outstanding'],
   ['reviews', 'Product reviews', 'Reviews with verified buyers, and the review request email'],
   ['notifications', 'Notifications', 'Email, Telegram, live tracking'],
+  ['rules', 'Rules', 'When something happens, email staff or tag the order or customer'],
   ['emails', 'Email templates', 'Reword the order emails buyers receive'],
   ['custom-fields', 'Custom fields', 'Extra fields of your own on products and collections'],
   ['api', 'API access', 'Tokens for your own programs: products, stock and orders'],

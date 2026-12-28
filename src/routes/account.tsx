@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { queueRules } from '../lib/ruleQueue';
 import { linesIn } from '../core/lineText';
 import { exchangeLinks } from '../lib/exchanges';
 import { Hono } from 'hono';
@@ -706,6 +707,7 @@ acc.post('/account/orders/:id/return', requireCustomer, async (c) => {
   ).bind(o.id, cu.id, reason, note, now(), want).run();
   if (r.meta.changes) {
     await addEvent(c.env.DB, o.id, 'return', `The buyer asked for ${want === 'exchange' ? 'an exchange' : 'a return'}: ${REQUEST_REASONS.find(([v]) => v === reason)![1].toLowerCase()}`);
+    await queueRules(c.env.DB, 'return.requested', o.id);
     try { await notifyOwner(c.env, { title: `↩️ ${want === 'exchange' ? 'Exchange' : 'Return'} requested: ${o.id}`, body: REQUEST_REASONS.find(([v]) => v === reason)![1] }, { ctx: c.executionCtx }); } catch { /* no ctx in tests */ }
   }
   flash(c, 'ok', t('Return requested. The shop will reply by email.'));

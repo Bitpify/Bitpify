@@ -39,6 +39,7 @@ Keys, the email sender and the payment connection also ask for your password.
 | Gift cards | Turn gift card sales on | Owner |
 | Notifications | Integration keys and email sender | Owner saves |
 | Email templates | Subjects and opening text of order emails | Settings |
+| Rules | [Emails and tags when something happens](/admin/rules/) | Owner |
 | Webhooks | [Events sent to your systems](/developers/webhooks/) | Owner |
 | API access | [Tokens for your own programs](/developers/admin-api/) | Owner |
 | Custom fields | Extra product and collection fields | Owner |
