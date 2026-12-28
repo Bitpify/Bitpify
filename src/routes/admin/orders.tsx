@@ -232,7 +232,7 @@ r.get('/new', async (c) => {
                 {products.flatMap((p) => (p.variants.length ? p.variants.map((v) => ({ p, key: v.key, title: v.title, price: v.priceCents, image: v.image ?? p.image })) : [{ p, key: p.slug, title: null as string | null, price: p.priceCents, image: p.image }]).map(({ p, key, title, price, image }) => (
                   <tr>
                     <td style="width:56px"><img class="thumb" src={productImageUrl(image)} alt="" /></td>
-                    <td>{p.name}{title ? <span class="muted"> — {title}</span> : null}{p.status === 'draft' ? <ProductBadge status="draft" class="ml-8" /> : null}</td>
+                    <td>{p.name}{title ? <span class="muted"> — {title}</span> : null}{p.status === 'draft' ? <ProductBadge status={p.publishAt ? 'scheduled' : 'draft'} class="ml-8" /> : null}</td>
                     <td class="num"><Amount cents={price} /></td>
                     <td class="num">{stock[key] ?? '—'}{p.kind === 'physical' && backorder[key] >= today() ? <div class="subtle fs-12">Backorder: {formatShipDate(backorder[key], 'en-GB')}</div> : null}</td>
                     <td><input type="number" name={`qty_${key}`} min="0" max="200" placeholder="0" aria-label={`${p.name}${title ? ` ${title}` : ''} quantity`} /></td>

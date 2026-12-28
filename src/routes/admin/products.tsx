@@ -7,6 +7,7 @@ import { MAX_DISCOUNT_PCT, MAX_INTERVAL_COUNT, MAX_PLANS_PER_PRODUCT, parsePlanF
 import type { Context } from 'hono';
 import type { AppEnv } from '../../types';
 import { flash } from '../../lib/auth';
+import { scheduleError } from '../../core/schedule';
 import {
   getProduct, IMAGE_REF_RE, isValidSlug, loadProducts, MAX_OPTION_VALUES, MAX_OPTIONS, MAX_VARIANTS, PRODUCT_STATUSES, RESERVED_SLUGS, seedCatalog, SLUG_RE,
   CURRENCY, type PriceUnit, type Product, type ProductOption, type ProductStatus,
@@ -28,11 +29,11 @@ import { addKeys, deleteFile, deleteProductDigital, fillPendingKeys, listFiles, 
 import { orderLink } from '../../lib/orders';
 
 import { loadCollections } from '../../core/collections';
-import { productLink } from '../../core/store';
+import { productLink, SHOP_TZ } from '../../core/store';
 import { deleteProductImage, MAX_IMAGES_PER_PRODUCT, MAX_UPLOAD_BYTES, mediaConfigured, storeProductImage } from '../../lib/media';
 import { productImageUrl } from '../../lib/site';
 import { giftCardsOn } from '../../lib/giftcards';
-import { centsToInput, money, parseMoney, slugify, str } from '../../lib/util';
+import { centsToInput, fmtDate, fromTzInput, money, parseMoney, slugify, str, toTzInput } from '../../lib/util';
 import { cleanBarcode, marginOf } from '../../core/pricing';
 import { PWYW_HARD_MAX, validateTerms, type PwywTerms } from '../../core/pwyw';
 import { bundleNames, bundlesUsing, MAX_BUNDLE_ITEM_QTY, MAX_BUNDLE_ITEMS, saveBundle } from '../../core/bundles';
@@ -68,11 +69,11 @@ const BtcPriceRange = ({ p }: { p: Product }) => {
 
 const specsToText = (p: Pick<Product, 'specs'>) => p.specs.map((s) => `${s.label}: ${s.value}`).join('\n');
 
-type Form = { pwyw?: boolean; pwywSuggested?: string; pwywMax?: string; kind?: string; downloadDays?: string; downloadLimit?: string; licenseKeys?: boolean; termsSent?: boolean; name: string; slug: string; price: string; unit?: string; status: string; sort: string; mintage: string; weight: string; description: string; specs: string; tags: string; ptype: string; seoTitle?: string; seoDescription?: string; preorder?: string; vendor?: string; compareAt?: string; cost?: string; barcode?: string; collections?: string[]; collectionsSent?: boolean; custom?: Record<string, unknown> };
+type Form = { publishAt?: string; publishWas?: string; pwyw?: boolean; pwywSuggested?: string; pwywMax?: string; kind?: string; downloadDays?: string; downloadLimit?: string; licenseKeys?: boolean; termsSent?: boolean; name: string; slug: string; price: string; unit?: string; status: string; sort: string; mintage: string; weight: string; description: string; specs: string; tags: string; ptype: string; seoTitle?: string; seoDescription?: string; preorder?: string; vendor?: string; compareAt?: string; cost?: string; barcode?: string; collections?: string[]; collectionsSent?: boolean; custom?: Record<string, unknown> };
 
 export { parseTags };
 
-function validate(f: Form, isNew: boolean): { ok: true; v: { pwyw: PwywTerms | null; kind: ProductKind; giftCard: boolean; downloadDays: number; downloadLimit: number; licenseKeys: boolean; preorderNote: string; seoTitle: string; seoDescription: string; name: string; slug: string; priceCents: number; status: ProductStatus; sortKey: number; mintage: number | null; weightG: number | null; description: string; specs: { label: string; value: string }[]; tags: string[]; productType: string; vendor: string; compareAtCents: number | null; costCents: number | null; barcode: string; priceUnit: PriceUnit } } | { ok: false; error: string } {
+function validate(f: Form, isNew: boolean): { ok: true; v: { publishAt: number | null; pwyw: PwywTerms | null; kind: ProductKind; giftCard: boolean; downloadDays: number; downloadLimit: number; licenseKeys: boolean; preorderNote: string; seoTitle: string; seoDescription: string; name: string; slug: string; priceCents: number; status: ProductStatus; sortKey: number; mintage: number | null; weightG: number | null; description: string; specs: { label: string; value: string }[]; tags: string[]; productType: string; vendor: string; compareAtCents: number | null; costCents: number | null; barcode: string; priceUnit: PriceUnit } } | { ok: false; error: string } {
   const name = f.name.replace(/\s+/g, ' ').trim();
   if (!name || name.length > 120) return { ok: false, error: 'Name is required (up to 120 characters).' };
   const slug = f.slug.trim();
@@ -86,7 +87,16 @@ function validate(f: Form, isNew: boolean): { ok: true; v: { pwyw: PwywTerms | n
   const max = btc ? 21e14 : 100_000_000;
   const priceCents = parse(f.price);
   if (priceCents === null || priceCents > max || (btc && priceCents < 1)) return { ok: false, error: btc ? 'Enter a BTC price like 0.0042 (up to 8 decimals).' : 'Enter a price like 59.00.' };
-  if (!PRODUCT_STATUSES.includes(f.status as ProductStatus)) return { ok: false, error: 'Pick a status.' };
+  // 'scheduled' is a draft with a go-live time (core/schedule.ts); any other status has none.
+  let publishAt: number | null = null;
+  if (f.status === 'scheduled') {
+    publishAt = fromTzInput(f.publishAt);
+    if (publishAt === null) return { ok: false, error: 'Pick the date and time the product goes live, or another status.' };
+    const wrong = scheduleError(publishAt);
+    if (wrong) return { ok: false, error: wrong };
+  }
+  const status = f.status === 'scheduled' ? 'draft' : f.status as ProductStatus;
+  if (!PRODUCT_STATUSES.includes(status)) return { ok: false, error: 'Pick a status.' };
   const compareAtCents = (f.compareAt ?? '').trim() === '' ? null : parse(f.compareAt ?? '');
   if (compareAtCents !== null && (compareAtCents > max || compareAtCents <= priceCents)) return { ok: false, error: 'Compare-at price must be higher than the price, or empty.' };
   if ((f.compareAt ?? '').trim() !== '' && compareAtCents === null) return { ok: false, error: btc ? 'Enter a compare-at price like 0.005, or leave it empty.' : 'Enter a compare-at price like 79.00, or leave it empty.' };
@@ -128,14 +138,14 @@ function validate(f: Form, isNew: boolean): { ok: true; v: { pwyw: PwywTerms | n
     if (!t.ok) return { ok: false, error: t.error };
     pwyw = t.terms;
   }
-  return { ok: true, v: { pwyw, kind, giftCard, downloadDays, downloadLimit, licenseKeys: kind === 'digital' && !giftCard && !!f.licenseKeys, preorderNote, seoTitle, seoDescription, name, slug, priceCents, status: f.status as ProductStatus, sortKey, mintage, weightG, description, specs, tags: parseTags(f.tags), productType, vendor, compareAtCents, costCents, barcode: cleanBarcode(f.barcode ?? ''), priceUnit } };
+  return { ok: true, v: { publishAt, pwyw, kind, giftCard, downloadDays, downloadLimit, licenseKeys: kind === 'digital' && !giftCard && !!f.licenseKeys, preorderNote, seoTitle, seoDescription, name, slug, priceCents, status, sortKey, mintage, weightG, description, specs, tags: parseTags(f.tags), productType, vendor, compareAtCents, costCents, barcode: cleanBarcode(f.barcode ?? ''), priceUnit } };
 }
 
 const readForm = async (c: Context<AppEnv>): Promise<Form & { photos: File[]; custom: Record<string, string> }> => {
   const f = await c.req.parseBody({ all: true });
   const one = (v: unknown) => (Array.isArray(v) ? v[v.length - 1] : v);
   return {
-    name: str(one(f.name), 200), slug: str(one(f.slug), 100), price: str(one(f.price), 20), unit: str(one(f.price_unit), 10), status: str(one(f.status), 20),
+    name: str(one(f.name), 200), slug: str(one(f.slug), 100), price: str(one(f.price), 20), unit: str(one(f.price_unit), 10), status: str(one(f.status), 20), publishAt: str(one(f.publish_at), 30), publishWas: str(one(f.publish_was), 30),
     sort: str(one(f.sort), 10), mintage: str(one(f.mintage), 12), weight: str(one(f.weight), 12), description: String(one(f.description) ?? '').slice(0, 6000), specs: String(one(f.specs) ?? '').slice(0, 4000),
     tags: String(one(f.tags) ?? '').slice(0, 1500), ptype: str(one(f.ptype), 80), vendor: str(one(f.vendor), 80), compareAt: str(one(f.compare_at), 20), cost: str(one(f.cost), 20), barcode: str(one(f.barcode), 60),
     pwyw: one(f.pwyw) === '1', pwywSuggested: str(one(f.pwyw_suggested), 20), pwywMax: str(one(f.pwyw_max), 20),
@@ -323,9 +333,15 @@ const StatusCard = ({ p }: { p: Partial<Form> }) => (
     <div class="field">
       <label class="sr-only" for="p-status">Status</label>
       <select id="p-status" form={FORM} name="status">
-        {PRODUCT_STATUSES.map((s) => <option value={s} selected={(p.status ?? 'draft') === s}>{STATUS_LABEL[s]}</option>)}
+        {(['active', 'scheduled', 'draft', 'archived'] as const).map((s) => <option value={s} selected={(p.status ?? 'draft') === s}>{s === 'scheduled' ? 'Scheduled' : STATUS_LABEL[s]}</option>)}
       </select>
       <span class="hint">Only active products show in the shop. Draft products are hidden; archived ones leave the shop but stay in old orders.</span>
+    </div>
+    <div class="field" data-when="p-status" data-when-value="scheduled">
+      <label for="p-publish">Goes live on</label>
+      <input id="p-publish" form={FORM} type="datetime-local" name="publish_at" value={p.publishAt ?? ''} />
+      {p.publishAt ? <input form={FORM} type="hidden" name="publish_was" value={p.publishAt} /> : null}
+      <span class="hint">In the shop’s time zone ({SHOP_TZ}), for the Scheduled status. The product stays hidden until then, and goes on sale by itself.</span>
     </div>
     <div class="field"><label for="p-sort">Position</label><input id="p-sort" form={FORM} type="number" name="sort" value={p.sort ?? '0'} /><span class="hint">Lower numbers show first in the shop.</span></div>
   </div>
@@ -424,11 +440,12 @@ r.get('/', async (c) => {
   const db = c.env.DB;
   await seedCatalog(db);
   const [all, stock] = await Promise.all([loadProducts(db), readAllStock(db)]);
-  // Like Shopify's product list: All, Active, Draft and Archived tabs above the table, with a count each.
-  const tab = (['active', 'draft', 'archived'] as const).find((x) => x === c.req.query('status')) ?? 'all';
-  const products = tab === 'all' ? all : all.filter((p) => p.status === tab);
-  const count = (st: string) => all.filter((p) => p.status === st).length;
-  const STATUS_TABS: [string, string, number][] = [['all', 'All', all.length], ['active', 'Active', count('active')], ['draft', 'Draft', count('draft')], ['archived', 'Archived', count('archived')]];
+  // Like Shopify's product list: All, Active, Scheduled, Draft and Archived tabs above the table, with a count each.
+  const tab = (['active', 'scheduled', 'draft', 'archived'] as const).find((x) => x === c.req.query('status')) ?? 'all';
+  const stateOf = (p: Product) => (p.publishAt ? 'scheduled' : p.status);
+  const products = tab === 'all' ? all : all.filter((p) => stateOf(p) === tab);
+  const count = (st: string) => all.filter((p) => stateOf(p) === st).length;
+  const STATUS_TABS: [string, string, number][] = [['all', 'All', all.length], ['active', 'Active', count('active')], ['scheduled', 'Scheduled', count('scheduled')], ['draft', 'Draft', count('draft')], ['archived', 'Archived', count('archived')]];
   return render(c, 'Products', 'products', (
     <div class="page">
       <PageHeader title="Products" sub="What the shop sells. Quantities are on the Inventory page.">
@@ -449,7 +466,7 @@ r.get('/', async (c) => {
                 <tr>
                   <td style="width:56px">{p.image ? <img class="thumb" src={productImageUrl(p.image)} alt="" /> : <div class="thumb"><Icon name="image" /></div>}</td>
                   <td class="nowrap"><a class="strong" href={`/admin/products/${p.slug}`}>{p.name}</a><div class="subtle mono fs-12">/shop/{p.slug}</div></td>
-                  <td><ProductBadge status={p.status} /></td>
+                  <td><ProductBadge status={stateOf(p)} />{p.publishAt ? <div class="subtle fs-12 nowrap">{fmtDate(p.publishAt)}</div> : null}</td>
                   <td class="num">{p.priceUnit === 'btc' ? <BtcPriceRange p={p} /> : p.minPriceCents === p.maxPriceCents ? <Amount cents={p.minPriceCents} /> : <><Amount cents={p.minPriceCents} /> – <Amount cents={p.maxPriceCents} /></>}{p.variants.length ? <div class="subtle fs-12">{p.variants.length} variants</div> : null}{p.pwyw ? <div class="subtle fs-12">Pay what you want, from this</div> : null}{p.bundle ? <div class="subtle fs-12">Bundle</div> : null}</td>
                   <td class="num">{p.variants.length ? p.variants.reduce((n, v) => n + (stock[v.key] ?? 0), 0) : stock[p.slug] ?? '—'}</td>
                 </tr>
@@ -469,7 +486,7 @@ r.get('/export.csv', async (c) => {
   await seedCatalog(c.env.DB);
   const [products, stock, fields, values] = await Promise.all([loadProducts(c.env.DB), readAllStock(c.env.DB), loadFieldDefs(c.env.DB, 'product'), allFieldValues(c.env.DB, 'product')]);
   await logActivity(c, `products exported: ${products.length}`);
-  return c.body(exportCsv(products, stock, { cost: can(c.var.admin!, 'cost'), fields, values, backorder: await readBackorderDates(c.env.DB) }), 200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="products.csv"' });
+  return c.body(exportCsv(products, stock, { cost: can(c.var.admin!, 'cost'), fields, values, backorder: await readBackorderDates(c.env.DB), time: toTzInput }), 200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="products.csv"' });
 });
 
 r.get('/import-template.csv', async (c) => {
@@ -511,6 +528,7 @@ const ImportForm = ({ error }: { error?: string }) => (
           <li>Only the columns in your file are applied. An empty cell clears a field, except <code>title</code>, <code>price</code> and <code>status</code>, which keep their value.</li>
           <li><code>quantity</code> is the items available now. Without the <code>option1_name</code> column, variants are left alone; with it, the file defines them and any variant missing from it is removed.</li>
           <li><code>images</code> takes <code>/images/…</code> paths or already-uploaded photos, separated by <code>|</code>. Photos are never downloaded from links: upload them on the product page.</li>
+          <li><code>publish_at</code> is when a draft goes live by itself, like <code>2027-03-31T09:00</code>, in the shop’s time zone ({SHOP_TZ}). Empty = no date.</li>
           <li><code>kind</code> is <code>physical</code> or <code>digital</code> (empty = physical). Files and license keys of digital products are added on the product page.</li>
           <li>Your <a href="/admin/settings/custom-fields">custom fields</a> for products are columns named <code>field:key</code>. Yes/no fields take <code>yes</code> or <code>no</code>, dates <code>2027-03-31</code>, numbers a dot for decimals.</li>
           <li>Columns: <span class="mono">{CSV_COLUMNS.join(', ')}</span></li>
@@ -565,7 +583,7 @@ const Preview = ({ plan, csv, existing }: { plan: Plan; csv: string; existing: R
 async function planFrom(c: Context<AppEnv>, csv: string) {
   const existing = new Map((await loadProducts(c.env.DB)).map((p) => [p.slug, p]));
   const media = await mediaIn(c, csv);
-  const plan = planImport(csv, existing, (ref) => media.has(ref), await loadFieldDefs(c.env.DB, 'product'));
+  const plan = planImport(csv, existing, (ref) => media.has(ref), await loadFieldDefs(c.env.DB, 'product'), fromTzInput);
   // Cost per item is for those with the Cost permission: for everyone else the column is ignored, never applied.
   if (!can(c.var.admin!, 'cost')) {
     if (plan.products.some((p) => p.costCents !== undefined)) plan.warnings.push('The cost_per_item column was ignored: you do not have the Cost per item permission.');
@@ -649,10 +667,10 @@ r.post('/new', async (c) => {
   try {
     await c.env.DB.batch([
       c.env.DB.prepare(
-        `INSERT INTO products (slug, name, price_cents, description, status, sort_key, mintage, weight_g, specs, images, created_at, updated_at, tags, product_type, seo_title, seo_description, preorder_note, vendor, compare_at_cents, cost_cents, barcode, price_unit, kind, download_days, download_limit, license_keys, pwyw, pwyw_suggested, pwyw_max, gift_card)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?12, ?8, '[]', ?9, ?9, ?10, ?11, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)`,
+        `INSERT INTO products (slug, name, price_cents, description, status, sort_key, mintage, weight_g, specs, images, created_at, updated_at, tags, product_type, seo_title, seo_description, preorder_note, vendor, compare_at_cents, cost_cents, barcode, price_unit, kind, download_days, download_limit, license_keys, pwyw, pwyw_suggested, pwyw_max, gift_card, publish_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?12, ?8, '[]', ?9, ?9, ?10, ?11, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)`,
       ).bind(v.slug, v.name, v.priceCents, v.description, v.status, v.sortKey, v.mintage, JSON.stringify(v.specs), t, JSON.stringify(v.tags), v.productType, v.weightG, v.seoTitle, v.seoDescription, v.preorderNote, v.vendor, v.compareAtCents, v.costCents, v.barcode, v.priceUnit, v.kind, v.downloadDays, v.downloadLimit, v.licenseKeys ? 1 : 0,
-        v.pwyw ? 1 : 0, v.pwyw?.suggested ?? null, pwywMaxColumn(v.pwyw), v.giftCard ? 1 : 0),
+        v.pwyw ? 1 : 0, v.pwyw?.suggested ?? null, pwywMaxColumn(v.pwyw), v.giftCard ? 1 : 0, v.publishAt),
       c.env.DB.prepare('INSERT OR IGNORE INTO stock (slug, qty) VALUES (?1, 0)').bind(v.slug),
       ...fieldStatements(c.env.DB, 'product', v.slug, custom.values),
     ]);
@@ -665,7 +683,7 @@ r.post('/new', async (c) => {
   if (up.refs.length) await saveImages(c, v.slug, up.refs);
   await logActivity(c, `product created: ${v.slug}`);
   if (up.errors.length) flash(c, 'err', `Product saved, but: ${up.errors.join(' ')}`);
-  else flash(c, 'ok', 'Product saved. Set its stock next.');
+  else flash(c, 'ok', v.publishAt ? `Product saved. It goes live on ${fmtDate(v.publishAt)}. Set its stock before then.` : 'Product saved. Set its stock next.');
   return c.redirect(`/admin/products/${v.slug}`, 303);
 });
 
@@ -703,7 +721,7 @@ r.get('/:slug', async (c) => {
   const media = mediaConfigured(c.env);
   const selected = selectedRows.results.map((x) => x.handle);
   const form: Partial<Form> = {
-    name: p.name, unit: p.priceUnit, price: p.priceUnit === 'btc' ? satsToInput(p.priceSats) : centsToInput(p.priceCents), status: p.status, sort: String(p.sortKey),
+    name: p.name, unit: p.priceUnit, price: p.priceUnit === 'btc' ? satsToInput(p.priceSats) : centsToInput(p.priceCents), status: p.publishAt ? 'scheduled' : p.status, publishAt: toTzInput(p.publishAt), sort: String(p.sortKey),
     mintage: p.mintage === null ? '' : String(p.mintage), weight: p.weightG === null || p.weightG === undefined ? '' : String(p.weightG), description: p.description, specs: specsToText(p),
     kind: p.giftCard ? 'gift' : p.kind, downloadDays: String(p.downloadDays), downloadLimit: String(p.downloadLimit), licenseKeys: p.licenseKeys,
     tags: p.tags.join(', '), ptype: p.productType, vendor: p.vendor, compareAt: p.priceUnit === 'btc' ? satsToInput(p.compareAtSats) : p.compareAtCents === null ? '' : centsToInput(p.compareAtCents), cost: p.costCents === null ? '' : centsToInput(p.costCents), barcode: p.barcode, seoTitle: p.seoTitle, seoDescription: p.seoDescription, preorder: p.preorderNote, slug: p.slug,
@@ -782,6 +800,9 @@ r.post('/:slug', async (c) => {
     if (was && was.suggested !== null && (f.pwywSuggested ?? '').trim() === oldIn(was.suggested, was.suggested)) f.pwywSuggested = conv(was.suggested);
     if (was && was.max < PWYW_HARD_MAX[was.unit] && (f.pwywMax ?? '').trim() === oldIn(was.max, was.max)) f.pwywMax = conv(was.max);
   }
+  // The product went live while this form was open: an untouched date means it stays on sale, not that a new one is missing.
+  const untouched = f.status === 'scheduled' && !!f.publishWas && f.publishAt === f.publishWas;
+  if (untouched && p.status === 'active' && (fromTzInput(f.publishAt) ?? Infinity) <= Date.now()) f.status = 'active';
   const res = validate(f, false);
   if (!res.ok) { flash(c, 'err', res.error); return c.redirect(`/admin/products/${p.slug}`, 303); }
   const custom = parseFieldForm(await loadFieldDefs(c.env.DB, 'product'), f.custom);
@@ -812,6 +833,8 @@ r.post('/:slug', async (c) => {
     flash(c, 'err', `This product is part of ${bundleNames(within)}, so it can’t be digital, a gift card, pay what you want or a pre-order. Take it out of the bundle first.`);
     return c.redirect(`/admin/products/${p.slug}`, 303);
   }
+  // The field has no seconds; a date set through the API keeps its own when it isn't changed.
+  if (untouched && p.publishAt && res.v.publishAt && toTzInput(p.publishAt) === f.publishAt) res.v.publishAt = p.publishAt;
   // Without the Cost permission the saved cost stays as it is.
   const v = can(c.var.admin!, 'cost') ? res.v : { ...res.v, costCents: p.costCents };
   if (factor !== null) {
@@ -822,15 +845,15 @@ r.post('/:slug', async (c) => {
   await c.env.DB.prepare('UPDATE products SET kind = ?1, download_days = ?2, download_limit = ?3, license_keys = ?4, pwyw = ?6, pwyw_suggested = ?7, pwyw_max = ?8, gift_card = ?9 WHERE slug = ?5')
     .bind(v.kind, terms.downloadDays, terms.downloadLimit, terms.licenseKeys && !v.giftCard ? 1 : 0, p.slug, v.pwyw ? 1 : 0, v.pwyw?.suggested ?? null, pwywMaxColumn(v.pwyw), v.giftCard ? 1 : 0).run();
   await c.env.DB.prepare(
-    `UPDATE products SET price_unit = ?20, vendor = ?16, compare_at_cents = ?17, cost_cents = ?18, barcode = ?19, name = ?1, price_cents = ?2, description = ?3, status = ?4, sort_key = ?5, mintage = ?6, weight_g = ?12, specs = ?7, updated_at = ?8, tags = ?10, product_type = ?11, seo_title = ?13, seo_description = ?14, preorder_note = ?15 WHERE slug = ?9`,
-  ).bind(v.name, v.priceCents, v.description, v.status, v.sortKey, v.mintage, JSON.stringify(v.specs), Date.now(), p.slug, JSON.stringify(v.tags), v.productType, v.weightG, v.seoTitle, v.seoDescription, v.preorderNote, v.vendor, v.compareAtCents, v.costCents, v.barcode, v.priceUnit).run();
+    `UPDATE products SET price_unit = ?20, vendor = ?16, compare_at_cents = ?17, cost_cents = ?18, barcode = ?19, name = ?1, price_cents = ?2, description = ?3, status = ?4, publish_at = ?21, sort_key = ?5, mintage = ?6, weight_g = ?12, specs = ?7, updated_at = ?8, tags = ?10, product_type = ?11, seo_title = ?13, seo_description = ?14, preorder_note = ?15 WHERE slug = ?9`,
+  ).bind(v.name, v.priceCents, v.description, v.status, v.sortKey, v.mintage, JSON.stringify(v.specs), Date.now(), p.slug, JSON.stringify(v.tags), v.productType, v.weightG, v.seoTitle, v.seoDescription, v.preorderNote, v.vendor, v.compareAtCents, v.costCents, v.barcode, v.priceUnit, v.publishAt).run();
   const customStmts = fieldStatements(c.env.DB, 'product', p.slug, custom.values);
   if (customStmts.length) await c.env.DB.batch(customStmts);
   if (f.collectionsSent) await syncCollections(c.env.DB, p.slug, f.collections ?? []);
   const up = await addPhotos(c, p.slug, p.images, f.photos);
   if (up.refs.length) await saveImages(c, p.slug, [...p.images, ...up.refs]);
   const before = p.priceUnit === 'btc' ? `${p.priceSats} sats` : String(p.priceCents), after = v.priceUnit === 'btc' ? `${v.priceCents} sats` : String(v.priceCents);
-  const changed = [before !== after && `price ${before} → ${after}`, p.status !== v.status && `status ${p.status} → ${v.status}`, !!p.pwyw !== !!v.pwyw && `pay what you want ${v.pwyw ? 'on' : 'off'}`].filter(Boolean);
+  const changed = [before !== after && `price ${before} → ${after}`, p.status !== v.status && `status ${p.status} → ${v.status}`, (p.publishAt ?? null) !== v.publishAt && (v.publishAt ? `goes live ${fmtDate(v.publishAt)}` : p.publishAt ? 'schedule removed' : ''), !!p.pwyw !== !!v.pwyw && `pay what you want ${v.pwyw ? 'on' : 'off'}`].filter(Boolean);
   await logActivity(c, `product edited: ${p.slug}${changed.length ? ` (${changed.join(', ')})` : ''}`);
   if (up.errors.length) flash(c, 'err', `Saved, but: ${up.errors.join(' ')}`);
   else flash(c, 'ok', up.refs.length ? `Saved. ${up.refs.length} photo${up.refs.length === 1 ? '' : 's'} added.` : 'Saved.');

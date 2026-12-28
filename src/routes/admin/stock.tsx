@@ -68,7 +68,7 @@ r.get('/', async (c) => {
                 <tr>
                   <td style="width:56px"><img class="thumb" src={productImageUrl(image)} alt="" /></td>
                   <td class="nowrap">
-                    <a class="strong" href={`/admin/products/${p.slug}`}>{p.name}</a>{p.status === 'draft' ? <ProductBadge status="draft" class="ml-8" /> : null}
+                    <a class="strong" href={`/admin/products/${p.slug}`}>{p.name}</a>{p.status === 'draft' ? <ProductBadge status={p.publishAt ? 'scheduled' : 'draft'} class="ml-8" /> : null}
                     {title ? <div>{title}</div> : null}
                     <div class="subtle mono fs-12">{sku || key}</div>
                     {p.mintage ? <div class="subtle fs-12">Limited edition of {p.mintage}</div> : null}

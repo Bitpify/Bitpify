@@ -110,7 +110,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 
 | | |
 |---|---|
-| **Catalog** | Up to 3 options per product, up to 500 variants, each with its own price, stock, SKU and photo. Digital downloads and licence keys. Collections by hand or by rule. [Custom fields](docs/selling.md#custom-fields). CSV import and export, and an [importer](docs/importing.md) for products, images, customers and redirects from another shop. |
+| **Catalog** | Up to 3 options per product, up to 500 variants, each with its own price, stock, SKU and photo. Digital downloads and licence keys. Collections by hand or by rule. [Custom fields](docs/selling.md#custom-fields). CSV import and export, and an [importer](docs/importing.md) for products, images, customers and redirects from another shop. [Schedule a product](docs/selling.md#scheduled-products) to go on sale by itself. |
 | **Stock** | Held while an invoice is open and never below zero. [Bundles](docs/selling.md#bundles) share their items' stock. [Backorders](docs/selling.md#backorders) with a ship date, and pre-order notes. [Several locations](docs/selling.md#stock-in-several-locations), each with its own count and the countries it ships to. |
 | **Prices** | BTC first with your currency underneath, or fixed BTC prices. Pay what you want, compare-at price, cost per item. [Price breaks and wholesale](docs/selling.md#price-rules) for everyone or a customer segment. |
 | **Discounts and balances** | Codes and automatic discounts: amount off, buy X get Y, free shipping, and [combinations you allow](docs/selling.md#combining-discounts). [Store credit and gift cards](docs/selling.md#store-credit-and-gift-cards). Subscribe and save, one Bitcoin invoice per renewal. |
@@ -501,7 +501,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0079_international_carriers)
+migrations/          D1 schema (0001_shop … 0080_scheduled_products)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules

@@ -11,6 +11,7 @@
 import type { Env, Settings } from '../types';
 import { displayName, REVIEWS_PER_PAGE, reviewPath, reviewToken, type Rating, type Review, type ReviewInput, type ReviewStatus } from '../core/reviews';
 import { keySlugSql } from '../core/catalog';
+import { onSaleSql } from '../core/schedule';
 import { randomId } from '../core/digital';
 import { now } from './util';
 import { emitEvent } from './webhooks';
@@ -144,7 +145,7 @@ export async function pendingCount(db: D1Database): Promise<number> {
 export async function reviewLinks(env: Env, orderId: string): Promise<{ slug: string; name: string; url: string }[]> {
   const { results } = await env.DB.prepare(
     `SELECT DISTINCT p.slug, p.name FROM order_lines l JOIN products p ON p.slug = ${keySlugSql('l.slug')}
-      WHERE l.order_id = ?1 AND p.status = 'active' ORDER BY p.name LIMIT 20`,
+      WHERE l.order_id = ?1 AND ${onSaleSql('p')} ORDER BY p.name LIMIT 20`,
   ).bind(orderId).all<{ slug: string; name: string }>();
   const base = (env.PUBLIC_URL || '').replace(/\/$/, '');
   return Promise.all((results ?? []).map(async (p) => ({ ...p, url: `${base}${reviewPath(orderId, p.slug, await reviewToken(env.ORDER_LINK_SECRET, orderId, p.slug))}` })));

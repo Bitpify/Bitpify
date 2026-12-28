@@ -46,6 +46,8 @@ import { IMAGE_REF_RE, isValidSlug, MAX_OPTION_VALUES, MAX_OPTIONS, MAX_VARIANTS
 import { newVariantId, parseSpecs, parseTags } from './productFields.ts';
 import { fieldInputValue, fieldStatements, parseFieldValue, type FieldDef } from './customFields.ts';
 import { cleanBarcode } from './pricing.ts';
+import { publishAtFor, scheduleError } from './schedule.ts';
+import { fromTzInput, toTzInput } from './time.ts';
 import type { ProductKind } from './digital.ts';
 
 type D1Database = import('@cloudflare/workers-types').D1Database;
@@ -54,7 +56,7 @@ type D1PreparedStatement = import('@cloudflare/workers-types').D1PreparedStateme
 export const CSV_COLUMNS = [
   'handle', 'title', 'status', 'description', 'type', 'tags', 'specs', 'price', 'sku', 'quantity', 'weight_g', 'edition_size', 'position', 'images',
   'option1_name', 'option1_value', 'option2_name', 'option2_value', 'option3_name', 'option3_value',
-  'backorder_date', 'seo_title', 'seo_description', 'preorder_note', 'vendor', 'compare_at_price', 'cost_per_item', 'barcode', 'kind',
+  'backorder_date', 'seo_title', 'seo_description', 'preorder_note', 'vendor', 'compare_at_price', 'cost_per_item', 'barcode', 'kind', 'publish_at',
 ] as const;
 export const MAX_CSV_BYTES = 1_000_000;
 export const MAX_CSV_ROWS = 2000;
@@ -106,7 +108,8 @@ export const fieldColumn = (f: Pick<FieldDef, 'key'>) => `field:${f.key}`;
 
 // ── Export ──────────────────────────────────────────────────────────────
 /** `cost: false` leaves the cost column empty, for staff who may not see what products cost. */
-export function exportCsv(products: readonly Product[], stock: Record<string, number>, opts: { cost?: boolean; fields?: readonly FieldDef[]; values?: ReadonlyMap<string, Record<string, string>>; backorder?: Record<string, string> } = {}): string {
+export function exportCsv(products: readonly Product[], stock: Record<string, number>, opts: { cost?: boolean; fields?: readonly FieldDef[]; values?: ReadonlyMap<string, Record<string, string>>; backorder?: Record<string, string>; time?: (ms: number) => string } = {}): string {
+  const time = opts.time ?? ((ms: number) => toTzInput(ms));
   const withCost = opts.cost !== false;
   const fields = opts.fields ?? [];
   const columns: string[] = [...CSV_COLUMNS, ...fields.map(fieldColumn)];
@@ -121,7 +124,7 @@ export function exportCsv(products: readonly Product[], stock: Record<string, nu
       ...Object.fromEntries(fields.map((f) => [fieldColumn(f), fieldInputValue(f.type, values[f.key])])),
       title: p.name, status: p.status, description: p.description, type: p.productType, tags: p.tags.join(', '),
       specs: p.specs.map((s) => `${s.label}: ${s.value}`).join('\n'), weight_g: p.weightG ?? '', edition_size: p.mintage ?? '',
-      position: p.sortKey, images: p.images.join('|'), seo_title: p.seoTitle, seo_description: p.seoDescription, preorder_note: p.preorderNote, vendor: p.vendor, kind: p.kind,
+      position: p.sortKey, images: p.images.join('|'), seo_title: p.seoTitle, seo_description: p.seoDescription, preorder_note: p.preorderNote, vendor: p.vendor, kind: p.kind, publish_at: p.publishAt ? time(p.publishAt) : '',
       cost_per_item: !withCost || p.costCents == null ? '' : money(p.costCents),
     };
     if (!p.variants.length) {
@@ -146,6 +149,8 @@ export interface PlannedProduct {
   name?: string;
   priceCents?: number;
   status?: ProductStatus;
+  /** When a draft goes live; null for no date. Undefined = as it is. */
+  publishAt?: number | null;
   description?: string;
   productType?: string;
   tags?: string[];
@@ -182,7 +187,7 @@ export interface Plan {
   removedVariants: number;
 }
 
-export function planImport(text: string, existing: ReadonlyMap<string, Product>, mediaExists: (ref: string) => boolean, fieldDefs: readonly FieldDef[] = []): Plan {
+export function planImport(text: string, existing: ReadonlyMap<string, Product>, mediaExists: (ref: string) => boolean, fieldDefs: readonly FieldDef[] = [], parseTime: (v: string) => number | null = (v) => fromTzInput(v)): Plan {
   const plan: Plan = { products: [], errors: [], warnings: [], created: 0, updated: 0, removedVariants: 0 };
   const err = (line: number, message: string) => { plan.errors.push({ line, message }); };
   if (new TextEncoder().encode(text).length > MAX_CSV_BYTES) { err(1, `The file is larger than ${MAX_CSV_BYTES / 1000} KB. Split it.`); return plan; }
@@ -256,6 +261,16 @@ export function planImport(text: string, existing: ReadonlyMap<string, Product>,
     const status = cellOf(first, 'status')?.toLowerCase();
     if (status) { if (PRODUCT_STATUSES.includes(status as ProductStatus)) p.status = status as ProductStatus; else err(first.line, `Status must be ${PRODUCT_STATUSES.join(', ')}.`); }
     else if (!old) p.status = 'draft';
+    if (has('publish_at')) {
+      const when = cellOf(first, 'publish_at');
+      const goes = p.status ?? old?.status ?? 'draft';
+      const at = when ? parseTime(when) : null;
+      const wrong = at === null ? null : scheduleError(at);
+      if (when && at === null) err(first.line, 'publish_at must be a date and time like 2027-03-31T09:00, or empty.');
+      else if (wrong) err(first.line, `publish_at: ${wrong}`);
+      else if (at !== null && goes !== 'draft') err(first.line, `publish_at is for a draft: this product is ${goes}. Set status to draft, or empty the cell.`);
+      else p.publishAt = at;
+    }
 
     if (has('description')) {
       const d = (raw(first, 'description') ?? '').replace(/\r\n/g, '\n').trim();
@@ -456,16 +471,17 @@ export async function applyPlan(db: D1Database, plan: Plan, existing: ReadonlyMa
 
     if (!old) {
       stmts.push(db.prepare(
-        `INSERT INTO products (slug, name, price_cents, description, status, sort_key, mintage, weight_g, specs, images, created_at, updated_at, tags, product_type, options, seo_title, seo_description, preorder_note, vendor, compare_at_cents, cost_cents, barcode, kind)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)`,
+        `INSERT INTO products (slug, name, price_cents, description, status, sort_key, mintage, weight_g, specs, images, created_at, updated_at, tags, product_type, options, seo_title, seo_description, preorder_note, vendor, compare_at_cents, cost_cents, barcode, kind, publish_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)`,
       ).bind(p.slug, p.name ?? p.slug, p.priceCents ?? 0, p.description ?? '', p.status ?? 'draft', p.sortKey ?? 0, p.mintage ?? null, p.weightG ?? null,
-        JSON.stringify(p.specs ?? []), JSON.stringify(p.images ?? []), now, JSON.stringify(p.tags ?? []), p.productType ?? '', JSON.stringify(p.options ?? []), p.seoTitle ?? '', p.seoDescription ?? '', p.preorderNote ?? '', p.vendor ?? '', p.compareAtCents ?? null, p.costCents ?? null, p.barcode ?? '', p.kind ?? 'physical'));
+        JSON.stringify(p.specs ?? []), JSON.stringify(p.images ?? []), now, JSON.stringify(p.tags ?? []), p.productType ?? '', JSON.stringify(p.options ?? []), p.seoTitle ?? '', p.seoDescription ?? '', p.preorderNote ?? '', p.vendor ?? '', p.compareAtCents ?? null, p.costCents ?? null, p.barcode ?? '', p.kind ?? 'physical', publishAtFor(p.status ?? 'draft', p.publishAt)));
     } else {
       const sets: [string, unknown][] = [];
       if (p.name !== undefined) sets.push(['name', p.name]);
       if (p.priceCents !== undefined) sets.push(['price_cents', p.priceCents]);
       if (p.description !== undefined) sets.push(['description', p.description]);
       if (p.status !== undefined) sets.push(['status', p.status]);
+      if (p.status !== undefined || p.publishAt !== undefined) sets.push(['publish_at', publishAtFor(p.status ?? old.status, p.publishAt, old)]);
       if (p.sortKey !== undefined) sets.push(['sort_key', p.sortKey]);
       if (p.mintage !== undefined) sets.push(['mintage', p.mintage]);
       if (p.weightG !== undefined) sets.push(['weight_g', p.weightG]);

@@ -520,3 +520,9 @@ document.addEventListener('change',function(e){
 })();
 // A long import continues by itself: <form data-autosubmit> sends itself once the page is shown (its button works without this).
 (function(){var f=document.querySelector('form[data-autosubmit]');if(f&&f.requestSubmit)setTimeout(function(){f.requestSubmit()},400)})();
+// A field that belongs to one choice of a select shows only with that choice: data-when="<select id>" data-when-value="…".
+document.querySelectorAll('[data-when]').forEach(function(box){
+  var sel=document.getElementById(box.getAttribute('data-when'));if(!sel)return;
+  function upd(){box.hidden=sel.value!==box.getAttribute('data-when-value')}
+  sel.addEventListener('change',upd);upd();
+});

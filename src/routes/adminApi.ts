@@ -9,6 +9,7 @@
  * so a web page on another site cannot call it. There are no routes for settings, staff, secrets, customers, refunds,
  * store credit or gift cards, and order answers select no column that holds buyer data.
  */
+import { publishAtFor, scheduleError } from '../core/schedule';
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../types';
 import { CURRENCY, getProduct, loadProducts, MAX_VARIANTS, purchaseKeys, SLUG_RE, splitKey, STOCK_KEY_RE, PRODUCT_STATUSES, type Product, type ProductStatus } from '../core/catalog';
@@ -158,7 +159,7 @@ function productJson(p: Product, custom: Record<string, string>, defs: readonly 
     ? { price_sats: sats, compare_at_price_sats: compareSats }
     : { price_cents: cents, compare_at_price_cents: compareCents });
   return {
-    slug: p.slug, name: p.name, status: p.status, kind: p.giftCard ? 'gift_card' : p.kind, description: p.description,
+    slug: p.slug, name: p.name, status: p.status, publish_at: p.publishAt ? new Date(p.publishAt).toISOString() : null, kind: p.giftCard ? 'gift_card' : p.kind, description: p.description,
     price_unit: btc ? 'btc' : 'currency', currency: CURRENCY,
     ...prices(p.priceCents, p.priceSats, p.compareAtCents, p.compareAtSats),
     // Only on a bundle: what one unit contains. Its stock is what the items allow.
@@ -191,7 +192,7 @@ api.get('/products/:slug', need('products:read'), async (c) => {
   return c.json({ product: productJson(p, await fieldValuesOf(c.env.DB, 'product', p.slug), await loadFieldDefs(c.env.DB, 'product')) });
 });
 
-const PRODUCT_KEYS = ['name', 'description', 'status', 'price_cents', 'compare_at_price_cents', 'custom_fields', 'variants', 'if_updated_at'];
+const PRODUCT_KEYS = ['name', 'description', 'status', 'publish_at', 'price_cents', 'compare_at_price_cents', 'custom_fields', 'variants', 'if_updated_at'];
 const VARIANT_KEYS = ['id', 'price_cents', 'compare_at_price_cents', 'sku', 'barcode'];
 const isPrice = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= MAX_PRICE_CENTS;
 const oneLine = (v: string) => v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -225,6 +226,23 @@ function planProduct(p: Product, body: Record<string, unknown>, defs: readonly F
     if (!(PRODUCT_STATUSES as readonly unknown[]).includes(body.status)) return bad(`status is one of ${PRODUCT_STATUSES.join(', ')}.`);
     if (body.status !== p.status) { sets.push(['status', body.status as string]); changes.push(`status ${p.status} → ${body.status}`); }
   }
+  // When a draft goes live. Any other status drops the date, and so does putting a product back to draft (core/schedule.ts).
+  const status = (has(body, 'status') ? body.status : p.status) as ProductStatus;
+  let publishAt: number | null | undefined;
+  if (has(body, 'publish_at')) {
+    if (body.publish_at === null) publishAt = null;
+    else {
+      publishAt = typeof body.publish_at === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.test(body.publish_at) ? Date.parse(body.publish_at) : NaN;
+      if (!Number.isFinite(publishAt)) return bad('publish_at is a time with its offset, like 2027-03-31T09:00:00Z, or null.');
+      const wrong = publishAt === p.publishAt ? null : scheduleError(publishAt);
+      if (wrong) return bad(`publish_at: ${wrong}`);
+      if (status !== 'draft') return bad('publish_at is for a draft: send "status": "draft" with it.');
+    }
+  }
+  const goesLive = publishAtFor(status, publishAt, p);
+  if (goesLive !== (p.publishAt ?? null)) { sets.push(['publish_at', goesLive]); changes.push(`publish_at ${p.publishAt ? new Date(p.publishAt).toISOString() : null} → ${goesLive ? new Date(goesLive).toISOString() : null}`); }
+  // A date that has passed but is not written down yet (core/catalog.ts publishDueProducts) must not outlive a new status.
+  else if (has(body, 'status') && sets.some(([k]) => k === 'status')) sets.push(['publish_at', goesLive]);
 
   const btc = p.priceUnit === 'btc';
   /** The two price columns of the product or of one variant: the new pair must still make sense together. */

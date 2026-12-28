@@ -22,8 +22,19 @@ A product is what the shop sells. It has a title, a price, photos, a description
 5. Add photos under **Media**. A product can have up to 12 photos. Use **Make main** on a photo to make it the main one.
 6. Set the **Price**. Choose whether the price is set in your store currency or fixed in bitcoin.
 7. Set **Delivery** to Physical, Digital or Gift card. Gift card appears only when gift cards are on.
-8. Set **Status** to Active, Draft or Archived, and choose a **Position**. Lower numbers show first in the shop.
+8. Set **Status** to Active, Scheduled, Draft or Archived, and choose a **Position**. Lower numbers show first in the shop.
 9. Save the product.
+
+## Schedule a product to go live
+
+1. Open the product, or add a new one.
+2. Set **Status** to Scheduled. The **Goes live on** field appears.
+3. Pick the date and time, in your shop's time zone. Save.
+4. Set its stock before that date.
+
+The product stays hidden until then: its page is not found, it is in no list or search result, and it cannot be ordered. When the time comes it goes on sale by itself. **Products** has a **Scheduled** tab with every date.
+
+If you pick another status, the date is dropped. An active product can be scheduled too: it leaves the shop until the date. With [page caching](/store/search-engines-and-speed/) on, a list can take up to a minute to show a product that just went live.
 
 ## Pricing fields
 
@@ -99,7 +110,7 @@ Only a product that was never ordered can be deleted. Archive any other product 
 <figcaption>Changing many products with a file. The pictures use example data.</figcaption>
 </figure>
 
-Use **Import** to add or update products from a CSV file. You see a preview before anything is saved. The file must be UTF-8 and up to 1 MB. Use **Export** to get your products in the same format. For a file from another shop, see [Move from another shop](/start/move-from-another-shop/).
+Use **Import** to add or update products from a CSV file. You see a preview before anything is saved. The file must be UTF-8 and up to 1 MB. The `publish_at` column schedules a draft, as a time like `2027-03-31T09:00` in your shop's time zone. Use **Export** to get your products in the same format. For a file from another shop, see [Move from another shop](/start/move-from-another-shop/).
 
 ## Watch out for
 

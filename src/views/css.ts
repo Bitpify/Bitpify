@@ -44,7 +44,7 @@ svg{width:18px;height:18px;flex:none}
 form.inline{display:inline}
 .hstack>form.inline,.actions>form.inline{display:flex;margin:0}
 
-.field{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}.field[hidden]{display:none}
 .field label,.lbl{font-size:13px;color:var(--text-2);font-weight:500}
 .hint{font-size:12px;color:var(--text-3)}
 input:not([type]),input[type=text],input[type=email],input[type=password],input[type=number],input[type=tel],input[type=search],input[type=url],input[type=datetime-local],input[type=date],select,textarea{
@@ -397,6 +397,7 @@ dialog.picker-dialog{width:min(520px,calc(100vw - 32px))}
   .cols{grid-template-columns:1fr}
   .email-cols{grid-template-columns:1fr}
   .stats{grid-template-columns:1fr 1fr}
+  .page-h .actions{flex-wrap:wrap;min-width:0}
   .actions:has(.tabs){flex:1 1 100%;flex-wrap:wrap;min-width:0}.actions .tabs{min-width:0;max-width:100%}
   .adm-search{display:none}
   .menu-btn{display:inline-flex!important}

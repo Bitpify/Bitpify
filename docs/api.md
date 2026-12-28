@@ -60,7 +60,7 @@ Lists take `limit` (1 to 100, default 50). Products and inventory return `next_a
 | `GET /products/{slug}` | `products:read` |
 | `PATCH /products/{slug}` | `products:write` |
 
-A product has `slug`, `name`, `status`, `kind` (`physical`, `digital`, `gift_card`), `description` (Markdown), `price_unit`, `currency`, `price_cents`, `compare_at_price_cents`, `pay_what_you_want`, `barcode`, `vendor`, `product_type`, `tags`, `options`, `variants` (`id`, `key`, `title`, `sku`, `barcode`, prices), `custom_fields` and `updated_at`. A product priced in BTC has `price_sats` and `compare_at_price_sats` instead. Cost per item is never included.
+A product has `slug`, `name`, `status`, `publish_at` (when a scheduled draft goes on sale, or `null`), `kind` (`physical`, `digital`, `gift_card`), `description` (Markdown), `price_unit`, `currency`, `price_cents`, `compare_at_price_cents`, `pay_what_you_want`, `barcode`, `vendor`, `product_type`, `tags`, `options`, `variants` (`id`, `key`, `title`, `sku`, `barcode`, prices), `custom_fields` and `updated_at`. A product priced in BTC has `price_sats` and `compare_at_price_sats` instead. Cost per item is never included.
 
 `PATCH` takes any of these and leaves the rest:
 
@@ -78,6 +78,7 @@ A product has `slug`, `name`, `status`, `kind` (`physical`, `digital`, `gift_car
 ```
 
 - Prices are from 1 to 100000000; `compare_at_price_cents` is higher than the price, or `null`. A product with variants is priced under `variants`.
+- `publish_at` schedules a draft: a future time with its offset, like `"2027-03-31T09:00:00Z"`, sent with `"status": "draft"` unless the product already is one; `null` removes it. Any other status drops it.
 - A [custom field](selling.md#custom-fields) is checked as in the admin; `null` or `""` clears it.
 - With `if_updated_at`, the change is made only if the product has not changed since you read it (else 409).
 - An unknown field is refused, so a typing mistake does not pass silently. One wrong value refuses the whole request.

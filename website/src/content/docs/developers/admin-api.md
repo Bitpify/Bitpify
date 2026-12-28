@@ -58,7 +58,7 @@ A stock key is a product slug, or a slug and a variant id joined by a colon.
 
 ### Changing a product
 
-`PATCH /products/:slug` accepts `name`, `description`, `status` (`active`, `draft` or `archived`), `price_cents`, `compare_at_price_cents`, `variants`, `custom_fields` and `if_updated_at`. Any other field is refused. A variant entry takes `id` and any of `price_cents`, `compare_at_price_cents`, `sku` and `barcode`.
+`PATCH /products/:slug` accepts `name`, `description`, `status` (`active`, `draft` or `archived`), `publish_at`, `price_cents`, `compare_at_price_cents`, `variants`, `custom_fields` and `if_updated_at`. Any other field is refused. `publish_at` schedules a draft to go on sale: a future time with its offset, or `null` to remove it. A variant entry takes `id` and any of `price_cents`, `compare_at_price_cents`, `sku` and `barcode`.
 
 Some products cannot be changed through the API. Gift card products get `403 not_allowed` for any change. Bitcoin-priced and pay-what-you-want products get it only when a request sets `price_cents` or `compare_at_price_cents`; change those prices in the admin. A product with variants takes its prices under `variants`. A compare-at price must be higher than the price, or `null`.
 

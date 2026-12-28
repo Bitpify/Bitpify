@@ -245,7 +245,7 @@ r.get('/:handle', async (c) => {
                     <div class="spread" style="padding:6px 0;border-bottom:1px solid var(--border)">
                       <span class="hstack" style="gap:10px;min-width:0">
                         {p?.image ? <img class="thumb" src={productImageUrl(p.image)} alt="" /> : <span class="thumb" />}
-                        <span>{p?.name ?? slug}{p && p.status !== 'active' ? <ProductBadge status={p.status} class="ml-8" /> : null}</span>
+                        <span>{p?.name ?? slug}{p && p.status !== 'active' ? <ProductBadge status={p.publishAt ? 'scheduled' : p.status} class="ml-8" /> : null}</span>
                       </span>
                       <form method="post" action={`/admin/collections/${col.handle}/products`} class="hstack" style="gap:2px">
                         <input type="hidden" name="slug" value={slug} />
@@ -259,7 +259,7 @@ r.get('/:handle', async (c) => {
                 <form method="post" action={`/admin/collections/${col.handle}/products`} class="hstack" style="margin-top:12px">
                   <input type="hidden" name="action" value="add" />
                   <select class="flex-1" name="slug" aria-label="Product to add">
-                    {all.filter((p) => !col.productSlugs.includes(p.slug) && p.status !== 'archived').map((p) => <option value={p.slug}>{p.name}{p.status === 'draft' ? ' (draft)' : ''}</option>)}
+                    {all.filter((p) => !col.productSlugs.includes(p.slug) && p.status !== 'archived').map((p) => <option value={p.slug}>{p.name}{p.publishAt ? ' (scheduled)' : p.status === 'draft' ? ' (draft)' : ''}</option>)}
                   </select>
                   <button class="btn" type="submit">Add</button>
                 </form>

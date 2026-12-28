@@ -51,7 +51,7 @@ beforeEach(async () => {
   await db.batch([
     db.prepare("DELETE FROM api_tokens"), db.prepare("DELETE FROM api_token_log"), db.prepare("DELETE FROM cms_login_attempts"), db.prepare("DELETE FROM cms_activity"),
     db.prepare("INSERT INTO cms_settings (key, value) VALUES ('api_enabled', '1') ON CONFLICT (key) DO UPDATE SET value = '1'"),
-    db.prepare("UPDATE products SET price_cents = 5900, compare_at_cents = NULL, price_unit = 'fiat', pwyw = 0, gift_card = 0, kind = 'physical', status = 'active', name = 'Bar', description = '' WHERE slug = ?1").bind(BAR),
+    db.prepare("UPDATE products SET price_cents = 5900, compare_at_cents = NULL, price_unit = 'fiat', pwyw = 0, gift_card = 0, kind = 'physical', status = 'active', publish_at = NULL, name = 'Bar', description = '' WHERE slug = ?1").bind(BAR),
     db.prepare("UPDATE stock SET qty = 10 WHERE slug = ?1").bind(BAR),
   ]);
 });
@@ -384,6 +384,27 @@ test("a change is logged with it or not made", async () => {
   }
   assert.equal(await qty(), 10);
   assert.equal((await product()).price_cents, 5900);
+});
+
+test("a product can be scheduled to go live; the date belongs to a draft and never comes back", async () => {
+  const t = await token(["products:write", "products:read"]);
+  const at = new Date(Date.now() + 86_400_000).toISOString();
+  const patch = (body: object) => call("PATCH", `/products/${BAR}`, t.token, body);
+  for (const bad of [{ publish_at: at }, { status: "draft", publish_at: "tomorrow" }, { status: "draft", publish_at: "2027-03-31T09:00" }, { status: "draft", publish_at: "2020-01-01T00:00:00Z" }, { status: "draft", publish_at: 5 }]) {
+    assert.equal((await patch(bad)).status, 400, JSON.stringify(bad));
+  }
+  let r = await patch({ status: "draft", publish_at: at });
+  assert.deepEqual([r.status, r.body.product.status, r.body.product.publish_at], [200, "draft", at]);
+  r = await patch({ name: "Bar two" });
+  assert.equal(r.body.product.publish_at, at, "another change leaves it");
+  assert.equal((await patch({ publish_at: at })).body.changed.length, 0);
+  r = await patch({ status: "active" });
+  assert.deepEqual([r.body.product.status, r.body.product.publish_at, (await product()).publish_at], ["active", null, null]);
+  // On sale by its date, not written down yet: back to draft must stay a draft.
+  await db.prepare("UPDATE products SET status = 'draft', publish_at = ?1 WHERE slug = ?2").bind(Date.now() - 1000, BAR).run();
+  assert.equal((await call("GET", `/products/${BAR}`, t.token)).body.product.status, "active");
+  r = await patch({ status: "draft" });
+  assert.deepEqual([r.body.product.status, (await product()).publish_at], ["draft", null]);
 });
 
 test("retention: lines that only read go after 30 days, changes after a year", async () => {
