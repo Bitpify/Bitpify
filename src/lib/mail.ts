@@ -7,7 +7,7 @@ import { addonLines, lineTotal } from './addons';
 import { paymentPolicy } from './site';
 import { devMailAllowed } from './devmode';
 import { dutyOnDelivery } from '../core/duties';
-import { inMoney, moneyOfOrder } from '../core/market.ts';
+import { inMoney, moneyOfLines, moneyOfOrder } from '../core/market.ts';
 import { billedAs, chosenAmountText, money, fmtDate } from './util';
 import { carrierOf, trackingLink } from './carrierChoice';
 import { formatRate } from '../core/vat';
@@ -45,7 +45,8 @@ const inOrderLang = <A extends [Settings, { lang?: string | null; buyer_currency
   (...a: A): R => {
     const lang = orderLang(a[0], a[1]);
     // And in the currency the order was placed in (core/market.ts).
-    return withLang(lang, () => inMoney(moneyOfOrder(a[1] ?? {}), () => f(...(lang === shopLanguages(a[0]).def ? a : a.map((x) => (isLines(x) ? inLanguage(x, lang) : x))) as A)));
+    const o = a[1] ?? {}, lines = a.find(isLines);
+    return withLang(lang, () => inMoney(lines ? moneyOfLines(o, lines) : moneyOfOrder(o), () => f(...(lang === shopLanguages(a[0]).def ? a : a.map((x) => (isLines(x) ? inLanguage(x, lang) : x))) as A)));
   };
 const isLines = (x: unknown): x is OrderLine[] => Array.isArray(x) && !!x.length && typeof x[0]?.slug === 'string' && 'line_cents' in x[0];
 /** The lines with their names in the email's language, where they have them (lib/orders.ts getLines). */

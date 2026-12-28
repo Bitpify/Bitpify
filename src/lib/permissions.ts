@@ -91,6 +91,8 @@ export function required(path: string): null | Permission[] | 'owner' {
   if (p === '/settings/taxes/report.csv') return ['settings', 'orders', 'export'];
   if (p === '/settings/taxes/report') return ['settings', 'orders'];
   if (p === '/settings/taxes/business' || under('/settings/taxes/classes') || under('/settings/taxes/duties')) return 'owner';
+  // A market changes what every buyer of a country pays.
+  if (under('/settings/markets')) return 'owner';
 
   // Money, and data that can't be brought back: the owner only, whatever the area permission says.
   // Marking paid without a BTCPay payment lets goods leave for nothing; erasing and deleting are final.
@@ -119,7 +121,7 @@ export function required(path: string): null | Permission[] | 'owner' {
   // A cashier with only this sees counter sales, never the Orders area (routes/admin/pos.tsx limits it to today and open ones).
   if (under('/pos')) return ['pos'];
   if (under('/newsletter')) return ['newsletter'];
-  if (['/settings/general', '/settings/limits', '/settings/checkout-text', '/settings/reviews', '/settings/privacy', '/settings/checkout', '/settings/notifications', '/settings/emails', '/settings/taxes'].includes(p) || under('/settings/locations') || under('/settings/markets')) return ['settings'];
+  if (['/settings/general', '/settings/limits', '/settings/checkout-text', '/settings/reviews', '/settings/privacy', '/settings/checkout', '/settings/notifications', '/settings/emails', '/settings/taxes'].includes(p) || under('/settings/locations')) return ['settings'];
 
   // Staff management (/settings/staff/add, /settings/staff/<id>…) and anything new.
   return 'owner';

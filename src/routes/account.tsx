@@ -21,7 +21,7 @@ import { addEvent, orderLink, orderToken, checkOrderToken, erasePii, getLines, g
 import { changeView, owedCents, refreshChange } from '../lib/orderEdits';
 import { listRefunds, refundedCents } from '../lib/refunds';
 import { maybeRefreshTracking } from '../lib/tracking';
-import { inMoney, moneyOfOrder } from '../core/market.ts';
+import { inMoney, moneyOfLines } from '../core/market.ts';
 import { fmtDate, isEmail, money, moneyOn, now, publicUrl, str } from '../lib/util';
 import { addInterval } from '../core/subscriptions';
 import { AddressBlock, FulBadge, PayBadge } from '../views/ui';
@@ -651,7 +651,8 @@ acc.get('/account/orders/:id', requireCustomer, async (c) => {
   o = await maybeRefreshTracking(c.env, o);
   const again = await buyAgainLines(c.env.DB, o.id);
   // In the currency the order was placed in (core/market.ts).
-  return inMoney(moneyOfOrder(o), async () => page(c, t('Order {id}', { id: o!.id }), (
+  const lines = await getLines(c.env.DB, o.id);
+  return inMoney(moneyOfLines(o, lines), async () => page(c, t('Order {id}', { id: o!.id }), (
     <AccountShell active="orders" c={c}>
       <a href={ownsOrder(o, cu) ? '/account' : '/account/company'} class="muted">{t('← All orders')}</a>
       {again.add.length ? (
@@ -660,7 +661,7 @@ acc.get('/account/orders/:id', requireCustomer, async (c) => {
           {again.skipped ? <span class="muted" style="margin-left:10px">{again.skipped === 1 ? t('1 item is no longer available and will be left out.') : t('{n} items are no longer available and will be left out.', { n: again.skipped })}</span> : null}
         </div>
       ) : null}
-      <div style="margin-top:10px"><OrderStatusView o={o} lines={await linesIn(c.env.DB, await getLines(c.env.DB, o.id), contentLang(), !contentShowsMachine())} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'owner')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} change={extra.change} owed={owedCents(o, refundedCents(await listRefunds(c.env.DB, o.id)))} payRest={extra.payRest} full /></div>
+      <div style="margin-top:10px"><OrderStatusView o={o} lines={await linesIn(c.env.DB, lines, contentLang(), !contentShowsMachine())} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'owner')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} change={extra.change} owed={owedCents(o, refundedCents(await listRefunds(c.env.DB, o.id)))} payRest={extra.payRest} full /></div>
       {o.status === 'shipped' && o.delivery !== 'digital' && (o.shipping_kind !== 'pickup' || o.delivered_at) ? await ReturnRequest(c, o.id, creditOn(c.var.settings) || !!o.tender_cents) : null}
     </AccountShell>
   ), { heading: t('My account') }));
@@ -743,9 +744,10 @@ acc.get('/account/order/:id', async (c) => {
   c.header('referrer-policy', 'same-origin');
   const cu = c.var.customer;
   // In the currency the order was placed in (core/market.ts).
-  return inMoney(moneyOfOrder(o), async () => page(c, t('Order {id}', { id: o!.id }), (
+  const lines = await getLines(c.env.DB, o.id);
+  return inMoney(moneyOfLines(o, lines), async () => page(c, t('Order {id}', { id: o!.id }), (
     <div class="page">
-      <OrderStatusView o={o} lines={await linesIn(c.env.DB, await getLines(c.env.DB, o.id), contentLang(), !contentShowsMachine())} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'guest')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} change={extra.change} owed={owedCents(o, refundedCents(await listRefunds(c.env.DB, o.id)))} payRest={extra.payRest} />
+      <OrderStatusView o={o} lines={await linesIn(c.env.DB, lines, contentLang(), !contentShowsMachine())} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'guest')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} change={extra.change} owed={owedCents(o, refundedCents(await listRefunds(c.env.DB, o.id)))} payRest={extra.payRest} />
       {!cu && !o.pii_erased_at ? (
         <div class="card" style="margin-top:16px">
           <div class="spread">
