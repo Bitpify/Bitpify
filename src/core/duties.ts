@@ -40,7 +40,7 @@ export const hsRate = (r: Pick<DutyRule, 'dutyBps' | 'hs'>, hsCode: string): num
 export function dutyOf(t: DutyTerms | null, nets: Nets): Duty {
   const none = { dutyCents: 0, taxCents: 0, cents: 0 };
   if (t?.mode !== 'collect') return none;
-  const goods = nets.lines.filter((l) => splitKey(l.slug).slug in t.rates && l.cents > 0);
+  const goods = nets.lines.filter((l) => Object.hasOwn(t.rates, splitKey(l.slug).slug) && l.cents > 0);
   const value = goods.reduce((n, l) => n + l.cents, 0);
   if (!value) return none;
   let dutyCents = 0;
@@ -90,7 +90,7 @@ export async function dutyTermsFor(db: D1Database, country: string | null | unde
 export async function orderDutyTerms(db: D1Database, stored: string | null | undefined, keys: readonly string[]): Promise<DutyTerms | null> {
   const t = parseDutyTerms(stored);
   if (!t) return null;
-  const fresh = keys.filter((k) => !(splitKey(k).slug in t.rates));
+  const fresh = keys.filter((k) => !Object.hasOwn(t.rates, splitKey(k).slug));
   return fresh.length ? { ...t, rates: { ...t.rates, ...(await ratesFor(db, t, fresh)) } } : t;
 }
 export function parseDutyTerms(stored: string | null | undefined): DutyTerms | null {

@@ -184,6 +184,21 @@ test("another delivery country: its duties, while nothing is invoiced", async ()
   assert.equal((await getOrder(db, o!.id))!.duty_cents, due(goods));
 });
 
+test("another delivery country while an invoice is being made: the total stays", async () => {
+  await saveDutyRule(db, UK);
+  const { order: o } = await buy({ duty: due(price[BAR] * 2) });
+  await db.prepare("INSERT INTO cms_order_meta (order_id, source, updated_at, invoice_claim, invoice_claim_at) VALUES (?1, 'web', 1, 'x', ?2) ON CONFLICT(order_id) DO UPDATE SET invoice_claim = 'x', invoice_claim_at = ?2").bind(o!.id, Date.now()).run();
+  await db.prepare("UPDATE orders SET buyer_country = 'United States' WHERE id = ?1").bind(o!.id).run();
+  assert.match((await redutyForCountry(db, DEFAULT_SETTINGS, o!.id, "United Kingdom"))!, /stay as they were/);
+  const now = (await getOrder(db, o!.id))!;
+  assert.deepEqual([now.total_cents, now.duty_cents, now.duty_terms], [o!.total_cents, o!.duty_cents, o!.duty_terms]);
+  assert.ok(o!.duty_cents! > 0);
+});
+
+test("a product address that is also a name JavaScript knows", () => {
+  assert.equal(dutyOf(terms(), { lines: [{ slug: "constructor", cents: 100 }], shippingCents: 0 }).cents, 0);
+});
+
 test("duties are no part of the VAT, on the order page and in the report", async () => {
   await saveDutyRule(db, UK);
   await db.prepare("INSERT INTO tax_rates (country, rate_bps, updated_at) VALUES ('GB', 2000, 0)").run();
