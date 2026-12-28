@@ -289,7 +289,7 @@ async function attachInvoice(
   ).bind(iso, o.id, held ? null : iso).run();
   await addEvent(
     env.DB, o.id, 'payment',
-    `${replacingId ? `New invoice ${inv.id} (replaces ${replacingId})` : created ? `Invoice ${inv.id} created` : `Invoice ${inv.id} matched on retry`} — ${money(total)} incl. ${money(shippingCents)} shipping`,
+    `${replacingId ? `New invoice ${inv.id} (replaces ${replacingId})` : created ? `Invoice ${inv.id} created` : `Invoice ${inv.id} matched on retry`} — ${money(total)} ${o.balance_open ? 'deposit; the rest is paid later' : `incl. ${money(shippingCents)} shipping`}`,
     author,
   );
   if (held) await addEvent(env.DB, o.id, 'payment', `Held in ${appOfShop(await loadSettings(env.DB), env).short} until you approve it there. The buyer cannot pay yet and has not been sent the invoice.`, author);
@@ -365,7 +365,9 @@ export async function ensureInvoice(
   const { terms, tax, totalCents } = await invoiceTax(env.DB, taxMode(settings), o, lines, shippingCents);
   // What the buyer owes, and the part a balance does not cover: only that part is invoiced, and payments are matched
   // against the invoice, so a smaller one is never taken for it.
-  const due = totalCents + shippingCents + vatOnTop(terms, tax);
+  // A pre-order paid in two asks for its deposit now (core/deposits.ts); the rest has invoices of its own (lib/balances.ts).
+  const whole = totalCents + shippingCents + vatOnTop(terms, tax);
+  const due = o.deposit_cents != null && o.balance_open ? Math.min(o.deposit_cents, whole) : whole;
   const tender = o.tender_cents ?? 0;
   if (tender > 0 && due <= tender) {
     if (replacingId) {
@@ -413,7 +415,7 @@ export async function ensureInvoice(
         amountCents: total,
         currency,
         orderId: o.id,
-        itemDesc: itemDesc(lines),
+        itemDesc: `${o.balance_open ? 'Deposit: ' : ''}${itemDesc(lines)}`,
         redirectURL: await orderLink(env, o.id),
         expirationMinutes: invoiceExpiryMinutes(),
         speedPolicy: speedPolicy(),

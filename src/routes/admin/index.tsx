@@ -62,6 +62,7 @@ import reportsAdmin from './reports';
 import orderTools from './orderTools';
 import exchangesAdmin from './exchanges';
 import orderChangeAdmin from './orderChange';
+import balanceAdmin from './balance';
 import { blogAdmin, contentApi, pagesAdmin, policiesAdmin } from './content';
 import { bulkTranslateRoutes, translateRoutes } from './translations';
 import customers from './customers';
@@ -580,7 +581,7 @@ admin.get('/', async (c) => {
   const [counts, recent] = await db.batch<any>([
     db.prepare(`SELECT
         SUM(o.status = 'reserved') AS requests,
-        SUM(o.status = 'paid') AS to_ship,
+        SUM(o.status = 'paid' AND o.balance_open = 0) AS to_ship,
         SUM(o.status = 'awaiting_payment' AND COALESCE(m.flag,'') = '') AS unpaid,
         SUM(o.status = 'awaiting_payment' AND m.flag = 'processing') AS confirming,
         SUM(m.flag = 'needs_attention' OR (m.flag = 'invoice_expired' AND o.status = 'awaiting_payment')) AS attention,
@@ -741,6 +742,7 @@ admin.route('/orders/issues', issuesAdmin);
 admin.route('/orders', labelsAdmin);
 admin.route('/orders', exchangesAdmin);
 admin.route('/orders', orderChangeAdmin);
+admin.route('/orders', balanceAdmin);
 admin.route('/orders', orderTools);
 admin.route('/orders', orders);
 admin.route('/subscriptions', subscriptionsAdmin);

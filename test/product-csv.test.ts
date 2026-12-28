@@ -205,7 +205,7 @@ test("seo_title and seo_description import, export and round-trip; absent column
   let p = (await getProduct(db, "seo-bar"))!;
   assert.deepEqual([p.seoTitle, p.seoDescription], ["Great bar", "A bar, for search."]);
   const csv = exportCsv(await loadProducts(db), await readAllStock(db));
-  assert.ok(csv.split("\r\n")[0].endsWith("preorder_note,vendor,compare_at_price,cost_per_item,barcode,kind,publish_at"));
+  assert.ok(csv.split("\r\n")[0].endsWith("preorder_note,vendor,compare_at_price,cost_per_item,barcode,kind,publish_at,deposit_percent"));
   assert.ok(csv.includes("Great bar") && csv.includes("A bar, for search."));
   await run("handle,description\r\nseo-bar,Only the description\r\n");
   p = (await getProduct(db, "seo-bar"))!;
@@ -220,7 +220,7 @@ test("preorder_note imports, exports and clears", async () => {
   await run("handle,title,price,preorder_note\r\npre-bar,Pre bar,5.00,  Ships   in May \r\n");
   assert.equal((await getProduct(db, "pre-bar"))!.preorderNote, "Ships in May");
   const csv = exportCsv(await loadProducts(db), await readAllStock(db));
-  assert.ok(csv.split("\r\n")[0].endsWith("vendor,compare_at_price,cost_per_item,barcode,kind,publish_at") && csv.includes("Ships in May"));
+  assert.ok(csv.split("\r\n")[0].endsWith("vendor,compare_at_price,cost_per_item,barcode,kind,publish_at,deposit_percent") && csv.includes("Ships in May"));
   await run("handle,preorder_note\r\npre-bar,\r\n");
   assert.equal((await getProduct(db, "pre-bar"))!.preorderNote, "");
 });
@@ -258,7 +258,7 @@ test("kind imports, exports and validates (digital products)", async () => {
   await run("handle,title,price,kind\r\ndl-book,Download book,5.00,Digital\r\n");
   assert.equal((await getProduct(db, "dl-book"))!.kind, "digital");
   const csv = exportCsv(await loadProducts(db), await readAllStock(db));
-  assert.ok(csv.split("\r\n").some((l) => l.startsWith("dl-book,") && l.endsWith(",digital,")));
+  assert.ok(csv.split("\r\n").some((l) => l.startsWith("dl-book,") && l.endsWith(",digital,,")));
   await run("handle,title\r\ndl-book,Download book 2\r\n");
   assert.equal((await getProduct(db, "dl-book"))!.kind, "digital", "an absent column leaves it alone");
   await run("handle,kind\r\ndl-book,\r\n");

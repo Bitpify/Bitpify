@@ -7,6 +7,7 @@ import { newId } from './crypto';
 import { openSecret, sealSecret } from './secrets';
 import { openOrder } from './pii';
 import type { OrderView } from '../types';
+import { balanceCents, type BalanceOrder } from '../core/deposits';
 import { orderAddons } from '../core/addons';
 import { orderComponents } from '../core/bundles';
 
@@ -130,8 +131,9 @@ async function queueEvent(env: Needs, event: string, build: (id: string, tSecond
 /** An event about one order. The body has the order's ids, amounts, country and items, and `extra`; no buyer fields. */
 export async function emitWebhook(env: Needs, event: string, orderId: string, opts: { ctx?: { waitUntil(p: Promise<unknown>): void } | null; extra?: Record<string, unknown>; fetchImpl?: typeof fetch } = {}): Promise<void> {
   await queueEvent(env, event, async (id, t) => {
-    const order = await env.DB.prepare('SELECT id, status, currency, total_cents, subtotal_cents, discount_cents, tip_cents, tender_cents, vat_relief_cents, buyer_country, created_at FROM orders WHERE id = ?1').bind(orderId).first<OrderRow>();
+    const order = await env.DB.prepare('SELECT o.id, o.status, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, o.tip_cents, o.tender_cents, o.vat_relief_cents, o.buyer_country, o.created_at, o.deposit_cents, o.balance_open, o.vat_mode, o.vat_cents, o.shipping_quote_cents, m.shipping_cents FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id WHERE o.id = ?1').bind(orderId).first<OrderRow & BalanceOrder>();
     if (!order) return null;
+    order.balance_cents = balanceCents(order);
     const lines = (await env.DB.prepare('SELECT slug, quantity, unit_price_cents, chosen_amount, chosen_unit, backorder_qty, backorder_date, addon_cents FROM order_lines WHERE order_id = ?1 ORDER BY slug').bind(orderId).all<LineRow>()).results;
     const parts = await orderComponents(env.DB, orderId);
     const addons = (await orderAddons(env.DB, [orderId])).get(orderId) ?? [];

@@ -11,7 +11,7 @@
  *   quantity, weight_g, edition_size, position, images,
  *   option1_name, option1_value, option2_name, option2_value, option3_name, option3_value,
  *   backorder_date, seo_title, seo_description, preorder_note, vendor,
- *   compare_at_price, cost_per_item, barcode, kind
+ *   compare_at_price, cost_per_item, barcode, kind, publish_at, deposit_percent
  *
  * `kind` is physical (shipped) or digital (downloads; core/digital.ts). Files
  * and license keys are added on the product page, never through the file.
@@ -46,6 +46,7 @@ import { IMAGE_REF_RE, isValidSlug, MAX_OPTION_VALUES, MAX_OPTIONS, MAX_VARIANTS
 import { newVariantId, parseSpecs, parseTags } from './productFields.ts';
 import { fieldInputValue, fieldStatements, parseFieldValue, type FieldDef } from './customFields.ts';
 import { cleanBarcode } from './pricing.ts';
+import { DEPOSIT_PCT_RANGE } from './deposits.ts';
 import { publishAtFor, scheduleError } from './schedule.ts';
 import { fromTzInput, toTzInput } from './time.ts';
 import type { ProductKind } from './digital.ts';
@@ -56,7 +57,7 @@ type D1PreparedStatement = import('@cloudflare/workers-types').D1PreparedStateme
 export const CSV_COLUMNS = [
   'handle', 'title', 'status', 'description', 'type', 'tags', 'specs', 'price', 'sku', 'quantity', 'weight_g', 'edition_size', 'position', 'images',
   'option1_name', 'option1_value', 'option2_name', 'option2_value', 'option3_name', 'option3_value',
-  'backorder_date', 'seo_title', 'seo_description', 'preorder_note', 'vendor', 'compare_at_price', 'cost_per_item', 'barcode', 'kind', 'publish_at',
+  'backorder_date', 'seo_title', 'seo_description', 'preorder_note', 'vendor', 'compare_at_price', 'cost_per_item', 'barcode', 'kind', 'publish_at', 'deposit_percent',
 ] as const;
 export const MAX_CSV_BYTES = 1_000_000;
 export const MAX_CSV_ROWS = 2000;
@@ -124,7 +125,7 @@ export function exportCsv(products: readonly Product[], stock: Record<string, nu
       ...Object.fromEntries(fields.map((f) => [fieldColumn(f), fieldInputValue(f.type, values[f.key])])),
       title: p.name, status: p.status, description: p.description, type: p.productType, tags: p.tags.join(', '),
       specs: p.specs.map((s) => `${s.label}: ${s.value}`).join('\n'), weight_g: p.weightG ?? '', edition_size: p.mintage ?? '',
-      position: p.sortKey, images: p.images.join('|'), seo_title: p.seoTitle, seo_description: p.seoDescription, preorder_note: p.preorderNote, vendor: p.vendor, kind: p.kind, publish_at: p.publishAt ? time(p.publishAt) : '',
+      position: p.sortKey, images: p.images.join('|'), seo_title: p.seoTitle, seo_description: p.seoDescription, preorder_note: p.preorderNote, vendor: p.vendor, kind: p.kind, publish_at: p.publishAt ? time(p.publishAt) : '', deposit_percent: p.depositPct || '',
       cost_per_item: !withCost || p.costCents == null ? '' : money(p.costCents),
     };
     if (!p.variants.length) {
@@ -162,6 +163,7 @@ export interface PlannedProduct {
   seoTitle?: string;
   seoDescription?: string;
   preorderNote?: string;
+  depositPct?: number;
   vendor?: string;
   kind?: ProductKind;
   compareAtCents?: number | null;
@@ -307,6 +309,13 @@ export function planImport(text: string, existing: ReadonlyMap<string, Product>,
       else err(first.line, `Kind is physical or digital, not “${k.slice(0, 20)}”.`);
     }
     if (has('preorder_note')) p.preorderNote = (cellOf(first, 'preorder_note') ?? '').replace(/\s+/g, ' ').slice(0, 120);
+    if (has('deposit_percent')) {
+      const s = cellOf(first, 'deposit_percent') ?? '', n = s === '' ? 0 : Number(s);
+      if (!Number.isInteger(n) || n < 0 || n > DEPOSIT_PCT_RANGE[1]) err(first.line, `deposit_percent is a whole number from ${DEPOSIT_PCT_RANGE[0]} to ${DEPOSIT_PCT_RANGE[1]}, or empty.`);
+      else if (n && !(p.preorderNote ?? old?.preorderNote)) err(first.line, 'deposit_percent is for pre-orders: fill in preorder_note too, or empty the cell.');
+      else if (n && (p.kind ?? old?.kind ?? 'physical') !== 'physical') err(first.line, 'deposit_percent is for products that ship.');
+      else p.depositPct = n;
+    }
     if (has('position')) {
       const s = cellOf(first, 'position') ?? '';
       if (s !== '') { const n = Number(s); if (!Number.isInteger(n) || Math.abs(n) > 100_000) err(first.line, 'Position must be a whole number.'); else p.sortKey = n; }
@@ -471,10 +480,10 @@ export async function applyPlan(db: D1Database, plan: Plan, existing: ReadonlyMa
 
     if (!old) {
       stmts.push(db.prepare(
-        `INSERT INTO products (slug, name, price_cents, description, status, sort_key, mintage, weight_g, specs, images, created_at, updated_at, tags, product_type, options, seo_title, seo_description, preorder_note, vendor, compare_at_cents, cost_cents, barcode, kind, publish_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)`,
+        `INSERT INTO products (slug, name, price_cents, description, status, sort_key, mintage, weight_g, specs, images, created_at, updated_at, tags, product_type, options, seo_title, seo_description, preorder_note, vendor, compare_at_cents, cost_cents, barcode, kind, publish_at, deposit_pct)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)`,
       ).bind(p.slug, p.name ?? p.slug, p.priceCents ?? 0, p.description ?? '', p.status ?? 'draft', p.sortKey ?? 0, p.mintage ?? null, p.weightG ?? null,
-        JSON.stringify(p.specs ?? []), JSON.stringify(p.images ?? []), now, JSON.stringify(p.tags ?? []), p.productType ?? '', JSON.stringify(p.options ?? []), p.seoTitle ?? '', p.seoDescription ?? '', p.preorderNote ?? '', p.vendor ?? '', p.compareAtCents ?? null, p.costCents ?? null, p.barcode ?? '', p.kind ?? 'physical', publishAtFor(p.status ?? 'draft', p.publishAt)));
+        JSON.stringify(p.specs ?? []), JSON.stringify(p.images ?? []), now, JSON.stringify(p.tags ?? []), p.productType ?? '', JSON.stringify(p.options ?? []), p.seoTitle ?? '', p.seoDescription ?? '', p.preorderNote ?? '', p.vendor ?? '', p.compareAtCents ?? null, p.costCents ?? null, p.barcode ?? '', p.kind ?? 'physical', publishAtFor(p.status ?? 'draft', p.publishAt), p.depositPct ?? 0));
     } else {
       const sets: [string, unknown][] = [];
       if (p.name !== undefined) sets.push(['name', p.name]);
@@ -492,6 +501,7 @@ export async function applyPlan(db: D1Database, plan: Plan, existing: ReadonlyMa
       if (p.seoTitle !== undefined) sets.push(['seo_title', p.seoTitle]);
       if (p.seoDescription !== undefined) sets.push(['seo_description', p.seoDescription]);
       if (p.preorderNote !== undefined) sets.push(['preorder_note', p.preorderNote]);
+      if (p.depositPct !== undefined) sets.push(['deposit_pct', p.depositPct]);
       if (p.vendor !== undefined) sets.push(['vendor', p.vendor]);
       if (p.kind !== undefined) sets.push(['kind', p.kind]);
       if (p.compareAtCents !== undefined) sets.push(['compare_at_cents', p.compareAtCents]);

@@ -53,6 +53,22 @@ Things a buyer adds to a product without it being another variant: an engraving,
 - **Not covered:** gift cards; add-ons in the product CSV (importing a file leaves them as they are); uploading a picture; a required add-on on a product that is inside a bundle (put it on the bundle).
 - **Programs:** your own checkout sends `lines[].addons`, an object of add-on id to the text, the choice id, or `true`. The same item may be sent more than once when its add-ons differ. Prices are never accepted.
 
+## Pre-order deposits
+
+A pre-order can take part of the price at checkout and the rest when it is ready. Fill in *Pre-order* and *Pre-order deposit (%)* on the product page, from 1 to 99. It is off until you set one, and the buyer may always pay everything at once instead.
+
+- **How much:** the deposit is that part of what the pre-order costs the buyer: after discounts, with its [add-ons](#add-ons) and VAT. Other items in the same order are paid in full with it. Shipping and a tip are paid with the rest. Both amounts are fixed in your currency when the order is placed; each is worked out in BTC when it is paid.
+- **When it is offered:** not when the order also has a download, a gift card or a subscription, because those are delivered on payment. Not when either part would be under 1.00.
+- **After the deposit** the order says *Deposit paid* and *Balance due*, and has its own tab under *Orders*. Its items stay held. Nothing of it can ship, no label can be made and a pickup address stays hidden, until the rest is paid. The database refuses it too.
+- **Ask for the rest** on the order page when the goods are ready, with a number of days (14 unless you change it). The buyer gets an email, one reminder 3 days before the date, and pays from their order page with *Pay the rest*. They can also pay earlier by themselves. An invoice that runs out is replaced when they open it again.
+- **Not paid in time:** you get one alert, and nothing is cancelled by itself. Ask again, or cancel the order. If the money arrived outside your payment app, the owner can choose *Mark the rest as paid*.
+- **Refunds:** to give a deposit back, cancel the order first, then refund it on the same page. Cancelling voids the open invoice for the rest. A rest that arrives after that is in *Payment issues*. Say in your terms when a deposit is not refundable: that is for you and your local law to settle.
+- **Store credit and gift cards** pay toward the deposit. The rest is paid in Bitcoin.
+- **Sales, reports and the VAT report** count the order on the day it is paid in full. A deposit you keep after cancelling is not in them. The VAT report lists the deposits received in the period apart, because in many countries, the EU among them, VAT on a payment in advance is usually due when it arrives. Ask your accountant how to report it.
+- **Changing the order:** a request can be edited before its invoice, and the deposit follows. After that, an order with a deposit can't be changed; cancel it and make a new one.
+- **Staff orders:** tick *Take only the deposit of pre-order items now, and the rest later* when you create an order.
+- **Programs:** `POST /api/cms/discounts/preview` returns `deposit` with `nowCents` and `laterCents` when it applies. Your own checkout sends `deposit`, the `nowCents` it showed; another amount is refused with `409 deposit_changed`. Without it, the order is paid at once. Webhooks send `order.deposit_paid` for the deposit and `order.paid` when all of it is paid. The product CSV column is `deposit_percent`.
+
 ## Scheduled products
 
 Set a product's status to **Scheduled** and pick when it *goes live*, in the shop's time zone. Until then it is a draft: its page answers 404, it is in no list, search, sitemap, feed or catalog, and an order for it is refused. From that moment it is on sale, with no one signed in.

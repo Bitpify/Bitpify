@@ -2,10 +2,11 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 import type { Env, OrderLine, OrderView, Settings } from '../types';
+import { balanceCents, fullValue } from '../core/deposits';
 import { addonLines, lineTotal } from './addons';
 import { paymentPolicy } from './site';
 import { devMailAllowed } from './devmode';
-import { chosenAmountText, money } from './util';
+import { chosenAmountText, money, fmtDate } from './util';
 import { carrierOf, trackingLink } from './carrierChoice';
 import { formatRate } from '../core/vat';
 import { parseBands } from '../core/orderTax';
@@ -185,10 +186,12 @@ function itemsTable(o: OrderView, lines: OrderLine[]) {
     ? row(th(o.vat_mode === 'exclusive' ? 'VAT ({rate}), added at checkout' : 'Includes {rate} VAT', { rate: esc(formatRate(o.vat_rate_bps)) }), money(o.vat_cents ?? 0))
     : '';
   // Part or all of it paid from a balance: the whole amount, what the balance paid and what is left in Bitcoin.
-  const whole = o.tender_cents ? bitcoinPart(o) + o.tender_cents : o.total_cents + (o.shipping_cents ?? 0) + vatAdded(o);
+  // Paid in two: all of it, what is paid first (and how), and what is left for later.
+  const split = o.deposit_cents != null && !!o.balance_open;
+  const whole = split ? fullValue(o) : o.tender_cents ? bitcoinPart(o) + o.tender_cents : o.total_cents + (o.shipping_cents ?? 0) + vatAdded(o);
   const paidFrom = o.tender_cents ? `${row(esc(t('Balance applied')), `−${money(o.tender_cents)}`)}${row(esc(t('To pay in Bitcoin')), money(bitcoinPart(o)))}` : '';
   return `<table width="100%" style="font-size:14px;border-collapse:collapse">${rows}${disc}${tip}${ship}${vat}
-<tr><td style="font-weight:700;padding-top:6px">${esc(t('Total'))}</td><td align="right" style="font-weight:700;padding-top:6px">${money(whole)}</td></tr>${paidFrom}</table>${businessBlock(o)}${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>${esc(t('Pre-order:'))}</b> ${th('{note}. We ship when it is ready.', { note: esc(o.preorder_note) })}</p>` : ''}`;
+<tr><td style="font-weight:700;padding-top:6px">${esc(t('Total'))}</td><td align="right" style="font-weight:700;padding-top:6px">${money(whole)}</td></tr>${split ? row(esc(t('Deposit')), money(o.deposit_cents!)) : ''}${paidFrom}${split ? row(esc(t('To pay later')), money(balanceCents(o))) : ''}</table>${businessBlock(o)}${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>${esc(t('Pre-order:'))}</b> ${th('{note}. We ship when it is ready.', { note: esc(o.preorder_note) })}</p>` : ''}`;
 }
 
 export function verifyEmail(s: Settings, href: string): Omit<Mail, 'to'> {
@@ -260,7 +263,7 @@ export const staffResetEmail = english(function staffResetEmail(s: Settings, hre
 });
 
 /** The Bitcoin part of an order a balance paid towards: what was invoiced, or what is left before an invoice exists. */
-const bitcoinPart = (o: OrderView) => o.invoice_total_cents ?? Math.max(0, o.total_cents + (o.shipping_cents ?? 0) + vatAdded(o) - (o.tender_cents ?? 0));
+const bitcoinPart = (o: OrderView) => o.invoice_total_cents ?? Math.max(0, o.deposit_cents != null && o.balance_open ? o.deposit_cents - (o.tender_cents ?? 0) : o.total_cents + (o.shipping_cents ?? 0) + vatAdded(o) - (o.tender_cents ?? 0));
 const total = (o: OrderView) => money(o.tender_cents ? bitcoinPart(o) : o.total_cents + (o.shipping_cents ?? 0) + vatAdded(o));
 
 export const invoiceEmail = inOrderLang(function invoiceEmail(s: Settings, o: OrderView, lines: OrderLine[], checkout: string, statusLink: string): Omit<Mail, 'to'> {
@@ -273,7 +276,7 @@ export const invoiceEmail = inOrderLang(function invoiceEmail(s: Settings, o: Or
       `${itemsTable(o, lines)}
 <div style="margin-top:16px">${tp.html}</div>${btn(checkout, t('Pay with Bitcoin'))}
 <p style="color:#71717a;font-size:13px">${th('We ship after {n} on-chain confirmations.', { n: String(n) })} ${PAYMENT_INFO_URL ? `${th('Read {link}.', { link: link(PAYMENT_INFO_URL, t('how paying with Bitcoin works')) })} ` : ''}${th('Order status: {link}', { link: link(statusLink, o.id) })}</p>`),
-    text: `${tp.custom ? `${tp.text}\n\n` : ''}${t('Order {order}: {total} incl. shipping.', { order: o.id, total: total(o) })}\n${t('Pay (on-chain Bitcoin): {link}', { link: checkout })}\n${tp.custom ? '' : `${hold}\n`}${t('We ship after {n} confirmations.', { n })}\n${t('Status: {link}', { link: statusLink })}${backorderText(o.status, lines)}`,
+    text: `${tp.custom ? `${tp.text}\n\n` : ''}${o.balance_open ? t('Order {order}: a deposit of {amount} now, and {rest} later.', { order: o.id, amount: money(o.deposit_cents ?? 0), rest: money(balanceCents(o)) }) : t('Order {order}: {total} incl. shipping.', { order: o.id, total: total(o) })}\n${t('Pay (on-chain Bitcoin): {link}', { link: checkout })}\n${tp.custom ? '' : `${hold}\n`}${t('We ship after {n} confirmations.', { n })}\n${t('Status: {link}', { link: statusLink })}${backorderText(o.status, lines)}`,
   };
 });
 
@@ -459,6 +462,33 @@ export const orderPaidEmail = inOrderLang(function orderPaidEmail(s: Settings, o
     subject: tp.subject,
     html: shell(s, t('Thank you — your payment is confirmed'), `${tp.html}${pk ? pk.html : ''}${d ? d.html : ''}${itemsTable(o, lines)}${txHtml}${btn(href, t('View order status'))}`),
     text: `${tp.custom ? `${tp.text}\n\n` : ''}${t('Order {order} is paid.', { order: o.id })} ${next}${pk ? `\n\n${pk.text}` : ''}${d ? `\n\n${d.text}` : ''}${txText}\n${t('Status: {link}', { link: href })}${backorderText(o.status, lines)}`,
+  };
+});
+
+/** The deposit of a pre-order arrived (lib/balances.ts): what is left, and that nothing ships before it is paid. */
+export const depositPaidEmail = inOrderLang(function depositPaidEmail(s: Settings, o: OrderView, lines: OrderLine[], href: string): Omit<Mail, 'to'> {
+  const said = t('We received your deposit of {amount} for order {order}.', { amount: money(o.deposit_cents ?? 0), order: o.id });
+  const next = t('The rest is {amount}. We’ll email you when it is time to pay it, and your order ships once it is paid.', { amount: money(balanceCents(o)) });
+  return {
+    subject: t('Deposit received — order {order}', { order: o.id }),
+    html: shell(s, t('Thank you — your deposit is confirmed'), `<p>${esc(said)}</p><p>${esc(next)}</p>${itemsTable(o, lines)}${btn(href, t('View order status'))}`),
+    text: `${said}\n${next}\n\n${t('Status: {link}', { link: href })}`,
+  };
+});
+
+/** The rest of a pre-order is asked for. `ask` and `reminder` lead to the order page; `approved` to the invoice itself. */
+export const balanceDueEmail = inOrderLang(function balanceDueEmail(s: Settings, o: OrderView, lines: OrderLine[], href: string, kind: 'ask' | 'reminder' | 'approved'): Omit<Mail, 'to'> {
+  const rest = money(balanceCents(o));
+  const said = kind === 'approved' ? t('Your invoice for the rest of order {order} is ready: {amount}.', { order: o.id, amount: rest })
+    : kind === 'reminder' ? t('A reminder: the rest of order {order} is still to pay, {amount}.', { order: o.id, amount: rest })
+    : t('Your pre-order {order} is ready for its last payment: {amount}.', { order: o.id, amount: rest });
+  const until = o.balance_due_at && kind !== 'approved' ? t('Please pay it by {date}.', { date: fmtDate(o.balance_due_at, false) }) : '';
+  const how = kind === 'approved' ? rateHoldSentence() : t('Open your order and choose Pay the rest. The Bitcoin amount is worked out then.');
+  const after = t('Your order ships once it is paid. Questions, or a new address? Write to {email}.', { email: s.contact_email });
+  return {
+    subject: kind === 'reminder' ? t('Reminder: the rest of order {order}', { order: o.id }) : t('Time to pay the rest of order {order}', { order: o.id }),
+    html: shell(s, t('The rest of your order'), `<p>${esc(said)} ${esc(until)}</p><p>${esc(how)}</p>${btn(href, t('Pay the rest'))}${itemsTable(o, lines)}<p style="color:#71717a;font-size:13px">${esc(after)}</p>`),
+    text: `${said}${until ? ` ${until}` : ''}\n${how}\n\n${href}\n\n${after}`,
   };
 });
 

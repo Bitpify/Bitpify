@@ -73,7 +73,7 @@ export function periodOf(q: { range?: string; from?: string; to?: string }, now 
  * index serves: an order can't have changed last before it was paid.
  */
 const PAID = `FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id
-  WHERE o.status IN ('paid', 'shipped') AND o.updated_at >= ?4 AND ${sqlDay(PAID_AT)} BETWEEN ?1 AND ?2`;
+  WHERE o.status IN ('paid', 'shipped') AND o.balance_open = 0 AND o.updated_at >= ?4 AND ${sqlDay(PAID_AT)} BETWEEN ?1 AND ?2`;
 type Span = { from: string; to: string };
 const binds = (s: Span, off: number) => [s.from, s.to, off, addDays(s.from, -3)] as const;
 const all = async <T>(db: D1Database, sql: string, ...args: unknown[]) => (await db.prepare(sql).bind(...args).all<T>()).results ?? [];
@@ -221,7 +221,7 @@ async function buyersReport(db: D1Database, p: Period, off: number): Promise<Tab
   const sql = `WITH b AS (SELECT o.buyer_email_idx AS idx, COUNT(*) AS orders, SUM(${SALES}) AS sales ${PAID} GROUP BY o.buyer_email_idx)
     SELECT CASE WHEN b.idx IS NULL THEN 'unknown'
         WHEN EXISTS (SELECT 1 FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id
-          WHERE o.buyer_email_idx = b.idx AND o.status IN ('paid', 'shipped') AND ${sqlDay(PAID_AT)} < ?1) THEN 'returning'
+          WHERE o.buyer_email_idx = b.idx AND o.status IN ('paid', 'shipped') AND o.balance_open = 0 AND ${sqlDay(PAID_AT)} < ?1) THEN 'returning'
         ELSE 'new' END AS key,
       COUNT(b.idx) AS buyers, SUM(b.orders) AS orders, SUM(b.sales) AS sales
     FROM b GROUP BY 1`;

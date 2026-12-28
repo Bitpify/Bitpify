@@ -15,6 +15,7 @@
  * sealed for a while (files.ts). A label from a carrier's test environment never touches the order. Carrier messages can repeat what was sent, so they go to the person who
  * pressed the button and never into the order's log.
  */
+import { awaitsBalance, BALANCE_FIRST } from '../../core/deposits';
 import type { OrderLine, OrderView, Settings } from '../../types';
 import { countryCode } from '../../core/countries';
 import { planParcel, shippedQuantities, type Parcel } from '../../core/shipments';
@@ -73,6 +74,7 @@ export async function buyLabel(ctx: CarrierCtx, s: Settings, n: NewLabel, wait: 
   if (!api?.createLabel || api.missing(carrier)) return { ok: false, message: api?.missing(carrier) ?? 'This carrier can’t make labels.' };
   const o = n.order;
   if (o.status !== 'paid') return { ok: false, message: 'Only paid orders can be shipped.' };
+  if (awaitsBalance(o)) return { ok: false, message: BALANCE_FIRST };
   // Counted before the plan is made; the claim checks that no parcel was added since.
   const before = (await db.prepare('SELECT COUNT(*) AS n FROM order_shipments WHERE order_id = ?1').bind(o.id).first<{ n: number }>())!.n;
   const lines = parcelLines(await getLines(db, o.id));

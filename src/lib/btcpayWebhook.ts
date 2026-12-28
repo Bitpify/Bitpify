@@ -4,6 +4,7 @@
 import type { Env, Settings } from '../types';
 import { getInvoice, verifyWebhook } from './btcpay';
 import { changeByInvoice } from './orderEdits';
+import { applyBalanceInvoice, balanceInvoice } from './balances';
 import { applyInvoice, getOrder, issuedInvoice } from './orders';
 import { lateOnClosedSale } from './posPaid';
 import { isOrderId } from './site';
@@ -48,6 +49,12 @@ export async function handleBtcpayWebhook(input: {
   // that arrived on an invoice the shop did not issue; it never marks paid.
   const issued = await issuedInvoice(env.DB, inv.id);
   const change = issued ? null : await changeByInvoice(env.DB, inv.id);
+  // The rest of a pre-order paid with a deposit has invoices of its own.
+  const rest = issued || change ? null : await balanceInvoice(env.DB, inv.id);
+  if (rest) {
+    await applyBalanceInvoice(env, settings, rest, inv, fetchImpl);
+    return new Response('ok');
+  }
   const orderId = issued?.order_id ?? change?.order_id ?? (typeof inv.metadata?.orderId === 'string' && isOrderId(inv.metadata.orderId) ? inv.metadata.orderId : null);
   const o = orderId ? await getOrder(env.DB, orderId) : null;
   if (!o) return new Response('no order');

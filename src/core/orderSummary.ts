@@ -31,6 +31,8 @@ export type OrderSummary = {
   tipCents: number;
   /** Paid with store credit; only present when some was used. */
   tenderCents?: number;
+  /** What is paid first; only present on an order paid in two whose rest is still open. */
+  depositCents?: number;
   discountTitle: string | null;
   /** One row per discount; absent on orders from before they were kept. */
   discounts?: { title: string; amountCents: number; freeShipping: boolean }[];
@@ -57,6 +59,8 @@ type SummaryRow = {
   discount_lines: string | null;
   tip_cents: number | null;
   tender_cents?: number;
+  deposit_cents?: number | null;
+  balance_open?: number;
   vat_rate_bps: number | null;
   vat_cents: number | null;
   vat_mode: string | null;
@@ -109,7 +113,7 @@ export async function readOrderSummary(db: D1Database | null, id: string, token:
   try {
     row = await db
       .prepare(
-        `SELECT id, status, created_at, currency, total_cents, discount_cents, discount_title, discount_lines, tip_cents, tender_cents, vat_rate_bps, vat_cents, vat_mode, vat_reverse, vat_relief_cents, vat_bands, receipt_sha256, receipt_expires_at
+        `SELECT id, status, created_at, currency, total_cents, discount_cents, discount_title, discount_lines, tip_cents, tender_cents, deposit_cents, balance_open, vat_rate_bps, vat_cents, vat_mode, vat_reverse, vat_relief_cents, vat_bands, receipt_sha256, receipt_expires_at
          FROM orders WHERE id = ?1`,
       )
       .bind(id)
@@ -143,6 +147,7 @@ export async function readOrderSummary(db: D1Database | null, id: string, token:
     tipCents: row.tip_cents ?? 0,
     // Only when a balance paid towards the order.
     ...(row.tender_cents ? { tenderCents: row.tender_cents } : {}),
+    ...(row.deposit_cents != null && row.balance_open ? { depositCents: row.deposit_cents } : {}),
     tax: taxJson({
       rateBps: row.vat_rate_bps ?? 0, vatCents: row.vat_cents ?? 0, added: row.vat_mode === 'exclusive',
       reverse: row.vat_reverse === 1, reliefCents: row.vat_relief_cents ?? 0, bands: parseBands(row.vat_bands),

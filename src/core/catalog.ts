@@ -92,6 +92,8 @@ export type Product = {
   seoDescription: string;
   /** Pre-order: when set ("Ships in March 2027"), the product is sold ahead of shipping and the button says Pre-order. */
   preorderNote: string;
+  /** Percent of a pre-order paid at checkout (core/deposits.ts); 0: all of it. */
+  depositPct: number;
   /** 'digital': sold as downloads (and license keys), with no shipping and no weight (core/digital.ts). */
   kind: ProductKind;
   /** A gift card (lib/giftcards.ts): digital, and its price is what the card is worth. */
@@ -207,6 +209,7 @@ type ProductRow = {
   seo_title?: string;
   seo_description?: string;
   preorder_note?: string;
+  deposit_pct?: number;
   price_unit?: string;
   kind?: string;
   gift_card?: number;
@@ -267,6 +270,7 @@ export function rowToProduct(row: ProductRow, now = Date.now()): Product {
     seoTitle: row.seo_title ?? '',
     seoDescription: row.seo_description ?? '',
     preorderNote: row.preorder_note ?? '',
+    depositPct: row.deposit_pct ?? 0,
     kind: row.kind === 'digital' ? 'digital' : 'physical',
     giftCard: row.kind === 'digital' && row.gift_card === 1,
     downloadDays: row.download_days ?? 30,
