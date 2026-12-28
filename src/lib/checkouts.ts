@@ -17,6 +17,9 @@
  */
 import type { Env } from '../types';
 import { chosenPrice, getProducts, resolveKey, STOCK_KEY_RE, type Product } from '../core/catalog';
+import { addonText, cleanPicks, resolvePicks, type Picks } from '../core/addons';
+import { splitTyped, TYPED } from './addons';
+import { money } from './util';
 import { planLabel, type Plan } from '../core/subscriptions';
 import { randomToken, sha256Hex } from './crypto';
 import { eidx, openRow, sealRow } from './pii';
@@ -28,15 +31,16 @@ const TOKEN_RE = /^[A-Za-z0-9_-]{32,64}$/;
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,63}$/;
 
 /** `amount`: pay what you want (core/pwyw.ts), the buyer's price for one item in the product's price unit. */
-export type CheckoutLine = { slug: string; quantity: number; plan?: number; amount?: number };
+export type CheckoutLine = { slug: string; quantity: number; plan?: number; amount?: number; /** Add-ons (core/addons.ts). In the database without what was typed: that is sealed (CheckoutPii.typed). */ addons?: Picks };
 export type CheckoutRow = {
   id: string; token_hash: string; email_idx: string | null; pii: string | null; country: string | null;
   lines: string; item_count: number; subtotal_cents: number; discount_code: string | null; customer_id: string | null;
   created_at: number; updated_at: number; completed_at: number | null; order_id: string | null;
   recovery_hash: string | null; recovery_sent_at: number | null; recovery_count: number; recovered: number;
 };
-export type CheckoutPii = { email: string; name: string };
-export type ShownLine = CheckoutLine & { name: string; variant: string | null; image: string | null; priceCents: number; lineCents: number; planLabel: string | null; available: boolean };
+/** `typed`: what the shopper typed in add-ons, by the line's place in `lines`. */
+export type CheckoutPii = { email: string; name: string; typed?: Record<string, Record<string, string>> };
+export type ShownLine = CheckoutLine & { name: string; variant: string | null; image: string | null; priceCents: number; lineCents: number; planLabel: string | null; available: boolean; /** The add-ons in words. */ extras?: string };
 
 export const isCheckoutToken = (v: unknown): v is string => typeof v === 'string' && TOKEN_RE.test(v);
 
@@ -54,6 +58,8 @@ export function cleanLines(raw: unknown): CheckoutLine[] {
     // Only a whole, positive number is kept; the product's bounds are checked whenever the line is priced.
     const amount = (l as any).amount;
     if (Number.isSafeInteger(amount) && amount > 0) line.amount = amount;
+    const picks = cleanPicks((l as any).addons);
+    if (picks && Object.keys(picks).length) line.addons = picks;
     out.push(line);
   }
   return out;
@@ -77,11 +83,15 @@ export async function priceLines(db: D1Database, lines: CheckoutLine[]): Promise
     // checkout; a missing or refused amount makes it unavailable (the shopper picks it again on the product page).
     const chosen = p && item && (p.pwyw || l.amount !== undefined) ? chosenPrice(p, l.slug, l.amount) : null;
     // A plan and a chosen amount never go together (checkout refuses it), so such a line is unavailable too.
-    const available = !!(p && item && p.status === 'active' && (!l.plan || (plan && plan.active && plan.product_slug === p.slug)) && (!chosen || (chosen.ok && !l.plan)));
-    const priceCents = chosen ? (chosen.ok ? chosen.unitCents : 0) : item?.priceCents ?? 0;
+    // Today's add-ons at today's prices; one that is gone, or a required one that is new, needs the product page again.
+    const extra = p && item ? resolvePicks(p, l.addons ?? {}) : null;
+    // A text that can't be opened any more is asked again; its placeholder is never ordered.
+    const lost = Object.values(l.addons ?? {}).includes(TYPED);
+    const available = !!(p && item && extra?.ok && !lost && p.status === 'active' && (!l.plan || (plan && plan.active && plan.product_slug === p.slug)) && (!chosen || (chosen.ok && !l.plan)));
+    const priceCents = (chosen ? (chosen.ok ? chosen.unitCents : 0) : item?.priceCents ?? 0) + (extra?.ok ? extra.unitCents : 0);
     const lineCents = priceCents * l.quantity;
     if (available) { subtotalCents += lineCents; itemCount += l.quantity; }
-    return { ...l, name: p?.name ?? l.slug, variant: item?.title ?? null, image: item?.image ?? p?.image ?? null, priceCents, lineCents, planLabel: plan ? planLabel(plan) : null, available };
+    return { ...l, name: p?.name ?? l.slug, variant: item?.title ?? null, image: item?.image ?? p?.image ?? null, priceCents, lineCents, planLabel: plan ? planLabel(plan) : null, available, ...(extra?.ok && extra.items.length ? { extras: addonText(extra, money, '…') } : {}) };
   });
   return { lines: shown, subtotalCents, itemCount };
 }
@@ -102,11 +112,20 @@ export async function saveCheckout(env: Env, input: {
   const existing = await env.DB.prepare('SELECT id, completed_at FROM checkouts WHERE token_hash = ?').bind(tokenHash).first<{ id: string; completed_at: number | null }>();
   if (existing?.completed_at) return 'ignored';
   const id = existing?.id ?? `c_${randomToken(12)}`;
-  const pii = await sealRow('checkouts', id, { email, name: input.name.slice(0, 200) } satisfies CheckoutPii);
+  // What was typed in add-ons is sealed with the email; the row keeps only that something was.
+  const products = await getProducts(env.DB, input.lines.filter((l) => l.addons).map((l) => l.slug));
+  const typed: Record<string, Record<string, string>> = {};
+  const stored = input.lines.map((l, i) => {
+    if (!l.addons) return l;
+    const x = splitTyped(products.get(l.slug.split(':')[0])?.addonsRaw, l.addons);
+    if (Object.keys(x.typed).length) typed[i] = x.typed;
+    return { ...l, addons: x.picks };
+  });
+  const pii = await sealRow('checkouts', id, { email, name: input.name.slice(0, 200), ...(Object.keys(typed).length ? { typed } : {}) } satisfies CheckoutPii);
   const country = input.country.slice(0, 80) || null;
   // The codes entered, comma separated.
   const code = /^[A-Za-z0-9_-]{1,40}(,[A-Za-z0-9_-]{1,40}){0,4}$/.test(input.discountCode) ? input.discountCode.toUpperCase() : null;
-  const lines = JSON.stringify(input.lines);
+  const lines = JSON.stringify(stored);
   if (existing) {
     await env.DB.prepare(
       `UPDATE checkouts SET email_idx = ?2, pii = ?3, country = ?4, lines = ?5, item_count = ?6, subtotal_cents = ?7, discount_code = ?8,
@@ -133,6 +152,11 @@ export async function completeCheckout(db: D1Database, token: string, orderId: s
 export async function openCheckoutPii(row: Pick<CheckoutRow, 'id' | 'pii'>): Promise<CheckoutPii | null> {
   if (!row.pii) return null;
   try { return await openRow<CheckoutPii>('checkouts', row.id, row.pii); } catch { return null; }
+}
+
+/** The saved cart, with what was typed in add-ons put back when it can be opened. */
+export function savedLines(row: Pick<CheckoutRow, 'lines'>, pii: CheckoutPii | null): CheckoutLine[] {
+  return (JSON.parse(row.lines) as CheckoutLine[]).map((l, i) => (l.addons && pii?.typed?.[i] ? { ...l, addons: { ...l.addons, ...pii.typed[i] } } : l));
 }
 
 /** A new recovery link for this checkout (the previous one stops working). Returns the token for the link. */

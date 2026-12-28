@@ -31,7 +31,7 @@ The point of sale is a full-screen till for a phone or tablet. The customer pays
 </figure>
 
 1. If your shop has [locations](/sell/locations/), pick yours at the top. The device remembers it.
-2. Tap products, search, or scan a barcode. A scanner that works as a keyboard needs no setup.
+2. Tap products, search, or scan a barcode. A scanner that works as a keyboard needs no setup. If a product has add-ons, such as an engraving, fill them in and choose **Add to the sale**.
 3. If you like, open **Discount code, receipt email, note**. A tip can be added when tips are on in **Settings → Checkout**.
 4. Press **Charge**. The items are reserved and the code shows at once.
 5. Let the customer scan the code.

@@ -31,7 +31,7 @@ import { alternates, listedInLanguages } from '../i18n/routing.ts';
 import { grantStorefrontPass, hasStorefrontPass, passwordMatches, safeNext, storefrontPassword, upgradeStorefrontPassword } from '../lib/storefrontLock';
 import { PasswordPage } from '../views/password';
 import { abandonedReminder } from '../lib/email';
-import { adoptCheckout, checkoutForRecovery, openCheckoutPii, priceLines, type CheckoutLine } from '../lib/checkouts';
+import { adoptCheckout, checkoutForRecovery, openCheckoutPii, priceLines, savedLines } from '../lib/checkouts';
 import { EMAIL_RE, isEmail, now } from '../lib/util';
 import { announceReview, approvedReviews, deliveredOrderFor, ratingOf, reviewableOrder, reviewsOn, submitReview, withRatings } from '../lib/reviews';
 import { checkReviewToken, parseReview, reviewsLd } from '../core/reviews';
@@ -555,16 +555,17 @@ shop.get('/shop/recover/:token', async (c) => {
   const row = await checkoutForRecovery(c.env.DB, c.req.param('token'), now());
   const notFound = () => page(c, t('Cart link'), <div class="section narrow card empty"><b>{t('This link has expired')}</b><p class="muted">{t('Your cart may have been ordered already, or the link is older than 30 days.')}</p><a href="/shop">{t('Back to the shop →')}</a></div>, { noindex: true });
   if (!row) return notFound();
-  const priced = await priceLines(c.env.DB, JSON.parse(row.lines) as CheckoutLine[]);
+  const pii = await openCheckoutPii(row);
+  const priced = await priceLines(c.env.DB, savedLines(row, pii));
   const lines = priced.lines.filter((l) => l.available).map((l) => ({
     slug: l.slug, quantity: l.quantity,
     ...(l.plan ? { plan: l.plan, planLabel: l.planLabel } : {}),
     // Pay what you want: the amount the shopper chose comes back with the cart (checked again at checkout).
     ...(l.amount !== undefined ? { amount: l.amount } : {}),
+    ...(l.addons ? { addons: l.addons } : {}),
   }));
   if (!lines.length) return notFound();
   const token = await adoptCheckout(c.env.DB, row.id);
-  const pii = await openCheckoutPii(row);
   const data = JSON.stringify({ lines, token, email: pii?.email ?? '' });
   c.header('referrer-policy', 'no-referrer');
   return page(c, t('Your cart'), <div class="section narrow card empty" data-recover={data}><b>{t('Restoring your cart…')}</b><a href="/shop/checkout">{t('Continue to checkout →')}</a></div>, { noindex: true });

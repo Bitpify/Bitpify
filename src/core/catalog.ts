@@ -9,6 +9,7 @@
 import config from 'bitpify-store-config';
 import type { ProductSpec } from './config.ts';
 import type { ProductKind } from './digital.ts';
+import { parseAddons, type Addon } from './addons.ts';
 import { checkAmount, termsOf, type PwywTerms } from './pwyw.ts';
 import { numberLocale } from '../i18n/index.ts';
 import { localize, localizeOne } from './translations.ts';
@@ -110,6 +111,10 @@ export type Product = {
    * (priceCents / priceSats are the minimum). Null for a fixed price, and always null on a product with variants.
    */
   pwyw: PwywTerms | null;
+  /** What a buyer can add to one (core/addons.ts): engraving, a gift box. Empty for most products. */
+  addons?: Addon[];
+  /** products.addons as stored: what orders are priced from, never translated. */
+  addonsRaw?: string;
   /** Set for a bundle (core/bundles.ts): what it contains. It has no stock of its own. */
   bundle?: Bundle | null;
   /** The BTC rate this product's store-currency prices were converted at (BTC-priced products), else null. */
@@ -206,6 +211,7 @@ type ProductRow = {
   kind?: string;
   gift_card?: number;
   publish_at?: number | null;
+  addons?: string;
   download_days?: number;
   download_limit?: number;
   license_keys?: number;
@@ -267,6 +273,8 @@ export function rowToProduct(row: ProductRow, now = Date.now()): Product {
     downloadLimit: row.download_limit ?? 5,
     licenseKeys: row.license_keys === 1,
     pwyw: termsOf(row),
+    addons: row.gift_card === 1 ? [] : parseAddons(row.addons),
+    addonsRaw: row.gift_card === 1 ? '[]' : row.addons ?? '[]',
     perBtc: null,
     variants: [],
     priceUnit: row.price_unit === 'btc' ? 'btc' : 'fiat',

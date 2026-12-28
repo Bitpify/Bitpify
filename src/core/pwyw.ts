@@ -131,6 +131,8 @@ export function priceTip(t: TipSettings, goodsCents: number, choice: TipChoice |
 export type AmountsOrder = { subtotal_cents: number | null; discount_cents: number | null; total_cents: number; tip_cents?: number | null; tip_max_pct?: number | null; vat_relief_cents?: number | null };
 export type AmountsLine = {
   slug: string; quantity: number; unit_price_cents: number; line_cents: number;
+  /** Its add-ons (core/addons.ts), on top of line_cents. */
+  addon_cents?: number | null;
   chosen_amount?: number | null; chosen_unit?: string | null; chosen_min?: number | null; chosen_max?: number | null;
 };
 
@@ -158,7 +160,9 @@ export function checkOrderAmounts(o: AmountsOrder, lines: readonly AmountsLine[]
       if (l.unit_price_cents < 1) return `${l.slug}: the chosen amount is worth nothing`;
       if (unit === 'fiat' && l.unit_price_cents !== l.chosen_amount) return `${l.slug}: the price is not the chosen amount`;
     }
-    subtotal += l.line_cents;
+    const extra = l.addon_cents ?? 0;
+    if (!isWhole(extra) || extra < 0) return `${l.slug}: bad add-on price`;
+    subtotal += l.line_cents + extra;
   }
   if (!Number.isSafeInteger(subtotal)) return 'subtotal too large';
   const relief = o.vat_relief_cents ?? 0;

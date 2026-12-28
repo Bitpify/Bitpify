@@ -3,6 +3,7 @@
 
 // Point of sale (src/lib/pos.ts, src/lib/posPaid.ts, src/core/pos.ts): real migrations and a fake payment app.
 
+import { mergeLines } from "../src/core/addons.ts";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { after, afterEach, before, beforeEach, test } from "node:test";
@@ -107,8 +108,14 @@ const BEN = { id: "a2", name: "Ben" };
 
 let seq = 0;
 const newKey = () => (++seq).toString(16).padStart(32, "0");
-const sale = (over: Partial<Sale> = {}): Sale => ({ lines: [{ slug: BAR, quantity: 1 }], codes: [], tip: null, note: null, email: null, locationId: null, key: newKey(), expectCents: 5900, ...over });
-const charge = async (over: Partial<Sale> = {}, s = S, by = ANN): Promise<OrderView> => {
+type Over = Partial<Omit<Sale, "lines" | "sent">> & { lines?: { slug: string; quantity: number }[]; sent?: Sale["sent"] };
+const sale = ({ lines = [{ slug: BAR, quantity: 1 }], sent, ...over }: Over = {}): Sale => {
+  const rows = sent ?? lines.map((l) => ({ ...l, picks: {} }));
+  const merged = mergeLines(rows, () => true);
+  if ("clash" in merged) throw new Error("clash");
+  return { lines: merged, sent: rows, codes: [], tip: null, note: null, email: null, locationId: null, key: newKey(), expectCents: 5900, ...over };
+};
+const charge = async (over: Over = {}, s = S, by = ANN): Promise<OrderView> => {
   const r = await chargeSale(env(), s, sale(over), by);
   assert.ok(r.ok, JSON.stringify(r));
   assert.equal((r as Charged).problem, null);

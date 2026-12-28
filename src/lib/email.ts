@@ -18,7 +18,7 @@ import {
 } from '../core/emailBlocks';
 import { svixVerify } from '../core/svix';
 import { cartReminderEmail, marketingEmail, sendMail } from './mail';
-import { newRecoveryToken, openCheckoutPii, priceLines, type CheckoutLine, type CheckoutRow } from './checkouts';
+import { newRecoveryToken, openCheckoutPii, priceLines, savedLines, type CheckoutRow } from './checkouts';
 import { eidx, subscriberEmail } from './pii';
 import { PEOPLE } from './people';
 import { now } from './util';
@@ -197,7 +197,7 @@ async function runAbandoned(env: Env, s: Settings, a: Automation, t: number): Pr
     const claim = await env.DB.prepare('INSERT OR IGNORE INTO cms_automation_sends (key, email, sent_at) VALUES (?, ?, ?)').bind('abandoned', c.id, t).run();
     if (claim.meta.changes !== 1) continue;
     const pii = await openCheckoutPii(c);
-    const lines = (await priceLines(env.DB, JSON.parse(c.lines) as CheckoutLine[])).lines.filter((l) => l.available);
+    const lines = (await priceLines(env.DB, savedLines(c, pii))).lines.filter((l) => l.available);
     if (!pii || !lines.length) continue;
     const token = await newRecoveryToken(env.DB, c.id, t);
     const unsub = c.sub_status === 'subscribed' && c.unsub_token ? `${base(env)}/account/newsletter/unsubscribe?u=${encodeURIComponent(c.unsub_token)}` : null;

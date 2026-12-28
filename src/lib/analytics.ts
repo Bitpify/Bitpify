@@ -87,7 +87,7 @@ export async function analyticsReport(db: D1Database, range: RangeId, now = Date
         COUNT(DISTINCT CASE WHEN h.kind = 'cart' THEN h.day || h.visitor END) AS carts
       FROM analytics_hits h LEFT JOIN products p ON p.slug = h.product
       WHERE h.day BETWEEN ?1 AND ?2 AND h.product IS NOT NULL GROUP BY h.product`).bind(from, to),
-    db.prepare(`SELECT ${keySlugSql('l.slug')} AS slug, COALESCE(MAX(p.name), ${keySlugSql('l.slug')}) AS name, SUM(l.quantity) AS units, SUM(l.line_cents) AS revenue
+    db.prepare(`SELECT ${keySlugSql('l.slug')} AS slug, COALESCE(MAX(p.name), ${keySlugSql('l.slug')}) AS name, SUM(l.quantity) AS units, SUM(l.line_cents + l.addon_cents) AS revenue
       FROM order_lines l JOIN orders o ON o.id = l.order_id LEFT JOIN cms_order_meta m ON m.order_id = o.id
       LEFT JOIN products p ON p.slug = ${keySlugSql('l.slug')}
       WHERE o.status IN ('paid', 'shipped') AND ${sqlDay(PAID_AT)} BETWEEN ?1 AND ?2 GROUP BY 1`).bind(from, to, off),

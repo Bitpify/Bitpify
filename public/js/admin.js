@@ -21,6 +21,51 @@ document.addEventListener('click',function(e){
   var cp=e.target.closest('[data-copy]');if(cp){navigator.clipboard.writeText(cp.getAttribute('data-copy'));cp.textContent='Copied'}
 });
 
+  // ── Add-ons in order forms (src/views/addonForm.tsx) ───────────────────
+  // Draws a product's fields under the row that picks it. The server checks and prices the answers.
+  var addonEl=document.getElementById('addon-defs'),ADDONS={};
+  try{if(addonEl)ADDONS=JSON.parse(addonEl.textContent)||{}}catch(e){/* no fields */}
+  function field(tag,attrs){var el=document.createElement(tag);Object.keys(attrs).forEach(function(k){if(attrs[k]!==null&&attrs[k]!==undefined&&attrs[k]!==false)el.setAttribute(k,attrs[k]===true?'':attrs[k])});return el}
+  function drawAddons(row){
+    var pick=row.dataset.addonItem&&document.getElementById(row.dataset.addonItem),qty=row.dataset.addonQty&&document.getElementById(row.dataset.addonQty);
+    var slug=pick?pick.value.split(':')[0]:qty&&!(parseInt(qty.value,10)>0)?'':row.dataset.addonSlug;
+    var defs=Object.prototype.hasOwnProperty.call(ADDONS,slug)?ADDONS[slug]:null;
+    row.hidden=!defs;
+    var block=row.closest('[data-addon-block]');if(block)block.hidden=!defs;
+    if(row.dataset.drawn===(defs?slug:''))return;
+    row.dataset.drawn=defs?slug:'';
+    row.replaceChildren();
+    if(!defs)return;
+    var had={};try{had=JSON.parse(row.dataset.addonValues||'{}')}catch(e){/* start empty */}
+    defs.forEach(function(a){
+      var name=row.dataset.addonRow+'.'+a.id+(a.kind==='check'?'!':''),id='f-'+name.replace(/[^\w-]/g,'-'),was=had[a.id],box=field('div',{'class':'field'}),label=field('label',{'for':id});
+      if(a.kind==='check'){
+        label.className='check';label.append(field('input',{type:'checkbox',id:id,name:name,value:'1',checked:was===true,required:a.required}),' '+a.name);box.append(label);
+      }else{
+        label.textContent=a.name+(a.required?'':' (optional)');
+        var input=a.kind==='text'?field('input',{type:'text',id:id,name:name,maxlength:a.max*2,required:a.required,value:typeof was==='string'?was:null}):field('select',{id:id,name:name,required:a.required});
+        if(a.kind==='choice'){var none=field('option',{value:''});none.textContent='—';input.append(none);a.choices.forEach(function(c){var o=field('option',{value:c.id,selected:was===c.id});o.textContent=c.label;input.append(o)})}
+        box.append(label,input);
+        if(a.kind==='text'){var hint=field('span',{'class':'hint'});hint.textContent='Up to '+a.max+' characters.';box.append(hint)}
+      }
+      row.append(box);
+    });
+  }
+  function drawAllAddons(){document.querySelectorAll('[data-addon-row]').forEach(drawAddons)}
+  if(addonEl){
+    drawAllAddons();
+    document.addEventListener('input',function(e){if(e.target.matches('select,input[type=number]'))drawAllAddons()});
+    // More of the same item with other answers: its own quantity and fields.
+    document.addEventListener('click',function(e){
+      var b=e.target.closest('[data-addon-more]');if(!b)return;
+      var key=b.dataset.addonMore,first=b.parentNode.querySelector('[data-addon-row]'),n=b.parentNode.querySelectorAll('[data-addon-row]').length,id='q-'+key+'~'+n;
+      var box=field('div',{'class':'card-section'}),f=field('div',{'class':'field'}),label=field('label',{'for':id});label.textContent='Quantity';
+      f.append(label,field('input',{type:'number',id:id,name:'qty_'+key+'~'+n,min:'0',max:'200',value:'1',style:'width:90px'}));
+      box.append(f,field('div',{'class':'addon-row','data-addon-row':'ad_'+key+'~'+n,'data-addon-slug':first.dataset.addonSlug,'data-addon-qty':id}));
+      b.before(box);drawAllAddons();box.querySelector('input').focus();
+    });
+  }
+
   // ── Confirmation modal (replaces the browser's confirm()) ──────────────
   // [data-confirm="Delete this page? This can't be undone."] on a form, button or
   // link opens a dialog: the text up to the first "?" is its heading, the rest its
@@ -520,9 +565,10 @@ document.addEventListener('change',function(e){
 })();
 // A long import continues by itself: <form data-autosubmit> sends itself once the page is shown (its button works without this).
 (function(){var f=document.querySelector('form[data-autosubmit]');if(f&&f.requestSubmit)setTimeout(function(){f.requestSubmit()},400)})();
-// A field that belongs to one choice of a select shows only with that choice: data-when="<select id>" data-when-value="…".
+// A field that belongs to one choice of a select shows only with that choice: data-when="<select id>" data-when-value="…"
+// (several choices with a space between them).
 document.querySelectorAll('[data-when]').forEach(function(box){
   var sel=document.getElementById(box.getAttribute('data-when'));if(!sel)return;
-  function upd(){box.hidden=sel.value!==box.getAttribute('data-when-value')}
+  function upd(){box.hidden=box.getAttribute('data-when-value').split(' ').indexOf(sel.value)<0}
   sel.addEventListener('change',upd);upd();
 });

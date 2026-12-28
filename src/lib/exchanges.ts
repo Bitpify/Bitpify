@@ -11,6 +11,8 @@
  *
  * The return record, the replacement order and its stock are written in one batch.
  */
+import type { LineAddons, Picks } from '../core/addons';
+import { addonNames, staffLines } from './addons';
 import { fillStatement } from '../core/backorders';
 import { forOrder, orderDone } from '../core/locations';
 import { getProducts, splitKey, CURRENCY } from '../core/catalog';
@@ -33,7 +35,7 @@ import { money } from './util';
 import { emitWebhook } from './webhooks';
 
 export type ItemQty = { slug: string; quantity: number };
-export type ExchangeRequest = { returned: ItemQty[]; replacement: ItemQty[]; waive?: boolean };
+export type ExchangeRequest = { returned: ItemQty[]; replacement: (ItemQty & { picks?: Picks })[]; waive?: boolean };
 
 export type ReturnedRow = { id: number; lines: string; exchange_order_id: string | null; received_at: number | null; restocked: number; void: number; replacement_status: string | null };
 
@@ -100,7 +102,8 @@ const paidPerLine = (o: OrderView, lines: OrderLine[], sold: TaxTerms | null) =>
 
 export type Quote = ExchangeMoney & {
   returned: (ItemQty & { name: string })[];
-  replacement: (ItemQty & { name: string; lineCents: number })[];
+  /** lineCents: with its add-ons. */
+  replacement: (ItemQty & { name: string; lineCents: number; addons: LineAddons[] })[];
   subtotalCents: number;
   seen: number;
   lockedCents: number;
@@ -128,13 +131,12 @@ export async function quoteExchange(db: D1Database, s: Settings, o: OrderView, i
     named.push({ ...r, name: line.name });
   }
   // The same key twice is one line.
-  const wanted = new Map<string, number>();
-  for (const r of input.replacement) if (r.quantity !== 0) wanted.set(r.slug, (wanted.get(r.slug) ?? 0) + r.quantity);
-  if (!wanted.size) return fail('Pick at least one replacement item and its quantity.');
-  const products = await getProducts(db, [...wanted.keys()]);
+  const wanted = staffLines(input.replacement.filter((r) => r.quantity !== 0).map((r) => ({ slug: r.slug, quantity: r.quantity, picks: r.picks ?? {} })));
+  if (!wanted.length) return fail('Pick at least one replacement item and its quantity.');
+  const products = await getProducts(db, wanted.map((l) => l.slug));
   let priced: Awaited<ReturnType<typeof pricedLines>>;
   try {
-    priced = await pricedLines(db, [...wanted].map(([slug, quantity]) => ({ slug, quantity })));
+    priced = await pricedLines(db, wanted);
   } catch (e) {
     if (e instanceof StockError) return fail(e.message);
     throw e;
@@ -143,17 +145,18 @@ export async function quoteExchange(db: D1Database, s: Settings, o: OrderView, i
   for (const l of priced) {
     const p = products.get(splitKey(l.slug).slug)!;
     if (p.kind !== 'physical') return fail(`${p.name} does not ship, so it can’t be a replacement.`);
-    replacement.push({ slug: l.slug, quantity: l.quantity, lineCents: l.lineCents, name: l.variantTitle ? `${p.name} — ${l.variantTitle}` : p.name });
+    replacement.push({ slug: l.slug, quantity: l.quantity, lineCents: l.lineCents + l.addonCents, addons: wanted.find((w) => w.slug === l.slug)!.addons, name: (l.variantTitle ? `${p.name} — ${l.variantTitle}` : p.name) + addonNames(l.addons) });
   }
   const mode = taxMode(s);
   // Under reverse charge the replacement is too: it is part of the same sale, to the same business and country.
   const sold = stampedTerms(o, lines);
   const terms = await taxTermsFor(db, { mode, country: o.buyer_country, slugs: replacement.map((l) => l.slug), reverse: !!sold?.reverse });
-  const newLines = replacement.map((l) => ({ slug: l.slug, cents: l.lineCents }));
+  const newLines = priced.map((l) => ({ slug: l.slug, cents: l.lineCents, extraCents: l.addonCents }));
   // Value still out on gift cards this order bought can't pay for a replacement too.
   const locked = (await giftContext(db, o.id)).lockedCents;
   const spent = refundedCents(await listRefunds(db, o.id)) + await exchangedCents(db, o.id) + locked;
-  const oneRate = singleRate(terms, newLines) && (!sold || singleRate(sold, taxLinesOf(lines)));
+  // Extras are worked out line by line: a credit comes off the products first (core/orderTax.ts).
+  const oneRate = !newLines.some((l) => l.extraCents) && singleRate(terms, newLines) && (!sold || singleRate(sold, taxLinesOf(lines)));
   const m = !oneRate ? priceMixedExchange({
     paidLines: paidPerLine(o, lines, sold),
     returned, terms, replacement: newLines, refundableCents: paidCents(o) - spent, waive: input.waive,
@@ -215,7 +218,9 @@ export async function createExchange(env: Env, s: Settings, o: OrderView, input:
   const returnedLines = quote.returned.map((l) => ({ slug: l.slug, quantity: l.quantity }));
   const reserve = () => reserveOrder(db, {
     id,
-    lines: quote.replacement.map((l) => ({ slug: l.slug, quantity: l.quantity })),
+    lines: quote.replacement.map((l) => ({ slug: l.slug, quantity: l.quantity, addons: l.addons })),
+    // The credit is money, not a sale: it pays for extras too.
+    discountAddons: true,
     buyerName: o.buyer_name,
     buyerEmail: o.buyer_email,
     buyerCountry: o.buyer_country,

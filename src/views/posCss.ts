@@ -37,6 +37,8 @@ body.pos{background:var(--surface-2);font-size:16px;min-height:100vh;display:fle
 .pos-cart fieldset{border:0;margin:0;padding:0;min-width:0}
 .pos-lines{list-style:none;margin:0 0 8px;padding:0}
 .pos-lines li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)}
+.pos-extra-text{display:block;font-weight:400;font-size:13px}
+.pos-extras{display:grid;gap:12px;margin:12px 0;max-height:60vh;overflow:auto}.pos-extras input:not([type=checkbox]),.pos-extras select{width:100%;min-height:44px}
 .pos-lines .pos-name{overflow-wrap:anywhere;font-weight:600;text-align:left}
 .pos-qty{display:flex;align-items:center;gap:6px}
 .pos-qty .btn{width:48px;padding:0;font-size:22px}

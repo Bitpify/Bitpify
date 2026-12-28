@@ -39,6 +39,20 @@ Give a product or variant a ship date under *Admin → Inventory*, or in the pro
 - **Orders:** staff see which units are waiting. The shop does not hold back shipping, so check the order before you mark it shipped. The items of a paid order with a backorder can't be changed. Staff orders, exchanges and subscription renewals may also backorder.
 - **Programs:** your own checkout must send the date it showed as `lines[].backorder`, otherwise a backorder is refused with `409 backorder_changed`.
 
+## Add-ons
+
+Things a buyer adds to a product without it being another variant: an engraving, a gift box, a certificate. Set them up in the *Add-ons* card on the product page, up to 10 per product. The shop shows them as *Extras*.
+
+- **Three kinds:** a text the buyer types (up to 500 characters; you set the limit), one choice from a list (each choice with its own price), or a yes or no box. Each can be free or paid, and required or optional. Prices are in the product's own price unit, so also in BTC.
+- **For each piece.** Two rings with two texts are two lines in the cart, and one order line that says which text is for which piece. An add-on has no stock of its own: use a variant or a [bundle](#bundles) when the extra has to be counted.
+- **Money:** an add-on is charged on top of the product at the product's VAT rate, and counts toward free shipping and the tip. Discount codes, automatic discounts, [price rules](#price-rules) and *Subscribe and save* lower the product's price only, never an add-on.
+- **Where you see it:** on the order, the packing slip, the invoice, the buyer's order page and the emails. Staff fill in the same fields when they create, edit or change an order or an exchange, and at the [till](point-of-sale.md).
+- **Later changes:** an order keeps the add-ons and prices it was placed with. If you change or remove one, carts that had it say so and the buyer adds the item again. A subscription renews with the same add-ons at today's price, and pauses when one is no longer offered.
+- **Returns and exchanges:** a returned item is worth its product price. What the buyer paid for the extras is not part of the credit; give it back with *Refunds* if you want to. In an exchange, the credit can pay for the extras of the replacement.
+- **Privacy:** what a buyer types is their data. It is stored encrypted like their address, erased with it, and never in a webhook, the Admin API, the order's history or a CSV. Until they order, it is also in their own browser's cart, and encrypted with the saved cart when *Abandoned checkouts* is on.
+- **Not covered:** gift cards; add-ons in the product CSV (importing a file leaves them as they are); uploading a picture; a required add-on on a product that is inside a bundle (put it on the bundle).
+- **Programs:** your own checkout sends `lines[].addons`, an object of add-on id to the text, the choice id, or `true`. The same item may be sent more than once when its add-ons differ. Prices are never accepted.
+
 ## Scheduled products
 
 Set a product's status to **Scheduled** and pick when it *goes live*, in the shop's time zone. Until then it is a draft: its page answers 404, it is in no list, search, sitemap, feed or catalog, and an order for it is refused. From that moment it is on sale, with no one signed in.
@@ -69,7 +83,7 @@ Off until the owner turns it on under *Settings → API access*. A token can rea
 
 On a shipped order (a pickup order once collected), *Returns → Exchange* swaps returned items for other variants or products. Check the price, then confirm. The replacement becomes its own order: stock is held at once, it ships and tracks like any order, and shipping on it is free.
 
-- **The value of a returned item is what the buyer paid for it**: after the order's discount, VAT included, without shipping or tip. Replacements are priced at today's prices. The owner can tick *Waive any price difference*, for example for a size swap of an item bought with a discount.
+- **The value of a returned item is what the buyer paid for it**: after the order's discount, VAT included, without shipping or tip. [Add-ons](#add-ons) are not part of it. Replacements are priced at today's prices. The owner can tick *Waive any price difference*, for example for a size swap of an item bought with a discount.
 - **Equal or cheaper:** only the owner can confirm it, because there is nothing to pay and the replacement can ship before the returned items are back. It is then ready to ship and the buyer is emailed. A difference stays refundable on the original order; send it with *Refunds* (Bitpify Payments: from your own wallet).
 - **Dearer:** the buyer gets a Bitcoin invoice for the difference. The replacement cannot ship until it is paid. If it expires unpaid, the order closes, its stock goes back and the exchange counts as never made.
 - **Returned items:** mark them *Items received* and choose whether they go back in stock. To undo an exchange, cancel the replacement order before it ships.
@@ -80,7 +94,7 @@ Not covered: digital items, an order that is itself a replacement, orders not fu
 
 Before anything of a paid order has shipped, the owner can add, remove or swap its lines: *Change items* on the order page. Check the price, then confirm.
 
-- **Prices:** lines already on the order keep the price the buyer paid, also when you raise their quantity; added products use today's price. An order with a discount can't be changed, because it doesn't record which line the discount came off. Shipping and any tip stay as they are.
+- **Prices:** lines already on the order keep the price the buyer paid, also when you raise their quantity; added products use today's price. The same goes for [add-ons](#add-ons), which have a quantity of their own: to add more of an item with another text, pick it again under *Add products*. An order with a discount can't be changed, because it doesn't record which line the discount came off. Shipping and any tip stay as they are.
 - **Equal or cheaper:** items, stock and totals change at once. The difference is owed to the buyer: the order page shows it and pre-fills *Refunds* with it (to Bitcoin, store credit or a gift card as for any refund). Nothing is sent by itself.
 - **Dearer:** the extra stock is held and the buyer is emailed a second Bitcoin invoice for the difference. The order cannot ship until it is paid, and the items change only then. If the invoice expires, or you cancel the change, the order stays as it was. Money that arrives on a dropped invoice is listed under *Payment issues*.
 

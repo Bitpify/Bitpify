@@ -11,6 +11,7 @@
  * - `saleState` turns an order into what the till shows. It says "paid" only when the order is paid, which only the
  *   shop's payment state machine decides (lib/orders.ts).
  */
+import { cleanPicks, mergeLines, type LineAddons, type Picks } from './addons.ts';
 import { STOCK_KEY_RE, type Product } from './catalog.ts';
 import { parseCodes } from './placeOrder.ts';
 import { parseTipChoice, type TipChoice } from './pwyw.ts';
@@ -19,7 +20,10 @@ export const MAX_SALE_LINES = 50;
 export const SALE_KEY_RE = /^[a-f0-9]{32}$/;
 
 export type Sale = {
-  lines: { slug: string; quantity: number }[];
+  /** One per item, whatever was added to its pieces (core/addons.ts). */
+  lines: { slug: string; quantity: number; addons: LineAddons[] }[];
+  /** The same as the till sent them: a line of its own for each set of answers. */
+  sent: { slug: string; quantity: number; picks: Picks }[];
   codes: string[];
   tip: TipChoice | null;
   note: string | null;
@@ -49,16 +53,20 @@ export function parseSale(body: unknown, charge: boolean): { ok: true; sale: Sal
   if (Object.keys(b).some((k) => !FIELDS.has(k))) return bad('Bad request.');
   if (!Array.isArray(b.lines) || !b.lines.length) return bad('Add an item first.');
   if (b.lines.length > MAX_SALE_LINES) return bad(`A sale can have up to ${MAX_SALE_LINES} different items.`);
-  const lines: Sale['lines'] = [];
+  const sent: Sale['sent'] = [];
   for (const l of b.lines as unknown[]) {
     if (!l || typeof l !== 'object' || Array.isArray(l)) return bad('Bad request.');
-    const { slug, qty, ...rest } = l as Record<string, unknown>;
+    const { slug, qty, addons, ...rest } = l as Record<string, unknown>;
     // A price sent by the till is refused, not ignored: prices only come from the products.
     if (Object.keys(rest).length) return bad('Prices come from the shop and can’t be changed here.');
-    if (typeof slug !== 'string' || !STOCK_KEY_RE.test(slug) || lines.some((x) => x.slug === slug)) return bad('Bad request.');
+    if (typeof slug !== 'string' || !STOCK_KEY_RE.test(slug)) return bad('Bad request.');
     if (!Number.isInteger(qty) || (qty as number) < 1 || (qty as number) > 200) return bad('A quantity must be a whole number, 1 or more.');
-    lines.push({ slug, quantity: qty as number });
+    const picks = cleanPicks(addons);
+    if (!picks) return bad('Bad request.');
+    sent.push({ slug, quantity: qty as number, picks });
   }
+  const lines = mergeLines(sent, () => true);
+  if ('clash' in lines) return bad('Bad request.');
   const codes = parseCodes(b.codes, null);
   if (!codes) return bad('That is not a discount code.');
   const tip = parseTipChoice(b.tip);
@@ -71,7 +79,7 @@ export function parseSale(body: unknown, charge: boolean): { ok: true; sale: Sal
   if (charge && (typeof b.key !== 'string' || !SALE_KEY_RE.test(b.key) || !Number.isSafeInteger(b.expect))) return bad('Bad request.');
   return {
     ok: true,
-    sale: { lines, codes, tip, note, email, locationId: (b.location as number | null | undefined) ?? null, key: charge ? (b.key as string) : null, expectCents: charge ? (b.expect as number) : null },
+    sale: { lines, sent, codes, tip, note, email, locationId: (b.location as number | null | undefined) ?? null, key: charge ? (b.key as string) : null, expectCents: charge ? (b.expect as number) : null },
   };
 }
 

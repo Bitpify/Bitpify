@@ -13,6 +13,7 @@
  * "Paid" stays what the buyer actually paid (lib/orders.ts invoiceTotal), so every refund limit holds as before; the
  * order's new worth is kept beside it (orderValue).
  */
+import { addonGuard, needsAddons, resolveLine, type LineAddons, type OrderAddons, type Picks, type ResolvedAddons } from '../core/addons';
 import { getProducts, splitKey, CURRENCY } from '../core/catalog';
 import { fillStatement } from '../core/backorders';
 import { bundleGuard, lineStock, sameItems, type Component } from '../core/bundles';
@@ -22,15 +23,17 @@ import { availableSql, forOrder, orderDone, orderLocation, takeAt } from '../cor
 import { notifyOwner } from '../core/notify';
 import { keptDiscount, orderTotals, stockMoves, taxedTotals, type EditTerms, type EditTotals } from '../core/orderEdit';
 import { extendTerms, stampedTerms, taxStatements, type OrderTax, type TaxTerms } from '../core/orderTax';
-import { DECREMENT_SQL, GUARD_SQL, pricedLines, StockError } from '../core/stock';
+import { DECREMENT_SQL, GUARD_SQL, keptAddons, pricedLines, sealedAddons, StockError, type ReserveLineInput } from '../core/stock';
 import { CMS_URL } from '../core/store';
 import type { TaxMode } from '../core/vat';
 import type { Env, OrderLine, OrderView, Settings } from '../types';
+import { addonNames, lineTotal, storedAddons, type StoredAddons } from './addons';
 import { btcpayReady } from './autoInvoice';
 import { createInvoice, getInvoice, getPaymentTxids, isBtcpayCheckoutUrl, markInvoiceInvalid, type Invoice } from './btcpay';
 import { randomToken } from './crypto';
 import { orderChangedEmail, orderChangeInvoiceEmail, sendMail } from './mail';
 import { addEvent, connectionOf, ERASED, getLines, getOrder, invoiceAmountMatches, invoiceTotal, orderLink, orderValue, raiseIssue, updateMeta } from './orders';
+import { orderSealKeys } from './pii';
 import { invoiceExpiryMinutes, speedPolicy } from './site';
 import { money } from './util';
 
@@ -59,6 +62,9 @@ type StoredLine = {
   chosen_amount: number | null; chosen_unit: string | null; chosen_min: number | null; chosen_max: number | null;
   /** A bundle line's items per unit: the order's recorded ones, or today's for a line being added. */
   components?: Component[];
+  /** Its add-ons (core/addons.ts): the order's own, or new ones at today's price. */
+  addon_cents?: number;
+  addons?: StoredAddons[];
 };
 
 export const pendingChange = (db: D1Database, orderId: string) =>
@@ -74,12 +80,12 @@ export async function changeView(db: D1Database, orderId: string): Promise<(Edit
   const edit = await pendingChange(db, orderId);
   if (!edit) return null;
   const items = (await db.prepare(
-    `SELECT json_extract(j.value, '$.quantity') AS quantity, json_extract(j.value, '$.slug') AS slug, json_extract(j.value, '$.variant_title') AS variant, p.name AS name
+    `SELECT json_extract(j.value, '$.quantity') AS quantity, json_extract(j.value, '$.slug') AS slug, json_extract(j.value, '$.variant_title') AS variant, json_extract(j.value, '$.addons') AS addons, p.name AS name
        FROM order_edits e, json_each(e.lines) j
        LEFT JOIN products p ON p.slug = CASE WHEN instr(json_extract(j.value, '$.slug'), ':') > 0 THEN substr(json_extract(j.value, '$.slug'), 1, instr(json_extract(j.value, '$.slug'), ':') - 1) ELSE json_extract(j.value, '$.slug') END
       WHERE e.id = ?1`,
-  ).bind(edit.id).all<{ quantity: number; slug: string; variant: string | null; name: string | null }>()).results ?? [];
-  return { ...edit, items: items.map((i) => ({ quantity: i.quantity, name: `${i.name ?? splitKey(i.slug).slug}${i.variant ? ` — ${i.variant}` : ''}` })) };
+  ).bind(edit.id).all<{ quantity: number; slug: string; variant: string | null; addons: string | null; name: string | null }>()).results ?? [];
+  return { ...edit, items: items.map((i) => ({ quantity: i.quantity, name: `${i.name ?? splitKey(i.slug).slug}${i.variant ? ` — ${i.variant}` : ''}${addonNames(JSON.parse(i.addons ?? '[]') as StoredAddons[])}` })) };
 }
 
 /** Still owed to the buyer after a change made the order worth less than was paid: that difference, less refunds. */
@@ -118,14 +124,15 @@ export async function changeBlocked(db: D1Database, o: OrderView): Promise<strin
 
 export type ChangeInput = {
   /** New quantity of lines already on the order; a line left out keeps its quantity. */
-  quantities: { slug: string; quantity: number }[];
-  /** Products not on the order yet. */
-  add: { slug: string; quantity: number }[];
+  quantities: { slug: string; quantity: number; /** How many of each set of add-ons stay (order_line_addons.n). */ keep?: { n: number; units: number }[] }[];
+  /** Products not on the order yet, or more of one that is, with other add-ons. */
+  add: { slug: string; quantity: number; picks?: Picks }[];
 };
 
 export type ChangeQuote = EditTotals & {
   tax: EditTax | null;
-  lines: (StoredLine & { name: string })[];
+  /** `addons` with the typed texts opened, not yet sealed for the ones being added (`fresh`). */
+  lines: (Omit<StoredLine, 'addons'> & { name: string; addons: OrderAddons[]; fresh: ResolvedAddons[] })[];
   held: { slug: string; quantity: number }[];
   before: string;
   after: string;
@@ -148,15 +155,36 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
     wanted.set(q.slug, q.quantity);
   }
   const added = new Map<string, number>();
+  const sets = new Map<string, LineAddons[]>();
   for (const a of input.add) {
     if (a.quantity === 0) continue;
     if (!whole(a.quantity)) return fail(`Quantities must be whole numbers from 0 to ${MAX_QTY}.`);
-    if (lines.some((l) => l.slug === a.slug)) return fail('That item is already on the order: change its quantity instead.');
-    added.set(a.slug, (added.get(a.slug) ?? 0) + a.quantity);
+    const picks = a.picks ?? {};
+    const had = lines.some((l) => l.slug === a.slug);
+    if (had && !Object.keys(picks).length) return fail('That item is already on the order: change its quantity instead.');
+    if (had && !wanted.get(a.slug)) return fail('That item is being taken off the order. Change its quantity instead.');
+    sets.set(a.slug, [...(sets.get(a.slug) ?? []), { units: a.quantity, picks }]);
+    if (!had) added.set(a.slug, (added.get(a.slug) ?? 0) + a.quantity);
+  }
+
+  // The add-ons each line keeps, before the pieces with new ones are counted in.
+  const offered = await getProducts(db, lines.map((l) => l.slug));
+  const kept = new Map<string, OrderAddons[]>();
+  try {
+    for (const l of lines) {
+      const q = input.quantities.find((x) => x.slug === l.slug);
+      kept.set(l.slug, keptAddons(l.addons ?? [], { slug: l.slug, quantity: wanted.get(l.slug)!, keep: q ? q.keep : undefined }, l.quantity, needsAddons(offered.get(splitKey(l.slug).slug) ?? {})));
+      const more = (sets.get(l.slug) ?? []).reduce((n, x) => n + x.units, 0);
+      if (more) wanted.set(l.slug, wanted.get(l.slug)! + more);
+      if (!whole(wanted.get(l.slug)!)) return fail(`Quantities must be whole numbers from 0 to ${MAX_QTY}.`);
+    }
+  } catch (e) {
+    if (e instanceof StockError) return fail(e.message);
+    throw e;
   }
 
   // Every unit that is new to the order must be something the shop can sell and ship today.
-  const extra = [...added].map(([slug, quantity]) => ({ slug, quantity }));
+  const extra: ReserveLineInput[] = [...added].map(([slug, quantity]) => ({ slug, quantity, addons: sets.get(slug) }));
   for (const l of lines) if (wanted.get(l.slug)! > l.quantity) extra.push({ slug: l.slug, quantity: wanted.get(l.slug)! - l.quantity });
   let priced: Awaited<ReturnType<typeof pricedLines>> = [];
   const products = await getProducts(db, extra.map((l) => l.slug));
@@ -181,7 +209,11 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
   for (const l of lines) {
     const quantity = wanted.get(l.slug)!;
     if (!quantity) continue;
+    const own = kept.get(l.slug)!, more = sets.get(l.slug);
+    const r = more ? resolveLine(offered.get(splitKey(l.slug).slug)!, more.reduce((n, x) => n + x.units, 0), more) : null;
+    if (r && !r.ok) return fail(r.error);
     next.push({
+      addons: own, fresh: r?.addons ?? [], addon_cents: own.reduce((n, a) => n + a.units * a.unitCents, 0) + (r?.cents ?? 0),
       slug: l.slug, quantity, unit_price_cents: l.unit_price_cents, line_cents: l.unit_price_cents * quantity, variant_title: l.variant_title ?? null,
       chosen_amount: l.chosen_amount ?? null, chosen_unit: l.chosen_unit ?? null, chosen_min: l.chosen_min ?? null, chosen_max: l.chosen_max ?? null, name: l.name,
       ...(l.components ? { components: l.components } : {}),
@@ -191,6 +223,7 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
     if (!added.has(l.slug)) continue;
     const p = products.get(splitKey(l.slug).slug)!;
     next.push({
+      addons: [], fresh: l.addons, addon_cents: l.addonCents,
       slug: l.slug, quantity: l.quantity, unit_price_cents: l.unitPriceCents, line_cents: l.lineCents, variant_title: l.variantTitle,
       chosen_amount: null, chosen_unit: null, chosen_min: null, chosen_max: null, name: l.variantTitle ? `${p.name} — ${l.variantTitle}` : p.name,
       ...(l.components.length ? { components: l.components } : {}),
@@ -198,7 +231,8 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
   }
   if (!next.length) return fail('An order needs at least one item. To drop it, cancel the order instead.');
   const moves = stockMoves(lines, next);
-  if (!moves.added.length && !moves.removed.length) return fail('Nothing changes. Alter a quantity or add a product.');
+  const swapped = lines.some((l) => sets.has(l.slug) || (l.addons ?? []).some((a) => (kept.get(l.slug)?.find((k) => k.n === a.n)?.units ?? 0) !== a.units));
+  if (!moves.added.length && !moves.removed.length && !swapped) return fail('Nothing changes. Alter a quantity or add a product.');
   // The stock the new units take: a bundle's items, summed with the same item added on its own.
   const taken = new Map<string, { quantity: number; name: string }>();
   for (const m of moves.added) {
@@ -234,9 +268,9 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
   const taxTerms = sold && await extendTerms(db, sold, next.map((l) => l.slug));
   type Totals = EditTotals & { tax?: OrderTax };
   // Orders with a discount are refused above, so there is no price-rule saving to keep on its line.
-  const totalsOf = (ls: { slug: string; line_cents: number }[], discount: number): Totals => (taxTerms
-    ? taxedTotals(taxTerms, ls.map((l) => ({ slug: l.slug, cents: l.line_cents })), ls.reduce((n, l) => n + l.line_cents, 0), discount, terms.shippingCents, terms.tipCents)
-    : orderTotals(ls.map((l) => l.line_cents), discount, terms));
+  const totalsOf = (ls: { slug: string; line_cents: number; addon_cents?: number }[], discount: number): Totals => (taxTerms
+    ? taxedTotals(taxTerms, ls.map((l) => ({ slug: l.slug, cents: l.line_cents, extraCents: l.addon_cents ?? 0 })), ls.reduce((n, l) => n + lineTotal(l), 0), discount, terms.shippingCents, terms.tipCents)
+    : orderTotals(ls.map(lineTotal), discount, terms));
   const now = totalsOf(lines, o.discount_cents ?? 0);
   if (o.edited_value_cents == null ? now.valueCents !== paid : now.valueCents > paid) {
     return fail('This order’s items, shipping and VAT don’t add up to what was paid, so it can’t be changed here.');
@@ -246,7 +280,7 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
   if (due > 0 && due < MIN_CHANGE_DUE_CENTS) return fail(`The difference is ${money(due)}, too little to send in Bitcoin (at least ${money(MIN_CHANGE_DUE_CENTS)}). Choose other items, or keep the order as it is.`);
   // Without an invoice for the first payment there is no connected payment record to refund the whole from later.
   if (due > 0 && !o.btcpay_invoice_id) return fail('This order was paid from a balance only, so adding to it isn’t supported. Make a new order instead.');
-  const items = (ls: { name: string; quantity: number }[]) => ls.map((l) => `${l.quantity}× ${l.name}`).join(', ');
+  const items = (ls: { name: string; quantity: number; addons?: Pick<OrderAddons, 'items'>[]; fresh?: Pick<OrderAddons, 'items'>[] }[]) => ls.map((l) => `${l.quantity}× ${l.name}${addonNames([...(l.addons ?? []), ...(l.fresh ?? [])])}`).join(', ');
   const seen = (await db.prepare('SELECT COUNT(*) AS n FROM order_edits WHERE order_id = ?1').bind(o.id).first<{ n: number }>())!.n;
   return {
     ok: true,
@@ -277,16 +311,22 @@ function applyStatements(db: D1Database, e: EditRow, at: number): D1PreparedStat
     ).bind(e.id, e.order_id, new Date(at).toISOString()),
     orderDone(db),
     db.prepare('DELETE FROM order_line_components WHERE order_id = ?1').bind(e.order_id),
+    db.prepare('DELETE FROM order_line_addons WHERE order_id = ?1').bind(e.order_id),
     db.prepare('DELETE FROM order_lines WHERE order_id = ?1').bind(e.order_id),
     db.prepare(
-      `INSERT INTO order_lines (order_id, slug, quantity, unit_price_cents, line_cents, variant_title, chosen_amount, chosen_unit, chosen_min, chosen_max)
-       SELECT e.order_id, ${slugOf}, ${field('quantity')}, ${field('unit_price_cents')}, ${field('line_cents')}, ${field('variant_title')}, ${field('chosen_amount')}, ${field('chosen_unit')}, ${field('chosen_min')}, ${field('chosen_max')}
+      `INSERT INTO order_lines (order_id, slug, quantity, unit_price_cents, line_cents, variant_title, chosen_amount, chosen_unit, chosen_min, chosen_max, addon_cents)
+       SELECT e.order_id, ${slugOf}, ${field('quantity')}, ${field('unit_price_cents')}, ${field('line_cents')}, ${field('variant_title')}, ${field('chosen_amount')}, ${field('chosen_unit')}, ${field('chosen_min')}, ${field('chosen_max')}, COALESCE(${field('addon_cents')}, 0)
          FROM order_edits e, json_each(e.lines) j WHERE e.id = ?1`,
     ).bind(e.id),
     db.prepare(
       `INSERT INTO order_line_components (order_id, line_slug, slug, quantity, name, position)
        SELECT e.order_id, ${slugOf}, json_extract(c.value, '$.slug'), json_extract(c.value, '$.quantity'), json_extract(c.value, '$.name'), c.key
          FROM order_edits e, json_each(e.lines) j, json_each(j.value, '$.components') c WHERE e.id = ?1`,
+    ).bind(e.id),
+    db.prepare(
+      `INSERT INTO order_line_addons (order_id, n, line_slug, units, unit_cents, items, pii)
+       SELECT e.order_id, json_extract(a.value, '$.n'), ${slugOf}, json_extract(a.value, '$.units'), json_extract(a.value, '$.unitCents'), json_extract(a.value, '$.items'), json_extract(a.value, '$.pii')
+         FROM order_edits e, json_each(e.lines) j, json_each(j.value, '$.addons') a WHERE e.id = ?1`,
     ).bind(e.id),
     db.prepare(
       `UPDATE orders SET subtotal_cents = ?2, discount_cents = ?3, discount_lines = ?4, total_cents = ?5, vat_cents = ?6, updated_at = ?7 WHERE id = ?1`,
@@ -345,9 +385,18 @@ export async function createChange(env: Env, s: Settings, o: OrderView, input: C
   const at = Date.now();
   const kept = parseOrderDiscounts(o.discount_lines);
   const summary = `${quote.before} → ${quote.after}`;
+  // What was typed in new add-ons is sealed before it is stored, to the row it will have on the order.
+  const old = await getLines(db, o.id);
+  let n = Math.max(0, ...old.flatMap((l) => (l.addons ?? []).map((a) => a.n)));
+  const stored: StoredLine[] = [];
+  for (const { name: _n, fresh, addons, ...l } of quote.lines) {
+    const rows = [...addons];
+    for (const a of fresh) rows.push({ ...(await sealedAddons(orderSealKeys(), o.id, ++n, l.slug, a)), texts: a.texts });
+    stored.push({ ...l, ...(rows.length ? { addons: storedAddons(rows) } : {}) });
+  }
   const row: EditRow = {
     id: randomToken(16), order_id: o.id, status: 'pending',
-    lines: JSON.stringify(quote.lines.map(({ name: _n, ...l }) => l)), held: JSON.stringify(quote.held),
+    lines: JSON.stringify(stored), held: JSON.stringify(quote.held),
     subtotal_cents: quote.subtotalCents, discount_cents: quote.discountCents, discount_lines: kept ? JSON.stringify(capDiscounts(kept, quote.discountCents)) : o.discount_lines ?? null,
     total_cents: quote.totalCents, vat_cents: quote.tax || o.vat_rate_bps ? quote.vatCents : o.vat_cents ?? null, tax: quote.tax ? JSON.stringify(quote.tax) : null,
     value_cents: quote.valueCents, paid_before_cents: quote.paidCents, due_cents: quote.dueCents,
@@ -374,7 +423,11 @@ export async function createChange(env: Env, s: Settings, o: OrderView, input: C
     ).bind(o.id, quote.paidCents, quote.seen, o.total_cents),
   ];
   // A bundle edited since the quote read it: nothing happens.
-  const heldBefore = new Set((await getLines(db, o.id)).map((l) => l.slug));
+  const heldBefore = new Set(old.map((l) => l.slug));
+  // So is a product whose add-ons changed.
+  const withNew = quote.lines.filter((l) => l.fresh.length);
+  const from = await getProducts(db, withNew.map((l) => l.slug));
+  for (const l of withNew) statements.push(addonGuard(db, splitKey(l.slug).slug, from.get(splitKey(l.slug).slug)!));
   for (const l of quote.lines) if (l.components && !heldBefore.has(l.slug)) statements.push(bundleGuard(db, l.slug, l.components));
   const soldAt = await orderLocation(db, o.id);
   if (soldAt === null) statements.push(forOrder(db, o.id));
@@ -388,7 +441,7 @@ export async function createChange(env: Env, s: Settings, o: OrderView, input: C
   } catch (e) {
     const m = String((e as Error)?.message ?? e);
     if (m.includes('out_of_stock')) return { ok: false, error: 'Not enough stock. Nothing was changed.' };
-    if (m.includes('bundle_changed') || m.includes('order_change_conflict') || m.includes('order_edits_pending') || m.includes('UNIQUE')) return { ok: false, error: CHANGED };
+    if (m.includes('addons_changed') || m.includes('bundle_changed') || m.includes('order_change_conflict') || m.includes('order_edits_pending') || m.includes('UNIQUE')) return { ok: false, error: CHANGED };
     throw e;
   }
 
@@ -429,7 +482,7 @@ export async function createChange(env: Env, s: Settings, o: OrderView, input: C
   let emailed = false;
   const fresh = (await getOrder(db, o.id))!;
   if (fresh.buyer_email !== ERASED) {
-    const r = await sendMail(env, { to: fresh.buyer_email, ...orderChangeInvoiceEmail(s, fresh, quote.lines, money(quote.dueCents), money(quote.valueCents), link, await orderLink(env, o.id)) });
+    const r = await sendMail(env, { to: fresh.buyer_email, ...orderChangeInvoiceEmail(s, fresh, quote.lines.map((l) => ({ ...l, addons: [...l.addons, ...l.fresh.map((a) => ({ ...a, n: 0, line_slug: l.slug, pii: null }))] })), money(quote.dueCents), money(quote.valueCents), link, await orderLink(env, o.id)) });
     await addEvent(db, o.id, 'email', r.ok ? 'Invoice for the difference emailed to the buyer' : `Email about the change failed: ${r.error}`);
     emailed = r.ok;
   }

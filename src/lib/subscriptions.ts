@@ -16,6 +16,7 @@
  */
 import type { Env, OrderView, Settings } from '../types';
 import { getProducts, resolveKey, splitKey } from '../core/catalog';
+import { addonText, resolveLine, type LineAddons } from '../core/addons';
 import { loadZones, quoteShipping } from '../core/shipping';
 import { taxMode } from '../core/vat';
 import { netShipping, taxTermsFor } from '../core/orderTax';
@@ -30,7 +31,7 @@ import { addEvent, awaitingApproval, closeOrder, getOrder, orderLink, updateMeta
 import { issueStaffInvoice } from './autoInvoice';
 import { sendMail, subscriptionEmail } from './mail';
 import { notifyOwner } from '../core/notify';
-import { now } from './util';
+import { money, now } from './util';
 import { emitEvent } from './webhooks';
 
 export type Subscription = {
@@ -59,10 +60,10 @@ export type Subscription = {
   cancelled_at: number | null;
 };
 
-export type SubPii = { name: string; address: string | null; city: string | null; postalCode: string | null; phone: string | null; company?: string | null; vatId?: string | null };
+export type SubPii = { name: string; address: string | null; city: string | null; postalCode: string | null; phone: string | null; company?: string | null; vatId?: string | null; /** Made with these add-ons every time (core/addons.ts). */ addons?: LineAddons[] };
 
 /** A subscription with what pages show: item name and the last order's state. */
-export type SubView = Subscription & { item_name: string; last_status: string | null; last_link: string | null };
+export type SubView = Subscription & { item_name: string; /** Its add-ons in words, while the delivery details are there. */ extras: string[]; last_status: string | null; last_link: string | null };
 
 const OPEN = new Set(['reserved', 'awaiting_payment']);
 const BATCH = 20;
@@ -82,12 +83,15 @@ export async function withItems(env: Env, subs: Subscription[]): Promise<SubView
     const { results } = await env.DB.prepare(`SELECT id, status FROM orders WHERE id IN (${last.map(() => '?').join(',')})`).bind(...last).all<{ id: string; status: string }>();
     for (const r of results ?? []) status.set(r.id, r.status);
   }
-  return subs.map((s) => {
+  return Promise.all(subs.map(async (s) => {
     const p = products.get(splitKey(s.item_key).slug);
     const item = p ? resolveKey(p, s.item_key) : null;
     const name = p ? `${p.name}${item?.title ? ` — ${item.title}` : ''}` : s.item_key;
-    return { ...s, item_name: name, last_status: s.last_order_id ? status.get(s.last_order_id) ?? null : null, last_link: null };
-  });
+    const chosen = p ? (await openSubPii(s).catch(() => null))?.addons ?? [] : [];
+    const r = p && chosen.length ? resolveLine(p, s.quantity, chosen) : null;
+    const extras = r?.ok ? r.addons.map((a) => `${a.units === s.quantity ? '' : `${a.units} × `}${addonText(a, money, '')}`) : [];
+    return { ...s, item_name: name, extras, last_status: s.last_order_id ? status.get(s.last_order_id) ?? null : null, last_link: null };
+  }));
 }
 
 async function customerEmail(env: Env, customerId: string): Promise<string | null> {
@@ -285,10 +289,13 @@ async function renew(env: Env, s: Settings, sub: Subscription, t: number): Promi
   const addr = await openSubPii(sub);
   if (!addr) return pause('shipping', 'the delivery address is missing');
 
+  // The same add-ons as the first order, at today's price. One that is gone or changed is a question for the shopper.
+  const extras = resolveLine(p, sub.quantity, addr.addons ?? []);
+  if (!extras.ok) return pause('stock', 'an extra you chose for this item is no longer offered');
   const lineCents = item.priceCents * sub.quantity;
   const saveCents = planDiscountCents(lineCents, sub.discount_pct);
   const zones = await loadZones(env.DB);
-  const quote = quoteShipping(zones, sub.country, lineCents - saveCents, false, sub.quantity * (p.weightG ?? 0));
+  const quote = quoteShipping(zones, sub.country, lineCents + extras.cents - saveCents, false, sub.quantity * (p.weightG ?? 0));
   if (!quote.ok) return pause('shipping', 'the shop no longer ships to this address');
   // Renewals ship to the saved address: pickup and locker rates are never used for them (core/placeOrder.ts refuses them for subscriptions).
   const shipRates = quote.rates.filter((r) => r.kind === 'ship');
@@ -297,13 +304,13 @@ async function renew(env: Env, s: Settings, sub: Subscription, t: number): Promi
   // A business's VAT number is checked again for every renewal; when VIES can't confirm it now, VAT is charged.
   const decision = s.tax_business && addr.company ? await decideVat(env.DB, orderSealKeys().indexer, s, { vatId: addr.vatId, country: sub.country }) : null;
   const taxTerms = await taxTermsFor(env.DB, { mode: taxMode(s), country: sub.country, slugs: [sub.item_key], reverse: decision?.reverse });
-  const shippingCents = netShipping(taxTerms, [{ slug: sub.item_key, cents: lineCents }], saveCents, rate?.priceCents ?? 0);
+  const shippingCents = netShipping(taxTerms, [{ slug: sub.item_key, cents: lineCents, extraCents: extras.cents }], saveCents, rate?.priceCents ?? 0);
 
   const id = createOrderId();
   const cycle = sub.cycles + 1;
   try {
     await reserveOrder(env.DB, {
-      id, lines: [{ slug: sub.item_key, quantity: sub.quantity }],
+      id, lines: [{ slug: sub.item_key, quantity: sub.quantity, addons: addr.addons ?? [] }],
       buyerName: addr.name, buyerEmail: email, buyerCountry: sub.country,
       buyerAddress: addr.address, buyerCity: addr.city, buyerPostalCode: addr.postalCode, buyerPhone: addr.phone,
       buyerNote: null, ackPayInvoiced: true, ackReadPayPage: true, status: 'reserved', seal: orderSealKeys(),

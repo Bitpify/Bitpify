@@ -25,6 +25,7 @@ import { OPTIONAL_ACK, PAY_INFO_PATH, PHONE_POLICY, REASSURANCE, STORE_NAME, TAG
 import { LIVE_RETENTION } from '../core/retentionPolicy';
 import { centsToSats, formatBtc, isRateExpired, satsToInput, type BtcRate } from '../lib/btcRate';
 import { centsToInput } from '../lib/util';
+import { publicAddons, type PublicAddon } from '../core/addons';
 import { PWYW_HARD_MAX, type PwywTerms, type TipSettings } from '../core/pwyw';
 import { Icon } from './ui';
 import type { SearchResult } from '../core/search';
@@ -51,6 +52,8 @@ export type ShopData = {
   /** Products with more than COMPACT_ABOVE variants, packed (shop.js unpacks them into `products`). */
   packed?: Record<string, PackedProduct>;
   products: Record<string, { name: string; variant: string | null; options: string[] | null; product: string; priceCents: number; wasCents?: number; /** Exact price in sats when the product is priced in BTC. */ priceSats?: number; wasSats?: number; image: string; stock: number | null; /** Ship date when the item can be backordered (core/backorders.ts). */ backorder?: string; preorder?: string; /** Pay what you want (core/pwyw.ts): the bounds and suggestion, in the product's price unit. The server checks them again. */ pwyw?: PwywTerms }>;
+  /** What can be added to a product (core/addons.ts), by its slug. */
+  addons?: Record<string, PublicAddon[]>;
 };
 
 export function shopData(products: readonly Product[], stock: Record<string, number | null>, rate: BtcRate | null, backorder: Record<string, string> = {}): ShopData {
@@ -66,6 +69,7 @@ export function shopData(products: readonly Product[], stock: Record<string, num
       : [[p.slug, { name: p.name, variant: null, options: null, product: p.slug, priceCents: p.priceCents, ...(p.priceSats !== null ? { priceSats: p.priceSats } : {}), ...(saleOf(p.priceCents, p.compareAtCents) ? { wasCents: p.compareAtCents!, ...(p.compareAtSats !== null ? { wasSats: p.compareAtSats } : {}) } : {}), image: productImageUrl(p.image), stock: stock[p.slug] ?? null, ...bo(p.slug), ...(p.preorderNote ? { preorder: p.preorderNote } : {}), ...(p.pwyw ? { pwyw: p.pwyw } : {}) }]]))),
  
     ...packedOf(products.filter((p) => !p.unpriced && p.variants.length > COMPACT_ABOVE), stock, backorder),
+    ...(products.some((p) => !p.unpriced && p.addons?.length) ? { addons: Object.fromEntries(products.filter((p) => !p.unpriced && p.addons?.length).map((p) => [p.slug, publicAddons(p)])) } : {}),
   };
 }
 
@@ -293,6 +297,45 @@ const PwywField: FC<{ t: PwywTerms }> = ({ t: w }) => (
 );
 
 /**
+ * What the buyer can add (core/addons.ts): engraving text, a choice, a paid extra. shop.js keeps the answers with the
+ * cart line; the server checks and prices them.
+ */
+const AddonFields: FC<{ p: Product }> = ({ p }) => {
+  const list = publicAddons(p);
+  if (!list.length || p.unpriced) return null;
+  const plus = (x: { priceCents: number; priceSats?: number }) => (x.priceCents || x.priceSats ? ` (+${x.priceSats !== undefined ? formatBtc(x.priceSats) : formatMoney(x.priceCents)})` : '');
+  return (
+    <fieldset class="addon-fields" data-addons>
+      <legend>{t('Extras')}</legend>
+      {list.map((a, i) => {
+        const id = `addon-${a.id}`, help = p.addons![i].help;
+        const about = [help || a.kind === 'text' ? `${id}-hint` : '', `addon-error-${a.id}`].filter(Boolean).join(' ');
+        const hint = [help, a.kind === 'text' ? t('Up to {n} characters.', { n: a.max }) : ''].filter(Boolean).join(' · ');
+        return (
+          <div class="field">
+            {a.kind === 'check' ? (
+              <label class="po-opt" for={id}><input id={id} type="checkbox" data-addon={a.id} aria-describedby={about} /><span>{a.name}{plus(a)}{a.required ? <span class="muted"> {t('(required)')}</span> : null}</span></label>
+            ) : (
+              <label for={id}>{a.name}{a.kind === 'text' ? plus(a) : ''} <span class="muted">{a.required ? t('(required)') : t('(optional)')}</span></label>
+            )}
+            {a.kind === 'text' ? <input id={id} type="text" autocomplete="off" maxlength={a.max * 2} data-addon={a.id} aria-describedby={about} /> : null}
+            {a.kind === 'choice' ? (
+              <select id={id} data-addon={a.id} aria-describedby={about}>
+                <option value="">{a.required ? t('Choose…') : t('None')}</option>
+                {a.choices.map((c) => <option value={c.id}>{c.label}{plus(c)}</option>)}
+              </select>
+            ) : null}
+            {hint ? <p class="hint" id={`${id}-hint`}>{hint}</p> : null}
+            <p class="field-error" id={`addon-error-${a.id}`} role="alert" hidden></p>
+          </div>
+        );
+      })}
+      <p class="hint strong" id="addons-total" role="status" aria-live="polite" hidden></p>
+    </fieldset>
+  );
+};
+
+/**
  * The variant a product page opens on: ?variant=<id> if it exists, else the
  * first one in stock, else the first.
  */
@@ -381,6 +424,7 @@ export const ProductPage: FC<{ contents?: BundleContent[]; p: Product; stock: Re
                 </fieldset>
               ) : null}
               {p.pwyw && !p.unpriced ? <PwywField t={p.pwyw} /> : null}
+              <AddonFields p={p} />
               <div class="qty-row">
                 <label for="qty">{t('Quantity')}</label>
                 <div class="stepper">

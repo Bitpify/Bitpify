@@ -43,6 +43,8 @@ const pwywMaxColumn = (t: PwywTerms | null) => (t && t.max < PWYW_HARD_MAX[t.uni
 import { Amount, Icon, PageHeader, ProductBadge } from '../../views/ui';
 import { TranslateButton } from './translations';
 import { render, who, logActivity } from './common';
+import { parseAddons } from '../../core/addons';
+import { AddonsCard } from './productAddons';
 import { TaxClassCard } from './taxSetup';
 import { COUNTRIES } from '../../core/countries';
 import { readyCarriers } from '../../lib/parcels';
@@ -745,6 +747,7 @@ r.get('/:slug', async (c) => {
           <OptionsCard p={p} />
           {p.variants.length ? <VariantsCard p={p} stock={allStock} q={(c.req.query('vq') ?? '').slice(0, 100)} page={Number(c.req.query('vpage')) || 1} stockHere={!locations.length} /> : null}
           {bundleCard ? <BundleCard p={p} all={all} available={stock ?? 0} /> : null}
+          {p.giftCard ? null : <AddonsCard p={p} />}
           <PurchaseOptionsCard p={p} plans={planRows.results} />
           {p.giftCard ? null : <TaxClassCard slug={p.slug} {...taxClass} />}
           {customs && customsCard ? <CustomsCard slug={p.slug} v={customs} bundle={!!p.bundle} /> : null}
@@ -823,6 +826,7 @@ r.post('/:slug', async (c) => {
       .bind(p.slug).first<{ n: number }>();
     if ((used?.n ?? 0) > 0) { flash(c, 'err', 'A gift card can’t be sold as a subscription. Remove the subscription plans first (current subscribers must cancel or finish before you switch).'); return c.redirect(`/admin/products/${p.slug}`, 303); }
   }
+  if (res.v.giftCard && !p.giftCard && p.addonsRaw && p.addonsRaw !== '[]') { flash(c, 'err', 'A gift card can’t have add-ons. Remove them first.'); return c.redirect(`/admin/products/${p.slug}`, 303); }
   // Combinations a bundle can't take, in both directions (core/bundles.ts).
   if (p.bundle && (res.v.kind === 'digital' || res.v.pwyw)) {
     flash(c, 'err', 'A bundle can’t be digital, a gift card or pay what you want. Empty the bundle first.');
@@ -839,6 +843,8 @@ r.post('/:slug', async (c) => {
   const v = can(c.var.admin!, 'cost') ? res.v : { ...res.v, costCents: p.costCents };
   if (factor !== null) {
     await c.env.DB.prepare('UPDATE product_variants SET price_cents = CAST(ROUND(price_cents * ?1) AS INTEGER), compare_at_cents = CAST(ROUND(compare_at_cents * ?1) AS INTEGER) WHERE product_slug = ?2').bind(factor, p.slug).run();
+    const addons = parseAddons(p.addonsRaw), at = (n: number) => Math.round(n * factor);
+    if (addons.length) await c.env.DB.prepare('UPDATE products SET addons = ?2 WHERE slug = ?1').bind(p.slug, JSON.stringify(addons.map((a) => ({ ...a, price: at(a.price), choices: a.choices.map((x) => ({ ...x, price: at(x.price) })) })))).run();
   }
   // The download terms are only on the page of a digital product: without them the stored terms stay.
   const terms = f.termsSent ? v : { ...v, downloadDays: p.downloadDays, downloadLimit: p.downloadLimit, licenseKeys: v.kind === 'digital' && p.licenseKeys };

@@ -8,7 +8,7 @@ import { flash } from '../../lib/auth';
 import { fmtDate, money, now, publicUrl, relTime } from '../../lib/util';
 import { productImageUrl } from '../../core/catalog';
 import { mailConfigured, recoveryEmail, sendMail } from '../../lib/mail';
-import { ABANDONED_AFTER_MS, CHECKOUT_KEEP_DAYS, newRecoveryToken, openCheckoutPii, priceLines, type CheckoutLine, type CheckoutRow } from '../../lib/checkouts';
+import { ABANDONED_AFTER_MS, CHECKOUT_KEEP_DAYS, newRecoveryToken, openCheckoutPii, priceLines, savedLines, type CheckoutRow } from '../../lib/checkouts';
 import { Banner, EmptyState, PageHeader, Amount } from '../../views/ui';
 import { logAccess, logActivity, render } from './common';
 import { abandonedReminder } from '../../lib/email';
@@ -105,7 +105,7 @@ r.get('/:id', async (c) => {
   const x = await load(c);
   if (!x) return c.notFound();
   const pii = await openCheckoutPii(x);
-  const priced = await priceLines(c.env.DB, JSON.parse(x.lines) as CheckoutLine[]);
+  const priced = await priceLines(c.env.DB, savedLines(x, pii));
   const canEmail = !x.completed_at && !!pii && mailConfigured(c.env);
   return render(c, `Checkout ${shortId(x.id)}`, 'abandoned', (
     <div class="page">
@@ -119,7 +119,7 @@ r.get('/:id', async (c) => {
                 {priced.lines.map((l) => (
                   <tr>
                     <td style="width:56px"><img class="thumb" src={productImageUrl(l.image)} alt="" /></td>
-                    <td>{l.name}{l.variant ? <span class="muted"> — {l.variant}</span> : null}{l.planLabel ? <div class="subtle">Subscription: {l.planLabel}</div> : null}{l.available ? null : <div class="subtle">No longer available</div>}</td>
+                    <td>{l.name}{l.variant ? <span class="muted"> — {l.variant}</span> : null}{l.planLabel ? <div class="subtle">Subscription: {l.planLabel}</div> : null}{l.extras ? <div class="subtle">{l.extras}</div> : null}{l.available ? null : <div class="subtle">No longer available</div>}</td>
                     <td class="num nowrap"><Amount cents={l.priceCents} /> × {l.quantity}</td>
                     <td class="num">{l.available ? <Amount cents={l.lineCents} /> : <span class="subtle">—</span>}</td>
                   </tr>
@@ -168,7 +168,7 @@ r.post('/:id/email', async (c) => {
   if (x.completed_at || !pii) { flash(c, 'err', 'This checkout is already an order.'); return c.redirect(back, 303); }
   if (!mailConfigured(c.env)) { flash(c, 'err', 'Set up email first, in Settings → Notifications.'); return c.redirect(back, 303); }
   if (x.recovery_sent_at && now() - x.recovery_sent_at < 10 * 60_000) { flash(c, 'err', 'A recovery email was sent less than 10 minutes ago.'); return c.redirect(back, 303); }
-  const priced = await priceLines(c.env.DB, JSON.parse(x.lines) as CheckoutLine[]);
+  const priced = await priceLines(c.env.DB, savedLines(x, pii));
   const lines = priced.lines.filter((l) => l.available);
   if (!lines.length) { flash(c, 'err', 'None of these items are on sale any more, so there is nothing to bring back.'); return c.redirect(back, 303); }
   const token = await newRecoveryToken(c.env.DB, x.id, now());

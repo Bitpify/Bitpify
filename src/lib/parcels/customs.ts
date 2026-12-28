@@ -52,12 +52,12 @@ export async function setProductCustoms(db: D1Database, slug: string, hs: string
   return res.meta.changes === 1 ? null : 'That product does not exist any more.';
 }
 
-/** What one item of each line cost the buyer: after its share of the discounts, and without VAT that the price held. A starting point that staff can correct. */
+/** What one item of each line cost the buyer: after its share of the discounts, with its add-ons, and without VAT that the price held. A starting point that staff can correct. */
 export function customsValues(o: Pick<OrderView, 'discount_cents' | 'vat_mode'>, lines: readonly OrderLine[]): Record<string, number> {
   const off = apportion(Math.max(0, o.discount_cents ?? 0), lines.map((l) => l.line_cents));
   return Object.fromEntries(lines.map((l, i) => {
     const vat = o.vat_mode === 'inclusive' ? l.vat_cents ?? 0 : 0;
-    return [l.slug, Math.max(0, Math.floor((l.line_cents - (off[i] ?? 0) - vat) / Math.max(1, l.quantity)))];
+    return [l.slug, Math.max(0, Math.floor((l.line_cents - (off[i] ?? 0) + (l.addon_cents ?? 0) - vat) / Math.max(1, l.quantity)))];
   }));
 }
 

@@ -17,6 +17,7 @@ import { countryCode, countryName } from '../core/countries';
 import { loadLiveDiscounts } from '../core/discounts';
 import { loadLocations, type StockLocation } from '../core/locations';
 import { LIMITS } from '../core/orderLimits';
+import { resolvePicks } from '../core/addons';
 import { paymentPolicy, invoiceExpiryMs } from '../core/paymentPolicy';
 import { pickDiscounts } from '../core/placeOrder';
 import { counterBlock, isOpenState, payTarget, saleState, stateText, type Sale, type SaleState } from '../core/pos';
@@ -32,6 +33,7 @@ import { sha256Hex } from './crypto';
 import { storeSuspended } from './managed';
 import { addEvent, applyInvoice, bitcoinDue, canSendInvoice, closeOrder, fromOtherConnection, getLines, getOrder, issuedInvoice, ORDER_SELECT, refreshFromBtcpay } from './orders';
 import { eidx, orderSealKeys } from './pii';
+import { addonLines, lineTotal } from './addons';
 import { checkReplaced, lateOnClosedSale, SALE_WINDOW_MS } from './posPaid';
 import { qrSvg } from './qr';
 import { fromTzInput, money, toTzInput } from './util';
@@ -58,7 +60,7 @@ type Picked = Awaited<ReturnType<typeof pickDiscounts>>;
 /** The one place a counter sale's VAT is worked out: each product's rate in the counter's country. The order keeps these terms. */
 async function counterVat(db: D1Database, s: Settings, country: string, picked: Picked, discountCents: number): Promise<{ terms: TaxTerms; vat: OrderTax }> {
   const terms = await taxTermsFor(db, { mode: taxMode(s), country, slugs: picked.lineSlugs });
-  const lines = picked.lineCents.map((cents, i) => ({ slug: picked.lineSlugs[i], cents, breakCents: picked.lineBreaks[picked.lineSlugs[i]] ?? 0 }));
+  const lines = picked.lineCents.map((cents, i) => ({ slug: picked.lineSlugs[i], cents, breakCents: picked.lineBreaks[picked.lineSlugs[i]] ?? 0, extraCents: picked.lineExtras[picked.lineSlugs[i]] ?? 0 }));
   return { terms, vat: orderTax(terms, lines, discountCents, 0) };
 }
 
@@ -67,6 +69,7 @@ export const sellingLocations = async (db: D1Database) => (await loadLocations(d
 // ── Quote ────────────────────────────────────────────────────────────────
 
 export type Quote = {
+  /** In the order the till sent them; prices with what was added. */
   lines: { slug: string; name: string; quantity: number; unitCents: number; lineCents: number }[];
   subtotalCents: number;
   discounts: { title: string; cents: number }[];
@@ -101,7 +104,13 @@ export async function quoteSale(env: Env, s: Settings, sale: Sale): Promise<Pric
     if (!p || block || !item) return refuse(409, 'not_sellable', p && block ? `${p.name} can’t be sold here: ${block}.` : 'This item is no longer in the shop. Remove it.', l.slug);
     const name = item.title ? `${p.name} — ${item.title}` : p.name;
     if (l.quantity > LIMITS.maxPerPiece) return refuse(409, 'too_many', `One sale can have at most ${LIMITS.maxPerPiece} of ${name} (Settings → Order limits).`, l.slug);
-    lines.push({ slug: l.slug, name, quantity: l.quantity, unitCents: item.priceCents, lineCents: item.priceCents * l.quantity });
+    for (const x of sale.sent) {
+      if (x.slug !== l.slug) continue;
+      const extras = resolvePicks(p, x.picks);
+      if (!extras.ok) return refuse(409, 'addons', extras.error, l.slug);
+      const unitCents = item.priceCents + extras.unitCents;
+      lines[sale.sent.indexOf(x)] = { slug: l.slug, name, quantity: x.quantity, unitCents, lineCents: unitCents * x.quantity };
+    }
   }
 
   const idx = sale.email ? await eidx(sale.email) : null;
@@ -115,7 +124,7 @@ export async function quoteSale(env: Env, s: Settings, sale: Sale): Promise<Pric
     if (d?.oncePerCustomer && !idx) return [{ code, message: 'This code works once per customer. Enter the customer’s email to use it.' }];
     return picked.codeErrors.filter((e) => e.code === code);
   });
-  const discountCents = Math.min(picked.subtotalCents, picked.breakCents + picked.discountCents);
+  const discountCents = Math.min(picked.goodsCents, picked.breakCents + picked.discountCents);
   const tips = tipSettings(s);
   const tip = priceTip(tips, picked.subtotalCents - discountCents, sale.tip);
   if (!tip.ok) return refuse(400, 'tip', tip.error);
@@ -137,8 +146,10 @@ export async function quoteSale(env: Env, s: Settings, sale: Sale): Promise<Pric
 
 // ── Charge ───────────────────────────────────────────────────────────────
 
-const cartHash = (sale: Sale) => sha256Hex(JSON.stringify([
+const cartHash = async (sale: Sale) => sha256Hex(JSON.stringify([
   [...sale.lines].sort((a, b) => (a.slug < b.slug ? -1 : 1)).map((l) => [l.slug, l.quantity]), sale.codes, sale.tip, sale.locationId, sale.expectCents, !!sale.email, !!sale.note,
+  // Typed add-ons are the customer's words: only a keyed fingerprint of them is kept.
+  ...(sale.sent.some((l) => Object.keys(l.picks).length) ? [await eidx(JSON.stringify(sale.sent.map((l) => [l.slug, l.quantity, l.picks])))] : []),
 ]));
 
 type SaleRow = { order_id: string; cart_sha256: string; admin_id: string };
@@ -211,6 +222,7 @@ export async function chargeSale(env: Env, s: Settings, sale: Sale, by: Seller, 
     const name = quote.lines.find((l) => l.slug === e.slug)?.name;
     if (e.code === 'unavailable' || e.code === 'backorder') return refuse(409, 'out_of_stock', `There is not enough stock${name ? ` of ${name}` : ''}. Someone may have just bought it.`, e.slug);
     if (e.code === 'exchange' || e.code === 'price_changed') return refuse(409, 'price_changed', 'A price changed just now. Check the new total with the customer, then charge again.');
+    if (e.code === 'addons') return refuse(409, 'addons', e.message, e.slug);
     if (e.code === 'discount') return refuse(409, 'code', 'A discount in this sale was used up just now.');
     return refuse(409, 'refused', e.message);
   }
@@ -259,7 +271,7 @@ export async function listSales(env: Env, s: Settings, t = Date.now()): Promise<
 
 export type SaleView = SaleBrief & {
   text: string;
-  lines: { name: string; quantity: number; total: string }[];
+  lines: { name: string; quantity: number; total: string; extras: string[] }[];
   /** When the invoice runs out (ms), while it can be paid. */
   expiresAt: number | null;
   /** Changes when the code has to be fetched again (a new invoice, or part of it paid). */
@@ -282,7 +294,7 @@ export async function saleView(env: Env, o: OrderView): Promise<SaleView> {
   const payable = PAYABLE.includes(state);
   return {
     ...brief(o), state, title: x.title, tone: x.tone, text: x.text,
-    lines: (await getLines(env.DB, o.id)).map((l) => ({ name: l.name, quantity: l.quantity, total: money(l.line_cents) })),
+    lines: (await getLines(env.DB, o.id)).map((l) => ({ name: l.name, quantity: l.quantity, total: money(lineTotal(l)), extras: addonLines(l) })),
     expiresAt: payable && o.invoice_sent_at ? Date.parse(o.invoice_sent_at) + invoiceExpiryMs() : null,
     payKey: payable ? `${o.btcpay_invoice_id}:${o.invoice_additional ?? ''}` : null,
     payPage: payable ? o.checkout_link : null,

@@ -12,6 +12,7 @@
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import { htmlCacheBump } from './htmlCacheVersion.ts';
 import { clearLevels } from './locations.ts';
+import { needsAddons } from './addons.ts';
 import { onSaleSql } from './schedule.ts';
 
 export const MAX_BUNDLE_ITEMS = 20;
@@ -149,7 +150,7 @@ export async function bundlesUsing(db: D1Database, productSlug: string): Promise
 
 export const bundleNames = (list: readonly { name: string }[]) => [...new Set(list.map((b) => `“${b.name}”`))].join(', ');
 
-type ItemRow = { slug: string; name: string; status: string; kind: string; pwyw: number; preorder_note: string; variants: number; hasVariant: number; bundle: number };
+type ItemRow = { slug: string; name: string; status: string; kind: string; pwyw: number; preorder_note: string; addons: string; variants: number; hasVariant: number; bundle: number };
 
 /**
  * Sets what a product contains (an empty list: it is an ordinary product again). A product that becomes a bundle
@@ -186,7 +187,7 @@ export async function saveBundle(db: D1Database, slug: string, input: readonly {
     const [itemSlug, variantId] = key.split(':');
     if (itemSlug === slug) return fail('A bundle can’t contain itself.');
     const i = await db.prepare(
-      `SELECT slug, name, status, kind, pwyw, preorder_note,
+      `SELECT slug, name, status, kind, pwyw, preorder_note, addons,
          (SELECT COUNT(*) FROM product_variants WHERE product_slug = ?1) AS variants,
          (SELECT COUNT(*) FROM product_variants WHERE product_slug = ?1 AND id = ?2) AS hasVariant,
          (SELECT COUNT(*) FROM bundle_items WHERE bundle_slug = ?1) AS bundle
@@ -198,6 +199,7 @@ export async function saveBundle(db: D1Database, slug: string, input: readonly {
     if (i.status !== 'active') return fail(`${i.name} is ${i.status === 'draft' ? 'a draft' : 'archived'}, so it can’t be in a bundle. Make it active first.`);
     if (i.kind === 'digital') return fail(`${i.name} is digital or a gift card, so it can’t be in a bundle.`);
     if (i.pwyw) return fail(`${i.name} is pay what you want, so it can’t be in a bundle.`);
+    if (needsAddons({ addonsRaw: i.addons })) return fail(`${i.name} has an add-on the buyer has to fill in, which nobody can do inside a bundle. Make it optional, or put it on the bundle instead.`);
     if (i.preorder_note) return fail(`${i.name} is a pre-order, so it can’t be in a bundle. Put the pre-order note on the bundle instead.`);
   }
 

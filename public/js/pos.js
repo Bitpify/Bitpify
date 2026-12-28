@@ -88,7 +88,7 @@
     if (r.ok) {
       items = r.body.items;
       const now = new Map(items.flatMap((p) => p.units.map((u) => [u.key, u.left])));
-      cart.forEach((l, k) => { l.left = now.get(k) || 0; });
+      cart.forEach((l) => { l.left = now.get(l.slug) || 0; });
     }
     else if (!items.length) $('[data-grid-empty]').textContent = r.body.message || 'The products could not be loaded. Reload the page.';
     if (r.ok) draw();
@@ -160,7 +160,8 @@
   });
 
   // ── The sale being rung up ────────────────────────────────────────────
-  const cart = new Map(); // stock key → { name, qty }
+  const cart = new Map(); // line → { slug (stock key), name, qty, left, picks, extras }: the same item with other add-ons is its own line
+  let lineNo = 0;
   const form = $('[data-charge-form]');
   const charge = $('[data-charge]');
   let tip = null;
@@ -171,19 +172,56 @@
   let sent = null;
 
   function newKey() { return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''); }
-  function add(p, u) {
+  const taken = (slug) => Array.from(cart.values()).reduce((n, l) => n + (l.slug === slug ? l.qty : 0), 0);
+  // What the product offers on top (core/addons.ts): asked before it goes into the sale. The server checks and prices it.
+  let adding = null;
+  function askExtras(p, u) {
+    if (taken(u.key) >= u.left) return add(p, u, {});
+    adding = { p, u };
+    $('[data-x-title]').textContent = label(p, u);
+    $('[data-x-list]').replaceChildren(...p.addons.map((a) => {
+      const box = el('div', 'field'), id = 'x-' + a.id, name = el('label', a.kind === 'check' ? 'check' : '', a.kind === 'check' ? '' : a.name + (a.required ? '' : ' (optional)'));
+      name.htmlFor = id;
+      const input = el(a.kind === 'choice' ? 'select' : 'input');
+      input.id = id; input.name = a.id; input.required = a.required;
+      if (a.kind === 'check') { input.type = 'checkbox'; name.append(input, ' ' + a.name); box.append(name); return box; }
+      if (a.kind === 'text') { input.type = 'text'; input.maxLength = a.max * 2; input.autocomplete = 'off'; }
+      else for (const c of [{ id: '', label: '—' }].concat(a.choices)) { const o = el('option', '', c.label); o.value = c.id; input.append(o); }
+      box.append(name, input);
+      if (a.kind === 'text') box.append(el('span', 'hint', 'Up to ' + a.max + ' characters.'));
+      return box;
+    }));
+    $('[data-extras]').showModal();
+  }
+  $('[data-x-form]').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const { p, u } = adding, picks = {}, words = [];
+    for (const a of p.addons) {
+      const x = e.target.elements[a.id], v = a.kind === 'check' ? x.checked : x.value.replace(/\s+/g, ' ').trim();
+      if (a.kind === 'text' && Array.from(v).length > a.max) { x.setCustomValidity('Use at most ' + a.max + ' characters.'); x.reportValidity(); x.addEventListener('input', () => x.setCustomValidity(''), { once: true }); return; }
+      if (!v) continue;
+      picks[a.id] = v;
+      words.push(a.kind === 'check' ? a.name : a.name + ': ' + (a.kind === 'choice' ? a.choices.find((c) => c.id === v).label : v));
+    }
+    $('[data-extras]').close();
+    add(p, u, picks, words.join(', '));
+  });
+  function add(p, u, picks, words) {
     if (locked) return say('Finish the sale that was just charged first.');
-    const l = cart.get(u.key) || { name: label(p, u), qty: 0, left: u.left };
-    if (l.qty >= u.left) return say(u.left ? 'Only ' + u.left + ' of ' + l.name + ' in stock.' : l.name + ' is sold out.');
+    if (!picks && p.addons.length) return askExtras(p, u);
+    const same = JSON.stringify(picks || {});
+    const had = Array.from(cart).find(([, l]) => l.slug === u.key && JSON.stringify(l.picks) === same);
+    const l = had ? had[1] : { slug: u.key, name: label(p, u), qty: 0, left: u.left, picks: picks || {}, extras: words || '' };
+    if (taken(u.key) >= u.left) return say(u.left ? 'Only ' + u.left + ' of ' + l.name + ' in stock.' : l.name + ' is sold out.');
     l.qty++; l.left = u.left;
-    cart.set(u.key, l);
+    cart.set(had ? had[0] : 'l' + ++lineNo, l);
     say(l.name + ' added.', true);
     changed();
   }
   function step(k, by) {
     const l = cart.get(k);
     if (!l) return;
-    if (by > 0 && l.qty >= l.left) return say('Only ' + l.left + ' of ' + l.name + ' in stock.');
+    if (by > 0 && taken(l.slug) >= l.left) return say('Only ' + l.left + ' of ' + l.name + ' in stock.');
     l.qty += by;
     if (l.qty < 1) cart.delete(k);
     changed();
@@ -192,7 +230,7 @@
   }
   function saleBody() {
     return {
-      lines: Array.from(cart, ([slug, l]) => ({ slug, qty: l.qty })),
+      lines: Array.from(cart.values(), (l) => (Object.keys(l.picks).length ? { slug: l.slug, qty: l.qty, addons: l.picks } : { slug: l.slug, qty: l.qty })),
       codes: form.elements.code.value.trim() ? [form.elements.code.value.trim()] : [],
       tip, email: form.elements.email.value.trim() || null, note: form.elements.note.value.trim() || null,
       location: place && place.value ? Number(place.value) : null,
@@ -219,12 +257,15 @@
     show($('[data-cart-empty]'), !cart.size);
     show(form, cart.size > 0);
     const n = Array.from(cart.values()).reduce((a, l) => a + l.qty, 0);
-    const by = new Map((quoted ? quoted.lines : []).map((l) => [l.slug, l]));
-    $('[data-lines]').replaceChildren(...Array.from(cart, ([k, l]) => {
+    // The answer has the lines in the order they were sent.
+    const totals = quoted ? quoted.lines : [];
+    $('[data-lines]').replaceChildren(...Array.from(cart, ([k, l], at) => {
       const li = el('li'), qty = el('div', 'pos-qty');
       const btn = (d, text, what) => { const b = el('button', 'btn', text); b.type = 'button'; b.dataset.step = d; b.dataset.key = k; b.setAttribute('aria-label', what + ' ' + l.name); b.addEventListener('click', () => step(k, d)); return b; };
       qty.append(btn(-1, '−', l.qty === 1 ? 'Remove' : 'One fewer'), el('output', '', String(l.qty)), btn(1, '+', 'One more'));
-      li.append(el('span', 'pos-name', l.name), el('b', '', by.has(k) ? by.get(k).total : '…'), qty);
+      const name = el('span', 'pos-name', l.name);
+      if (l.extras) name.append(el('span', 'muted pos-extra-text', l.extras));
+      li.append(name, el('b', '', totals[at] ? totals[at].total : '…'), qty);
       return li;
     }));
     const sum = $('[data-sum]');
@@ -323,7 +364,7 @@
     const receipt = $('[data-receipt]');
     show(receipt, s.receipt); receipt.href = '/admin/pos/sales/' + encodeURIComponent(s.id) + '/receipt';
     $('[data-id]').textContent = s.id;
-    $('[data-sold]').replaceChildren(...s.lines.map((l) => { const li = el('li'); li.append(el('span', 'pos-name', l.quantity + ' × ' + l.name), el('span', '', l.total)); return li; }));
+    $('[data-sold]').replaceChildren(...s.lines.map((l) => { const li = el('li'); const name = el('span', 'pos-name', l.quantity + ' × ' + l.name); for (const x of l.extras) name.append(el('span', 'muted pos-extra-text', x)); li.append(name, el('span', '', l.total)); return li; }));
     tick();
   }
   function tick() {

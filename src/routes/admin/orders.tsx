@@ -2,6 +2,8 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { AddonDefs, AddonFields, readPicks } from '../../views/addonForm';
+import { addonLines, lineTotal, staffLines } from '../../lib/addons';
 import { retentionPolicy } from '../../core/retentionPolicy';
 import { quoteShipping } from '../../core/shipping';
 import { formatShipDate, readBackorderDates, today } from '../../core/backorders';
@@ -221,6 +223,7 @@ r.get('/new', async (c) => {
   const email = c.req.query('email') ?? '';
   return render(c, 'Create order', 'orders', (
     <form class="page" method="post" action="/admin/orders/new">
+      <AddonDefs products={products} />
       <PageHeader title="Create order" back="/admin/orders" sub="For sales agreed in DMs. Stock is reserved exactly like a checkout order request." />
       <div class="cols">
         <div>
@@ -230,13 +233,16 @@ r.get('/new', async (c) => {
               <thead><tr><th></th><th>Product</th><th class="num">Price</th><th class="num">Available</th><th style="width:90px">Qty</th></tr></thead>
               <tbody>
                 {products.flatMap((p) => (p.variants.length ? p.variants.map((v) => ({ p, key: v.key, title: v.title, price: v.priceCents, image: v.image ?? p.image })) : [{ p, key: p.slug, title: null as string | null, price: p.priceCents, image: p.image }]).map(({ p, key, title, price, image }) => (
+                  <>
                   <tr>
                     <td style="width:56px"><img class="thumb" src={productImageUrl(image)} alt="" /></td>
                     <td>{p.name}{title ? <span class="muted"> — {title}</span> : null}{p.status === 'draft' ? <ProductBadge status={p.publishAt ? 'scheduled' : 'draft'} class="ml-8" /> : null}</td>
                     <td class="num"><Amount cents={price} /></td>
                     <td class="num">{stock[key] ?? '—'}{p.kind === 'physical' && backorder[key] >= today() ? <div class="subtle fs-12">Backorder: {formatShipDate(backorder[key], 'en-GB')}</div> : null}</td>
-                    <td><input type="number" name={`qty_${key}`} min="0" max="200" placeholder="0" aria-label={`${p.name}${title ? ` ${title}` : ''} quantity`} /></td>
+                    <td><input id={`q-${key}`} type="number" name={`qty_${key}`} min="0" max="200" placeholder="0" aria-label={`${p.name}${title ? ` ${title}` : ''} quantity`} /></td>
                   </tr>
+                  {p.addons?.length && !p.unpriced ? <tr class="addon-tr" data-addon-block={key} hidden><td></td><td colspan={4}><AddonFields prefix={`ad_${key}`} slug={p.slug} qty={`q-${key}`} /><button type="button" class="btn btn-plain" data-addon-more={key}>Add {p.name}{title ? ` ${title}` : ''} with other extras</button></td></tr> : null}
+                  </>
                 )))}
               </tbody>
             </table>
@@ -283,9 +289,10 @@ r.post('/new', async (c) => {
     flash(c, 'err', 'Only the store owner can create an order as already paid. Save it as an order request instead.');
     return c.redirect('/admin/orders/new', 303);
   }
-  const lines = Object.entries(f)
+  // qty_<key>, and qty_<key>~<n> for more of it with other extras; each with its answers in ad_<the same>.
+  const lines = staffLines(Object.entries(f)
     .filter(([k, v]) => k.startsWith('qty_') && parseInt(String(v), 10) > 0)
-    .map(([k, v]) => ({ slug: k.slice(4), quantity: parseInt(String(v), 10) }));
+    .map(([k, v]) => ({ slug: k.slice(4).split('~')[0], quantity: parseInt(String(v), 10), picks: readPicks(f, `ad_${k.slice(4)}`) })));
   const email = str(f.email, 254);
   if (!lines.length) { flash(c, 'err', 'Add at least one item.'); return c.redirect('/admin/orders/new', 303); }
   if (!isEmail(email)) { flash(c, 'err', 'A valid buyer email is required.'); return c.redirect('/admin/orders/new', 303); }
@@ -385,9 +392,9 @@ r.get('/:id', async (c) => {
               {lines.map((l) => (
                 <div class="line">
                   {l.image ? <img class="thumb" src={productImageUrl(l.image)} alt="" /> : <div class="thumb"><Icon name="tag" /></div>}
-                  <div class="flex-1"><div class="fw-6">{l.name}{l.digital ? <> <span class="badge b-info plain">Digital</span></> : null}</div><div class="muted mono">{l.slug}</div>{chosenAmountText(l) ? <div class="subtle">Pay what you want: the buyer chose {chosenAmountText(l)} each</div> : null}{l.backorder_qty && l.backorder_date ? <div class="subtle" data-backorder>Backorder: {l.backorder_qty} not in stock when ordered, promised to ship by {formatShipDate(l.backorder_date, 'en-GB')}. {l.backorder_owed && o.status !== 'shipped' && o.status !== 'cancelled' && o.status !== 'expired' ? `${l.backorder_owed} not yet taken from stock.` : null}</div> : null}{l.components ? <div class="subtle">Each contains {l.components.map((x) => `${x.quantity} × ${x.name}`).join(', ')}</div> : null}{lineStockText(l, stockAt) ? <div class="subtle" data-stock-at>Stock from {lineStockText(l, stockAt)}</div> : null}</div>
+                  <div class="flex-1"><div class="fw-6">{l.name}{l.digital ? <> <span class="badge b-info plain">Digital</span></> : null}</div>{addonLines(l).map((x) => <div data-addons>{x}</div>)}<div class="muted mono">{l.slug}</div>{chosenAmountText(l) ? <div class="subtle">Pay what you want: the buyer chose {chosenAmountText(l)} each</div> : null}{l.backorder_qty && l.backorder_date ? <div class="subtle" data-backorder>Backorder: {l.backorder_qty} not in stock when ordered, promised to ship by {formatShipDate(l.backorder_date, 'en-GB')}. {l.backorder_owed && o.status !== 'shipped' && o.status !== 'cancelled' && o.status !== 'expired' ? `${l.backorder_owed} not yet taken from stock.` : null}</div> : null}{l.components ? <div class="subtle">Each contains {l.components.map((x) => `${x.quantity} × ${x.name}`).join(', ')}</div> : null}{lineStockText(l, stockAt) ? <div class="subtle" data-stock-at>Stock from {lineStockText(l, stockAt)}</div> : null}</div>
                   <div class="muted"><Amount cents={l.unit_price_cents} /> × {l.quantity}</div>
-                  <div style="min-width:80px;text-align:right"><Amount cents={l.line_cents} /></div>
+                  <div style="min-width:80px;text-align:right"><Amount cents={lineTotal(l)} /></div>
                 </div>
               ))}
             </div>
