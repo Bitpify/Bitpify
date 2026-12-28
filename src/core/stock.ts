@@ -70,10 +70,11 @@ export type ReserveLineInput = {
   amount?: number;
   /**
    * Add-ons (core/addons.ts): which answers for how many of the units. Priced and checked here, never by the caller.
-   * Left out, the line has none and nothing is asked; an empty list is refused on a product that requires one.
+   * Left out is the same as none, which is refused on a product that requires one. null: not asked here, because the
+   * line keeps what it was ordered with (editReservedOrder counts it).
    * Editing an order: more sets for a line that is already on it, counted in its quantity.
    */
-  addons?: readonly LineAddons[];
+  addons?: readonly LineAddons[] | null;
   /** Editing an order: the units left of each set of add-ons already on the line (order_line_addons.n). */
   keep?: readonly { n: number; units: number }[];
 };
@@ -406,9 +407,9 @@ export async function pricedLines(db: D1Database, lines: readonly ReserveLineInp
     if (product.bundle && !product.bundle.sellable && !recorded?.has(item.key)) {
       throw new StockError("unavailable", `${product.name} can’t be sold right now: one of its items is not active or no longer fits a bundle.`, item.key);
     }
-    const extras = line.addons ? resolveLine(product, line.quantity, line.addons) : { ok: true as const, cents: 0, addons: [] };
+    const extras = line.addons === null ? { ok: true as const, cents: 0, addons: [] } : resolveLine(product, line.quantity, line.addons ?? []);
     if (!extras.ok) throw new StockError("addons", extras.error, item.key);
-    const added = { addonCents: extras.cents, addons: extras.addons, addonsFrom: extras.addons.length ? { addonsRaw: product.addonsRaw, priceUnit: product.priceUnit } : null };
+    const added = { addonCents: extras.cents, addons: extras.addons, addonsFrom: line.addons === null ? null : { addonsRaw: product.addonsRaw, priceUnit: product.priceUnit } };
     const components: Component[] = product.bundle?.items.map((i) => ({ slug: i.key, quantity: i.quantity, name: i.name })) ?? [];
     // The buyer's own price: only for a pay-what-you-want product, only inside its terms. Never trusted from the
     // caller: an amount on a fixed-price line is refused, not ignored.
@@ -974,7 +975,7 @@ export async function editReservedOrder(
   const recorded = await orderComponents(db, orderId);
   const rows = (await orderAddons(db, [orderId])).get(orderId) ?? [];
   // Staff never send a chosen amount: a kept line keeps the buyer's price (and its record), a new one is priced as today.
-  const lines = (await pricedLines(db, next.map((l) => ({ slug: l.slug, quantity: l.quantity, ...(!oldLine.has(l.slug) && l.addons ? { addons: l.addons } : {}) })), new Set(next.filter((l) => l.quantity <= (oldLine.get(l.slug)?.quantity ?? 0)).map((l) => l.slug)))).map((l) => {
+  const lines = (await pricedLines(db, next.map((l) => ({ slug: l.slug, quantity: l.quantity, addons: oldLine.has(l.slug) ? null : l.addons ?? [] })), new Set(next.filter((l) => l.quantity <= (oldLine.get(l.slug)?.quantity ?? 0)).map((l) => l.slug)))).map((l) => {
     const keep = oldLine.get(l.slug);
     if (!keep) return l;
     // More of a bundle line is only possible while the bundle still holds what the line recorded.

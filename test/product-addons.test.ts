@@ -11,6 +11,7 @@ import { applyMigrations } from "./sql.ts";
 import { addonsJson, cleanPicks, mergeLines, parseAddons, resolveLine, resolvePicks, type Addon, type LineAddons, type Picks } from "../src/core/addons.ts";
 import { getProduct, seedCatalog } from "../src/core/catalog.ts";
 import { orderTax } from "../src/core/orderTax.ts";
+import { checkOrderAmounts } from "../src/core/pwyw.ts";
 import { pickDiscounts } from "../src/core/placeOrder.ts";
 import { b64url } from "../src/core/seal.ts";
 import { createOrderId, editReservedOrder, ensureStockRows, reserveOrder, StockError } from "../src/core/stock.ts";
@@ -211,6 +212,34 @@ test("a required add-on can't be left out, and an old price or a removed one is 
   assert.deepEqual([await stock(), await getOrder(db, id)], [had, null]);
 });
 
+test("a line that says nothing of add-ons is refused where one is required, also when it became so meanwhile", async () => {
+  await offer(with_({ required: true }));
+  const plain = (on: unknown) => reserveOrder(on as never, { id: createOrderId(), lines: [{ slug: BAR, quantity: 1 }], buyerName: "T", buyerEmail: "plain@example.com", buyerCountry: "Portugal", seal: orderSealKeys() });
+  await assert.rejects(plain(db), (e) => e instanceof StockError && e.code === "addons");
+  await offer([]);
+  let once = true;
+  const racing = new Proxy(db, { get: (t, k) => k === "batch" ? async (x: unknown[]) => { if (once) { once = false; await offer(with_({ required: true })); } return t.batch(x); } : typeof t[k] === "function" ? t[k].bind(t) : t[k] });
+  await assert.rejects(plain(racing), (e) => e instanceof StockError && e.code === "price_changed");
+  assert.equal(once, false);
+  // A request made before keeps its line when staff edit it.
+  await offer([]);
+  const id = await reserve(1, []);
+  await offer(with_({ required: true }));
+  await editReservedOrder(db, id, [{ slug: BAR, quantity: 1 }], orderSealKeys());
+  assert.equal((await order(id)).subtotal_cents, 5900);
+});
+
+test("an order with a tip and add-ons is invoiced: its amounts add up", async () => {
+  const id = await reserve(1, [{ units: 1, picks: anna }], { tip: { cents: 690, maxPct: 20 } });
+  const r = await ensureInvoice(env(), S, await order(id), { shippingCents: 500, fetchImpl: app });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(Number(invoices.get(r.invoiceId)!.amount), 80.9);
+  // An add-on price changed under it is still caught.
+  const o = await order(id), lines = await getLines(db, id);
+  assert.equal(checkOrderAmounts(o, lines), null);
+  assert.match(String(checkOrderAmounts(o, [{ ...lines[0], addon_cents: 1 }])), /subtotal/);
+});
+
 test("discounts lower the product, never an add-on; VAT covers both", async () => {
   const products = [(await getProduct(db, BAR))!];
   await db.prepare("INSERT INTO discounts (method, code, title, type, value_kind, value, starts_at, created_at, updated_at) VALUES ('code', 'ALL100', 'All', 'order', 'percent', 100, 0, 0, 0)").run();
@@ -333,6 +362,8 @@ test("a saved cart keeps the choices in the open and the text sealed, and comes 
   assert.match(row.lines, new RegExp(NUT));
   assert.equal(row.subtotal_cents, 2 * 5900 + 3500);
   assert.deepEqual(savedLines(row, await openCheckoutPii(row)), lines);
+  // Its key is gone: the placeholder is never offered as an engraving.
+  assert.deepEqual((await priceLines(db, savedLines(row, null))).lines.map((l) => l.available), [false, false]);
   await offer([ADDONS[0]]);
   assert.deepEqual((await priceLines(db, lines)).lines.map((l) => l.available), [false, true]);
 });

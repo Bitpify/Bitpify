@@ -18,7 +18,7 @@
 import type { Env } from '../types';
 import { chosenPrice, getProducts, resolveKey, STOCK_KEY_RE, type Product } from '../core/catalog';
 import { addonText, cleanPicks, resolvePicks, type Picks } from '../core/addons';
-import { splitTyped } from './addons';
+import { splitTyped, TYPED } from './addons';
 import { money } from './util';
 import { planLabel, type Plan } from '../core/subscriptions';
 import { randomToken, sha256Hex } from './crypto';
@@ -85,7 +85,9 @@ export async function priceLines(db: D1Database, lines: CheckoutLine[]): Promise
     // A plan and a chosen amount never go together (checkout refuses it), so such a line is unavailable too.
     // Today's add-ons at today's prices; one that is gone, or a required one that is new, needs the product page again.
     const extra = p && item ? resolvePicks(p, l.addons ?? {}) : null;
-    const available = !!(p && item && extra?.ok && p.status === 'active' && (!l.plan || (plan && plan.active && plan.product_slug === p.slug)) && (!chosen || (chosen.ok && !l.plan)));
+    // A text that can't be opened any more is asked again; its placeholder is never ordered.
+    const lost = Object.values(l.addons ?? {}).includes(TYPED);
+    const available = !!(p && item && extra?.ok && !lost && p.status === 'active' && (!l.plan || (plan && plan.active && plan.product_slug === p.slug)) && (!chosen || (chosen.ok && !l.plan)));
     const priceCents = (chosen ? (chosen.ok ? chosen.unitCents : 0) : item?.priceCents ?? 0) + (extra?.ok ? extra.unitCents : 0);
     const lineCents = priceCents * l.quantity;
     if (available) { subtotalCents += lineCents; itemCount += l.quantity; }

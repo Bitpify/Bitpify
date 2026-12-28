@@ -492,7 +492,7 @@ async function orderJson(db: D1Database, rows: OrderRow[]) {
       // A bundle line: what one unit held when it was ordered.
       ...components(o.id, l.slug),
       // What was added to the line, on top of line_cents. Never what the buyer typed.
-      ...(l.addon_cents || addons.get(o.id)?.some((a) => a.line_slug === l.slug) ? { addon_cents: l.addon_cents, addons: addonsJson(addons.get(o.id)!.filter((a) => a.line_slug === l.slug)) } : {}),
+      ...(l.addon_cents || addons.get(o.id)?.some((a) => a.line_slug === l.slug) ? { addon_cents: l.addon_cents, addons: addonsJson((addons.get(o.id) ?? []).filter((a) => a.line_slug === l.slug)) } : {}),
     })),
   }));
 }

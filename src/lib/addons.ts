@@ -13,7 +13,11 @@ import { t } from '../i18n/index.ts';
 export async function addonsOfOrder(db: D1Database, orderId: string): Promise<Map<string, OrderAddons[]>> {
   const rows = (await orderAddons(db, [orderId])).get(orderId) ?? [];
   await Promise.all(rows.map(async (r) => {
-    if (r.pii) r.texts = await openRow<{ texts: Record<string, string> }>(ADDON_TABLE, addonRowId(orderId, r.n), r.pii).then((x) => x.texts, () => null);
+    if (r.pii) r.texts = await openRow<{ texts: Record<string, string> }>(ADDON_TABLE, addonRowId(orderId, r.n), r.pii).then((x) => x.texts, (e) => {
+      // Erased has no pii at all. This one is there and can't be opened: a key problem, which the owner must hear of.
+      console.error('add-on text can’t be opened', orderId, e instanceof Error ? e.name : 'Error');
+      return null;
+    });
   }));
   const out = new Map<string, OrderAddons[]>();
   for (const r of rows) out.set(r.line_slug, [...(out.get(r.line_slug) ?? []), r]);
