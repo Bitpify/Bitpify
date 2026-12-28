@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
+import { shopLanguages, withLang } from '../i18n/index';
 import { planTender } from '../core/ledger';
 import { creditBalance, creditOn } from '../lib/credit';
 import { redeemableGiftCard } from '../lib/giftcards';
@@ -312,12 +313,18 @@ api.post('/discounts/preview', async (c) => {
  * the page's own #shop-data. Only what a visitor can already see; drafts and
  * archived products are left out.
  */
+/** The shop's own text in the language of the page that asks (`?lang=`), when that language is on; as stored otherwise. */
+const inAskedLang = <T>(c: Context<AppEnv>, fn: () => Promise<T>): Promise<T> => {
+  const lang = shopLanguages(c.var.settings).others.find((l) => l === c.req.query('lang'));
+  return lang ? withLang(lang, fn, lang, !c.var.settings.machine_translation_approval) : fn();
+};
+
 api.get('/cart-lines', async (c) => {
   c.header('cache-control', 'no-store');
   const keys = [...new Set((c.req.query('keys') ?? '').split(',').filter((k) => STOCK_KEY_RE.test(k)))].slice(0, 20);
   if (!keys.length) return c.json(shopData([], {}, null));
   if (!(await claimIpSlot(c.env.DB, await ipKey(c, 'cartlines'), CART_LINES_PER_MIN, Date.now(), 60_000))) return c.json({ error: 'rate_limited' }, 429);
-  const products = [...(await getProducts(c.env.DB, keys)).values()].filter((p) => p.status === 'active');
+  const products = [...(await inAskedLang(c, () => getProducts(c.env.DB, keys))).values()].filter((p) => p.status === 'active');
   const [stock, rate] = await Promise.all([
     readShopStock(c.env.DB, products),
     getBtcRate((p) => { try { c.executionCtx.waitUntil(p); } catch { /* no ctx in tests */ } }),
@@ -348,7 +355,7 @@ api.get('/search', async (c) => {
   }, 200, { 'cache-control': 'no-store' });
 });
 
-api.get('/orders/:id/summary', (c) => readOrderSummary(c.env.DB, c.req.param('id'), c.req.query('t') ?? ''));
+api.get('/orders/:id/summary', (c) => inAskedLang(c, () => readOrderSummary(c.env.DB, c.req.param('id'), c.req.query('t') ?? '')));
 
 /** Key fingerprints: lets you confirm every sealing service uses the same keys. No key material. */
 api.get('/pii-check', async (c) => {

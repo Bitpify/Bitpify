@@ -28,7 +28,7 @@ function safeUrl(u) {
       g.rows.forEach(function (r) {
         var x = r[4] || {};
         var options = r[1].map(function (at, i) { return g.values[i][at]; });
-        var item = { name: g.name, variant: options.join(' / '), options: options, product: slug, priceCents: r[2], image: x.i || g.image, stock: r[3] };
+        var item = { name: g.name, variant: r[1].map(function (at, i) { return (g.labels || g.values)[i][at]; }).join(' / '), options: options, product: slug, priceCents: r[2], image: x.i || g.image, stock: r[3] };
         if (x.s !== undefined) item.priceSats = x.s;
         if (x.w !== undefined) item.wasCents = x.w;
         if (x.ws !== undefined) item.wasSats = x.ws;
@@ -842,7 +842,8 @@ function safeUrl(u) {
           note.querySelector('[data-backorder-text]').textContent = !date ? '' : q !== null && q <= 0 ? tr('You pay now; we ship by {date}.', { date: shipDate(date) }) : tr('Orders beyond the stock shown ship by {date}.', { date: shipDate(date) });
         }
         product.setAttribute('data-slug', key || productSlug);
-        product.querySelectorAll('[data-opt-value]').forEach(function (el) { el.textContent = opts[+el.getAttribute('data-opt-value')] ? ': ' + opts[+el.getAttribute('data-opt-value')] : ''; });
+        // As the pill says it: its value stays in the shop's own language.
+        product.querySelectorAll('[data-opt-value]').forEach(function (el) { var on = product.querySelector('input[data-opt="' + el.getAttribute('data-opt-value') + '"]:checked'); el.textContent = on ? ': ' + on.parentElement.textContent.trim() : ''; });
         // Pills whose combination with the other choices is sold out are struck through (still selectable).
         product.querySelectorAll('input[data-opt]').forEach(function (inp) {
           var i = +inp.getAttribute('data-opt'), trial = opts.slice(); trial[i] = inp.value;
@@ -1126,7 +1127,7 @@ function safeUrl(u) {
   function loadMissingProducts() {
     var missing = readLines().map(function (l) { return l.slug; }).filter(function (k) { return !DATA.products[k]; });
     if (!missing.length || typeof fetch !== 'function') return Promise.resolve();
-    return fetch('/api/cms/cart-lines?keys=' + encodeURIComponent(missing.slice(0, 20).join(',')), { credentials: 'same-origin', headers: { accept: 'application/json' } })
+    return fetch('/api/cms/cart-lines?lang=' + encodeURIComponent(document.documentElement.lang || '') + '&keys=' + encodeURIComponent(missing.slice(0, 20).join(',')), { credentials: 'same-origin', headers: { accept: 'application/json' } })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j) {
         if (!j || !j.products) return;
@@ -1801,7 +1802,7 @@ function safeUrl(u) {
     var fallback = function () { if (loading) loading.hidden = true; var fb = document.getElementById('summary-fallback'); if (fb) fb.hidden = false; };
     if (!id || !t) fallback();
     else {
-      fetch('/api/cms/orders/' + encodeURIComponent(id) + '/summary?t=' + encodeURIComponent(t), { headers: { accept: 'application/json' }, credentials: 'same-origin' })
+      fetch('/api/cms/orders/' + encodeURIComponent(id) + '/summary?lang=' + encodeURIComponent(document.documentElement.lang || '') + '&t=' + encodeURIComponent(t), { headers: { accept: 'application/json' }, credentials: 'same-origin' })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (s) {
           if (!s || !Array.isArray(s.lines)) return fallback();

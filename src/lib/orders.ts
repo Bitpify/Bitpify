@@ -17,6 +17,8 @@
  * Everything extra (shipping quote, BTCPay invoice, tracking, flags) is in
  * cms_order_meta.
  */
+import { namesIn } from '../core/lineText';
+import { isLang } from '../i18n/index';
 import { eidx, openOrder, sealOrderPii } from './pii';
 import type { Env, Flag, Issue, OrderLine, OrderView, Settings } from '../types';
 import { getInvoice, getPaymentTxids, type Invoice } from './btcpay';
@@ -67,13 +69,13 @@ export async function getOrder(db: D1Database, id: string): Promise<OrderView | 
 
 export async function getLines(db: D1Database, id: string): Promise<OrderLine[]> {
   const { results } = await db
-    .prepare(`SELECT l.slug, l.quantity, l.unit_price_cents, l.line_cents, l.variant_title, l.chosen_amount, l.chosen_unit, l.chosen_min, l.chosen_max, l.gift_card, l.break_cents, l.addon_cents, l.vat_rate_bps, l.vat_cents, l.backorder_qty, l.backorder_owed, l.backorder_date, p.name AS pname, p.images AS pimages, p.weight_g AS pweight, p.kind AS pkind, v.image AS vimage, v.sku AS vsku
+    .prepare(`SELECT l.slug, l.quantity, l.unit_price_cents, l.line_cents, l.variant_title, l.chosen_amount, l.chosen_unit, l.chosen_min, l.chosen_max, l.gift_card, l.break_cents, l.addon_cents, l.vat_rate_bps, l.vat_cents, l.backorder_qty, l.backorder_owed, l.backorder_date, (SELECT lang FROM orders WHERE id = l.order_id) AS olang, (SELECT value FROM cms_settings WHERE key = 'machine_translation_approval') AS strict, p.name AS pname, p.images AS pimages, p.weight_g AS pweight, p.kind AS pkind, v.image AS vimage, v.sku AS vsku
               FROM order_lines l
               LEFT JOIN products p ON p.slug = ${keySlugSql('l.slug')}
               LEFT JOIN product_variants v ON instr(l.slug, ':') > 0 AND v.product_slug = p.slug AND v.id = substr(l.slug, instr(l.slug, ':') + 1)
               WHERE l.order_id = ? ORDER BY l.slug`)
     .bind(id)
-    .all<Omit<OrderLine, 'name' | 'image' | 'weightG' | 'digital' | 'giftCard'> & { gift_card: number; pname: string | null; pimages: string | null; pweight: number | null; pkind: string | null; vimage: string | null; vsku: string | null }>();
+    .all<Omit<OrderLine, 'name' | 'image' | 'weightG' | 'digital' | 'giftCard'> & { gift_card: number; olang: string | null; strict: string | null; pname: string | null; pimages: string | null; pweight: number | null; pkind: string | null; vimage: string | null; vsku: string | null }>();
   const [components, addons] = await Promise.all([orderComponents(db, id), addonsOfOrder(db, id)]);
   // A bundle without a weight of its own weighs what its items weigh.
   const itemWeights = new Map(components.size
@@ -82,7 +84,7 @@ export async function getLines(db: D1Database, id: string): Promise<OrderLine[]>
            JOIN products p ON p.slug = ${keySlugSql('c.slug')} WHERE c.order_id = ?1 GROUP BY c.line_slug`,
       ).bind(id).all<{ slug: string; g: number | null }>()).results.map((x) => [x.slug, x.g])
     : []);
-  return results.map(({ pname, pimages, pweight, pkind, vimage, vsku, gift_card, ...l }) => {
+  const lines = results.map(({ pname, pimages, pweight, pkind, vimage, vsku, gift_card, olang: _l, strict: _s, ...l }): OrderLine => {
     let image: string | null = vimage && IMAGE_REF_RE.test(vimage) ? vimage : null;
     if (!image) try { const first = JSON.parse(pimages ?? '[]')[0]; image = typeof first === 'string' && IMAGE_REF_RE.test(first) ? first : null; } catch { /* none */ }
     const base = pname ?? splitKey(l.slug).slug;
@@ -90,6 +92,10 @@ export async function getLines(db: D1Database, id: string): Promise<OrderLine[]>
     const contents = components.get(l.slug), extras = addons.get(l.slug);
     return { ...l, ...(contents ? { components: contents } : {}), ...(extras ? { addons: extras } : {}), weightG: digital ? null : pweight ?? itemWeights.get(l.slug) ?? null, digital, giftCard: gift_card === 1, sku: vsku ?? '', name: l.variant_title ? `${base} — ${l.variant_title}` : base, image };
   });
+  // The names in the language the order was placed in, for the emails the buyer gets (lib/mail.ts).
+  const lang = results[0]?.olang;
+  if (isLang(lang)) (await namesIn(db, lines, lang, results[0].strict === '1')).forEach((n, i) => { lines[i].inLang = { lang, ...n }; });
+  return lines;
 }
 
 /**

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { TranslateButton } from './translations';
 import { AVAILABLE, LANGUAGES, shopLanguages, type Lang } from '../../i18n/index.ts';
 import { REVIEWED } from '../../i18n/languages.ts';
 import { BITPIFY_FAVICON } from '../../views/brand';
@@ -85,6 +86,7 @@ r.get('/', async (c) => {
   return render(c, 'Themes', 'theme', (
     <div class="page">
       <PageHeader title="Themes" sub="How your storefront looks: logo, colors, fonts, header, footer and home page.">
+        <TranslateButton c={c} entity="theme" id="text" />
         <a class="btn" href="/admin/theme/view-store" target="_blank" rel="noopener"><Icon name="ext" />View store</a>
       </PageHeader>
       {c.var.settings.storefront_lock ? (
@@ -229,7 +231,7 @@ r.get('/preferences', async (c) => {
         </Annotated>
       </form>
       <form method="post" action="/admin/theme/preferences/languages">
-        <Annotated id="languages" title="Languages" about="Sell in more than one language. The default language keeps your current addresses; each other language gets its own, like /fr/shop, with links between them for search engines and a switcher for shoppers. Shop text that Bitpify writes (buttons, cart, checkout) comes translated. Translate your own products, collections, pages, blog and policies with the Translate button on each one's page.">
+        <Annotated id="languages" title="Languages" about="Sell in more than one language. The default language keeps your current addresses; each other language gets its own, like /fr/shop, with links between them for search engines and a switcher for shoppers. Shop text that Bitpify writes (buttons, cart, checkout) comes translated. Translate your own products, with their options and add-ons, collections, pages, blog and policies with the Translate button on each one's page, and the text of your theme and menus on its own page.">
           <div class="card">
             <div class="field">
               <label for="lang-default">Default language</label>
@@ -242,6 +244,7 @@ r.get('/preferences', async (c) => {
             </fieldset>
             <label class="check"><input type="checkbox" name="language_switcher" value="1" checked={!!s.language_switcher} /> Show a language switcher at the bottom of every page</label>
             <label class="check"><input type="checkbox" name="machine_translation_approval" value="1" checked={!!s.machine_translation_approval} /> Show machine translations only after someone approves them</label>
+            {langs.others.length ? <span class="hint">Headings, buttons, menus and the store description: <a href="/admin/theme/text/translate">Translate theme text</a>.</span> : null}
             {langs.others.length && c.var.admin?.role === 'owner' ? <span class="hint">Machine drafts: <a href="/admin/theme/translate">Translate missing text</a> (needs a Google Cloud Translation API key).</span> : null}
             <span class="hint">The default language is never listed twice. Turning a language off makes its addresses answer “not found”.</span>
             <div class="mt-16"><button class="btn btn-primary" type="submit">Save</button></div>

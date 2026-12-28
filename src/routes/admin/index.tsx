@@ -762,6 +762,8 @@ admin.route('/products', productAddons);
 admin.route('/products', products);
 // Before the theme routes, so /theme/translate is not read as a theme page. Owner only (routes/admin/translations.tsx).
 admin.route('/theme/translate', bulkTranslateRoutes());
+// /admin/theme/text/translate: the text of the theme and its menus.
+admin.route('/theme', translateRoutes('theme'));
 admin.route('/theme', theme);
 admin.route('/collections', collections);
 // Before the discounts, so /discounts/price-rules is not read as a discount id.

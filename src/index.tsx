@@ -28,8 +28,9 @@ import admin from './routes/admin';
 import api, { btcpayWebhook } from './routes/api';
 import shop from './routes/shop';
 import { publishDueProducts, seedCatalog } from './core/catalog';
-import { IMAGE_ORIGINS, SHOP_URL } from './core/store';
+import { IMAGE_ORIGINS, SHOP_URL, STORE_DESCRIPTION } from './core/store';
 import { loadLiveTheme } from './theme/store';
+import { localizeTheme } from './theme/texts';
 import { previewOf, setPreviewApp } from './theme/preview';
 
 import { CSP } from './lib/csp';
@@ -186,8 +187,13 @@ app.use('*', async (c, next) => {
   // when the admin's theme editor renders them as a preview (routes/admin/theme.tsx).
   const preview = previewOf(c.req.raw);
   c.set('themeEditor', !!preview);
+  c.set('storeDescription', STORE_DESCRIPTION);
   if (preview) c.set('theme', preview.theme);
-  else if (!(/^\/(admin|api|health)(\/|$)/.test(c.req.path) || isUcpCall(c.req.method, c.req.path) || isFeedCall(c.req.method, c.req.path))) c.set('theme', await loadLiveTheme(c.env.DB, c.var.settings));
+  else if (!(/^\/(admin|api|health)(\/|$)/.test(c.req.path) || isUcpCall(c.req.method, c.req.path) || isFeedCall(c.req.method, c.req.path))) {
+    const own = await localizeTheme(c.env.DB, await loadLiveTheme(c.env.DB, c.var.settings), STORE_DESCRIPTION);
+    c.set('theme', own.theme);
+    c.set('storeDescription', own.description);
+  }
   c.set('policies', preview || !(/^\/(admin|api|health)(\/|$)/.test(c.req.path) || isUcpCall(c.req.method, c.req.path) || isFeedCall(c.req.method, c.req.path)) ? await policyLinks(c.env.DB) : []);
   await next();
 });

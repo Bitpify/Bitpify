@@ -131,7 +131,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 |---|---|
 | **Storefront** | Home, collections, product pages, blog and pages. Search, and filters by price, options and stock that work without JavaScript. A contact form that stores nothing. |
 | **Theme editor** | Live preview, private drafts, version history, 26 self-hosted fonts and ready-made sections. Two built-in themes: Shop and Launch. |
-| **Languages** | English plus French, German, Spanish, Portuguese, Italian and Ukrainian (the six are beta), each at its own addresses. Optional machine-translated drafts. [Details](docs/i18n.md). |
+| **Languages** | English plus French, German, Spanish, Portuguese, Italian and Ukrainian (the six are beta), each at its own addresses. Your own content too: products with their options, variant names and add-ons, pages, policies, and the text of your theme and menus. Optional machine-translated drafts. [Details](docs/i18n.md). |
 | **Discovery** | Canonical links, structured data, sitemap, redirects and optional [page caching](docs/html-caching.md). Optional [product feed](docs/product-feed.md) and read-only [catalog for AI shopping agents](docs/ucp.md). |
 | **Marketing** | Block-built email campaigns and automations with no open pixel, abandoned-checkout recovery, product reviews. |
 
@@ -502,7 +502,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0082_preorder_deposits)
+migrations/          D1 schema (0001_shop … 0083_text_translations)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules
@@ -517,7 +517,7 @@ docs/                threat model, settings map, managed hosting, admin design r
 **Planned**
 
 - [ ] Labels and live prices with more carriers
-- [ ] Translated product options, variant names and theme text, then native-speaker reviews of the six beta languages
+- [ ] Native-speaker reviews of the six beta languages
 - [ ] Cart, checkout and orders in the Universal Commerce Protocol (only the read-only catalog exists)
 - [ ] **Bitpify.com managed hosting**. Self-hosting stays free and AGPL.
 

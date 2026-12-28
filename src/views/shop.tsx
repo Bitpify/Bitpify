@@ -191,9 +191,9 @@ const FilterMenus: FC<{ facets: Facets; filters: Filters }> = ({ facets, filters
         const chosen = filters.options[o.name] ?? [];
         return (
           <details class="facet" name="facet">
-            <summary>{o.name}{chosen.length ? ` (${chosen.length})` : ''}</summary>
+            <summary>{o.label}{chosen.length ? ` (${chosen.length})` : ''}</summary>
             <div class="facet-panel">
-              {o.values.map((v) => <label class="check"><input type="checkbox" name={`o.${o.name}`} value={v} checked={chosen.includes(v)} /> {v}</label>)}
+              {o.values.map((v, i) => <label class="check"><input type="checkbox" name={`o.${o.name}`} value={v} checked={chosen.includes(v)} /> {o.labels[i]}</label>)}
               <button class="btn" type="submit">{t('Apply')}</button>
             </div>
           </details>
@@ -402,12 +402,12 @@ export const ProductPage: FC<{ contents?: BundleContent[]; p: Product; stock: Re
             <div class="buy-box">
               {p.options.map((o, i) => (
                 <fieldset class="variant-opt">
-                  <legend>{o.name}<span class="muted" data-opt-value={String(i)}>{v ? `: ${v.options[i]}` : ''}</span></legend>
+                  <legend>{o.label ?? o.name}<span class="muted" data-opt-value={String(i)}>{v ? `: ${o.valueLabels?.[o.values.indexOf(v.options[i])] ?? v.options[i]}` : ''}</span></legend>
                   <div class="opt-values">
-                    {o.values.map((val) => (
+                    {o.values.map((val, k) => (
                       <label class="opt-pill">
                         <input type="radio" name={`opt${i}`} value={val} checked={v?.options[i] === val} data-opt={String(i)} />
-                        <span>{val}</span>
+                        <span>{o.valueLabels?.[k] ?? val}</span>
                       </label>
                     ))}
                   </div>

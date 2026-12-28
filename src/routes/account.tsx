@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { linesIn } from '../core/lineText';
 import { exchangeLinks } from '../lib/exchanges';
 import { Hono } from 'hono';
 import { raw } from 'hono/html';
@@ -42,7 +43,7 @@ import { notifyOwner } from '../core/notify';
 import { BREACHED_MESSAGE, passwordBreached } from '../lib/pwned';
 import { act, cancelForCustomer, openSubPii, payRenewal, schedule, withItems, type SubAction, type Subscription } from '../lib/subscriptions';
 import { SubBadge } from '../views/subscriptions';
-import { t, tj } from '../i18n/index.ts';
+import { contentLang, contentShowsMachine, t, tj } from '../i18n/index.ts';
 import { orderDiscounts } from '../core/discounts';
 import { payBalance, refreshBalance } from '../lib/balances';
 import { awaitsBalance, balanceCents } from '../core/deposits';
@@ -633,7 +634,7 @@ acc.get('/account/orders/:id', requireCustomer, async (c) => {
           {again.skipped ? <span class="muted" style="margin-left:10px">{again.skipped === 1 ? t('1 item is no longer available and will be left out.') : t('{n} items are no longer available and will be left out.', { n: again.skipped })}</span> : null}
         </div>
       ) : null}
-      <div style="margin-top:10px"><OrderStatusView o={o} lines={await getLines(c.env.DB, o.id)} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'owner')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} change={extra.change} owed={owedCents(o, refundedCents(await listRefunds(c.env.DB, o.id)))} payRest={extra.payRest} full /></div>
+      <div style="margin-top:10px"><OrderStatusView o={o} lines={await linesIn(c.env.DB, await getLines(c.env.DB, o.id), contentLang(), !contentShowsMachine())} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'owner')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} change={extra.change} owed={owedCents(o, refundedCents(await listRefunds(c.env.DB, o.id)))} payRest={extra.payRest} full /></div>
       {o.status === 'shipped' && o.delivery !== 'digital' && (o.shipping_kind !== 'pickup' || o.delivered_at) ? await ReturnRequest(c, o.id, creditOn(c.var.settings) || !!o.tender_cents) : null}
     </AccountShell>
   ), { heading: t('My account') });
@@ -717,7 +718,7 @@ acc.get('/account/order/:id', async (c) => {
   const cu = c.var.customer;
   return page(c, t('Order {id}', { id: o.id }), (
     <div class="page">
-      <OrderStatusView o={o} lines={await getLines(c.env.DB, o.id)} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'guest')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} change={extra.change} owed={owedCents(o, refundedCents(await listRefunds(c.env.DB, o.id)))} payRest={extra.payRest} />
+      <OrderStatusView o={o} lines={await linesIn(c.env.DB, await getLines(c.env.DB, o.id), contentLang(), !contentShowsMachine())} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'guest')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} change={extra.change} owed={owedCents(o, refundedCents(await listRefunds(c.env.DB, o.id)))} payRest={extra.payRest} />
       {!cu && !o.pii_erased_at ? (
         <div class="card" style="margin-top:16px">
           <div class="spread">

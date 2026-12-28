@@ -21,7 +21,8 @@ export type Filters = {
   options: Record<string, string[]>;
 };
 export type Facets = {
-  options: { name: string; values: string[] }[];
+  /** `label`, `labels`: the name and the values in the page's language; the address keeps the shop's own. */
+  options: { name: string; values: string[]; label: string; labels: string[] }[];
   /** False when every product has one and the same price, so a range would do nothing. */
   price: boolean;
 };
@@ -34,7 +35,7 @@ const fold = (s: string) => s.trim().toLowerCase();
 
 /** What can be filtered on in this list. Option names and values that differ only in capitals are one. */
 export function facetsOf(products: readonly Product[]): Facets {
-  const by = new Map<string, { name: string; values: Map<string, string> }>();
+  const by = new Map<string, { name: string; label: string; values: Map<string, { value: string; label: string }> }>();
   const prices = new Set<number>();
   for (const p of products) {
     if (!p.unpriced) { prices.add(p.minPriceCents); prices.add(p.maxPriceCents); }
@@ -43,14 +44,17 @@ export function facetsOf(products: readonly Product[]): Facets {
       for (const v of p.variants) {
         const value = v.options[i];
         if (!value) continue;
-        const facet = by.get(fold(o.name)) ?? { name: o.name.trim(), values: new Map<string, string>() };
+        const facet = by.get(fold(o.name)) ?? { name: o.name.trim(), label: o.label ?? o.name.trim(), values: new Map<string, { value: string; label: string }>() };
         by.set(fold(o.name), facet);
-        if (!facet.values.has(fold(value))) facet.values.set(fold(value), value);
+        if (!facet.values.has(fold(value))) facet.values.set(fold(value), { value, label: o.valueLabels?.[o.values.indexOf(value)] ?? value });
       }
     });
   }
   return {
-    options: [...by.values()].slice(0, MAX_FACETS).map((f) => ({ name: f.name, values: [...f.values.values()].slice(0, MAX_FACET_VALUES) })),
+    options: [...by.values()].slice(0, MAX_FACETS).map((f) => {
+      const values = [...f.values.values()].slice(0, MAX_FACET_VALUES);
+      return { name: f.name, label: f.label, values: values.map((x) => x.value), labels: values.map((x) => x.label) };
+    }),
     price: prices.size > 1,
   };
 }
