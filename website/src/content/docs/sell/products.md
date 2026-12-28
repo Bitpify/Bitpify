@@ -80,12 +80,23 @@ Discounts lower the price of the product, never of an add-on. An add-on has no s
 
 If you change or remove an add-on, orders already placed keep theirs. A buyer who has it in the cart is asked to add the product again.
 
+## Pre-orders and deposits
+
+Fill in **Pre-order**, such as "Ships in May". The button then says Pre-order. Stock still limits how many can be ordered, unless the item takes backorders.
+
+To take only part of the price at checkout:
+
+1. Enter a whole number from 1 to 99 in **Pre-order deposit (%)** and save the product.
+2. The buyer chooses at checkout: pay the deposit now, or everything now. Other items in the order are paid in full with the deposit. Shipping and a tip are paid with the rest.
+3. When the goods are ready, open the order and choose **Ask for the rest**. See [Pre-orders paid with a deposit](/orders/payments/#pre-orders-paid-with-a-deposit).
+
+The deposit is counted after discounts, with add-ons and VAT. It is not offered when the order also has a download, a gift card or a subscription, or when one of the two parts would be under 1.00.
+
 ## Other fields
 
 - **Barcode**: spaces and dashes are removed. A valid GTIN of 8, 12, 13 or 14 digits is also written into the product's structured data.
 - **Weight** in whole grams is used for weight-based shipping rates. Leave it empty to ignore weight. A digital product never counts toward shipping weight.
 - **Edition size** shows the buyer "Limited to N".
-- **Pre-order** adds a note such as a ship date. The button then says Pre-order. Stock still limits how many can be ordered, unless the item takes backorders.
 - **Search engine listing** sets the page title and meta description. Leave them empty to use the product's own title and description.
 - **Product type**, **Vendor**, **Collections** and **Tags** help you organise products and feed search.
 - **Tax class** gives the product another VAT rate. See [VAT and taxes](/orders/taxes/#reduced-and-zero-rates).
@@ -128,7 +139,7 @@ Only a product that was never ordered can be deleted. Archive any other product 
 <figcaption>Changing many products with a file. The pictures use example data.</figcaption>
 </figure>
 
-Use **Import** to add or update products from a CSV file. You see a preview before anything is saved. The file must be UTF-8 and up to 1 MB. The `publish_at` column schedules a draft, as a time like `2027-03-31T09:00` in your shop's time zone. Use **Export** to get your products in the same format. For a file from another shop, see [Move from another shop](/start/move-from-another-shop/).
+Use **Import** to add or update products from a CSV file. You see a preview before anything is saved. The file must be UTF-8 and up to 1 MB. The `publish_at` column schedules a draft, as a time like `2027-03-31T09:00` in your shop's time zone. `deposit_percent` sets the deposit of a pre-order. Use **Export** to get your products in the same format. For a file from another shop, see [Move from another shop](/start/move-from-another-shop/).
 
 ## Watch out for
 

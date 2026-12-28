@@ -8,6 +8,8 @@
  *   after payment leaves the report.
  * - Net and VAT come from the split stored on the order (core/orderTax.ts). Orders from before that was stored have one
  *   rate and are worked out from their total. Tips and gift cards sold carry no VAT and are left out.
+ * - A pre-order paid with a deposit counts on the day the rest is paid. Deposits that came in during the period on orders
+ *   it does not count are listed apart: in many countries VAT is due when they arrive, and the owner has to know of them.
  * - Refunds are listed per country but NOT taken off: a refund does not say which lines or rates it is for.
  * - Buyer details are opened only for the reverse-charge list. Once an order's details are erased, its country, amounts
  *   and consultation number stay in the report; the VAT number and company are gone.
@@ -54,11 +56,12 @@ export type ReverseLine = {
   vatId: string; company: string; erased: boolean; check: VatCheck | null;
 };
 export type RefundLine = { country: string; currency: string; refunds: number; cents: number };
-export type TaxReport = { period: Period; lines: VatLine[]; reverse: ReverseLine[]; moreReverse: boolean; refunds: RefundLine[] };
+export type DepositLine = { country: string; currency: string; orders: number; cents: number };
+export type TaxReport = { period: Period; lines: VatLine[]; reverse: ReverseLine[]; moreReverse: boolean; refunds: RefundLine[]; deposits: DepositLine[] };
 
 export const reportCountry = (code: string) => countryName(code) ?? code;
 
-const PAID = `o.status IN ('paid', 'shipped') AND COALESCE(m.paid_at, CAST(strftime('%s', o.created_at) AS INTEGER) * 1000) >= ?1
+const PAID = `o.status IN ('paid', 'shipped') AND o.balance_open = 0 AND COALESCE(m.paid_at, CAST(strftime('%s', o.created_at) AS INTEGER) * 1000) >= ?1
   AND COALESCE(m.paid_at, CAST(strftime('%s', o.created_at) AS INTEGER) * 1000) < ?2`;
 /** What an order is worth (lib/orders.ts orderValue), without its tip and the gift cards it bought. */
 const WORTH = `COALESCE((SELECT e.value_cents FROM order_edits e WHERE e.order_id = o.id AND e.status = 'applied' ORDER BY e.rowid DESC LIMIT 1),
@@ -68,7 +71,7 @@ const WORTH = `COALESCE((SELECT e.value_cents FROM order_edits e WHERE e.order_i
 
 export async function loadTaxReport(db: D1Database, period: Period, opts: { reverseLimit?: number } = {}): Promise<TaxReport> {
   const limit = opts.reverseLimit ?? 200;
-  const [split, whole, refunds, reverse] = await db.batch<any>([
+  const [split, whole, refunds, reverse, deposits] = await db.batch<any>([
     db.prepare(
       `SELECT o.currency, COALESCE(NULLIF(o.vat_country, ''), o.buyer_country) AS country, o.vat_reverse AS reverse, COALESCE(o.vat_std_bps, 0) AS std,
           json_extract(b.value, '$.rate') AS rate, COUNT(DISTINCT o.id) AS orders, SUM(json_extract(b.value, '$.net')) AS net, SUM(json_extract(b.value, '$.vat')) AS vat
@@ -89,6 +92,12 @@ export async function loadTaxReport(db: D1Database, period: Period, opts: { reve
           COALESCE(m.paid_at, CAST(strftime('%s', o.created_at) AS INTEGER) * 1000) AS paid_at
          FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id WHERE o.vat_reverse = 1 AND ${PAID} ORDER BY paid_at, o.id LIMIT ?3`,
     ).bind(period.fromMs, period.toMs, limit + 1),
+    db.prepare(
+      `SELECT o.currency, COALESCE(NULLIF(o.vat_country, ''), o.buyer_country) AS country, COUNT(*) AS orders, SUM(o.deposit_cents) AS cents
+         FROM order_balances b JOIN orders o ON o.id = b.order_id LEFT JOIN cms_order_meta m ON m.order_id = o.id
+        WHERE b.deposit_paid_at >= ?1 AND b.deposit_paid_at < ?2
+          AND NOT (o.status IN ('paid', 'shipped') AND o.balance_open = 0 AND m.paid_at >= ?1 AND m.paid_at < ?2) GROUP BY 1, 2`,
+    ).bind(period.fromMs, period.toMs),
   ]);
 
   // Older orders keep the country as it was typed, so the same country can come back under several names.
@@ -113,6 +122,14 @@ export async function loadTaxReport(db: D1Database, period: Period, opts: { reve
     back.set(r.currency + country, l);
   }
 
+  const early = new Map<string, DepositLine>();
+  for (const r of deposits.results as { currency: string; country: string; orders: number; cents: number }[]) {
+    const country = code(r.country);
+    const l = early.get(r.currency + country) ?? { country, currency: r.currency, orders: 0, cents: 0 };
+    l.orders += r.orders; l.cents += r.cents;
+    early.set(r.currency + country, l);
+  }
+
   const list: ReverseLine[] = [];
   for (const r of (reverse.results as any[]).slice(0, limit)) {
     const p = r.buyer_pii ? await openRow<OrderPii>('orders', r.id, r.buyer_pii).catch(() => null) : null;
@@ -126,7 +143,7 @@ export async function loadTaxReport(db: D1Database, period: Period, opts: { reve
   return {
     period, reverse: list, moreReverse: reverse.results.length > limit,
     lines: [...lines.values()].sort((a, b) => byCountry(a, b) || Number(a.reverse) - Number(b.reverse) || (b.rateBps ?? -1) - (a.rateBps ?? -1)),
-    refunds: [...back.values()].sort(byCountry),
+    refunds: [...back.values()].sort(byCountry), deposits: [...early.values()].sort(byCountry),
   };
 }
 
@@ -146,6 +163,7 @@ export function taxReportCsv(r: TaxReport): string {
     ...r.lines.map((l) => [l.reverse ? 'Reverse charge' : 'VAT', from, to, l.country, l.reverse ? 0 : l.rateBps === null ? 'none' : l.rateBps / 100, l.currency, l.orders, amount(l.netCents), amount(l.vatCents), amount(l.netCents + l.vatCents)]),
     ...r.reverse.map((l) => ['Reverse charge order', from, to, l.country, 0, l.currency, 1, amount(l.netCents), amount(0), amount(l.netCents), l.id, toTzInput(l.paidAt).slice(0, 10),
       l.vatId || (l.erased ? 'erased' : ''), l.company, l.check ? l.check.date || new Date(l.check.at).toISOString() : '', l.check?.id ?? '']),
+    ...r.deposits.map((l) => ['Deposits (not included)', from, to, l.country, '', l.currency, l.orders, '', '', amount(l.cents)]),
     ...r.refunds.map((l) => ['Refunds (not deducted)', from, to, l.country, '', l.currency, l.refunds, '', '', amount(l.cents)]),
   ];
   return [cols.join(','), ...rows.map((x) => cols.map((_, i) => cell(x[i])).join(','))].join('\n');

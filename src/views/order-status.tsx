@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { awaitsBalance, balanceCents } from '../core/deposits';
 import { addonLines, lineTotal } from '../lib/addons';
 import type { FC } from 'hono/jsx';
 import type { OrderLine, OrderView, Settings } from '../types';
@@ -99,11 +100,12 @@ export const PickupCard: FC<{ o: OrderView; p: PickupView; contact: string }> = 
   );
 };
 
-export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings; full?: boolean; parcels?: ShipmentRow[]; digital?: DigitalBlock | null; reviewLinks?: { name: string; url: string }[]; pickup?: PickupView | null; exchange?: { replaces: string | null; replacedBy: string[] }; change?: { due_cents: number; value_cents: number; checkout_link: string | null; items: { name: string; quantity: number }[] } | null; owed?: number }> = ({ o, lines, s, full = false, parcels = [], digital = null, reviewLinks = [], pickup = null, exchange, change = null, owed = 0 }) => {
+export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings; full?: boolean; parcels?: ShipmentRow[]; digital?: DigitalBlock | null; reviewLinks?: { name: string; url: string }[]; pickup?: PickupView | null; exchange?: { replaces: string | null; replacedBy: string[] }; change?: { due_cents: number; value_cents: number; checkout_link: string | null; items: { name: string; quantity: number }[] } | null; owed?: number; /** Where the buyer pays the rest of a pre-order paid with a deposit. */ payRest?: string | null }> = ({ o, lines, s, full = false, parcels = [], digital = null, reviewLinks = [], pickup = null, exchange, change = null, owed = 0, payRest = null }) => {
   const email = o.pii_erased_at || !o.buyer_email ? '' : full ? o.buyer_email : maskEmail(o.buyer_email);
   const policy = paymentPolicy;
   const invoiced = o.status !== 'reserved' && !awaitingApproval(o);
-  const paid = o.status === 'paid' || o.status === 'shipped';
+  const split = awaitsBalance(o);
+  const paid = (o.status === 'paid' && !split) || o.status === 'shipped';
   const shipped = o.status === 'shipped';
   const delivered = shipped && !!o.delivered_at;
   const closed = o.status === 'cancelled' || o.status === 'expired';
@@ -130,6 +132,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
         <div class="steps">
           <div class="st done">{t('Requested')}</div>
           <div class={`st ${invoiced ? 'done' : ''}`}>{t('Invoiced')}</div>
+          {o.deposit_cents != null ? <div class={`st ${split || paid ? 'done' : ''}`}>{t('Deposit paid')}</div> : null}
           <div class={`st ${paid ? 'done' : ''}`}>{t('Paid')}</div>
           {digitalOnly || atCounter ? null : <div class={`st ${shipped ? 'done' : ''}`}>{isPickup ? t('Ready for pickup') : t('Shipped')}</div>}
           <div class={`st ${delivered ? 'done' : ''}`}>{atCounter ? t('Handed over') : digitalOnly ? t('Downloads ready') : isPickup ? t('Picked up') : t('Delivered')}</div>
@@ -139,6 +142,16 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
       {exchange?.replaces ? <div class="notice">{t('This order replaces items you returned from order {id}.', { id: exchange.replaces })}</div> : null}
       {exchange?.replacedBy.map((id) => <div class="notice">{t('Items from this order are being exchanged. The replacement is order {id}.', { id })}</div>)}
 
+      {split ? (
+        <div class="card" data-rest>
+          <div class="spread">
+            <div><h2>{o.balance_requested_at ? t('Time to pay the rest') : t('Your deposit is paid')}</h2><div class="muted">{o.balance_requested_at
+              ? t('Your pre-order is ready: {amount} is left to pay, in on-chain Bitcoin, by {date}. It ships once that is paid.', { amount: money(balanceCents(o)), date: fmtDate(o.balance_due_at ?? 0, false) })
+              : t('{amount} is left to pay. We’ll email you when it is time, or pay it now. Your order ships once it is paid.', { amount: money(balanceCents(o)) })}</div></div>
+            {payRest ? <form method="post" action={payRest}><button class={`btn btn-lg${o.balance_requested_at ? ' btn-primary' : ''}`} type="submit">{t('Pay the rest')}</button></form> : null}
+          </div>
+        </div>
+      ) : null}
       {change && o.status === 'paid' ? (
         <div class="card" data-change>
           <div class="spread">
@@ -251,7 +264,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
             {atCounter ? null : <><span class="muted">{t('Shipping')}</span><span>{o.shipping_cents != null ? money(o.shipping_cents) : t('Quoted with the invoice')}</span></>}
             {vatRows(o).map((v) => <><span class="muted">{v.label}</span><span>{v.minus ? '−' : ''}{money(v.cents)}</span></>)}
             <span class="grand">{t('Total')}</span><span class="grand">{money(orderValue(o))}</span>
-            {orderValue(o) !== invoiceTotal(o) ? <><span class="muted">{t('Paid')}</span><span>{money(invoiceTotal(o))}</span></> : null}
+            {o.deposit_cents != null && o.balance_open ? <><span class="muted">{t('Deposit')}</span><span>{money(o.deposit_cents)}</span><span class="muted">{t('To pay later')}</span><span>{money(balanceCents(o))}</span></> : orderValue(o) !== invoiceTotal(o) ? <><span class="muted">{t('Paid')}</span><span>{money(invoiceTotal(o))}</span></> : null}
             {o.tender_cents ? <><span class="muted">{t('Balance applied')}</span><span>−{money(o.tender_cents)}</span><span class="muted">{t('To pay in Bitcoin')}</span><span>{money(bitcoinDue(o))}</span></> : null}
           </div>
           {o.vat_reverse ? <p class="muted mb-0" data-reverse>{reverseNote(o)}{s.tax_vat_number ? <> {t('Seller’s VAT number: {number}', { number: s.tax_vat_number })}</> : null}</p> : null}

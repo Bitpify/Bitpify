@@ -32,7 +32,7 @@ const waiter = (c: Context<AppEnv>) => { try { return c.executionCtx; } catch { 
 
 /** Carriers that are set up and deliver in the buyer's country. */
 const carriersFor = (c: Context<AppEnv>, o: OrderView): CarrierApi[] =>
-  o.status !== 'paid' || o.shipping_kind === 'pickup' || o.pii_erased_at ? []
+  o.status !== 'paid' || o.balance_open || o.shipping_kind === 'pickup' || o.pii_erased_at ? []
     : readyCarriers(c.env, parseCarrierSettings(c.var.settings.carrier_settings)).filter((x) => x.createLabel && (x.country ? x.country === countryCode(o.buyer_country ?? '') : countryCode(o.buyer_country ?? '')));
 
 const BADGE: Record<LabelStatus, [string, string]> = {

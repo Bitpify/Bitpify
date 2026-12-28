@@ -102,6 +102,7 @@ export async function changeBlocked(db: D1Database, o: OrderView): Promise<strin
   if (o.invoice_total_cents == null) return 'This order was marked as paid without an invoice, so the shop doesn’t know what was paid. Make a new order for extra items, or refund outside the shop.';
   // Orders don't record which line a discount came off, so a share of it can't be given back or kept correctly.
   if ((o.discount_cents ?? 0) > 0) return 'This order has a discount, so its items can’t be changed here. Cancel it and make a new order, or exchange items after it ships.';
+  if (o.deposit_cents != null) return 'An order paid with a deposit can’t be changed here. Cancel and make a new order.';
   if (o.preorder_note) return 'Pre-orders can’t be changed here. Cancel and make a new order.';
   if (o.backorder_units) return 'Orders with backordered items can’t be changed here. Cancel and make a new order, or exchange items after it ships.';
   const n = await db.prepare(

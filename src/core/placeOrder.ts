@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 import { chosenPrice, getProducts, resolveKey, splitKey, STOCK_KEY_RE, type Product } from "./catalog.ts";
+import { depositPcts } from "./deposits.ts";
 import { cleanPicks, MAX_CART_BYTES, mergeLines, resolveLine, type LineAddons, type Picks } from "./addons.ts";
 import { parseTipChoice, priceTip, tipSettings, type TipChoice } from "./pwyw.ts";
 import { applyPriceRules, customerSegments, loadPriceRules, type Break } from "./priceRules.ts";
@@ -89,6 +90,8 @@ export type ParsedOrder = {
   lines: Array<{ slug: string; quantity: number; plan?: number; amount?: number; backorder?: string; addons: LineAddons[] }>;
   /** A tip the buyer picked (core/pwyw.ts), priced by the server; null for none. */
   tip: TipChoice | null;
+  /** What the page showed as the deposit, when the buyer pays a pre-order in two; null: all of it now. */
+  deposit: number | null;
   buyerName: string;
   buyerEmail: string;
   buyerCountry: string;
@@ -145,6 +148,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
       shippingRate: null,
       shippingSeenCents: null,
       tip: null,
+      deposit: null,
       useCredit: false,
       giftCode: null,
       business: null,
@@ -216,6 +220,9 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
   if ("clash" in lines) return { error: "invalid", field: "lines.slug", slug: lines.clash };
   if (lines.some((l) => l.quantity > LIMITS.maxPerPiece)) return invalid("lines.qty");
 
+  // The deposit the page showed, when the buyer pays a pre-order in two (core/deposits.ts). Left out: all of it now.
+  if (record.deposit != null && (!Number.isSafeInteger(record.deposit) || (record.deposit as number) < 1)) return invalid("deposit");
+
   const tip = parseTipChoice(record.tip);
   if (tip === "invalid") return invalid("tip");
 
@@ -252,6 +259,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
     shippingRate,
     shippingSeenCents: Number.isSafeInteger(record.shippingCents) ? (record.shippingCents as number) : null,
     tip,
+    deposit: (record.deposit as number | null | undefined) ?? null,
     business,
   };
 }
@@ -615,6 +623,10 @@ export async function placeOrder(input: {
     tenderAccounts.push(creditAccount(input.customer.id));
   }
 
+  // Paid in two only when the buyer chose it and these items allow it. The amount is worked out with the reservation.
+  const pcts = parsed.deposit === null ? null : depositPcts(products, parsed.lines);
+  if (parsed.deposit !== null && !pcts) return json(409, { error: "deposit_changed" });
+
   const receiptToken = createReceiptToken();
   const receiptSha256 = await sha256Hex(receiptToken);
   // Claim the IP slot in the same statement that checks the cap. A count
@@ -669,6 +681,7 @@ export async function placeOrder(input: {
     company: business?.company ?? null,
     vatId: decision?.vatId ?? null,
     tip: tip.cents > 0 ? { cents: tip.cents, maxPct: tips.maxPercent } : null,
+    deposit: pcts ? { pcts, expectCents: parsed.deposit } : null,
     tender: tenderAccounts.length ? { accounts: tenderAccounts, extraDueCents: shippingCents + vatOnTop(taxTerms, vat) } : null,
   });
   try {
@@ -702,6 +715,10 @@ export async function placeOrder(input: {
     }
     if (error instanceof StockError && error.code === "balance") {
       return json(409, { error: "balance_changed" });
+    }
+    // The buyer agreed to an amount they saw: they look again, then send again.
+    if (error instanceof StockError && error.code === "deposit") {
+      return json(409, { error: "deposit_changed" });
     }
     if (error instanceof StockError && error.code === "discount") {
       return json(409, { error: "discount_unavailable" });

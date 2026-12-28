@@ -11,7 +11,7 @@ const people = (one: boolean) => `
   WITH buyers AS (
     SELECT o.buyer_email_idx AS k, COUNT(*) AS n_orders,
            SUM(CASE WHEN o.status IN ('paid','shipped') THEN 1 ELSE 0 END) AS n_paid,
-           SUM(CASE WHEN o.status IN ('paid','shipped') THEN o.total_cents + COALESCE(m.shipping_cents, 0) ELSE 0 END) AS spent,
+           SUM(CASE WHEN o.status IN ('paid','shipped') AND o.balance_open = 0 THEN o.total_cents + COALESCE(m.shipping_cents, 0) ELSE 0 END) AS spent,
            MAX(o.created_at) AS last_order,
            (SELECT o2.id FROM orders o2 WHERE o2.buyer_email_idx = o.buyer_email_idx ORDER BY o2.created_at DESC LIMIT 1) AS last_id
       FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id WHERE ${one ? 'o.buyer_email_idx = ?1' : 'o.buyer_email_idx IS NOT NULL'} GROUP BY o.buyer_email_idx),

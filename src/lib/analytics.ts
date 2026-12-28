@@ -43,7 +43,7 @@ async function totalsFor(db: D1Database, from: string, to: string, off: number) 
     db.prepare(`SELECT COUNT(*) AS n, COUNT(CASE WHEN o.channel = 'pos' THEN 1 END) AS counter FROM orders o WHERE ${sqlDay(CREATED)} BETWEEN ?1 AND ?2`).bind(from, to, off),
     db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(${SALES}), 0) AS cents
       FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id
-      WHERE o.status IN ('paid', 'shipped') AND ${sqlDay(PAID_AT)} BETWEEN ?1 AND ?2`).bind(from, to, off),
+      WHERE o.status IN ('paid', 'shipped') AND o.balance_open = 0 AND ${sqlDay(PAID_AT)} BETWEEN ?1 AND ?2`).bind(from, to, off),
   ]);
   const h = hits.results[0] ?? {}, p = paid.results[0] ?? {};
   const visitors = h.visitors ?? 0, orders = placed.results[0]?.n ?? 0;
@@ -71,7 +71,7 @@ export async function analyticsReport(db: D1Database, range: RangeId, now = Date
     db.prepare(`SELECT day, COUNT(DISTINCT visitor) AS visitors, SUM(kind = 'view') AS views FROM analytics_hits WHERE day BETWEEN ?1 AND ?2 GROUP BY day`).bind(from, to),
     db.prepare(`SELECT ${sqlDay(PAID_AT)} AS day, COUNT(*) AS n, SUM(${SALES}) AS cents
       FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id
-      WHERE o.status IN ('paid', 'shipped') AND ${sqlDay(PAID_AT)} BETWEEN ?1 AND ?2 GROUP BY day`).bind(from, to, off),
+      WHERE o.status IN ('paid', 'shipped') AND o.balance_open = 0 AND ${sqlDay(PAID_AT)} BETWEEN ?1 AND ?2 GROUP BY day`).bind(from, to, off),
     db.prepare(`SELECT COUNT(DISTINCT ${visitorDay}) AS visitors,
         COUNT(DISTINCT CASE WHEN kind = 'view' AND product IS NOT NULL THEN ${visitorDay} END) AS product,
         COUNT(DISTINCT CASE WHEN kind = 'cart' THEN ${visitorDay} END) AS cart,
@@ -90,7 +90,7 @@ export async function analyticsReport(db: D1Database, range: RangeId, now = Date
     db.prepare(`SELECT ${keySlugSql('l.slug')} AS slug, COALESCE(MAX(p.name), ${keySlugSql('l.slug')}) AS name, SUM(l.quantity) AS units, SUM(l.line_cents + l.addon_cents) AS revenue
       FROM order_lines l JOIN orders o ON o.id = l.order_id LEFT JOIN cms_order_meta m ON m.order_id = o.id
       LEFT JOIN products p ON p.slug = ${keySlugSql('l.slug')}
-      WHERE o.status IN ('paid', 'shipped') AND ${sqlDay(PAID_AT)} BETWEEN ?1 AND ?2 GROUP BY 1`).bind(from, to, off),
+      WHERE o.status IN ('paid', 'shipped') AND o.balance_open = 0 AND ${sqlDay(PAID_AT)} BETWEEN ?1 AND ?2 GROUP BY 1`).bind(from, to, off),
   ]);
   const [totals, prev] = await Promise.all([totalsFor(db, from, to, off), totalsFor(db, prevFrom, prevTo, off)]);
   const days = daysBetween(from, to);

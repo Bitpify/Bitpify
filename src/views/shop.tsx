@@ -51,7 +51,7 @@ export type ShopData = {
   /** By stock key: a slug, or `<slug>:<variant id>` for each variant. */
   /** Products with more than COMPACT_ABOVE variants, packed (shop.js unpacks them into `products`). */
   packed?: Record<string, PackedProduct>;
-  products: Record<string, { name: string; variant: string | null; options: string[] | null; product: string; priceCents: number; wasCents?: number; /** Exact price in sats when the product is priced in BTC. */ priceSats?: number; wasSats?: number; image: string; stock: number | null; /** Ship date when the item can be backordered (core/backorders.ts). */ backorder?: string; preorder?: string; /** Pay what you want (core/pwyw.ts): the bounds and suggestion, in the product's price unit. The server checks them again. */ pwyw?: PwywTerms }>;
+  products: Record<string, { name: string; variant: string | null; options: string[] | null; product: string; priceCents: number; wasCents?: number; /** Exact price in sats when the product is priced in BTC. */ priceSats?: number; wasSats?: number; image: string; stock: number | null; /** Ship date when the item can be backordered (core/backorders.ts). */ backorder?: string; preorder?: string; /** Percent of a pre-order paid at checkout (core/deposits.ts). */ deposit?: number; /** Pay what you want (core/pwyw.ts): the bounds and suggestion, in the product's price unit. The server checks them again. */ pwyw?: PwywTerms }>;
   /** What can be added to a product (core/addons.ts), by its slug. */
   addons?: Record<string, PublicAddon[]>;
 };
@@ -65,8 +65,8 @@ export function shopData(products: readonly Product[], stock: Record<string, num
     invoiceHours: paymentPolicy.invoiceExpiryHours,
     // A BTC-priced product without a rate can't be bought, so the browser doesn't get it.
     products: Object.fromEntries(products.filter((p) => !p.unpriced && p.variants.length <= COMPACT_ABOVE).flatMap((p): [string, ShopData['products'][string]][] => (p.variants.length
-      ? p.variants.map((v) => [v.key, { name: p.name, variant: v.title, options: v.options, product: p.slug, priceCents: v.priceCents, ...(v.priceSats !== null ? { priceSats: v.priceSats } : {}), ...(saleOf(v.priceCents, v.compareAtCents) ? { wasCents: v.compareAtCents!, ...(v.compareAtSats !== null ? { wasSats: v.compareAtSats } : {}) } : {}), image: productImageUrl(v.image ?? p.image), stock: stock[v.key] ?? null, ...bo(v.key), ...(p.preorderNote ? { preorder: p.preorderNote } : {}) }])
-      : [[p.slug, { name: p.name, variant: null, options: null, product: p.slug, priceCents: p.priceCents, ...(p.priceSats !== null ? { priceSats: p.priceSats } : {}), ...(saleOf(p.priceCents, p.compareAtCents) ? { wasCents: p.compareAtCents!, ...(p.compareAtSats !== null ? { wasSats: p.compareAtSats } : {}) } : {}), image: productImageUrl(p.image), stock: stock[p.slug] ?? null, ...bo(p.slug), ...(p.preorderNote ? { preorder: p.preorderNote } : {}), ...(p.pwyw ? { pwyw: p.pwyw } : {}) }]]))),
+      ? p.variants.map((v) => [v.key, { name: p.name, variant: v.title, options: v.options, product: p.slug, priceCents: v.priceCents, ...(v.priceSats !== null ? { priceSats: v.priceSats } : {}), ...(saleOf(v.priceCents, v.compareAtCents) ? { wasCents: v.compareAtCents!, ...(v.compareAtSats !== null ? { wasSats: v.compareAtSats } : {}) } : {}), image: productImageUrl(v.image ?? p.image), stock: stock[v.key] ?? null, ...bo(v.key), ...(p.preorderNote ? { preorder: p.preorderNote, ...(p.depositPct ? { deposit: p.depositPct } : {}) } : {}) }])
+      : [[p.slug, { name: p.name, variant: null, options: null, product: p.slug, priceCents: p.priceCents, ...(p.priceSats !== null ? { priceSats: p.priceSats } : {}), ...(saleOf(p.priceCents, p.compareAtCents) ? { wasCents: p.compareAtCents!, ...(p.compareAtSats !== null ? { wasSats: p.compareAtSats } : {}) } : {}), image: productImageUrl(p.image), stock: stock[p.slug] ?? null, ...bo(p.slug), ...(p.preorderNote ? { preorder: p.preorderNote, ...(p.depositPct ? { deposit: p.depositPct } : {}) } : {}), ...(p.pwyw ? { pwyw: p.pwyw } : {}) }]]))),
  
     ...packedOf(products.filter((p) => !p.unpriced && p.variants.length > COMPACT_ABOVE), stock, backorder),
     ...(products.some((p) => !p.unpriced && p.addons?.length) ? { addons: Object.fromEntries(products.filter((p) => !p.unpriced && p.addons?.length).map((p) => [p.slug, publicAddons(p)])) } : {}),
@@ -438,7 +438,7 @@ export const ProductPage: FC<{ contents?: BundleContent[]; p: Product; stock: Re
                 <button type="button" class="btn sf-lg" data-add-to-cart={key} disabled={soldOut}>{t('Add to cart')}</button>
               </div>
               {backorder[p.slug] ? <p class="notice preorder-note backorder-note" id="backorder-note" hidden={!date}><b>{t('Backorder.')}</b> <span data-backorder-text>{date ? backorderText(stock, date) : ''}</span></p> : null}
-              {p.preorderNote ? <p class="notice preorder-note"><b>{t('Pre-order.')}</b> {t('{date}. You pay now; we ship when it is ready.', { date: p.preorderNote })}</p> : null}
+              {p.preorderNote ? <p class="notice preorder-note"><b>{t('Pre-order.')}</b> {p.depositPct ? t('{date}. Pay {percent}% now and the rest when it is ready, or everything now.', { date: p.preorderNote, percent: p.depositPct }) : t('{date}. You pay now; we ship when it is ready.', { date: p.preorderNote })}</p> : null}
               {p.kind === 'digital' ? <p class="hint digital-note"><b>{t('Digital download.')}</b> {p.licenseKeys ? t('Nothing ships: your download link and license key arrive by email once the payment confirms.') : t('Nothing ships: your download link arrives by email once the payment confirms.')}</p> : null}
               <p class="hint" id="add-status" role="status" aria-live="polite"></p>
               <p class="hint">{t('Buy now opens checkout. You pay an on-chain Bitcoin invoice; if it cannot be opened straight away, we email it and keep the items reserved.')}</p>
@@ -695,6 +695,12 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
             </div>
           </div>
           <p class="hint" id="shipping-note">{t('Shipping is quoted with the invoice.')}</p>
+          {/* A pre-order that takes a deposit (core/deposits.ts); shop.js fills in what the server worked out. */}
+          <fieldset class="field pay-split" id="deposit-box" hidden>
+            <legend>{t('How to pay')}</legend>
+            <label class="po-opt"><input type="radio" name="paysplit" value="deposit" checked /><span><b id="deposit-now"></b><br /><span class="muted" id="deposit-later"></span></span></label>
+            <label class="po-opt"><input type="radio" name="paysplit" value="full" /><span id="deposit-full"></span></label>
+          </fieldset>
         </div>
       </section>
       <form id="order-form" class="card" novalidate>

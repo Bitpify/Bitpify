@@ -60,6 +60,19 @@ With **Create the invoice at checkout** off, you approve each order in **Orders*
 
 If the app cannot create an invoice at checkout, the order stays reserved. Bitpify tries up to five times in total and then you send the invoice by hand. When you approve orders by hand, nothing is retried: open the order and approve it again. The shop also re-checks open invoices in case a webhook is missed.
 
+## Pre-orders paid with a deposit
+
+A [pre-order with a deposit](/sell/products/#pre-orders-and-deposits) is paid with two invoices. After the first, the order says **Deposit paid** and **Balance due**, and is under the **Deposit paid** tab. Its items stay held for the buyer. It can't ship until the rest is paid.
+
+1. When the goods are ready, open the order. In the **Payment** card, enter the **Days to pay** and choose **Ask for the rest**.
+2. The buyer gets an email with a link to their order, and one reminder 3 days before the date.
+3. The buyer chooses **Pay the rest** and pays a new invoice. The BTC amount is worked out at that moment. They can also do this before you ask.
+4. Once it is confirmed, the order is **Paid** and you can ship it.
+
+If the date passes, you get one alert. Nothing is cancelled by itself: ask again, or cancel the order. If the buyer paid you outside the payment app, the owner can choose **Mark the rest as paid**.
+
+To give the deposit back, cancel the order first. The refund form then shows on the same page. Reports and the VAT report count the order on the day it is paid in full. The VAT report lists deposits received in the period apart: in many countries VAT on them is due when they arrive, so ask your accountant.
+
 ## Payment issues
 
 <figure class="walkthrough">

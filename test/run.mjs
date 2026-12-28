@@ -1287,6 +1287,97 @@ console.log('Product add-ons');
   ok(pv.lineErrors[0]?.message.includes('no longer offered'), 'add-ons: a cart from before says one is gone');
 }
 
+console.log('Pre-order deposits');
+{
+  const CUP = 'preorder-cup', page = `/admin/products/${CUP}`;
+  const pay = async (id, status = 'Settled') => { await mock(`/_set/${id}`, { status }); await mock(`/_webhook/${id}`, { type: 'InvoiceSettled' }); };
+  await admin.post('/admin/products/new', { ...newProduct, name: 'Pre-order Cup', slug: CUP, price: '40.00', status: 'active', deposit: '25' });
+  ok(!one(`SELECT 1 x FROM products WHERE slug = '${CUP}'`), 'deposits: refused on a product that is not a pre-order');
+  await admin.post('/admin/products/new', { ...newProduct, name: 'Pre-order Cup', slug: CUP, price: '40.00', status: 'active', preorder: 'Ships in May', deposit: '25' });
+  sql(`UPDATE stock SET qty = 9 WHERE slug = '${CUP}'`);
+  ok(one(`SELECT deposit_pct n FROM products WHERE slug = '${CUP}'`).n === 25, 'deposits: saved with a new product');
+  ok(/name="deposit"[^>]*value="25"/.test((await admin.get(page)).text), 'deposits: the product form shows it');
+  ok((await visitor.get(`/shop/${CUP}`)).text.includes('Pay 25% now and the rest when it is ready'), 'deposits: the product page says it');
+  ok((await visitor.get('/shop/checkout')).text.includes('id="deposit-box" hidden'), 'deposits: the checkout has the choice, hidden until it applies');
+
+  const L = [{ slug: CUP, qty: 2 }];
+  const ask = async (lines, over = {}) => JSON.parse((await visitor.req('POST', '/api/cms/discounts/preview', { json: { lines, country: 'Germany', ...over }, origin: W })).text);
+  const pv = await ask(L, { payDeposit: true });
+  ok(pv.deposit?.nowCents === 2000 && pv.deposit.laterCents === pv.grandTotalCents - 2000, 'deposits: the server says what is due now and later', JSON.stringify(pv.deposit));
+  ok(!(await ask([{ slug: 'silver-bar-1oz', qty: 1 }], { payDeposit: true })).deposit, 'deposits: none for other products');
+  const place = (over) => checkout(shopOrder({ lines: L, ...over }));
+  r = await place({ deposit: 1999, buyer: { ...shopOrder().buyer, email: 'dep0@example.com' } });
+  ok(r.status === 409 && JSON.parse(r.text).error === 'deposit_changed', 'deposits: another amount than the shop asks is refused', r.text);
+  ok(one(`SELECT qty n FROM stock WHERE slug = '${CUP}'`).n === 9, 'deposits: a refused order holds no stock');
+  r = await place({ deposit: 2000, buyer: { ...shopOrder().buyer, email: 'dep1@example.com' } });
+  ok(r.status === 201, 'deposits: ordered with a deposit', r.text);
+  const id = JSON.parse(r.text).orderId, row = () => one(`SELECT o.status, o.balance_open, o.deposit_cents, m.paid_at, m.btcpay_invoice_id inv, m.invoice_total_cents paid FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id WHERE o.id = '${id}'`);
+  ok(row().inv && row().paid === 2000, 'deposits: the first invoice is for the deposit', JSON.stringify(row()));
+  r = await admin.get(`/admin/orders/${id}`);
+  ok(r.text.includes('data-balance') && r.text.includes('not paid yet'), 'deposits: the order page tells staff it is paid in two');
+  await pay(row().inv);
+  ok(row().status === 'paid' && row().balance_open === 1 && !row().paid_at, 'deposits: paid, and not a sale yet', JSON.stringify(row()));
+
+  const guest = guestLinkFor(id), buyer = new Browser(), t = guest.split('?t=')[1];
+  r = await buyer.get(guest);
+  ok(r.text.includes('Your deposit is paid') && r.text.includes('Pay the rest') && r.text.includes('Deposit paid'), 'deposits: the buyer sees what is left');
+  await admin.post(`/admin/orders/${id}/ship`, { carrier: 'other', tracking: 'NOPE1' });
+  ok(row().status === 'paid' && (await admin.get(`/admin/orders/${id}`)).text.includes('until the rest'), 'deposits: it can’t be shipped before the rest is paid');
+  r = await admin.get(`/admin/orders?tab=balance`);
+  ok(r.text.includes(id), 'deposits: listed under Deposit paid');
+  await admin.post(`/admin/orders/${id}/balance/ask`, { days: '0' });
+  ok(!one(`SELECT requested_at n FROM order_balances WHERE order_id = '${id}'`).n, 'deposits: a deadline of 0 days is refused');
+  await admin.post(`/admin/orders/${id}/balance/ask`, { days: '10' });
+  ok((await buyer.get(guest)).text.includes('Time to pay the rest'), 'deposits: asked for, the order page says until when');
+  ok(sql(`SELECT message FROM cms_order_events WHERE order_id = '${id}'`).some((e) => /^Request for the rest email/.test(e.message)), 'deposits: the buyer is emailed');
+
+  // A browser sends "Origin: null" from a page with no-referrer, and the shop refuses such a form.
+  ok((await fetch(W + guest)).headers.get('referrer-policy') === 'same-origin', 'deposits: the order page lets its own form through, and tells no other site its address');
+  ok((await buyer.get(`/account/order/${id}/pay-rest?t=${t}`)).loc?.includes(`/account/order/${id}?t=`), 'deposits: opening the payment step again leads back to the order');
+  ok((await buyer.post(`/account/order/${id}/pay-rest?t=bad`, {})).status === 404, 'deposits: paying needs the order’s own link');
+  r = await buyer.post(`/account/order/${id}/pay-rest?t=${t}`, {});
+  const rest = one(`SELECT invoice_id id, amount_cents n FROM order_balance_invoices WHERE order_id = '${id}'`);
+  ok(r.status === 200 && r.text.includes(`/i/${rest.id}"`) && r.text.includes('Continue to the payment page'), 'deposits: Pay the rest goes on to the payment page', `${r.status} ${r.loc}`);
+  r = await buyer.post(`/account/order/${id}/pay-rest?t=${t}`, {});
+  ok(sql(`SELECT 1 FROM order_balance_invoices WHERE order_id = '${id}'`).length === 1, 'deposits: a second click opens the same invoice');
+  await pay(rest.id, 'Processing');
+  r = await buyer.post(`/account/order/${id}/pay-rest?t=${t}`, {});
+  ok(r.loc?.includes('/account/order/') && (await buyer.get(guest)).text.includes('We’ve seen your payment'), 'deposits: a payment on its way is said, not asked twice', r.loc);
+  await pay(rest.id);
+  await mock(`/_webhook/${rest.id}`, { type: 'InvoiceSettled' });
+  ok(row().balance_open === 0 && row().paid_at && row().paid === 2000 + rest.n, 'deposits: the rest makes it paid in full, once', JSON.stringify(row()));
+  ok(sql(`SELECT message FROM cms_order_events WHERE order_id = '${id}' AND message LIKE 'The rest of%is paid%'`).length === 1, 'deposits: said once in the timeline');
+  ok(!(await buyer.get(guest)).text.includes('Pay the rest'), 'deposits: nothing more is asked');
+  r = await admin.get(`/admin/orders/print?ids=${id}&doc=invoice`);
+  ok(r.status === 200 && !r.text.includes('Only the deposit'), 'deposits: the printed invoice is for all of it');
+  await admin.post(`/admin/orders/${id}/ship`, { carrier: 'other', tracking: 'YES1' });
+  ok(row().status === 'shipped', 'deposits: it ships then');
+
+  // Cancelled after the deposit: the open invoice is voided, and only then money goes back.
+  r = await place({ deposit: 2000, buyer: { ...shopOrder().buyer, email: 'dep2@example.com' } });
+  const two = JSON.parse(r.text).orderId;
+  await pay(one(`SELECT btcpay_invoice_id i FROM cms_order_meta WHERE order_id = '${two}'`).i);
+  r = await admin.get(`/admin/orders/print?ids=${two}&doc=invoice`);
+  ok(r.text.includes('Deposit, paid') && r.text.includes('Only the deposit is paid so far'), 'deposits: the invoice printed before says what is left');
+  await buyer.post(`/account/order/${two}/pay-rest?t=${guestLinkFor(two).split('?t=')[1]}`, {});
+  await admin.post(`/admin/orders/${two}/refund`, { amount: '20.00' });
+  ok(!sql(`SELECT 1 FROM order_refunds WHERE order_id = '${two}'`).length, 'deposits: no refund while the rest can still be paid');
+  await admin.post(`/admin/orders/${two}/close`, { to: 'cancelled', restock: '1' });
+  ok(one(`SELECT status s FROM orders WHERE id = '${two}'`).s === 'cancelled' && one(`SELECT status s FROM order_balance_invoices WHERE order_id = '${two}'`).s === 'Invalid', 'deposits: cancelling voids the open invoice');
+  await admin.post(`/admin/orders/${two}/refund`, { amount: '20.00' });
+  ok(one(`SELECT amount_cents n FROM order_refunds WHERE order_id = '${two}'`)?.n === 2000, 'deposits: then the deposit is refunded');
+  // Everything at once stays possible.
+  r = await place({ buyer: { ...shopOrder().buyer, email: 'dep3@example.com' } });
+  const three = JSON.parse(r.text).orderId;
+  ok(one(`SELECT deposit_cents n FROM orders WHERE id = '${three}'`).n === null, 'deposits: the buyer may pay everything at once');
+  await admin.post(`/admin/orders/${three}/cancel`, {});
+  // Staff orders.
+  r = await admin.post('/admin/orders/new', { [`qty_${CUP}`]: '1', deposit: '1', name: 'T', email: 'staffcup@example.com', country: 'Germany', next: 'request' });
+  const staff = r.loc.split('/').pop();
+  ok(one(`SELECT deposit_cents n FROM orders WHERE id = '${staff}'`)?.n === 1000, 'deposits: staff create an order with a deposit', r.loc);
+  await admin.post(`/admin/orders/${staff}/cancel`, {});
+}
+
 console.log('Variants');
 await admin.post('/admin/products/new', { ...newProduct, name: 'Proof Coin', slug: 'proof-coin', price: '20.00', status: 'active' });
 r = await admin.post('/admin/products/proof-coin/options', { name_0: 'Finish', values_0: 'Proof, Matte, proof', name_1: 'Size', values_1: '1 oz, 2 oz', name_2: '', values_2: '' });
@@ -4383,7 +4474,7 @@ console.log('Privacy shipping kit');
   const code = (x.text.match(/class="pickup-code">([A-Z0-9]{6})</) || [])[1];
   ok(!!code && x.text.includes(ADDR) && x.text.includes('The buyer sees the address and the pickup code only once the order is paid'), 'kit: staff see the pickup address and the code on the order page');
   x = await admin.get(`/admin/orders/export.csv?ids=${pk.orderId}`);
-  ok(x.status === 200 && /,pickup,\d*,[^,]*,\d*,\d*,\r?$/m.test(x.text) && !x.text.includes(ADDR) && !x.text.includes(code), 'kit: the order export has the delivery kind, not the address or code');
+  ok(x.status === 200 && /,pickup,\d*,[^,]*,\d*,\d*,,,\r?$/m.test(x.text) && !x.text.includes(ADDR) && !x.text.includes(code), 'kit: the order export has the delivery kind, not the address or code');
   x = await admin.get('/admin/orders/export.csv');
   ok(!x.text.includes(ADDR) && !x.text.includes(code), 'kit: nor does the full export');
   ok(!sql('SELECT payload FROM webhook_deliveries').some((d) => d.payload.includes(ADDR) || d.payload.includes(code)) && sql("SELECT 1 x FROM webhook_deliveries WHERE event = 'order.created'").length > 0, 'kit: order.created is queued without the address or code');

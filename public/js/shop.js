@@ -34,6 +34,7 @@ function safeUrl(u) {
         if (x.ws !== undefined) item.wasSats = x.ws;
         if (x.b) item.backorder = x.b;
         if (g.preorder) item.preorder = g.preorder;
+        if (g.deposit) item.deposit = g.deposit;
         var key = slug + ':' + r[0];
         if (!d.products[key]) d.products[key] = item;
       });
@@ -287,7 +288,7 @@ function safeUrl(u) {
       var extras = extrasOf(l.slug, picksOf(l));
       priceCents += extras.cents;
       if (priceSats !== null) priceSats += extras.sats;
-      if (qty > 0) lines.push({ id: id, addons: picksOf(l), extras: extras.text, problem: extras.problem, backorder: short ? p.backorder : '', backorderQty: short, slug: l.slug, name: p.name, variant: p.variant || '', preorder: p.preorder || '', image: p.image, priceCents: priceCents, priceSats: priceSats, quantity: qty, lineCents: priceCents * qty, lineSats: priceSats != null ? priceSats * qty : null, plan: plan, planLabel: plan ? String(l.planLabel || 'Subscription').slice(0, 80) : '', amount: amount, amountLabel: amount !== null ? 'Your price: ' + amountText(amount, p.pwyw.unit) + ' each' : '' });
+      if (qty > 0) lines.push({ id: id, addons: picksOf(l), extras: extras.text, problem: extras.problem, backorder: short ? p.backorder : '', backorderQty: short, slug: l.slug, name: p.name, variant: p.variant || '', preorder: p.preorder || '', deposit: p.deposit || 0, image: p.image, priceCents: priceCents, priceSats: priceSats, quantity: qty, lineCents: priceCents * qty, lineSats: priceSats != null ? priceSats * qty : null, plan: plan, planLabel: plan ? String(l.planLabel || 'Subscription').slice(0, 80) : '', amount: amount, amountLabel: amount !== null ? 'Your price: ' + amountText(amount, p.pwyw.unit) + ' each' : '' });
     });
     var total = lines.reduce(function (s, l) { return s + l.lineCents; }, 0);
     return { lines: lines, removed: removed, totalCents: total, totalSats: lines.length ? totalSats(lines) : null };
@@ -904,7 +905,7 @@ function safeUrl(u) {
       frag.querySelector('[data-line-name]').textContent = l.name;
       var vEl = frag.querySelector('[data-line-variant]');
       art.dataset.backorder = l.backorder;
-      if (vEl) { var vt = [l.variant].concat(l.extras, l.planLabel, l.amountLabel, l.preorder ? tr('Pre-order: {date}', { date: l.preorder }) : '', backorderLabel(l)).filter(Boolean).join(' · '); vEl.textContent = vt; vEl.hidden = !vt; }
+      if (vEl) { var vt = [l.variant].concat(l.extras, l.planLabel, l.amountLabel, l.preorder ? tr('Pre-order: {date}', { date: l.preorder }) : '', l.preorder && l.deposit ? tr('{percent}% deposit', { percent: l.deposit }) : '', backorderLabel(l)).filter(Boolean).join(' · '); vEl.textContent = vt; vEl.hidden = !vt; }
       if (l.problem) show(frag.querySelector('[data-line-error]'), extrasProblem(l.problem));
       art.dataset.plan = l.plan ? String(l.plan) : '';
       art.dataset.amount = l.amount !== null && l.amount !== undefined ? String(l.amount) : '';
@@ -985,7 +986,7 @@ function safeUrl(u) {
   function previewDiscount(lines, codes, extra) {
     var seq = ++previewSeq;
     var body = { lines: lines, codes: codes.length ? codes : undefined };
-    if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; if (extra.city) body.city = extra.city; if (extra.postalCode) body.postalCode = extra.postalCode; if (extra.tip) body.tip = extra.tip; if (extra.useCredit) body.useCredit = true; if (extra.giftCard) body.giftCard = extra.giftCard; if (extra.business) body.business = extra.business; }
+    if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; if (extra.city) body.city = extra.city; if (extra.postalCode) body.postalCode = extra.postalCode; if (extra.tip) body.tip = extra.tip; if (extra.useCredit) body.useCredit = true; if (extra.giftCard) body.giftCard = extra.giftCard; if (extra.business) body.business = extra.business; if (extra.payDeposit) body.payDeposit = true; }
     return fetch('/api/cms/discounts/preview', {
       method: 'POST',
       credentials: 'same-origin',
@@ -1350,6 +1351,22 @@ function safeUrl(u) {
       var cents = parseAmount(val('tip-custom'), 'fiat');
       return cents === null ? 'bad' : { cents: cents };
     }
+    // A pre-order paid in two (src/core/deposits.ts): what the server last said is due now; null when all of it is.
+    var depositCents = null;
+    function payInTwo() { var r = document.querySelector('#deposit-box input[name="paysplit"]:checked'); return !!r && r.value === 'deposit'; }
+    function showDeposit(r) {
+      var box = document.getElementById('deposit-box');
+      depositCents = r.deposit ? r.deposit.nowCents : null;
+      if (!box) return;
+      box.hidden = !r.deposit;
+      // In the store currency: the rest is a fixed amount in it, worked out in BTC when it is paid.
+      if (!r.deposit) return;
+      var ship = r.shippingCents !== null && r.shippingCents !== undefined;
+      document.getElementById('deposit-now').textContent = tr('Pay a deposit of {amount} now', { amount: fiatText(r.deposit.nowCents) });
+      document.getElementById('deposit-later').textContent = ship || digitalOnly ? tr('And {amount} when your pre-order is ready. We ship once that is paid.', { amount: fiatText(r.deposit.laterCents) }) : tr('And {amount} plus shipping when your pre-order is ready. We ship once that is paid.', { amount: fiatText(r.deposit.laterCents) });
+      document.getElementById('deposit-full').textContent = tr('Pay everything now, {amount}', { amount: fiatText(r.grandTotalCents) });
+    }
+    document.querySelectorAll('#deposit-box input').forEach(function (el) { el.addEventListener('change', function () { refreshTotals(); }); });
     /** Same checks as the server; returns { errors } or { payload }. */
     function build() {
       if (clean(val('website')) !== '') return { honeypot: true, errors: [] };
@@ -1392,6 +1409,8 @@ function safeUrl(u) {
       // A price from a carrier can change: the server takes the order only at the price shown here.
       var shown = lastShipping && (lastShipping.rates || []).find(function (x) { return x.id === rate; });
       if (shown && shown.live) payload.shippingCents = shown.priceCents;
+      // The deposit as this page showed it: the server refuses another one.
+      if (depositCents !== null && payInTwo()) payload.deposit = depositCents;
       if (checked('use-credit')) payload.useCredit = true;
       if (appliedGift) payload.giftCard = appliedGift;
       // The server checks the VAT number itself; "reverse" only says which total this page showed.
@@ -1477,6 +1496,7 @@ function safeUrl(u) {
         if (r.status === 400 && r.body.field === 'giftCard') { setGift(''); show(giftError, tr('This gift card code can’t be used.')); refreshTotals(); return; }
         if (r.status === 400 && r.body.field === 'balance') { show(formError, tr('Store credit and gift cards can’t pay for a gift card. Remove them to send this order.')); return; }
         if (r.status === 409 && r.body.error === 'balance_changed') { show(formError, tr('Your balance changed. Check the new total and send again.')); refreshTotals(); return; }
+        if (r.status === 409 && r.body.error === 'deposit_changed') { refreshTotals().then(function () { show(formError, tr('The deposit changed. Check what is due now and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'shipping_changed') { show(formError, tr('The delivery price changed. Check the new total and send again.')); refreshTotals(); return; }
         if (r.status === 409 && r.body.error === 'vat_changed') { sawReverse = false; refreshTotals().then(function () { show(formError, tr('VAT is charged on this order after all. Check the new total and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'price_changed') { show(formError, r.body.message || tr('The price of an item changed. Check your cart and send again.')); refreshTotals(); return; }
@@ -1553,7 +1573,7 @@ function safeUrl(u) {
       var tip = selectedTip();
       show(document.getElementById('tip-error'), tip === 'bad' ? 'Enter the tip as an amount, like 2.00.' : '');
       var sent = hasLiveRate() ? liveAddress() : { city: '', postalCode: '' };
-      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate(), city: sent.city, postalCode: sent.postalCode, tip: tip === 'bad' ? null : tip, useCredit: checked('use-credit'), giftCard: tryGift || appliedGift, business: checked('f-business') && clean(val('f-vat')) ? { vatId: clean(val('f-vat')) } : null }).then(function (r) {
+      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate(), city: sent.city, postalCode: sent.postalCode, tip: tip === 'bad' ? null : tip, useCredit: checked('use-credit'), payDeposit: payInTwo(), giftCard: tryGift || appliedGift, business: checked('f-business') && clean(val('f-vat')) ? { vatId: clean(val('f-vat')) } : null }).then(function (r) {
         if (!r) return;
         showBusiness(r);
         if (r.balanceError) show(formError, tr('Store credit and gift cards can’t pay for a gift card. Remove them to send this order.'));
@@ -1611,6 +1631,7 @@ function safeUrl(u) {
           }
         }
         fillPrice(document.getElementById('cart-total'), ship ? r.grandTotalCents : r.totalCents);
+        showDeposit(r);
         showFreeShipping(r);
       });
     };
@@ -1803,6 +1824,12 @@ function safeUrl(u) {
             var pn = document.createElement('span'); pn.textContent = tr('Tip');
             var pp = document.createElement('span'); pp.textContent = fiat(s.tipCents);
             pl.appendChild(pn); pl.appendChild(pp); list.appendChild(pl);
+          }
+          if (s.depositCents) {
+            var ql = document.createElement('li');
+            var qn = document.createElement('span'); qn.textContent = tr('Deposit, to pay now');
+            var qp = document.createElement('span'); qp.textContent = fiat(s.depositCents);
+            ql.appendChild(qn); ql.appendChild(qp); list.appendChild(ql);
           }
           if (s.tenderCents) {
             var cl = document.createElement('li');

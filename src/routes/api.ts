@@ -17,6 +17,7 @@ import { checkoutOpen } from '../lib/autoInvoice';
 import { cleanLines, completeCheckout, isCheckoutToken, saveCheckout } from '../lib/checkouts';
 import { clientIp, isEmail, now, str } from '../lib/util';
 import { INDEX_CHECK, PHONE_POLICY, type PhonePolicy } from '../core/store';
+import { depositCents, depositPcts } from '../core/deposits';
 import { cleanPicks, MAX_CART_BYTES, mergeLines, resolveLine, type Picks } from '../core/addons';
 import { parseCodes, pickDiscounts, claimIpSlot, placeOrder, subscriptionSavings } from '../core/placeOrder';
 import { chosenPrice, getProducts, splitKey, STOCK_KEY_RE } from '../core/catalog';
@@ -278,14 +279,17 @@ api.post('/discounts/preview', async (c) => {
   if (!buysGiftCard && body?.useCredit === true && creditOn(c.var.settings) && c.var.customer?.email_verified_at) {
     balances.push({ account: 'credit', cents: await creditBalance(c.env.DB, c.var.customer.id) });
   }
-  const parts = planTender(balances, grandTotalCents);
+  // A pre-order may be paid in two: what is due now, and what later. A balance pays towards what is due now.
+  const pcts = depositPcts(products, lines), deposit = pcts && !lineErrors.length ? depositCents(quoted.linePaid, pcts) : null;
+  const parts = planTender(balances, deposit !== null && body?.payDeposit === true ? deposit : grandTotalCents);
   const giftCents = parts.find((p) => p.account !== 'credit')?.cents ?? 0;
   const creditCents = parts.find((p) => p.account === 'credit')?.cents ?? 0;
   return c.json({
     shipping, shippingCents, digitalOnly,
     ...(buysGiftCard && (body?.useCredit === true || (typeof body?.giftCard === 'string' && body.giftCard.trim())) ? { balanceError: true } : {}),
     grandTotalCents,
-    ...(giftCents + creditCents > 0 ? { giftCents, creditCents, dueCents: grandTotalCents - giftCents - creditCents } : {}),
+    ...(giftCents + creditCents > 0 ? { giftCents, creditCents, dueCents: (deposit !== null && body?.payDeposit === true ? deposit : grandTotalCents) - giftCents - creditCents } : {}),
+    ...(deposit !== null ? { deposit: { nowCents: deposit, laterCents: grandTotalCents - deposit } } : {}),
     ...(giftError ? { giftError } : {}),
     subtotalCents: r.subtotalCents, discountCents: r.discountCents, totalCents: goodsTotalCents,
     tipCents, tipError: tipped.ok ? null : tipped.error, lineErrors,

@@ -7,6 +7,7 @@ import { policyLinks } from './core/content';
 import type { AppEnv, Env, OrderView } from './types';
 import { loadCustomer, loadFlash, sameOrigin } from './lib/auth';
 import { sendCampaignBatch } from './lib/newsletter';
+import { runBalances } from './lib/balances';
 import { refreshChanges } from './lib/orderEdits';
 import { retryAutoInvoices, releaseInvoicesPastGrace } from './lib/autoInvoice';
 import { fillBackorders } from './lib/backorders';
@@ -338,6 +339,9 @@ async function scheduled(ev: ScheduledController, env: Env) {
 
   // Invoices for the difference of a changed paid order (lib/orderEdits.ts), the same way.
   await refreshChanges(env, s).catch((e) => console.error('order changes', e instanceof Error ? e.name : 'Error'));
+
+  // The rest of pre-orders paid with a deposit (lib/balances.ts): missed webhooks and reminders.
+  await runBalances(env, s, t).catch((e) => console.error('balances', e instanceof Error ? e.name : 'Error'));
 
   // Checkout invoices that BTCPay refused, then stock whose expiry grace has elapsed.
   await retryAutoInvoices(env, s).catch((e) => console.error('invoice retry', e instanceof Error ? e.name : 'Error'));

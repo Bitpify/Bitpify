@@ -123,6 +123,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--ink);box-shadow:0 0 0
 .notice-ok{background:var(--ok-soft);border-color:#a7dfc0;color:#0a5634}
 .notice .toast-x:hover{background:rgba(0,0,0,.06)}
 .banner{box-shadow:none}
+@media (max-width:480px){.lines .line{flex-wrap:wrap}.lines .line>.flex-1{flex:1 1 180px}}
 .toast-pop{background:var(--ink);color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.2)}
 .confirm-box,.confirm-danger{background:var(--bad-soft);border-color:#efb3ad}
 .chip{background:var(--surface-2);border-color:var(--border-2)}

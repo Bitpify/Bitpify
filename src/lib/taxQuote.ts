@@ -27,6 +27,8 @@ export type QuotedTax = {
   tax: TaxJson | null;
   /** Why VAT is or is not charged to this business; the page words it (public/js/shop.js). Null: no number given. */
   business: { status: 'format' | VatDecision['why'] } | null;
+  /** What each line costs the buyer, VAT included (core/deposits.ts). */
+  linePaid: { slug: string; paidCents: number }[];
 };
 
 export async function quoteTax(
@@ -60,5 +62,6 @@ export async function quoteTax(
   return {
     rates: input.rates.map((x) => ({ ...x, priceCents: net(x.priceCents) })), shippingCents, reliefCents: vat.reliefCents, addedCents: vatOnTop(terms, vat),
     tax: taxJson({ ...vat, added: mode === 'exclusive', reverse: terms.reverse }), business,
+    linePaid: vat.lines,
   };
 }

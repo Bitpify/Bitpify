@@ -242,6 +242,13 @@ export interface OrderMeta {
 export type OrderView = SiteOrder & { [K in Exclude<keyof OrderMeta, 'order_id'>]: OrderMeta[K] | null } & {
   /** epoch ms of orders.created_at, for sorting/formatting */
   created_ms: number;
+  /** Paid in two (core/deposits.ts): what the first payment is for, and 1 until the rest is paid. Null, 0: paid at once. */
+  deposit_cents?: number | null;
+  balance_open?: number;
+  deposit_paid_at?: number | null;
+  balance_requested_at?: number | null;
+  balance_due_at?: number | null;
+  balance_paid_at?: number | null;
   /** Parcels shipped so far (order_shipments), for the "Partly shipped" badge. */
   parcels?: number;
   /** Comma-joined staff tags (order_tags). */
