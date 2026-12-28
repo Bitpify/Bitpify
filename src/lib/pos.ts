@@ -27,7 +27,6 @@ import { DEFAULT_COUNTRY } from '../core/store';
 import { formatRate, taxMode } from '../core/vat';
 import { orderTax, taxTermsFor, vatOnTop, type TaxLine, type TaxTerms } from '../core/orderTax';
 import { t as t9n } from '../i18n/index.ts';
-import { notifyOwner } from '../core/notify';
 import type { Env, OrderView, Settings } from '../types';
 import { btcpayReady, ensureInvoice, issueStaffInvoice } from './autoInvoice';
 import { getInvoice, getInvoicePaymentMethods, markInvoiceInvalid } from './btcpay';
@@ -37,7 +36,7 @@ import { addEvent, applyInvoice, bitcoinDue, canSendInvoice, closeOrder, fromOth
 import { eidx, orderSealKeys } from './pii';
 import { addonLines, lineTotal } from './addons';
 import { counterCredit, returnOfSale, returnStatements, type Credit } from './posExchange';
-import { checkReplaced, emailReceipt, handOver, lateOnClosedSale, SALE_WINDOW_MS } from './posPaid';
+import { checkReplaced, handOver, lateOnClosedSale, SALE_WINDOW_MS } from './posPaid';
 import { orderLang } from './mail';
 import { qrSvg } from './qr';
 import { fromTzInput, money, toTzInput } from './util';
@@ -258,12 +257,6 @@ export async function chargeSale(env: Env, s: Settings, sale: Sale, by: Seller, 
     await addEvent(db, id, 'system', `Exchange for items of order ${credit.order.id}. Exchange credit ${money(credit.discountCents)}, to pay ${money(quote.dueCents)}.`, by.name);
   }
   await emitWebhook(env, 'order.created', id);
-  if (free) {
-    const o = (await getOrder(db, id))!;
-    await emailReceipt(env, s, o, await getLines(db, id));
-    await notifyOwner(env, { title: `🔁 ${id} exchanged`, body: `At the counter, for items of order ${credit.order.id}. Nothing to pay.${credit.refundCents ? ` ${money(credit.refundCents)} left to refund.` : ''}` });
-    await emitWebhook(env, 'order.paid', id);
-  }
   return invoiceNow(env, s, id, by, fetchImpl);
 }
 

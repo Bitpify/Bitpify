@@ -28,7 +28,7 @@ import { initPii } from "../src/lib/pii.ts";
 import { cancelSale, chargeSale, listSales, loadSale, payView, quoteSale, retrySale, saleView, type Charged } from "../src/lib/pos.ts";
 import { runPos } from "../src/lib/posPaid.ts";
 import { lookupExchange, returnOfSale } from "../src/lib/posExchange.ts";
-import { listReturnRows } from "../src/lib/exchanges.ts";
+import { listReturnRows, receiveExchange } from "../src/lib/exchanges.ts";
 import { addLocation } from "../src/lib/locations.ts";
 import { vatRows } from "../src/lib/taxView.ts";
 import { PEOPLE } from "../src/lib/people.ts";
@@ -721,6 +721,32 @@ test("exchange: an even one needs no payment app and is done at once; a cheaper 
   // Sent again: the same exchange. All of it came back now.
   assert.equal((await chargeSale(env(), X, x, ANN) as Charged).order.id, cheap.order.id);
   assert.match((await lookupExchange(db, X, old.id, false) as any).error, /Nothing of this order/);
+});
+
+test("exchange: an even one that was interrupted is finished by the job, with its receipt and events, once", async () => {
+  await oneCount();
+  const old = await sold({ email: "kit@example.com" });
+  await db.prepare("INSERT INTO auto_rules (name, enabled, event, conditions, actions, created_at) VALUES ('Paid', 1, 'order.paid', '{}', '{}', 0)").run();
+  const queued = () => count("SELECT COUNT(*) AS n FROM rule_events");
+  sent = [];
+  const x = sale({ exchange: bring(old), expectCents: 0 });
+  const { order } = await chargeSale(env(), X, x, ANN) as Charged;
+  assert.deepEqual([order.status, buyerMail().length, await queued()], ["shipped", 1, 1]);
+  assert.equal(await receiveExchange(db, old.id, (await listReturnRows(db, old.id))[0].id, true), false, "received with the sale, never by hand");
+  // As it is when the Worker stops right after the sale was written.
+  const stop = async () => {
+    await db.prepare("UPDATE orders SET status = 'paid' WHERE id = ?1").bind(order.id).run();
+    await db.prepare("UPDATE order_returns SET received_at = NULL, restocked = 0 WHERE exchange_order_id = ?1").bind(order.id).run();
+    await db.prepare("DELETE FROM rule_events").run(); sent = [];
+  };
+  await stop();
+  assert.equal(await receiveExchange(db, old.id, (await listReturnRows(db, old.id))[0].id, true), false, "nor before it");
+  await runPos(env(), X, Date.now() + 120_000); await runPos(env(), X, Date.now() + 240_000);
+  assert.deepEqual([(await fresh(order.id)).status, buyerMail().length, await queued()], ["shipped", 1, 1]);
+  await stop();
+  await Promise.all([chargeSale(env(), X, x, ANN), chargeSale(env(), X, x, ANN)]);
+  assert.deepEqual([(await fresh(order.id)).status, buyerMail().length, await queued()], ["shipped", 1, 1], "or by a second tap");
+  await db.prepare("DELETE FROM auto_rules").run();
 });
 
 test("exchange: cancelled or run out, everything is as it was", async () => {

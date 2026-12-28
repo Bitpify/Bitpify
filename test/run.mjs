@@ -1893,7 +1893,7 @@ console.log('Rules');
   const a = await place(1), b = await place(2);
   for (const o of [a, b]) await admin.post(`/admin/orders/${o}/mark-paid`, {});
   ok((await cron()).status === 200, 'rules: the every-minute job runs');
-  for (let i = 0; i < 20 && !(/Rule Jar: 6 left/.test(mailed()) && mailed().includes('Pack it well')); i++) await sleep(500);
+  for (let i = 0; i < 20 && one('SELECT COUNT(*) n FROM rule_events').n; i++) await sleep(500);
   const log = mailed();
   ok(log.includes(`- ${b}: €`) && !log.includes(`- ${a}: €`) && log.includes('Pack it well') && /Rule Jar: 6 left/.test(log), 'rules: the large order and the low item are emailed', log.slice(-900));
   ok(sql(`SELECT tag FROM order_tags WHERE order_id = '${b}'`).length === 2 && !sql(`SELECT tag FROM order_tags WHERE order_id = '${a}'`).length, 'rules: only the one that fits is tagged');
