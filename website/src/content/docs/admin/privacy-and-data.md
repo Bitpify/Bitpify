@@ -28,6 +28,7 @@ An hourly job removes the buyer's details, including a company name and VAT numb
 | Situation | Erased |
 |---|---|
 | Delivered | 30 days after delivery |
+| On [payment terms](/sell/business-customers/#let-a-company-pay-later) and not paid | Kept until it is paid, then as for other orders |
 | Shipped, no delivery recorded | 60 days after shipping |
 | Closed unpaid: cancelled, expired or never invoiced | Address and phone about an hour later, name and email 30 days after that |
 | Invoice expired unpaid and left alone | The order closes after 7 days, then as above |

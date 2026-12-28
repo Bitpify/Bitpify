@@ -13,7 +13,7 @@ import { settingsKeyOf, visibleSettings } from '../../lib/settingsNav';
 
 export async function render(c: Context<AppEnv>, title: string, active: string, body: any) {
   const r = await c.env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM orders WHERE status = 'reserved' OR (status = 'paid' AND balance_open = 0)",
+    "SELECT COUNT(*) AS n FROM orders WHERE status = 'reserved' OR (status = 'paid' AND (balance_open = 0 OR terms_days IS NOT NULL))",
   ).first<{ n: number }>();
   const admin = c.var.admin!;
   return c.html(

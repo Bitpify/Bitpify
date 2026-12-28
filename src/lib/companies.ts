@@ -10,6 +10,7 @@
  * and its owner accepts it from their account. Managers see every order placed for the company, so the invitation says
  * so. Everything that names someone is sealed (migrations/0085).
  */
+import type { CompanyTerms } from '../core/terms';
 import type { Env, OrderView } from '../types';
 import { newId } from './crypto';
 import { eidx, openCustomer, openRow, sealRow, type AddressPii } from './pii';
@@ -17,8 +18,8 @@ import { ORDER_SELECT } from './orders';
 import { now } from './util';
 
 export type Role = 'buyer' | 'manager';
-export type CompanyPii = { name: string; vatId: string; phone: string; note: string };
-export type Company = CompanyPii & { id: string; /** Its products and prices (lib/catalogs.ts); null: as in the shop. */ catalogId: number | null; created_at: number; updated_at: number };
+export type CompanyPii = { name: string; vatId: string; phone: string; note: string; /** Where its invoices and payment reminders also go. */ billingEmail: string };
+export type Company = CompanyPii & CompanyTerms & { id: string; /** Its products and prices (lib/catalogs.ts); null: as in the shop. */ catalogId: number | null; created_at: number; updated_at: number };
 export type Membership = { company: Company; role: Role };
 export type Invite = { id: string; companyId: string; companyName: string; email: string; role: Role; created_at: number; expires_at: number };
 export type CompanyAddress = AddressPii & { id: string; label: string; is_default: number };
@@ -28,10 +29,16 @@ export const INVITE_DAYS = 30;
 export const MAX_PEOPLE = 100;
 export const MAX_COMPANY_ADDRESSES = 50;
 const DAY = 86_400_000;
-type Row = { id: string; pii: string; catalog_id: number | null; created_at: number; updated_at: number };
+type Row = { id: string; pii: string; catalog_id: number | null; terms_days: number | null; credit_limit_cents: number | null; terms_pause: number; created_at: number; updated_at: number };
 
 export const isRole = (v: unknown): v is Role => v === 'buyer' || v === 'manager';
-const openCompany = async (r: Row): Promise<Company> => ({ id: r.id, catalogId: r.catalog_id, created_at: r.created_at, updated_at: r.updated_at, ...(await openRow<CompanyPii>('companies', r.id, r.pii)) });
+const openCompany = async (r: Row): Promise<Company> => {
+  const pii = await openRow<CompanyPii>('companies', r.id, r.pii);
+  return {
+    id: r.id, catalogId: r.catalog_id, termsDays: r.terms_days, creditLimitCents: r.credit_limit_cents, termsPause: r.terms_pause === 1, created_at: r.created_at, updated_at: r.updated_at,
+    ...pii, billingEmail: pii.billingEmail ?? '',
+  };
+};
 
 export async function getCompany(db: D1Database, id: string): Promise<Company | null> {
   const r = await db.prepare('SELECT * FROM companies WHERE id = ?1').bind(id).first<Row>();
@@ -47,7 +54,11 @@ export async function saveCompany(db: D1Database, id: string | null, v: CompanyP
   return key;
 }
 
-/** Its people become ordinary customers again and keep their accounts; its orders stay. */
+/** Its payment terms (core/terms.ts). Null days: it pays at checkout. Orders already accepted keep their date. */
+export const saveCompanyTerms = (db: D1Database, id: string, t: CompanyTerms) =>
+  db.prepare('UPDATE companies SET terms_days = ?2, credit_limit_cents = ?3, terms_pause = ?4, updated_at = ?5 WHERE id = ?1').bind(id, t.termsDays, t.creditLimitCents, t.termsPause ? 1 : 0, now()).run();
+
+/** Its people become ordinary customers again and keep their accounts; its orders stay. Not while it owes something: the page checks. */
 export const deleteCompany = (db: D1Database, id: string) => db.batch([
   db.prepare('UPDATE orders SET company_id = NULL WHERE company_id = ?1').bind(id),
   db.prepare('DELETE FROM companies WHERE id = ?1').bind(id),
@@ -188,6 +199,10 @@ export const deleteCompanyAddress = (db: D1Database, companyId: string, id: stri
 /** Newest first, one more than asked so the caller knows about a next page. Buyer details still sealed. */
 export const companyOrders = async (db: D1Database, companyId: string, limit: number, offset = 0): Promise<OrderView[]> =>
   (await db.prepare(`${ORDER_SELECT} WHERE o.company_id = ?1 ORDER BY o.created_at DESC LIMIT ?2 OFFSET ?3`).bind(companyId, limit, offset).all<OrderView>()).results ?? [];
+
+/** Its orders on payment terms that are not paid, the oldest due date first. Buyer details still sealed. */
+export const companyOwes = async (db: D1Database, companyId: string, limit = 50): Promise<OrderView[]> =>
+  (await db.prepare(`${ORDER_SELECT} WHERE o.company_id = ?1 AND o.terms_days IS NOT NULL AND o.balance_open = 1 AND o.status IN ('paid', 'shipped') ORDER BY ob.due_at LIMIT ?2`).bind(companyId, limit).all<OrderView>()).results ?? [];
 
 /** Expired invitations hold an email nobody answered: gone after their last day (lib/retention.ts). */
 export const pruneInvites = async (env: Env, t: number): Promise<number> =>

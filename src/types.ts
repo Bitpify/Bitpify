@@ -247,10 +247,16 @@ export type OrderView = SiteOrder & { [K in Exclude<keyof OrderMeta, 'order_id'>
   /** Paid in two (core/deposits.ts): what the first payment is for, and 1 until the rest is paid. Null, 0: paid at once. */
   deposit_cents?: number | null;
   balance_open?: number;
+  /** On payment terms (core/terms.ts): the days it has, what staff took off the amount owed, and the buyer's own reference. */
+  terms_days?: number | null;
+  owed_less_cents?: number;
+  po_number?: string | null;
   deposit_paid_at?: number | null;
   balance_requested_at?: number | null;
   balance_due_at?: number | null;
   balance_paid_at?: number | null;
+  /** The invoice that paid the rest, or an order on payment terms. */
+  balance_invoice_id?: string | null;
   /** Parcels shipped so far (order_shipments), for the "Partly shipped" badge. */
   parcels?: number;
   /** Comma-joined staff tags (order_tags). */

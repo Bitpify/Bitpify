@@ -155,7 +155,9 @@ async function claimInvoice(db: D1Database, orderId: string, token: string, nowM
     : await db.prepare(
       `UPDATE cms_order_meta SET invoice_claim = ?1, invoice_claim_at = ?2, updated_at = ?2
        WHERE order_id = ?3 AND (btcpay_invoice_id IS NULL OR btcpay_invoice_id = '')
-         AND (invoice_claim IS NULL OR invoice_claim_at IS NULL OR invoice_claim_at < ?4)`,
+         AND (invoice_claim IS NULL OR invoice_claim_at IS NULL OR invoice_claim_at < ?4)
+         -- Accepted on payment terms meanwhile (lib/terms.ts): it is paid with an invoice of lib/balances.ts.
+         AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.id = ?3 AND o.balance_open = 1 AND o.terms_days IS NOT NULL)`,
     ).bind(token, nowMs, orderId, stale).run();
   if (changesOf(res) < 1) return false;
   const row = await db.prepare('SELECT invoice_claim FROM cms_order_meta WHERE order_id = ?').bind(orderId).first<{ invoice_claim: string | null }>();
@@ -285,7 +287,8 @@ async function attachInvoice(
   if (changesOf(res) < 1) return false;
   const iso = new Date(nowMs).toISOString();
   await env.DB.prepare(
-    "UPDATE orders SET status = 'awaiting_payment', invoice_sent_at = ?3, updated_at = ?1 WHERE id = ?2 AND status IN ('reserved','awaiting_payment')",
+    // An invoice to pay now takes the place of any payment terms asked for.
+    "UPDATE orders SET status = 'awaiting_payment', terms_days = NULL, invoice_sent_at = ?3, updated_at = ?1 WHERE id = ?2 AND status IN ('reserved','awaiting_payment')",
   ).bind(iso, o.id, held ? null : iso).run();
   await addEvent(
     env.DB, o.id, 'payment',

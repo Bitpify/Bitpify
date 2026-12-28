@@ -21,7 +21,8 @@ import { isNarrowed, priceValue, type Facets, type Filters } from '../core/filte
 import { LIMITS } from '../core/orderLimits';
 import { overpaymentThresholdLabel, paymentPolicy } from '../core/paymentPolicy';
 import { stockLabel } from '../core/stock';
-import { money } from '../lib/util';
+import { fmtDate, money } from '../lib/util';
+import { dueDate } from '../core/terms';
 import { OPTIONAL_ACK, PAY_INFO_PATH, PHONE_POLICY, REASSURANCE, STORE_NAME, TAGLINE } from '../core/store';
 import { LIVE_RETENTION } from '../core/retentionPolicy';
 import { centsToSats, formatBtc, isRateExpired, satsToInput, type BtcRate } from '../lib/btcRate';
@@ -597,10 +598,10 @@ const CheckoutLineTemplate: FC = () => (
   </template>
 );
 
-const Field: FC<{ id: string; label: string; name: string; type?: string; auto?: string; mode?: string; optional?: boolean }> = ({ id, label, name, type = 'text', auto, mode, optional }) => (
+const Field: FC<{ id: string; label: string; name: string; type?: string; auto?: string; mode?: string; optional?: boolean; maxlength?: number }> = ({ id, label, name, type = 'text', auto, mode, optional, maxlength }) => (
   <div class="field">
     <label for={id}>{label}{optional ? null : <span class="req" aria-hidden="true"> *</span>}</label>
-    <input id={id} name={name} type={type} autocomplete={auto} required={!optional} inputmode={mode as any} />
+    <input id={id} name={name} type={type} autocomplete={auto} required={!optional} maxlength={maxlength} inputmode={mode as any} />
     <p id={`${id}-error`} class="field-error" role="alert" hidden></p>
   </div>
 );
@@ -639,7 +640,7 @@ const TipBox: FC<{ t: TipSettings }> = ({ t: tips }) => (
   </fieldset>
 );
 
-export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paymentsReady?: boolean; saveCheckout?: boolean; reminder?: boolean; contact: string; policies?: { path: string; title: string }[]; countries?: { code: string; name: string }[] | null; tips?: TipSettings | null; credit?: number; giftCard?: boolean; business?: boolean; /** The company the signed-in buyer orders for (lib/companies.ts). */ company?: { name: string; vatId: string } | null }> = ({ siteKey, turnstileSkipped, paymentsReady = true, saveCheckout = false, reminder = false, contact, policies = [], countries = null, tips = null, credit = 0, giftCard = false, business = false, company = null }) => (
+export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paymentsReady?: boolean; saveCheckout?: boolean; reminder?: boolean; contact: string; policies?: { path: string; title: string }[]; countries?: { code: string; name: string }[] | null; tips?: TipSettings | null; credit?: number; giftCard?: boolean; business?: boolean; /** The company the signed-in buyer orders for (lib/companies.ts). */ company?: { name: string; vatId: string; /** The days it has to pay (core/terms.ts). */ termsDays: number | null } | null }> = ({ siteKey, turnstileSkipped, paymentsReady = true, saveCheckout = false, reminder = false, contact, policies = [], countries = null, tips = null, credit = 0, giftCard = false, business = false, company = null }) => (
   <section class="section" data-page="checkout" data-turnstile={siteKey ? 'on' : turnstileSkipped ? 'skip' : 'off'} data-payments={paymentsReady ? 'on' : 'off'} data-abandoned={saveCheckout ? 'on' : 'off'} data-phone={PHONE_POLICY}>
     <header class="sf-head">
       <p class="kicker">{STORE_NAME}</p>
@@ -706,6 +707,17 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
             <label class="po-opt"><input type="radio" name="paysplit" value="deposit" checked /><span><b id="deposit-now"></b><br /><span class="muted" id="deposit-later"></span></span></label>
             <label class="po-opt"><input type="radio" name="paysplit" value="full" /><span id="deposit-full"></span></label>
           </fieldset>
+          {/* A company with payment terms (core/terms.ts); shop.js shows it, or says why this order is paid now. */}
+          {company?.termsDays ? (
+            <fieldset class="field pay-split" id="terms-box" hidden>
+              <legend>{t('When to pay')}</legend>
+              <div id="terms-options" class="pay-split" style="margin:0">
+                <label class="po-opt"><input type="radio" name="payterms" value="later" checked /><span><b>{t('Pay by {date}', { date: fmtDate(dueDate(Date.now(), company.termsDays), false) })}</b><br /><span class="muted">{t('Your company has {days} days to pay. Your order ships first, and you pay it in Bitcoin from your order page.', { days: company.termsDays })}</span></span></label>
+                <label class="po-opt"><input type="radio" name="payterms" value="now" /><span>{t('Pay now')}</span></label>
+              </div>
+              <p class="hint m-0" id="terms-note" role="status" hidden></p>
+            </fieldset>
+          ) : null}
         </div>
       </section>
       <form id="order-form" class="card" novalidate>
@@ -756,6 +768,7 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
             {PHONE_POLICY !== 'off' ? <Field id="f-phone" label={PHONE_POLICY === 'optional' ? 'Phone (optional)' : 'Phone'} name="phone" type="tel" auto="tel" optional={PHONE_POLICY === 'optional'} /> : null}
           </div>
           <p class="hint" id="digital-note" hidden>{t('Everything in your cart is a download, so there is nothing to ship. Your download links arrive by email once the payment confirms.')}</p>
+          {company ? <Field id="f-po" label={t('Your order number (optional)')} name="poNumber" auto="off" optional maxlength={40} /> : null}
           <div class="field">
             <label for="f-note">{t('Note (optional)')}</label>
             <textarea id="f-note" name="note" rows={3} maxlength={1000}></textarea>

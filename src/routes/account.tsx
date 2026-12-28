@@ -46,7 +46,7 @@ import { SubBadge } from '../views/subscriptions';
 import { contentLang, contentShowsMachine, t, tj } from '../i18n/index.ts';
 import { orderDiscounts } from '../core/discounts';
 import { payBalance, refreshBalance } from '../lib/balances';
-import { awaitsBalance, balanceCents } from '../core/deposits';
+import { balanceCents, onTerms, owes } from '../core/deposits';
 import { resolvePicks, type Picks } from '../core/addons';
 import { againAddons } from '../lib/addons';
 import { splitKey } from '../core/catalog';
@@ -713,7 +713,7 @@ acc.post('/account/orders/:id/return', requireCustomer, async (c) => {
 async function orderChange(c: Context<AppEnv>, orderId: string) {
   await refreshChange(c.env, c.var.settings, orderId);
   const o = await getOrder(c.env.DB, orderId);
-  if (!o || !awaitsBalance(o)) return { change: await changeView(c.env.DB, orderId), payRest: null };
+  if (!o || !owes(o)) return { change: await changeView(c.env.DB, orderId), payRest: null };
   await refreshBalance(c.env, c.var.settings, orderId);
   // The order page's own signed address (lib/orders.ts orderLink), so it works for guests and accounts alike.
   return { change: null, payRest: `/account/order/${orderId}/pay-rest?t=${await orderToken(c.env, orderId)}` };
@@ -772,7 +772,8 @@ acc.post('/account/order/:id/pay-rest', async (c) => {
     // redirect to the payment app counts as the form's.
     c.header('refresh', `0; url=${r.url}`);
     c.header('referrer-policy', 'no-referrer');
-    return page(c, t('Pay the rest'), <div class="page-narrow card empty"><a class="btn btn-primary btn-lg" href={r.url} rel="noreferrer">{t('Continue to the payment page')}</a></div>, { heading: t('Pay the rest'), intro: t('Order {id}', { id }) });
+    const title = onTerms(o) ? t('Pay order {id}', { id }) : t('Pay the rest');
+    return page(c, title, <div class="page-narrow card empty"><a class="btn btn-primary btn-lg" href={r.url} rel="noreferrer">{t('Continue to the payment page')}</a></div>, { heading: title, intro: onTerms(o) ? undefined : t('Order {id}', { id }) });
   }
   const said = {
     nothing: ['ok', t('Nothing is left to pay on this order.')], processing: ['ok', t('We’ve seen your payment. It counts once the Bitcoin network confirms it.')],
@@ -1194,7 +1195,7 @@ acc.post('/account/data', requireCustomer, async (c) => {
       next_renewal: x.next_at ? new Date(x.next_at).toISOString() : null, orders_made: x.cycles + 1, deliver_to: await openSubPii(x),
     }))),
     orders: await Promise.all(orders.map(async (o) => ({
-      id: o.id, placed: o.created_at, status: o.status, currency: o.currency, ...(o.tender_cents ? { paid_from_balance_cents: o.tender_cents } : {}), ...(o.deposit_cents != null ? { deposit_cents: o.deposit_cents, still_to_pay_cents: balanceCents(o) } : {}), total_cents: o.total_cents, subtotal_cents: o.subtotal_cents, discount_cents: o.discount_cents, discounts: orderDiscounts(o), tip_cents: o.tip_cents, ...(o.vat_relief_cents ? { vat_taken_off_cents: o.vat_relief_cents } : {}),
+      id: o.id, placed: o.created_at, status: o.status, currency: o.currency, ...(o.tender_cents ? { paid_from_balance_cents: o.tender_cents } : {}), ...(o.deposit_cents != null ? { deposit_cents: o.deposit_cents, still_to_pay_cents: balanceCents(o) } : {}), ...(o.terms_days != null ? { payment_terms_days: o.terms_days, payment_due: o.balance_due_at ? new Date(o.balance_due_at).toISOString() : null, still_to_pay_cents: balanceCents(o) } : {}), ...(o.po_number ? { reference: o.po_number } : {}), total_cents: o.total_cents, subtotal_cents: o.subtotal_cents, discount_cents: o.discount_cents, discounts: orderDiscounts(o), tip_cents: o.tip_cents, ...(o.vat_relief_cents ? { vat_taken_off_cents: o.vat_relief_cents } : {}),
       shipping_to: o.pii_erased_at ? null : { name: o.buyer_name, address: o.buyer_address, city: o.buyer_city, postal_code: o.buyer_postal_code, country: o.buyer_country, phone: o.buyer_phone },
       ...(o.buyer_company || o.buyer_vat_id ? { company: o.buyer_company, vat_number: o.buyer_vat_id } : {}),
       note: o.pii_erased_at ? null : o.buyer_note,

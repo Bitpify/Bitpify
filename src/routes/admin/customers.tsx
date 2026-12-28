@@ -368,7 +368,7 @@ r.get('/view', async (c) => {
   const member = cu ? await membershipOf(db, cu.id) : null;
   const balance = cu ? await creditBalance(db, cu.id) : 0;
   const history = cu ? await entriesOf(db, creditAccount(cu.id), 20) : [];
-  const paid = os.filter((o) => (o.status === 'paid' && !o.balance_open) || o.status === 'shipped');
+  const paid = os.filter((o) => (o.status === 'paid' || o.status === 'shipped') && !o.balance_open);
   const spent = paid.reduce((a, o) => a + o.total_cents + (o.shipping_cents ?? 0), 0);
   const name = (cu && `${cu.first_name} ${cu.last_name}`.trim()) || os[0]?.buyer_name || email;
   const enc = k;

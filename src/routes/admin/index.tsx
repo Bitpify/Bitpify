@@ -67,6 +67,7 @@ import orderTools from './orderTools';
 import exchangesAdmin from './exchanges';
 import orderChangeAdmin from './orderChange';
 import balanceAdmin from './balance';
+import termsAdmin from './terms';
 import { blogAdmin, contentApi, pagesAdmin, policiesAdmin } from './content';
 import { bulkTranslateRoutes, translateRoutes } from './translations';
 import customers from './customers';
@@ -585,7 +586,8 @@ admin.get('/', async (c) => {
   const [counts, recent] = await db.batch<any>([
     db.prepare(`SELECT
         SUM(o.status = 'reserved') AS requests,
-        SUM(o.status = 'paid' AND o.balance_open = 0) AS to_ship,
+        SUM(o.status = 'paid' AND (o.balance_open = 0 OR o.terms_days IS NOT NULL)) AS to_ship,
+        (SELECT COUNT(*) FROM order_balances b JOIN orders x ON x.id = b.order_id WHERE x.terms_days IS NOT NULL AND x.balance_open = 1 AND x.status IN ('paid', 'shipped') AND b.due_at < CAST(strftime('%s', 'now') AS INTEGER) * 1000) AS overdue,
         SUM(o.status = 'awaiting_payment' AND COALESCE(m.flag,'') = '') AS unpaid,
         SUM(o.status = 'awaiting_payment' AND m.flag = 'processing') AS confirming,
         SUM(m.flag = 'needs_attention' OR (m.flag = 'invoice_expired' AND o.status = 'awaiting_payment')) AS attention,
@@ -622,6 +624,7 @@ admin.get('/', async (c) => {
     [seeOrders, '/admin/orders?tab=invoiced', k.unpaid ?? 0, 'invoices awaiting payment', 'clock'],
     [seeOrders, '/admin/orders?tab=invoiced', k.confirming ?? 0, 'payments confirming on-chain', 'bitcoin'],
     [seeOrders, '/admin/orders/issues', seeOrders ? await countOpenIssues(db) : 0, 'payment issues to resolve', 'alert'],
+    [seeOrders, '/admin/orders?tab=overdue', k.overdue ?? 0, 'payments overdue', 'clock'],
     [seeOrders, '/admin/orders?tab=attention', k.attention ?? 0, 'orders need attention', 'alert'],
     [seeOrders, '/admin/orders?tab=shipped', k.no_tracking ?? 0, 'shipped without tracking', 'truck'],
     [seeOrders, '/admin/orders?tab=shipped', k.returns ?? 0, 'return requests', 'back'],
@@ -760,6 +763,7 @@ admin.route('/orders', labelsAdmin);
 admin.route('/orders', exchangesAdmin);
 admin.route('/orders', orderChangeAdmin);
 admin.route('/orders', balanceAdmin);
+admin.route('/orders', termsAdmin);
 admin.route('/orders', orderTools);
 admin.route('/orders', orders);
 admin.route('/subscriptions', subscriptionsAdmin);

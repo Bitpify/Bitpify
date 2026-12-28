@@ -1346,7 +1346,7 @@ function safeUrl(u) {
       if (note) note.hidden = !digitalOnly;
       if (digitalOnly) SHIP_FIELDS.forEach(function (f) { var id = idFor[f]; if (id) setError(id, ''); });
     }
-    var idFor = { 'buyer.note': 'f-note', 'business.vatId': 'f-vat', 'acks.payInvoicedAmount': 'f-ack-pay', 'acks.readPayPage': 'f-ack-read', turnstileToken: 'turnstile' };
+    var idFor = { 'buyer.note': 'f-note', poNumber: 'f-po', 'business.vatId': 'f-vat', 'acks.payInvoicedAmount': 'f-ack-pay', 'acks.readPayPage': 'f-ack-read', turnstileToken: 'turnstile' };
     fields.forEach(function (f) { idFor[f[0]] = f[1]; });
 
     var clean = function (v) { return String(v || '').replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim(); };
@@ -1390,6 +1390,22 @@ function safeUrl(u) {
       var cents = parseAmount(val('tip-custom'), 'fiat');
       return cents === null ? 'bad' : { cents: cents };
     }
+    // A company with payment terms (src/core/terms.ts): the days the server offers for this order; null when it is paid now.
+    var laterDays = null;
+    function payLater() { var r = document.querySelector('#terms-box input[name="payterms"]:checked'); return laterDays !== null && !!r && r.value === 'later'; }
+    function showTerms(r) {
+      var box = document.getElementById('terms-box');
+      if (!box) return;
+      laterDays = r.terms && r.terms.ok ? r.terms.days : null;
+      box.hidden = !r.terms;
+      document.getElementById('terms-options').hidden = laterDays === null;
+      show(document.getElementById('terms-note'), !r.terms || r.terms.ok ? '' : r.terms.why === 'late' ? tr('A payment of your company is overdue, so this order is paid now.')
+        : r.terms.why === 'limit' ? tr('Your company can owe {amount} more, and this order is above that, so it is paid now.', { amount: fiatText(r.terms.leftCents) })
+        : tr('Something in this order is delivered on payment, so it is paid now.'));
+      // A balance pays now or not at all.
+      ['credit-box', 'gift-box'].forEach(function (id) { var el = document.getElementById(id); if (el) el.hidden = payLater(); });
+    }
+    document.querySelectorAll('#terms-box input').forEach(function (el) { el.addEventListener('change', function () { refreshTotals(); }); });
     // A pre-order paid in two (src/core/deposits.ts): what the server last said is due now; null when all of it is.
     var depositCents = null;
     function payInTwo() { var r = document.querySelector('#deposit-box input[name="paysplit"]:checked'); return !!r && r.value === 'deposit'; }
@@ -1397,7 +1413,7 @@ function safeUrl(u) {
       var box = document.getElementById('deposit-box');
       depositCents = r.deposit ? r.deposit.nowCents : null;
       if (!box) return;
-      box.hidden = !r.deposit;
+      box.hidden = !r.deposit || payLater();
       // In the store currency: the rest is a fixed amount in it, worked out in BTC when it is paid.
       if (!r.deposit) return;
       var ship = r.shippingCents !== null && r.shippingCents !== undefined;
@@ -1453,9 +1469,13 @@ function safeUrl(u) {
       var shown = lastShipping && (lastShipping.rates || []).find(function (x) { return x.id === rate; });
       if (shown && shown.live) payload.shippingCents = shown.priceCents;
       // The deposit as this page showed it: the server refuses another one.
-      if (depositCents !== null && payInTwo()) payload.deposit = depositCents;
-      if (checked('use-credit')) payload.useCredit = true;
-      if (appliedGift) payload.giftCard = appliedGift;
+      if (payLater()) payload.payLater = laterDays;
+      else {
+        if (depositCents !== null && payInTwo()) payload.deposit = depositCents;
+        if (checked('use-credit')) payload.useCredit = true;
+        if (appliedGift) payload.giftCard = appliedGift;
+      }
+      if (clean(val('f-po'))) payload.poNumber = clean(val('f-po'));
       // The server checks the VAT number itself; "reverse" only says which total this page showed.
       // Ordering for a company: the server puts its own name and VAT number on the order.
       if (companyNote) payload.business = { company: companyNote.dataset.company, reverse: sawReverse };
@@ -1547,6 +1567,7 @@ function safeUrl(u) {
         if (r.status === 400 && r.body.field === 'balance') { show(formError, tr('Store credit and gift cards can’t pay for a gift card. Remove them to send this order.')); return; }
         if (r.status === 409 && r.body.error === 'balance_changed') { show(formError, tr('Your balance changed. Check the new total and send again.')); refreshTotals(); return; }
         if (r.status === 409 && r.body.error === 'deposit_changed') { refreshTotals().then(function () { show(formError, tr('The deposit changed. Check what is due now and send again.')); }); return; }
+        if (r.status === 409 && r.body.error === 'terms_changed') { refreshTotals().then(function () { show(formError, tr('This order can’t be paid later any more. Check when it is due and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'shipping_changed') { show(formError, tr('The delivery price changed. Check the new total and send again.')); refreshTotals(); return; }
         if (r.status === 409 && r.body.error === 'vat_changed') { sawReverse = false; refreshTotals().then(function () { show(formError, tr('VAT is charged on this order after all. Check the new total and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'price_changed') { show(formError, r.body.message || tr('The price of an item changed. Check your cart and send again.')); refreshTotals(); return; }
@@ -1625,7 +1646,7 @@ function safeUrl(u) {
       var tip = selectedTip();
       show(document.getElementById('tip-error'), tip === 'bad' ? 'Enter the tip as an amount, like 2.00.' : '');
       var sent = hasLiveRate() ? liveAddress() : { city: '', postalCode: '' };
-      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate(), city: sent.city, postalCode: sent.postalCode, tip: tip === 'bad' ? null : tip, useCredit: checked('use-credit'), payDeposit: payInTwo(), giftCard: tryGift || appliedGift, business: checked('f-business') && clean(val('f-vat')) ? { vatId: clean(val('f-vat')) } : null }).then(function (r) {
+      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate(), city: sent.city, postalCode: sent.postalCode, tip: tip === 'bad' ? null : tip, useCredit: checked('use-credit') && !payLater(), payDeposit: payInTwo() && !payLater(), giftCard: payLater() ? '' : tryGift || appliedGift, business: checked('f-business') && clean(val('f-vat')) ? { vatId: clean(val('f-vat')) } : null }).then(function (r) {
         if (!r) return;
         showBusiness(r);
         if (r.balanceError) show(formError, tr('Store credit and gift cards can’t pay for a gift card. Remove them to send this order.'));
@@ -1684,7 +1705,7 @@ function safeUrl(u) {
           }
         }
         fillPrice(document.getElementById('cart-total'), ship ? r.grandTotalCents : r.totalCents);
-        showDeposit(r);
+        showTerms(r); showDeposit(r);
         showFreeShipping(r);
       });
     };

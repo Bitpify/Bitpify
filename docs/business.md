@@ -35,3 +35,25 @@ A catalog (*Discounts → Catalogs*, the Discounts permission) says what the buy
 - **At the counter** catalogs don't apply, and a cashier can sell a product that is for companies only, at its normal price.
 - **How it works:** the view is set once per request, from the database, and the product loaders apply it. So the page, the cart and the order can't disagree. Signed-in pages are never cached.
 - **Limits:** 100 catalogs; prices are set in the admin, not by CSV or API. A catalog a company uses can't be deleted.
+
+## Payment terms
+
+A company can get a number of days to pay (*Customers → Companies*, *Payment terms*; only the owner sets them). Its orders then ship before they are paid. Code: `src/core/terms.ts`, `src/lib/terms.ts`, `src/routes/admin/terms.tsx`; the payment itself is `src/lib/balances.ts`, shared with [pre-order deposits](selling.md#pre-order-deposits). Migration `0087`.
+
+- **At checkout** its buyers choose: pay by the due date, or pay now. They can add their own order number, which is on the order, its emails and the printed invoice. The order number is asked of every company, also one that pays at once.
+- **Accepted:** at once in a shop that sends invoices by itself. In a shop that approves each order by hand, it waits as an order request, and staff accept it, change the days, or send an invoice to pay now.
+- **Staff** can put any order request of a company on payment terms, also when the company has none, and above its limit. The page says what the company owes.
+- **The amount** is fixed in your currency when the order is accepted. Its BTC amount is worked out when the buyer opens the invoice, from the order page. There is no automatic payment.
+- **Shipping:** the order ships like a paid one: tracking, labels, pickup. It has the badge *Payment due*, later *Overdue*, and two tabs under *Orders*.
+- **Due** means until the end of that day in the shop's time zone.
+- **Emails** go to the buyer and to the company's *Email for invoices*, if it has one: when the order is accepted, three days before the date, once it has passed, and a week and a month after it. You are told when it is overdue. Nothing is cancelled by itself, and no interest is added.
+- **The limit** (*May owe at most*) counts every order that is accepted and unpaid, and the ones still waiting for you. An order above it is paid at checkout. It is checked again in the transaction that writes the order, so two checkouts at once can't pass it together.
+- **While an order is overdue,** new ones are paid at checkout, unless you untick that.
+- **Taking something off:** for goods that came back before they were paid, or a price agreed afterwards. An open invoice is voided first, and the buyer is asked for the new amount. In the reports it is a refund, on the day the order is paid.
+- **Refunds, exchanges:** possible once it is paid. The items of an order on terms can't be changed; take something off, or cancel it before it ships and make a new one.
+- **Sales, reports and the VAT report** count the order on the day it is paid. The VAT report lists the orders accepted in the period and not paid in it apart, with their VAT: in many countries that VAT is due when you deliver or invoice, not when you are paid. Ask your accountant.
+- **Not for** downloads, gift cards and subscriptions, which are delivered on payment, nor together with store credit, a gift card or a pre-order deposit. An order with one of these is paid at checkout.
+- **Buyer details** are kept until the order is paid, then for the usual time.
+- **The company's managers** see what is to pay on *Company* in their account. Each order is paid on its own.
+- **A company that owes something** can't be deleted. New terms apply to new orders.
+- **Programs:** an accepted order has the status `paid`, meaning cleared to ship, with `terms_days`, `due_at` and `balance_due_cents`. The webhook `order.on_terms` is sent then, and `order.paid` when the money is there. Your own checkout sends `payLater` (the days from `terms` in the answer of `POST /api/cms/discounts/preview`) and `poNumber`; `409 terms_changed` means the order can't be paid later any more.

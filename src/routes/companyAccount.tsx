@@ -6,12 +6,14 @@ import { Hono, type Context } from 'hono';
 import type { Address, AppEnv } from '../types';
 import { flash, recordFailure, requireCustomer, tooManyAttempts } from '../lib/auth';
 import {
-  acceptInvite, addressesOf, cancelInvite, companyOrders, declineInvite, deleteCompanyAddress, inviteToCompany, invitesOf, isRole, membersOf, membershipOf,
+  acceptInvite, addressesOf, cancelInvite, companyOrders, companyOwes, declineInvite, deleteCompanyAddress, inviteToCompany, invitesOf, isRole, membersOf, membershipOf,
   removeMember, saveCompanyAddress, setRole, type Membership,
 } from '../lib/companies';
 import { companyInviteEmail, sendMail } from '../lib/mail';
 import { fmtDate, isEmail, money, publicUrl, str } from '../lib/util';
 import { invoiceTotal } from '../lib/orders';
+import { balanceCents } from '../core/deposits';
+import { owedBy } from '../core/terms';
 import { openOrders } from '../lib/pii';
 import { PHONE_POLICY } from '../core/store';
 import { AddressBlock, FulBadge, PayBadge } from '../views/ui';
@@ -39,15 +41,39 @@ r.get(HOME, requireCustomer, async (c) => {
   if (!m) return c.redirect('/account', 303);
   const boss = m.role === 'manager';
   const pg = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1);
-  const [addresses, people, invites, orders] = await Promise.all([
+  const [addresses, people, invites, orders, due, owed] = await Promise.all([
     addressesOf(db, m.company.id), boss ? membersOf(db, m.company.id) : [], boss ? invitesOf(db, m.company.id) : [],
     boss ? companyOrders(db, m.company.id, PER_PAGE + 1, (pg - 1) * PER_PAGE).then(openOrders) : [],
+    boss ? companyOwes(db, m.company.id) : [], boss ? owedBy(db, m.company.id) : null,
   ]);
+  const { termsDays, creditLimitCents } = m.company;
   const editing = boss ? addresses.find((a) => a.id === c.req.query('edit')) : undefined, adding = boss && !!c.req.query('new');
   return page(c, t('Company'), (
     <AccountShell active="company" c={c}>
       <h1 style="margin-bottom:6px">{m.company.name}</h1>
-      <p class="muted" style="margin-bottom:14px">{m.company.vatId ? `${t('VAT number: {number}', { number: m.company.vatId })} · ` : ''}{t('While you are signed in, your orders are placed for this company and made out to it.')}</p>
+      <p class="muted" style="margin-bottom:14px">{m.company.vatId ? `${t('VAT number: {number}', { number: m.company.vatId })} · ` : ''}{t('While you are signed in, your orders are placed for this company and made out to it.')}{termsDays ? ` ${t('Your company has {days} days to pay.', { days: termsDays })}` : ''}</p>
+
+      {boss && owed && (termsDays || due.length) ? (
+        <div class="card card-flush" style="margin-bottom:16px" data-owed>
+          <div class="card-h" style="padding-bottom:12px"><h2>{t('To pay')}</h2><b>{money(owed.cents)}</b></div>
+          {due.length ? (
+            <table class="tbl">
+              <thead><tr><th>{t('Order')}</th><th>{t('Due')}</th><th>{t('Your reference')}</th><th class="num">{t('To pay')}</th></tr></thead>
+              <tbody>
+                {due.map((o) => (
+                  <tr>
+                    <td><a class="strong mono" href={`/account/orders/${o.id}`}>{o.id}</a></td>
+                    <td>{fmtDate(o.balance_due_at ?? 0, false)}<div><PayBadge o={o} /></div></td>
+                    <td>{o.po_number ?? <span class="subtle">—</span>}</td>
+                    <td class="num">{money(balanceCents(o))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : <p class="muted" style="padding:0 16px 16px;margin:0">{t('Nothing to pay right now.')}</p>}
+          {termsDays && creditLimitCents !== null ? <p class="hint" style="padding:12px 16px 14px;margin:0">{t('Your company can owe up to {amount} at once.', { amount: money(creditLimitCents) })}</p> : null}
+        </div>
+      ) : null}
 
       {boss ? (
         <div class="card card-flush" style="margin-bottom:16px">

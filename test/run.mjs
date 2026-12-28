@@ -1383,7 +1383,7 @@ console.log('Company accounts');
   ok(r.text.includes('4 Lagerweg') && r.text.includes('name="company_id"'), 'companies: a staff order starts from its address');
   await admin.post('/admin/orders/new', { company_id: id, 'qty_silver-bar-1oz': '1', name: 'Dock 4', email: 'eve@example.com', address: '4 Lagerweg', city: 'Hamburg', postal: '20095', country: 'Germany', next: 'request' });
   ok(one(`SELECT COUNT(*) n FROM orders WHERE company_id = '${id}'`).n === 3, 'companies: and counts as the company’s');
-  ok((await admin.get('/admin/orders/export.csv')).text.split('\n')[0].endsWith(',company_id'), 'companies: the orders CSV has the id');
+  ok((await admin.get('/admin/orders/export.csv')).text.split('\n')[0].endsWith(',company_id,terms_days,payment_due,po_number'), 'companies: the orders CSV has the id');
   // Leaving, and deleting the company.
   await boss.post('/account/company/leave', {});
   ok((await boss.get('/account/company')).status === 200, 'companies: the only manager can’t leave the others behind');
@@ -1457,6 +1457,103 @@ console.log('Catalogs');
   await admin.post(`${cat}/delete`, {});
   ok(one('SELECT COUNT(*) n FROM catalogs').n === 0 && one("SELECT COUNT(*) n FROM price_rules WHERE title = 'Trade volume'").n === 0, 'catalogs: deleted, with its price rule');
   sql(`UPDATE products SET status = 'archived' WHERE slug = '${TRADE}'`);
+}
+
+console.log('Payment terms');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const PW = 'company-long-password-1', BAR = 'silver-bar-1oz';
+  const pay = async (id, status = 'Settled') => { await mock(`/_set/${id}`, { status }); await mock(`/_webhook/${id}`, { type: 'InvoiceSettled' }); };
+  sql(`UPDATE stock SET qty = 500 WHERE slug = '${BAR}'`);
+  r = await admin.post('/admin/companies/new', { name: 'Later Example Ltd', billing_email: 'nope' });
+  ok(r.loc === '/admin/companies/new', 'terms: an address for invoices must be one');
+  const base = (await admin.post('/admin/companies/new', { name: 'Later Example Ltd', billing_email: 'accounts@example.com' })).loc, cid = base.split('/').pop();
+  const lea = new Browser();
+  await lea.post('/account/register', { email: 'lea@example.com', password: PW, first_name: 'Lea', last_name: 'Example' });
+  await lea.post('/account/verify', { t: new URL(lastLink('http://localhost:8787/account/verify\\?t=[\\w-]+')).searchParams.get('t'), password: PW });
+  await admin.post(`${base}/invite`, { email: 'lea@example.com', role: 'manager' });
+  await lea.post(`/account/invites/${(await lea.get('/account')).text.match(/\/account\/invites\/([\w-]+)/)[1]}`, { action: 'accept' });
+  r = await lea.get('/shop/checkout');
+  ok(!r.text.includes('id="terms-box"') && r.text.includes('id="f-po"'), 'terms: a company without terms pays at checkout, and can add its order number');
+  ok(!(await visitor.get('/shop/checkout')).text.includes('id="f-po"'), 'terms: other buyers are not asked for one');
+  for (const bad of [{ days: '0' }, { days: '400' }, { days: '30', limit: 'lots' }]) await admin.post(`${base}/terms`, bad);
+  ok(one(`SELECT terms_days d FROM companies WHERE id = '${cid}'`).d === null, 'terms: odd terms are refused');
+  await admin.post(`${base}/terms`, { days: '30', limit: '200', pause: '1' });
+  ok((await admin.get(base)).text.includes('Owes nothing now, of at most €200.00.'), 'terms: the company page says what it may owe');
+  ok((await lea.get('/shop/checkout')).text.includes('Your company has 30 days to pay.'), 'terms: checkout offers to pay later');
+
+  const ask = async (qty, over = {}) => JSON.parse((await lea.req('POST', '/api/cms/discounts/preview', { json: { lines: [{ slug: BAR, qty }], country: 'Germany', ...over }, origin: W })).text);
+  const one1 = await ask(1);
+  ok(one1.terms?.ok && one1.terms.days === 30, 'terms: the server says this order may be paid later', JSON.stringify(one1.terms));
+  ok((await ask(9)).terms.why === 'limit', 'terms: and that a larger one may not');
+  const place = (qty, over = {}) => lea.req('POST', '/api/cms/orders', { json: { ...shopOrder(), lines: [{ slug: BAR, qty }], buyer: { ...shopOrder().buyer, name: 'Lea', email: 'lea@example.com' }, payLater: 30, ...over }, origin: W });
+  r = await place(9);
+  ok(r.status === 409 && JSON.parse(r.text).error === 'terms_changed', 'terms: above the limit it is refused', r.text);
+  ok((await visitor.req('POST', '/api/cms/orders', { json: { ...shopOrder(), lines: [{ slug: BAR, qty: 1 }], payLater: 30 }, origin: W })).status === 409, 'terms: nobody else can pay later');
+  r = await place(1, { poNumber: 'PO-2026-17' });
+  const id = JSON.parse(r.text).orderId, row = () => one(`SELECT o.status, o.balance_open, o.terms_days, o.owed_less_cents less, m.paid_at, m.invoice_total_cents paid, m.btcpay_invoice_id inv FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id WHERE o.id = '${id}'`);
+  ok(r.status === 201 && JSON.parse(r.text).checkoutUrl?.includes(`/account/order/${id}?t=`), 'terms: ordered, and on to the order page', r.text);
+  ok(row().status === 'paid' && row().balance_open === 1 && row().terms_days === 30 && !row().paid_at && !row().inv, 'terms: accepted, not a sale yet, and no invoice made', JSON.stringify(row()));
+  const mails = () => sql(`SELECT message FROM cms_order_events WHERE order_id = '${id}' AND kind = 'email'`).map((e) => e.message);
+  ok(mails().some((m) => m === 'Order accepted emailed to the buyer') && mails().some((m) => m === 'Order accepted emailed to the company’s address for invoices'), 'terms: the buyer and the address for invoices are told', mails().join(' | '));
+
+  const guest = guestLinkFor(id), t = guest.split('?t=')[1], total = one(`SELECT total_cents + shipping_cents n FROM orders o JOIN cms_order_meta m ON m.order_id = o.id WHERE o.id = '${id}'`).n;
+  r = await lea.get(`/account/orders/${id}`);
+  ok(r.text.includes('data-later') && r.text.includes('Pay now') && r.text.includes('PO-2026-17'), 'terms: the order page says when it is due');
+  r = await lea.get('/account/company');
+  ok(r.text.includes('data-owed') && r.text.includes(id) && r.text.includes('PO-2026-17'), 'terms: the company page lists what is to pay');
+  r = await admin.get(`/admin/orders/${id}`);
+  ok(r.text.includes('data-terms') && r.text.includes('Payment due') && r.text.includes(`action="/admin/orders/${id}/ship"`) && !r.text.includes('until the rest'), 'terms: staff can ship it');
+  ok((await admin.get('/admin/orders?tab=terms')).text.includes(id) && (await admin.get('/admin/orders?tab=to_ship')).text.includes(id) && !(await admin.get('/admin/orders?tab=balance')).text.includes(id) && !(await admin.get('/admin/orders?tab=overdue')).text.includes(id), 'terms: listed as due and to ship');
+  ok((await admin.get('/admin/orders?q=po-2026-17')).text.includes(id), 'terms: found by the buyer’s order number');
+  r = await admin.get(`/admin/orders/print?doc=invoice&ids=${id}`);
+  ok(r.text.includes('Your reference: <b>PO-2026-17') && r.text.includes('To pay by') && r.text.includes('Not paid yet'), 'terms: the printed invoice says when it is due');
+  ok((await ask(2)).terms.ok === false && (await ask(2)).terms.leftCents === 20000 - total, 'terms: what it owes counts towards the limit', JSON.stringify((await ask(2)).terms));
+  await admin.post(`/admin/orders/${id}/ship`, { carrier: 'other', tracking: 'LATER1' });
+  ok(row().status === 'shipped' && row().balance_open === 1, 'terms: shipped before it is paid', JSON.stringify(row()));
+  await admin.post(`${base}/delete`, {});
+  ok(one(`SELECT COUNT(*) n FROM companies WHERE id = '${cid}'`).n === 1, 'terms: a company that owes something can’t be deleted');
+
+  sql(`UPDATE order_balances SET due_at = ${Date.now() - 3600_000} WHERE order_id = '${id}'`);
+  for (let i = 0; i < 5 && one(`SELECT reminded n FROM order_balances WHERE order_id = '${id}'`).n < 2; i++) { await fetch(`${W}/__scheduled?cron=*+*+*+*+*`); await sleep(1500); }
+  ok(mails().filter((m) => m.startsWith('Overdue notice emailed')).length === 2, 'terms: overdue, both are told once', mails().join(' | '));
+  ok((await admin.get('/admin/orders?tab=overdue')).text.includes(id) && (await admin.get('/admin')).text.includes('payments overdue'), 'terms: the shop sees it is overdue');
+  ok((await ask(1)).terms.why === 'late' && (await place(1)).status === 409, 'terms: no new order on terms meanwhile');
+  ok((await lea.get(guest)).text.includes('Payment overdue'), 'terms: and so does the buyer');
+  await admin.post(`/admin/orders/${id}/terms/due`, { days: '14' });
+  { const x = (await ask(1)).terms; ok(x.ok, 'terms: a new date takes the pause away', JSON.stringify(x)); }
+
+  // A return before it is paid lowers what is owed, and the open invoice with the old amount is voided.
+  const go = () => lea.post(`/account/order/${id}/pay-rest?t=${t}`, {});
+  await go();
+  const first = one(`SELECT invoice_id id, amount_cents n FROM order_balance_invoices WHERE order_id = '${id}'`);
+  ok(first.n === total, 'terms: Pay now makes an invoice for all of it', `${first.n} ${total}`);
+  r = await admin.get(`/admin/orders/${id}/return`);
+  ok(r.text.includes('Take off what is owed'), 'terms: a return asks what to take off');
+  await admin.post(`/admin/orders/${id}/return`, { [`ret_${BAR}`]: '0', reason: 'damaged', refund: '10.00' });
+  await admin.post(`/admin/orders/${id}/terms/less`, { amount: '10.00', note: 'Scratched', email: '1' });
+  ok(row().less === 1000 && one(`SELECT status s FROM order_balance_invoices WHERE invoice_id = '${first.id}'`).s === 'Invalid', 'terms: taken off, and the old invoice is void', JSON.stringify(row()));
+  r = await go();
+  const second = one(`SELECT invoice_id id, amount_cents n FROM order_balance_invoices WHERE order_id = '${id}' AND status = 'New'`);
+  ok(second.n === total - 1000 && r.text.includes(`Pay order ${id}`), 'terms: the new one is for what is left', JSON.stringify(second));
+  await pay(second.id);
+  await mock(`/_webhook/${second.id}`, { type: 'InvoiceSettled' });
+  ok(row().balance_open === 0 && row().status === 'shipped' && row().paid_at && row().paid === total, 'terms: paid, a sale once', JSON.stringify(row()));
+  ok(sql(`SELECT amount_cents n FROM order_refunds WHERE order_id = '${id}'`).map((x) => x.n).join() === '1000', 'terms: what was taken off is a refund in the books');
+  ok(!(await lea.get(guest)).text.includes('Pay now') && (await lea.get('/account/company')).text.includes('Nothing to pay right now.'), 'terms: nothing more is asked');
+
+  // By hand: an order staff made for the company.
+  await admin.post('/admin/orders/new', { company_id: cid, [`qty_${BAR}`]: '1', name: 'Lea', email: 'lea@example.com', address: '1 Example St', city: 'Berlin', postal: '10115', country: 'Germany', next: 'request' });
+  const mine = one(`SELECT id FROM orders WHERE company_id = '${cid}' AND status = 'reserved'`).id;
+  ok((await admin.get(`/admin/orders/${mine}`)).text.includes('data-terms-offer'), 'terms: staff can let the company pay a new order later');
+  await admin.post(`/admin/orders/${mine}/terms/accept`, { days: '60', shipping: '7.00', po: 'PO <x>' });
+  ok(order(mine).status === 'reserved', 'terms: an odd order number is refused');
+  await admin.post(`/admin/orders/${mine}/terms/accept`, { days: '60', shipping: '7.00', po: 'PO 18' });
+  ok(order(mine).status === 'paid' && order(mine).terms_days === 60 && order(mine).po_number === 'PO 18' && one(`SELECT shipping_cents n FROM cms_order_meta WHERE order_id = '${mine}'`).n === 700, 'terms: accepted with its own days and shipping');
+  await admin.post(`/admin/orders/${mine}/close`, { to: 'cancelled', restock: '1' });
+  ok(order(mine).status === 'cancelled' && (await admin.get(base)).text.includes('Owes nothing now'), 'terms: cancelled, it owes nothing');
+  await admin.post(`${base}/delete`, {});
+  ok(one(`SELECT COUNT(*) n FROM companies WHERE id = '${cid}'`).n === 0, 'terms: settled, the company can go');
 }
 
 console.log('Pre-order deposits');
@@ -4646,7 +4743,7 @@ console.log('Privacy shipping kit');
   const code = (x.text.match(/class="pickup-code">([A-Z0-9]{6})</) || [])[1];
   ok(!!code && x.text.includes(ADDR) && x.text.includes('The buyer sees the address and the pickup code only once the order is paid'), 'kit: staff see the pickup address and the code on the order page');
   x = await admin.get(`/admin/orders/export.csv?ids=${pk.orderId}`);
-  ok(x.status === 200 && /,pickup,\d*,[^,]*,\d*,\d*,,,,\r?$/m.test(x.text) && !x.text.includes(ADDR) && !x.text.includes(code), 'kit: the order export has the delivery kind, not the address or code');
+  ok(x.status === 200 && /,pickup,\d*,[^,]*,\d*,\d*,,,,,,,\r?$/m.test(x.text) && !x.text.includes(ADDR) && !x.text.includes(code), 'kit: the order export has the delivery kind, not the address or code');
   x = await admin.get('/admin/orders/export.csv');
   ok(!x.text.includes(ADDR) && !x.text.includes(code), 'kit: nor does the full export');
   ok(!sql('SELECT payload FROM webhook_deliveries').some((d) => d.payload.includes(ADDR) || d.payload.includes(code)) && sql("SELECT 1 x FROM webhook_deliveries WHERE event = 'order.created'").length > 0, 'kit: order.created is queued without the address or code');

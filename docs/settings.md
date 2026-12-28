@@ -106,6 +106,7 @@ The company name and VAT number are stored encrypted with the buyer's other deta
 
 - Shipping is included. Tips and gift cards sold are left out.
 - **Refunds and returns are not deducted.** Refunds sent in the period are listed per country, because a refund does not record which items or rates it is for.
+- An order on [payment terms](business.md#payment-terms) counts when it is paid. Those accepted in the period and not paid in it are listed apart, with their VAT, and so are [deposits](selling.md#pre-order-deposits) received.
 - An order cancelled after it was paid is not in the report.
 - After an erase, the order's country, amounts and consultation number stay in the report; the company and VAT number read *Erased*.
 - The CSV has one row per country and rate, one per reverse-charge order, and one per country with refunds. It contains buyers' VAT numbers, so it needs the Export permission and is written to the access log.
