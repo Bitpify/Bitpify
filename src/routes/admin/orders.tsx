@@ -3,6 +3,7 @@
 
 /** @jsxImportSource hono/jsx */
 import { getProducts } from '../../core/catalog';
+import { addressesOf, getCompany, membersOf } from '../../lib/companies';
 import { mostOf } from '../../core/quantityRules';
 import { awaitsBalance, BALANCE_FIRST, balanceCents, depositPcts } from '../../core/deposits';
 import { refreshBalance, stopBalance } from '../../lib/balances';
@@ -181,7 +182,7 @@ r.get('/export.csv', async (c) => {
     : c.env.DB.prepare(`${ORDER_SELECT} ORDER BY o.created_at`)).all<OrderView>();
   await openOrders(results);
   const cols = ['id', 'created_at', 'status', 'flag', 'buyer_name', 'buyer_email', 'buyer_country', 'subtotal_cents', 'discount_cents', 'discount_title', 'total_cents', 'shipping_cents',
-    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind', 'tip_cents', 'discounts', 'tender_cents', 'vat_relief_cents', 'channel', 'deposit_cents', 'balance_due_cents'] as const;
+    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind', 'tip_cents', 'discounts', 'tender_cents', 'vat_relief_cents', 'channel', 'deposit_cents', 'balance_due_cents', 'company_id'] as const;
   const q = (v: any) => {
     let s = String(v ?? '');
     if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
@@ -227,8 +228,15 @@ r.get('/new', async (c) => {
   const backorder = await readBackorderDates(c.env.DB);
   const products = (await loadProducts(c.env.DB)).filter((p) => p.status !== 'archived');
   const email = c.req.query('email') ?? '';
+  // Started from a company's page (Customers → Companies): made out to it, with one of its addresses filled in.
+  // Its people and addresses are customer data: the Customers permission, as for its page.
+  const company = c.req.query('company') && can(c.var.admin!, 'customers') ? await getCompany(c.env.DB, c.req.query('company')!) : null;
+  const [people, places] = company ? await Promise.all([membersOf(c.env.DB, company.id), addressesOf(c.env.DB, company.id)]) : [[], []];
+  const place = places.find((a) => a.id === c.req.query('address')) ?? places[0];
+  if (company) await logAccess(c, 'Viewed company', company.id);
   return render(c, 'Create order', 'orders', (
     <form class="page" method="post" action="/admin/orders/new">
+      {company ? <input type="hidden" name="company_id" value={company.id} /> : null}
       <AddonDefs products={products} />
       <PageHeader title="Create order" back="/admin/orders" sub="For sales agreed in DMs. Stock is reserved exactly like a checkout order request." />
       <div class="cols">
@@ -255,21 +263,27 @@ r.get('/new', async (c) => {
           </div>
           <div class="card">
             <h2 class="mb-12">Buyer & shipping</h2>
+            {company ? (
+              <div class="mb-12">
+                <p class="m-0">For <a class="strong" href={`/admin/companies/${company.id}`}>{company.name}</a>{company.vatId ? <span class="muted"> · {company.vatId}</span> : null}. The order is made out to the company.</p>
+                {places.length > 1 ? <p class="muted" style="margin:4px 0 0">Deliver to: {places.map((a, i) => <>{i ? ' · ' : ''}{a === place ? <b>{a.label || a.city}</b> : <a href={`/admin/orders/new?company=${company.id}&address=${a.id}`}>{a.label || a.city}</a>}</>)}</p> : null}
+              </div>
+            ) : null}
             <div class="row">
-              <div class="field"><label for="name">Name</label><input id="name" type="text" name="name" required maxlength={200} /></div>
-              <div class="field"><label for="email">Email</label><input id="email" type="email" name="email" required value={email} /></div>
+              <div class="field"><label for="name">Name</label><input id="name" type="text" name="name" required maxlength={200} value={place?.name ?? ''} /></div>
+              <div class="field"><label for="email">Email</label><input id="email" type="email" name="email" required value={email || (people.length === 1 ? people[0].email : '')} list={company ? 'company-people' : undefined} />{company ? <datalist id="company-people">{people.map((p) => <option value={p.email}>{p.name}</option>)}</datalist> : null}</div>
             </div>
-            <div class="field"><label for="street-address-carrier-branch">Street address / carrier branch</label><input id="street-address-carrier-branch" type="text" name="address" maxlength={300} /></div>
+            <div class="field"><label for="street-address-carrier-branch">Street address / carrier branch</label><input id="street-address-carrier-branch" type="text" name="address" maxlength={300} value={place?.address ?? ''} /></div>
             <div class="row3">
-              <div class="field"><label for="city">City</label><input id="city" type="text" name="city" maxlength={80} /></div>
-              <div class="field"><label for="postal-code">Postal code</label><input id="postal-code" type="text" name="postal" maxlength={20} /></div>
-              <div class="field"><label for="country">Country</label><input id="country" type="text" name="country" required maxlength={80} value={DEFAULT_COUNTRY} /></div>
+              <div class="field"><label for="city">City</label><input id="city" type="text" name="city" maxlength={80} value={place?.city ?? ''} /></div>
+              <div class="field"><label for="postal-code">Postal code</label><input id="postal-code" type="text" name="postal" maxlength={20} value={place?.postal_code ?? ''} /></div>
+              <div class="field"><label for="country">Country</label><input id="country" type="text" name="country" required maxlength={80} value={place?.country ?? DEFAULT_COUNTRY} /></div>
             </div>
             <div class="row">
-              <div class="field"><label for="phone">Phone</label><input id="phone" type="tel" name="phone" maxlength={40} /></div>
+              <div class="field"><label for="phone">Phone</label><input id="phone" type="tel" name="phone" maxlength={40} value={place?.phone ?? ''} /></div>
               <div class="field"><label for="note">Note</label><input id="note" type="text" name="note" maxlength={1000} /></div>
             </div>
-            {c.var.settings.tax_business ? (
+            {c.var.settings.tax_business && !company ? (
               <div class="row">
                 <div class="field"><label for="company">Company (business buyers)</label><input id="company" type="text" name="company" maxlength={200} /></div>
                 <div class="field"><label for="vat-id">VAT number</label><input id="vat-id" type="text" name="vat_id" maxlength={40} /><span class="hint">Checked with VIES when you create the order. VAT comes off only if the rules in <a href="/admin/settings/taxes">Taxes</a> allow it.</span></div>
@@ -291,42 +305,47 @@ r.get('/new', async (c) => {
 
 r.post('/new', async (c) => {
   const f = await c.req.parseBody();
+  const again = f.company_id ? `/admin/orders/new?company=${encodeURIComponent(str(f.company_id, 60))}` : '/admin/orders/new';
   // "Already paid" marks the order paid without a BTCPay payment: the owner's decision, like Mark paid on the order page.
   if (f.next === 'paid' && !isOwner(c.var.admin)) {
     flash(c, 'err', 'Only the store owner can create an order as already paid. Save it as an order request instead.');
-    return c.redirect('/admin/orders/new', 303);
+    return c.redirect(again, 303);
   }
   // qty_<key>, and qty_<key>~<n> for more of it with other extras; each with its answers in ad_<the same>.
   const lines = staffLines(Object.entries(f)
     .filter(([k, v]) => k.startsWith('qty_') && parseInt(String(v), 10) > 0)
     .map(([k, v]) => ({ slug: k.slice(4).split('~')[0], quantity: parseInt(String(v), 10), picks: readPicks(f, `ad_${k.slice(4)}`) })));
   const email = str(f.email, 254);
-  if (!lines.length) { flash(c, 'err', 'Add at least one item.'); return c.redirect('/admin/orders/new', 303); }
-  if (!isEmail(email)) { flash(c, 'err', 'A valid buyer email is required.'); return c.redirect('/admin/orders/new', 303); }
+  if (!lines.length) { flash(c, 'err', 'Add at least one item.'); return c.redirect(again, 303); }
+  if (!isEmail(email)) { flash(c, 'err', 'A valid buyer email is required.'); return c.redirect(again, 303); }
   const id = createOrderId();
   const country = str(f.country, 80);
   // The buyer's country decides the VAT, under the shop's mode; an invoice adds the shipping it quotes. A business
   // buyer's VAT number is checked like at checkout (lib/vies.ts).
-  const company = c.var.settings.tax_business ? str(f.company, 200) : '', vatId = c.var.settings.tax_business ? str(f.vat_id, 40) : '';
-  if (vatId && !company) { flash(c, 'err', 'Enter the company name with the VAT number.'); return c.redirect('/admin/orders/new', 303); }
-  if (vatId && isEuCountry(countryCode(country)) && !parseBuyerVat(vatId, country)) { flash(c, 'err', 'The VAT number does not have the format of an EU VAT number. Check it, or leave it empty.'); return c.redirect('/admin/orders/new', 303); }
+  if (f.company_id && !can(c.var.admin!, 'customers')) return c.text('Forbidden', 403);
+  const co = f.company_id ? await getCompany(c.env.DB, str(f.company_id, 60)) : null;
+  if (f.company_id && !co) { flash(c, 'err', 'That company was deleted.'); return c.redirect('/admin/orders/new', 303); }
+  const member = co ? (await membersOf(c.env.DB, co.id)).find((p) => p.email.toLowerCase() === email.toLowerCase()) : null;
+  const company = co ? co.name : c.var.settings.tax_business ? str(f.company, 200) : '', vatId = co ? co.vatId : c.var.settings.tax_business ? str(f.vat_id, 40) : '';
+  if (vatId && !company) { flash(c, 'err', 'Enter the company name with the VAT number.'); return c.redirect(again, 303); }
+  if (!co && vatId && isEuCountry(countryCode(country)) && !parseBuyerVat(vatId, country)) { flash(c, 'err', 'The VAT number does not have the format of an EU VAT number. Check it, or leave it empty.'); return c.redirect(again, 303); }
   let decision: VatDecision | null = null;
   const ordered = await getProducts(c.env.DB, lines.map((l) => l.slug));
   const pcts = f.deposit ? depositPcts(ordered, lines) : null;
-  if (f.deposit && !pcts) { flash(c, 'err', 'None of these items takes a deposit, or one of them is delivered on payment. Untick the deposit to go on.'); return c.redirect('/admin/orders/new', 303); }
+  if (f.deposit && !pcts) { flash(c, 'err', 'None of these items takes a deposit, or one of them is delivered on payment. Untick the deposit to go on.'); return c.redirect(again, 303); }
   const preorder = [...new Set([...ordered.values()].map((p) => p.preorderNote).filter(Boolean))].join('; ').slice(0, 300);
   try {
-    decision = vatId ? await decideVat(c.env.DB, eidx, c.var.settings, { vatId, country }) : null;
+    decision = vatId && c.var.settings.tax_business ? await decideVat(c.env.DB, eidx, c.var.settings, { vatId, country }) : null;
     await reserveOrder(c.env.DB, {
       id, lines, buyerName: str(f.name, 200), buyerEmail: email, buyerCountry: country,
       buyerAddress: str(f.address, 300) || null, buyerCity: str(f.city, 80) || null, buyerPostalCode: str(f.postal, 20) || null,
       buyerPhone: str(f.phone, 40) || null, buyerNote: str(f.note, 1000) || null, status: 'reserved',
-      seal: orderSealKeys(), deposit: pcts ? { pcts } : null, company: company || null, vatId: decision?.vatId ?? null, vatCheck: decision?.check ?? null,
+      seal: orderSealKeys(), deposit: pcts ? { pcts } : null, company: company || null, vatId: decision?.vatId ?? (co ? vatId || null : null), companyId: co?.id ?? null, companyBuyer: member?.id ?? null, vatCheck: decision?.check ?? null,
       taxTerms: await taxTermsFor(c.env.DB, { mode: taxMode(c.var.settings), country, slugs: lines.map((l) => l.slug), reverse: decision?.reverse }),
     });
   } catch (e) {
     flash(c, 'err', e instanceof StockError ? (e.code === 'unavailable' ? `Not enough stock${e.slug ? ` for ${e.slug}` : ''}.` : e.message) : 'Could not create the order.');
-    return c.redirect('/admin/orders/new', 303);
+    return c.redirect(again, 303);
   }
   await updateMeta(c.env.DB, id, preorder ? { preorder_note: preorder } : {}, 'admin');
   await addEvent(c.env.DB, id, 'system', `Order created by ${who(c)} — stock reserved`, who(c));
@@ -678,6 +697,7 @@ r.get('/:id', async (c) => {
                 {o.pii_erased_at || o.shipping_erased_at ? <p class="muted">Erased {fmtDate((o.shipping_erased_at ?? o.pii_erased_at)!, false)}</p> : o.shipping_kind === 'locker' ? (
                   <div style="line-height:1.6"><div>{o.buyer_name}</div><div class="mono">{o.buyer_locker || '—'}</div><div>{o.buyer_country}</div>{o.buyer_phone ? <div class="muted">{o.buyer_phone}</div> : null}</div>
                 ) : <AddressBlock a={orderAddress(o)} />}
+                {o.company_id && can(c.var.admin!, 'customers') ? <p style="margin:8px 0 0"><a href={`/admin/companies/${o.company_id}`}>Company account →</a></p> : null}
               </div>
             )}
           </div>

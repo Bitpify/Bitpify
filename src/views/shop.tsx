@@ -639,7 +639,7 @@ const TipBox: FC<{ t: TipSettings }> = ({ t: tips }) => (
   </fieldset>
 );
 
-export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paymentsReady?: boolean; saveCheckout?: boolean; reminder?: boolean; contact: string; policies?: { path: string; title: string }[]; countries?: { code: string; name: string }[] | null; tips?: TipSettings | null; credit?: number; giftCard?: boolean; business?: boolean }> = ({ siteKey, turnstileSkipped, paymentsReady = true, saveCheckout = false, reminder = false, contact, policies = [], countries = null, tips = null, credit = 0, giftCard = false, business = false }) => (
+export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paymentsReady?: boolean; saveCheckout?: boolean; reminder?: boolean; contact: string; policies?: { path: string; title: string }[]; countries?: { code: string; name: string }[] | null; tips?: TipSettings | null; credit?: number; giftCard?: boolean; business?: boolean; /** The company the signed-in buyer orders for (lib/companies.ts). */ company?: { name: string; vatId: string } | null }> = ({ siteKey, turnstileSkipped, paymentsReady = true, saveCheckout = false, reminder = false, contact, policies = [], countries = null, tips = null, credit = 0, giftCard = false, business = false, company = null }) => (
   <section class="section" data-page="checkout" data-turnstile={siteKey ? 'on' : turnstileSkipped ? 'skip' : 'off'} data-payments={paymentsReady ? 'on' : 'off'} data-abandoned={saveCheckout ? 'on' : 'off'} data-phone={PHONE_POLICY}>
     <header class="sf-head">
       <p class="kicker">{STORE_NAME}</p>
@@ -710,12 +710,25 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
       </section>
       <form id="order-form" class="card" novalidate>
         <h2>{t('Your details')}</h2>
+        {company ? (
+          <div class="notice company-note" id="company-note" data-company={company.name}>
+            <p><b>{t('You are ordering for {company}.', { company: company.name })}</b> {company.vatId ? t('VAT number: {number}', { number: company.vatId }) : null}</p>
+            <p>{t('The order is made out to the company, and its managers can see it.')}</p>
+            {business && company.vatId ? <p id="vat-note" role="status"></p> : null}
+          </div>
+        ) : null}
         <div class="fields">
           <Field id="f-name" label={t('Name')} name="name" auto="name" />
           <Field id="f-email" label={t('Email')} name="email" type="email" auto="email" mode="email" />
           {saveCheckout ? <p class="hint" id="f-email-saved" style="margin-top:-8px">{reminder ? t('We save your cart with this email for 30 days, so you can come back to it, and may send you one reminder.') : t('We save your cart with this email for 30 days, so you can come back to it.')}</p> : null}
+          {company ? (
+            <div class="field" id="company-address-box" hidden>
+              <label for="company-address">{t('Deliver to')}</label>
+              <select id="company-address"><option value="">{t('Another address')}</option></select>
+            </div>
+          ) : null}
           {countries ? <CountrySelect countries={countries} /> : <Field id="f-country" label={t('Country')} name="country" auto="country-name" />}
-          {business ? (
+          {business && !company ? (
             <div id="business-box" class="fields">
               <label class="check"><input type="checkbox" id="f-business" /> {t('Buying for a business')}</label>
               <div id="business-fields" class="fields" hidden>

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 import type { Context, MiddlewareHandler } from 'hono';
+import { invitesFor, membershipOf } from './companies';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { Admin, AppEnv, Customer } from '../types';
 import { randomToken, sha256Hex } from './crypto';
@@ -83,6 +84,14 @@ async function lookup(c: Context<AppEnv>, kind: 'customer' | 'admin'): Promise<s
 export const loadCustomer: MiddlewareHandler<AppEnv> = async (c, next) => {
   const id = await lookup(c, 'customer');
   c.set('customer', id ? await openCustomer(await c.env.DB.prepare('SELECT * FROM cms_customers WHERE id = ?').bind(id).first<Customer>()) : null);
+  await next();
+};
+
+/** The company they buy for (lib/companies.ts). Only a confirmed email counts, as for segment prices. Not on admin pages, where the visitor is staff. */
+export const loadCompany: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const cu = c.var.customer, path = c.req.path;
+  c.set('company', cu?.email_verified_at && !/^\/admin(\/|$)/.test(path) ? await membershipOf(c.env.DB, cu.id) : null);
+  if (cu?.email_verified_at && c.req.method === 'GET' && /^\/account(\/|$)/.test(path)) c.set('companyInvites', await invitesFor(c.env.DB, cu.email_key!));
   await next();
 };
 

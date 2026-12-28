@@ -13,7 +13,7 @@ import type { Admin } from '../types';
 
 export const PERMISSIONS = [
   ['orders', 'Orders', "View, invoice, ship, edit and print orders. Shows buyers' names and addresses."],
-  ['customers', 'Customers', 'Customer accounts, staff notes, password resets and sign-outs.'],
+  ['customers', 'Customers', 'Customer accounts and companies, staff notes, password resets and sign-outs.'],
   ['pos', 'Point of sale', "Sell at the counter and see today's counter sales. Nothing else: no other orders, customers or settings."],
   ['credit', 'Store credit and gift cards', "Remove a customer's store credit (needs Customers too; only the owner adds it), and disable, void or re-send gift cards."],
   ['export', 'Export customer data', 'Download orders, customers or subscribers as CSV, for the areas above they can open.'],
@@ -107,7 +107,7 @@ export function required(path: string): null | Permission[] | 'owner' {
   if (under('/subscriptions')) return ['orders'];
   if (p === '/customers/credit') return ['customers', 'credit'];
   if (under('/gift-cards')) return ['credit'];
-  if (under('/customers')) return ['customers'];
+  if (under('/customers') || under('/companies')) return ['customers'];
   if (under('/products') || under('/stock') || under('/collections')) return ['products'];
   if (under('/discounts')) return ['discounts'];
   if (under('/pages') || under('/blog') || under('/content') || under('/redirects') || under('/settings/policies')) return ['content'];

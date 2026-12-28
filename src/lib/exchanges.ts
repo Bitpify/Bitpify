@@ -239,7 +239,7 @@ export async function createExchange(env: Env, s: Settings, o: OrderView, input:
     vatMode: quote.tax.rateBps > 0 && quote.tax.mode !== 'off' ? quote.tax.mode : null,
     taxTerms: quote.terms,
     vatCheck: quote.terms.reverse ? parseCheck(o.vat_check) : null,
-    company: o.buyer_company, vatId: o.buyer_vat_id,
+    company: o.buyer_company, vatId: o.buyer_vat_id, companyId: o.company_id,
     also: [
       db.prepare(
         `INSERT INTO order_returns (order_id, lines, reason, note, restocked, refund_cents, author, created_at, exchange_order_id, credit_cents)

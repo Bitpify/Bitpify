@@ -6,6 +6,7 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { Address, AppEnv, Customer, OrderView } from '../../types';
 import { flash, issueToken, revokeAllSessions } from '../../lib/auth';
+import { membershipOf } from '../../lib/companies';
 import { resetEmail, sendMail } from '../../lib/mail';
 import { subscribe, subscriberStatus, unsubscribe } from '../../lib/newsletter';
 import { ORDER_SELECT } from '../../lib/orders';
@@ -364,6 +365,7 @@ r.get('/view', async (c) => {
   const email = cu?.email ?? os[0]?.buyer_email ?? (subRow ? await subscriberEmail(subRow) : '');
   const addrs = cu ? (await db.prepare('SELECT * FROM cms_addresses WHERE customer_id = ? ORDER BY is_default DESC').bind(cu.id).all<Address>()).results : [];
   for (const a of addrs) await openAddress(a);
+  const member = cu ? await membershipOf(db, cu.id) : null;
   const balance = cu ? await creditBalance(db, cu.id) : 0;
   const history = cu ? await entriesOf(db, creditAccount(cu.id), 20) : [];
   const paid = os.filter((o) => (o.status === 'paid' && !o.balance_open) || o.status === 'shipped');
@@ -401,6 +403,7 @@ r.get('/view', async (c) => {
                 <form method="post" action={`/admin/customers/signout?k=${enc}`} style="margin-top:6px"><button class="btn btn-plain" type="submit">Sign out everywhere</button></form>
               </>
             ) : <p class="muted m-0">No account. They can register with this email; past orders then appear once the email is verified.</p>}
+            {member ? <div class="card-section"><h3 class="mb-8">Company</h3><a href={`/admin/companies/${member.company.id}`}>{member.company.name}</a> <span class="muted">· {member.role === 'manager' ? 'Manager' : 'Buyer'}</span></div> : null}
             <div class="card-section">
               <h3 class="mb-8">Newsletter</h3>
               <div class="spread">
@@ -545,6 +548,8 @@ r.post('/delete', async (c) => {
     // Their product reviews (core/reviews.ts: erased with the account).
     c.env.DB.prepare('DELETE FROM product_reviews WHERE email_idx = (SELECT email FROM cms_customers WHERE id = ?1)').bind(cu.id),
     c.env.DB.prepare("DELETE FROM cms_sessions WHERE kind = 'customer' AND subject_id = ?").bind(cu.id),
+    // Invitations to a company hold their email; membership goes with the account.
+    c.env.DB.prepare('DELETE FROM company_invites WHERE email_idx = (SELECT email FROM cms_customers WHERE id = ?)').bind(cu.id),
     c.env.DB.prepare('DELETE FROM cms_customers WHERE id = ?').bind(cu.id),
     c.env.DB.prepare('UPDATE cms_order_meta SET customer_id = NULL WHERE customer_id = ?').bind(cu.id),
   ]);

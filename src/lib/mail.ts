@@ -250,6 +250,19 @@ export function resetEmail(s: Settings, href: string): Omit<Mail, 'to'> {
   };
 }
 
+/** Someone was invited to buy for a company (lib/companies.ts). They accept it in their account. */
+export const companyInviteEmail = inShopLang(function companyInviteEmail(s: Settings, company: string, href: string): Omit<Mail, 'to'> {
+  const what = t('{company} invited you to buy for them at {store}.', { company, store: s.store_name });
+  const how = t('Sign in or create an account with this email address, then accept the invitation there. It is open for 30 days.');
+  const sees = t('The orders you place while signed in are then made out to {company}, and its managers can see them.', { company });
+  const ignore = t('If you don’t know this company, ignore this email.');
+  return {
+    subject: t('Buy for {company} at {store}', { company, store: s.store_name }),
+    html: shell(s, t('You are invited'), `<p>${esc(what)}</p><p>${esc(how)}</p><p>${esc(sees)}</p>${btn(href, t('See the invitation'))}<p style="color:#71717a;font-size:13px">${esc(ignore)}</p>`),
+    text: `${what}\n\n${how}\n${sees}\n\n${t('See the invitation: {link}', { link: href })}\n\n${ignore}`,
+  };
+});
+
 export function loginCodeEmail(s: Settings, code: string): Omit<Mail, 'to'> {
   const spaced = `${code.slice(0, 3)} ${code.slice(3)}`;
   return {

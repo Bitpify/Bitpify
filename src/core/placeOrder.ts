@@ -413,6 +413,8 @@ export async function placeOrder(input: {
   autoInvoice?: boolean;
   /** The signed-in shopper, if any. Subscription lines need a verified account. */
   customer?: { id: string; verified: boolean } | null;
+  /** The company that customer buys for (lib/companies.ts). Its own name and VAT number go on the order, not what the page sent. */
+  company?: { id: string; name: string; vatId: string } | null;
   /** Overrides the pickup code generator (tests: forcing a collision). */
   newPickupCode?: () => string;
 }): Promise<Response> {
@@ -587,11 +589,13 @@ export async function placeOrder(input: {
   // A business buyer's VAT number is checked here, whatever the page said (lib/vies.ts). Reverse charge takes the VAT
   // out; every doubt leaves it in.
   const mode = taxMode(taxSettings);
-  const business = taxSettings.tax_business ? parsed.business : null;
-  if (business?.vatId && isEuCountry(countryCode(parsed.buyerCountry)) && !parseBuyerVat(business.vatId, parsed.buyerCountry)) {
+  const member = input.customer?.verified ? input.company ?? null : null;
+  const business = member ? { company: member.name, vatId: member.vatId || null, sawReverse: !!parsed.business?.sawReverse } : taxSettings.tax_business ? parsed.business : null;
+  if (!member && business?.vatId && isEuCountry(countryCode(parsed.buyerCountry)) && !parseBuyerVat(business.vatId, parsed.buyerCountry)) {
     return json(400, { error: "invalid", field: "business.vatId" });
   }
-  const decision = business ? await decideVat(db, sealKeys.indexer, taxSettings, { vatId: business.vatId, country: parsed.buyerCountry, pickup: rate?.kind === "pickup" }, {
+  // Without "Buying for a business" (Settings → Taxes) nobody buys without VAT: the number is only printed.
+  const decision = business && taxSettings.tax_business ? await decideVat(db, sealKeys.indexer, taxSettings, { vatId: business.vatId, country: parsed.buyerCountry, pickup: rate?.kind === "pickup" }, {
     fetchImpl: input.fetchImpl,
     claim: async () => (await claimIpSlot(db, await viesKey(sealKeys.indexer, ip), VIES_PER_IP_HOUR, Date.now())) !== null,
   }) : null;
@@ -687,7 +691,9 @@ export async function placeOrder(input: {
     taxTerms,
     vatCheck: decision?.check ?? null,
     company: business?.company ?? null,
-    vatId: decision?.vatId ?? null,
+    vatId: decision?.vatId ?? member?.vatId ?? null,
+    companyId: member?.id ?? null,
+    companyBuyer: member ? input.customer!.id : null,
     tip: tip.cents > 0 ? { cents: tip.cents, maxPct: tips.maxPercent } : null,
     deposit: pcts ? { pcts, expectCents: parsed.deposit } : null,
     tender: tenderAccounts.length ? { accounts: tenderAccounts, extraDueCents: shippingCents + vatOnTop(taxTerms, vat) } : null,
@@ -756,7 +762,8 @@ export async function placeOrder(input: {
         name: parsed.buyerName, address: parsed.buyerAddress || null, city: parsed.buyerCity || null,
         postalCode: parsed.buyerPostalCode || null, phone: parsed.buyerPhone,
         // Each renewal is priced for the business again (lib/subscriptions.ts).
-        ...(business ? { company: business.company, vatId: decision!.vatId } : {}),
+        // For a company account only its id: the renewal reads its name and number as they are then.
+        ...(member ? { companyAccount: member.id } : business ? { company: business.company, vatId: decision?.vatId ?? business.vatId } : {}),
         // And made with the same add-ons, for as long as the product offers them.
         ...(l.addons.some((a) => Object.keys(a.picks).length) ? { addons: l.addons } : {}),
       }, rowAad("subscriptions", id));

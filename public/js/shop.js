@@ -1450,7 +1450,9 @@ function safeUrl(u) {
       if (checked('use-credit')) payload.useCredit = true;
       if (appliedGift) payload.giftCard = appliedGift;
       // The server checks the VAT number itself; "reverse" only says which total this page showed.
-      if (checked('f-business')) payload.business = { company: clean(val('f-company')), vatId: clean(val('f-vat')), reverse: sawReverse };
+      // Ordering for a company: the server puts its own name and VAT number on the order.
+      if (companyNote) payload.business = { company: companyNote.dataset.company, reverse: sawReverse };
+      else if (checked('f-business')) payload.business = { company: clean(val('f-company')), vatId: clean(val('f-vat')), reverse: sawReverse };
       return { payload: payload };
     }
     function showErrors(errors) {
@@ -1719,7 +1721,7 @@ function safeUrl(u) {
     var useCredit = document.getElementById('use-credit');
     if (useCredit) useCredit.addEventListener('change', function () { refreshTotals(); });
     // Buying for a business: company and VAT number. The server checks the number and says why VAT is or is not charged.
-    var businessBox = document.getElementById('f-business');
+    var businessBox = document.getElementById('f-business'), companyNote = document.getElementById('company-note');
     function showBusiness(r) {
       sawReverse = !!(r.tax && r.tax.reverse);
       var why = r.business && r.business.status, el = document.getElementById('vat-note');
@@ -1730,7 +1732,7 @@ function safeUrl(u) {
         : why === 'unavailable' ? tr('The number could not be checked right now, so VAT is charged. You can order anyway, or try again in a few minutes.')
         : why === 'other_country' ? tr('The number is from another country than the delivery, so VAT is charged.')
         : why === 'pickup' ? tr('You collect this order yourself, so VAT is charged.')
-        : tr('With its country letters, like DE123456789.');
+        : companyNote ? '' : tr('With its country letters, like DE123456789.');
     }
     if (businessBox) {
       businessBox.addEventListener('change', function () { document.getElementById('business-fields').hidden = !businessBox.checked; refreshTotals(); });
@@ -1803,6 +1805,20 @@ function safeUrl(u) {
             if (opt) { el.value = opt.value; el.dispatchEvent(new Event('change', { bubbles: true })); }
           } else el.value = v;
         };
+        // A company's saved addresses: the default one is filled in, and picking another replaces every field.
+        var places = me.companyAddresses || [], pick = document.getElementById('company-address');
+        if (pick && places.length) {
+          places.forEach(function (p, i) { var o = document.createElement('option'); o.value = String(i); o.textContent = [p.label, p.name, p.address, p.city].filter(Boolean).join(', '); pick.appendChild(o); });
+          document.getElementById('company-address-box').hidden = false;
+          var use = function (p) {
+            ['f-name', 'f-country', 'f-address', 'f-city', 'f-postal', 'f-phone'].forEach(function (id) { var el = document.getElementById(id); if (el) el.value = ''; });
+            fill('f-name', p.name); fill('f-country', p.country); fill('f-address', p.address); fill('f-city', p.city); fill('f-postal', p.postalCode); fill('f-phone', p.phone);
+            refreshTotals();
+          };
+          pick.addEventListener('change', function () { if (pick.value !== '') use(places[+pick.value]); });
+          // Nothing typed yet: start from the default.
+          if (!val('f-name') && !val('f-address')) { pick.value = '0'; use(places[0]); fill('f-email', me.email); return; }
+        }
         fill('f-email', me.email); fill('f-name', a.name || me.name); fill('f-country', a.country); fill('f-address', a.address);
         fill('f-city', a.city); fill('f-postal', a.postalCode); fill('f-phone', a.phone);
       })

@@ -14,6 +14,7 @@
  *
  * The delivery address is sealed in `pii` (lib/pii.ts) and emptied on cancel.
  */
+import { membershipOf } from './companies';
 import type { Env, OrderView, Settings } from '../types';
 import { getProducts, resolveKey, splitKey } from '../core/catalog';
 import { addonText, resolveLine, type LineAddons } from '../core/addons';
@@ -60,7 +61,7 @@ export type Subscription = {
   cancelled_at: number | null;
 };
 
-export type SubPii = { name: string; address: string | null; city: string | null; postalCode: string | null; phone: string | null; company?: string | null; vatId?: string | null; /** Made with these add-ons every time (core/addons.ts). */ addons?: LineAddons[] };
+export type SubPii = { name: string; address: string | null; city: string | null; postalCode: string | null; phone: string | null; company?: string | null; vatId?: string | null; /** Started for this company account (lib/companies.ts), in place of a typed company. */ companyAccount?: string; /** Made with these add-ons every time (core/addons.ts). */ addons?: LineAddons[] };
 
 /** A subscription with what pages show: item name and the last order's state. */
 export type SubView = Subscription & { item_name: string; /** Its add-ons in words, while the delivery details are there. */ extras: string[]; last_status: string | null; last_link: string | null };
@@ -301,8 +302,13 @@ async function renew(env: Env, s: Settings, sub: Subscription, t: number): Promi
   const shipRates = quote.rates.filter((r) => r.kind === 'ship');
   if (quote.rates.length && !shipRates.length) return pause('shipping', 'the shop no longer ships to this address');
   const rate = shipRates.find((r) => r.name === sub.shipping_rate) ?? shipRates[0] ?? null;
+  // Started for a company account: made out to it as it is now, and only while the subscriber still buys for it. Someone
+  // who left renews for themselves, with VAT.
+  const member = addr.companyAccount ? await membershipOf(env.DB, sub.customer_id) : null;
+  const account = member && member.company.id === addr.companyAccount ? member.company : null;
+  const company = account ? account.name : addr.companyAccount ? null : addr.company, vatId = account ? account.vatId || null : addr.companyAccount ? null : addr.vatId;
   // A business's VAT number is checked again for every renewal; when VIES can't confirm it now, VAT is charged.
-  const decision = s.tax_business && addr.company ? await decideVat(env.DB, orderSealKeys().indexer, s, { vatId: addr.vatId, country: sub.country }) : null;
+  const decision = s.tax_business && company ? await decideVat(env.DB, orderSealKeys().indexer, s, { vatId, country: sub.country }) : null;
   const taxTerms = await taxTermsFor(env.DB, { mode: taxMode(s), country: sub.country, slugs: [sub.item_key], reverse: decision?.reverse });
   const shippingCents = netShipping(taxTerms, [{ slug: sub.item_key, cents: lineCents, extraCents: extras.cents }], saveCents, rate?.priceCents ?? 0);
 
@@ -316,7 +322,7 @@ async function renew(env: Env, s: Settings, sub: Subscription, t: number): Promi
       buyerNote: null, ackPayInvoiced: true, ackReadPayPage: true, status: 'reserved', seal: orderSealKeys(),
       extraDiscounts: saveCents > 0 ? [{ title: 'Subscribe and save', amountCents: saveCents }] : [],
       shipping: rate ? { name: rate.name, quoteCents: shippingCents } : null,
-      taxTerms, vatCheck: decision?.check ?? null, company: addr.company, vatId: addr.vatId,
+      taxTerms, vatCheck: decision?.check ?? null, company, vatId, companyId: account?.id ?? null, companyBuyer: account ? sub.customer_id : null,
     });
   } catch (e) {
     if (e instanceof StockError && (e.code === 'unavailable' || e.code === 'unreachable')) return pause('stock', 'the item is out of stock');

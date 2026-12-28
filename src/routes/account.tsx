@@ -59,7 +59,7 @@ export const page = (c: Context<AppEnv>, title: string, body: any, o: { heading?
 
 const safeNext = (n: string | undefined) => (n && /^\/[A-Za-z0-9/_\-?=&.%]*$/.test(n) && !n.startsWith('//') ? n : '/account');
 
-const AccountShell = (p: { active: string; c: Context<AppEnv>; children: any }) => {
+export const AccountShell = (p: { active: string; c: Context<AppEnv>; children: any }) => {
   const cu = p.c.var.customer!;
   const items = [
     ['orders', '/account', 'Orders'],
@@ -69,6 +69,7 @@ const AccountShell = (p: { active: string; c: Context<AppEnv>; children: any }) 
     ['newsletter', '/account/newsletter', 'Newsletter'],
   ];
   if (creditOn(p.c.var.settings)) items.splice(1, 0, ['credit', '/account/credit', 'Store credit']);
+  if (p.c.var.company) items.splice(1, 0, ['company', '/account/company', 'Company']);
   return (
     <div class="acc">
       <aside>
@@ -88,6 +89,16 @@ const AccountShell = (p: { active: string; c: Context<AppEnv>; children: any }) 
             <form method="post" action="/account/verify/resend"><button class="btn" type="submit">{t('Resend link')}</button></form>
           </div>
         ) : null}
+        {(p.c.var.companyInvites ?? []).map((i) => (
+          <div class="card" style="margin-bottom:16px" data-company-invite>
+            <p style="margin:0 0 4px"><b>{t('{company} invited you to buy for them.', { company: i.companyName })}</b></p>
+            <p style="margin:0 0 10px">{t('If you accept, the orders you place while signed in are made out to {company}, and its managers can see them. Your earlier orders stay yours.', { company: i.companyName })}</p>
+            <form class="inline hstack" method="post" action={`/account/invites/${i.id}`}>
+              <button class="btn btn-primary" name="action" value="accept" type="submit">{t('Accept')}</button>
+              <button class="btn btn-plain" name="action" value="decline" type="submit">{t('Decline')}</button>
+            </form>
+          </div>
+        ))}
         {p.children}
       </section>
     </div>
@@ -578,6 +589,11 @@ const myOrders = async (db: D1Database, cu: Customer, filter: string, page: numb
 };
 const ownsOrder = (o: OrderView, cu: Customer) =>
   !!cu.email_verified_at && (o.buyer_email.toLowerCase() === cu.email.toLowerCase() || o.customer_id === cu.id);
+/** Their own order, or one placed for the company they manage (lib/companies.ts). */
+const mayOpen = (c: Context<AppEnv>, o: OrderView) => {
+  const m = c.var.company;
+  return ownsOrder(o, c.var.customer!) || (m?.role === 'manager' && !!o.company_id && o.company_id === m.company.id);
+};
 
 acc.get('/account', requireCustomer, async (c) => {
   const cu = c.var.customer!;
@@ -627,7 +643,7 @@ acc.get('/account', requireCustomer, async (c) => {
 acc.get('/account/orders/:id', requireCustomer, async (c) => {
   const cu = c.var.customer!;
   let o = await getOrder(c.env.DB, c.req.param('id'));
-  if (!o || !ownsOrder(o, cu)) return c.notFound();
+  if (!o || !mayOpen(c, o)) return c.notFound();
   o = await refreshFromBtcpay(c.env, c.var.settings, o);
   const extra = await orderChange(c, o.id);
   o = (await getOrder(c.env.DB, o.id))!;
@@ -635,7 +651,7 @@ acc.get('/account/orders/:id', requireCustomer, async (c) => {
   const again = await buyAgainLines(c.env.DB, o.id);
   return page(c, t('Order {id}', { id: o.id }), (
     <AccountShell active="orders" c={c}>
-      <a href="/account" class="muted">{t('← All orders')}</a>
+      <a href={ownsOrder(o, cu) ? '/account' : '/account/company'} class="muted">{t('← All orders')}</a>
       {again.add.length ? (
         <div style="margin-top:10px">
           <button class="btn" type="button" data-buy-again={JSON.stringify(again.add)}>{t('Buy again')}</button>
@@ -672,7 +688,7 @@ async function ReturnRequest(c: Context<AppEnv>, orderId: string, credit: boolea
 acc.post('/account/orders/:id/return', requireCustomer, async (c) => {
   const cu = c.var.customer!;
   const o = await getOrder(c.env.DB, c.req.param('id'));
-  if (!o || !ownsOrder(o, cu)) return c.notFound();
+  if (!o || !mayOpen(c, o)) return c.notFound();
   const back = `/account/orders/${o.id}`;
   if (o.status !== 'shipped' || o.delivery === 'digital') { flash(c, 'err', t('A return can be asked for once the order has shipped.')); return c.redirect(back, 303); }
   if (await tooManyAttempts(c, 'returnreq', cu.id)) { flash(c, 'err', t('Too many requests. Try again later.')); return c.redirect(back, 303); }
@@ -768,10 +784,11 @@ acc.post('/account/order/:id/pay-rest', async (c) => {
 });
 
 // ── Addresses ────────────────────────────────────────────────────────────
-const AddressForm = (p: { a?: Partial<Address>; action: string; submit: string }) => {
+export const AddressForm = (p: { a?: Partial<Address> & { label?: string }; action: string; submit: string; /** Asks for a name for the address, like "Warehouse". */ label?: boolean }) => {
   const a = p.a ?? {};
   return (
     <form method="post" action={p.action} class="card">
+      {p.label ? <div class="field"><label for="addr-label">{t('Name of this address (optional)')}</label><input id="addr-label" type="text" name="label" maxlength={80} value={a.label ?? ''} placeholder={t('e.g. Warehouse')} autocomplete="off" /></div> : null}
       <div class="row">
         <div class="field"><label for="full-name">{t('Full name')}</label><input id="full-name" type="text" name="name" required maxlength={200} value={a.name ?? ''} autocomplete="name" /></div>
         {PHONE_POLICY !== 'off' ? <div class="field"><label for="phone">{PHONE_POLICY === 'optional' ? t('Phone (optional)') : t('Phone')}</label><input id="phone" type="tel" name="phone" required={PHONE_POLICY === 'required'} maxlength={40} value={a.phone ?? ''} placeholder="+380…" autocomplete="tel" /></div> : null}
@@ -1166,6 +1183,7 @@ acc.post('/account/data', requireCustomer, async (c) => {
     exported_at: new Date().toISOString(),
     account: { email: cu.email, first_name: cu.first_name, last_name: cu.last_name, phone: cu.phone, email_verified: !!cu.email_verified_at, two_step_sign_in: await hasTotp(c.env.DB, cu.id, 'customer') },
     addresses: addresses.map((a) => ({ name: a.name, phone: a.phone, address: a.address, city: a.city, postal_code: a.postal_code, country: a.country, default: !!a.is_default })),
+    ...(c.var.company ? { company: { name: c.var.company.company.name, vat_number: c.var.company.company.vatId || null, role: c.var.company.role } } : {}),
     newsletter: await subscriberStatus(c.env.DB, cu.email_key!),
     store_credit: {
       balance_cents: await creditBalance(c.env.DB, cu.id),
@@ -1213,6 +1231,8 @@ acc.post('/account/delete', requireCustomer, async (c) => {
     ...closeStatements(c.env.DB, creditAccount(cu.id), now()),
     c.env.DB.prepare("UPDATE cms_subscribers SET status = 'unsubscribed', updated_at = ? WHERE email = ?").bind(now(), cu.email_key),
     c.env.DB.prepare("DELETE FROM cms_sessions WHERE kind = 'customer' AND subject_id = ?").bind(cu.id),
+    // Invitations to a company hold their email; membership goes with the account.
+    c.env.DB.prepare('DELETE FROM company_invites WHERE email_idx = (SELECT email FROM cms_customers WHERE id = ?)').bind(cu.id),
     c.env.DB.prepare('DELETE FROM cms_customers WHERE id = ?').bind(cu.id),
     c.env.DB.prepare('UPDATE cms_order_meta SET customer_id = NULL WHERE customer_id = ?').bind(cu.id),
   ]);
