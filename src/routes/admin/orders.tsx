@@ -229,7 +229,8 @@ r.get('/new', async (c) => {
   const products = (await loadProducts(c.env.DB)).filter((p) => p.status !== 'archived');
   const email = c.req.query('email') ?? '';
   // Started from a company's page (Customers → Companies): made out to it, with one of its addresses filled in.
-  const company = c.req.query('company') ? await getCompany(c.env.DB, c.req.query('company')!) : null;
+  // Its people and addresses are customer data: the Customers permission, as for its page.
+  const company = c.req.query('company') && can(c.var.admin!, 'customers') ? await getCompany(c.env.DB, c.req.query('company')!) : null;
   const [people, places] = company ? await Promise.all([membersOf(c.env.DB, company.id), addressesOf(c.env.DB, company.id)]) : [[], []];
   const place = places.find((a) => a.id === c.req.query('address')) ?? places[0];
   if (company) await logAccess(c, 'Viewed company', company.id);
@@ -321,6 +322,7 @@ r.post('/new', async (c) => {
   const country = str(f.country, 80);
   // The buyer's country decides the VAT, under the shop's mode; an invoice adds the shipping it quotes. A business
   // buyer's VAT number is checked like at checkout (lib/vies.ts).
+  if (f.company_id && !can(c.var.admin!, 'customers')) return c.text('Forbidden', 403);
   const co = f.company_id ? await getCompany(c.env.DB, str(f.company_id, 60)) : null;
   if (f.company_id && !co) { flash(c, 'err', 'That company was deleted.'); return c.redirect('/admin/orders/new', 303); }
   const member = co ? (await membersOf(c.env.DB, co.id)).find((p) => p.email.toLowerCase() === email.toLowerCase()) : null;

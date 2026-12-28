@@ -762,7 +762,8 @@ export async function placeOrder(input: {
         name: parsed.buyerName, address: parsed.buyerAddress || null, city: parsed.buyerCity || null,
         postalCode: parsed.buyerPostalCode || null, phone: parsed.buyerPhone,
         // Each renewal is priced for the business again (lib/subscriptions.ts).
-        ...(business ? { company: business.company, vatId: decision?.vatId ?? business.vatId } : {}),
+        // For a company account only its id: the renewal reads its name and number as they are then.
+        ...(member ? { companyAccount: member.id } : business ? { company: business.company, vatId: decision?.vatId ?? business.vatId } : {}),
         // And made with the same add-ons, for as long as the product offers them.
         ...(l.addons.some((a) => Object.keys(a.picks).length) ? { addons: l.addons } : {}),
       }, rowAad("subscriptions", id));

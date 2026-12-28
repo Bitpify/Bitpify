@@ -14,7 +14,7 @@ How company accounts behave, and what they refuse. The help page for shop owners
 - **To buy for themselves,** someone signs out or uses another account.
 - **Addresses:** up to 50 per company. At checkout the default one is filled in and the others can be picked. A buyer can still type another address.
 - **Staff orders:** start one from the company's page. It is made out to the company, and listed in the account of the person whose email you enter.
-- **Subscriptions** a member starts are for the company, and so are their renewals for as long as they belong to it.
+- **Subscriptions** a member starts are for the company. Each renewal is made out to it with the name and VAT number it has then. Someone who has left renews for themselves, with VAT.
 - **Deleting a company** turns its people into ordinary customers with their own accounts. Its orders stay, made out to the name they had.
-- **Privacy:** the company's name, VAT number, phone, note, addresses and invited emails are stored sealed, like all buyer data. Staff need the Customers permission, and every view and change is in the data access log. Webhooks and the [Admin API](api.md) carry only `company_id`.
+- **Privacy:** the company's name, VAT number, phone, note, addresses and invited emails are stored sealed, like all buyer data. Staff need the Customers permission, also to start an order for a company, and every view and change is in the data access log. Webhooks and the [Admin API](api.md) carry only `company_id`.
 - **Not at the counter:** a [point of sale](point-of-sale.md) sale is never for a company account.

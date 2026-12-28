@@ -1231,6 +1231,8 @@ acc.post('/account/delete', requireCustomer, async (c) => {
     ...closeStatements(c.env.DB, creditAccount(cu.id), now()),
     c.env.DB.prepare("UPDATE cms_subscribers SET status = 'unsubscribed', updated_at = ? WHERE email = ?").bind(now(), cu.email_key),
     c.env.DB.prepare("DELETE FROM cms_sessions WHERE kind = 'customer' AND subject_id = ?").bind(cu.id),
+    // Invitations to a company hold their email; membership goes with the account.
+    c.env.DB.prepare('DELETE FROM company_invites WHERE email_idx = (SELECT email FROM cms_customers WHERE id = ?)').bind(cu.id),
     c.env.DB.prepare('DELETE FROM cms_customers WHERE id = ?').bind(cu.id),
     c.env.DB.prepare('UPDATE cms_order_meta SET customer_id = NULL WHERE customer_id = ?').bind(cu.id),
   ]);

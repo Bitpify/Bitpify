@@ -126,7 +126,7 @@ export const cancelInvite = (db: D1Database, companyId: string, id: string) =>
 /** The owner of the invited email joins. Only their own, open invitation counts, and only while they are in no other company. */
 export async function acceptInvite(db: D1Database, customer: { id: string; email_key?: string }, id: string): Promise<'ok' | 'gone' | 'elsewhere'> {
   const t = now();
-  const [added] = await db.batch([
+  const [added, used] = await db.batch([
     db.prepare(
       `INSERT OR IGNORE INTO company_members (customer_id, company_id, role, created_at)
        SELECT ?1, i.company_id, i.role, ?4 FROM company_invites i WHERE i.id = ?2 AND i.email_idx = ?3 AND i.expires_at > ?4`,
@@ -135,7 +135,9 @@ export async function acceptInvite(db: D1Database, customer: { id: string; email
       .bind(id, customer.email_key ?? '', customer.id),
   ]);
   if (added.meta.changes) return 'ok';
-  return (await db.prepare('SELECT 1 FROM company_members WHERE customer_id = ?1').bind(customer.id).first()) ? 'elsewhere' : 'gone';
+  // Not added: the invitation is gone, or they are in a company already. In this very one, that is what they wanted.
+  const at = await db.prepare('SELECT m.company_id, i.id AS open FROM company_members m LEFT JOIN company_invites i ON i.id = ?2 AND i.email_idx = ?3 WHERE m.customer_id = ?1').bind(customer.id, id, customer.email_key ?? '').first<{ company_id: string; open: string | null }>();
+  return used.meta.changes ? 'ok' : at?.open ? 'elsewhere' : 'gone';
 }
 
 export const declineInvite = (db: D1Database, emailKey: string, id: string) =>
