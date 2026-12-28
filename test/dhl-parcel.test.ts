@@ -191,6 +191,8 @@ test("refusals and remarks reach the person at the desk; a lost answer is found 
   const read = (over = {}) => () => Response.json({ status: OK, items: [{ shipmentNo: ref, shipmentRefNo: labelReference(id, l.id), sstatus: OK, label: { b64: toBase64(PDF) }, validationMessages: [], ...over }] });
   on[READ] = read({ shipmentRefNo: "EXM-20260101-aaaaaaaa-L1" });
   assert.match((await recoverLabel(ctx(), DEFAULT_SETTINGS, id, l.id, ref, null)).message, /another reference/);
+  on[READ] = read({ shipmentRefNo: undefined });
+  assert.match((await recoverLabel(ctx(), DEFAULT_SETTINGS, id, l.id, ref, null)).message, /does not say which order/);
   assert.match((await recoverLabel(ctx(), DEFAULT_SETTINGS, id, l.id, "", null)).message, /shipment number/);
   on[READ] = read();
   const found = await recoverLabel(ctx(), DEFAULT_SETTINGS, id, l.id, ref, null);

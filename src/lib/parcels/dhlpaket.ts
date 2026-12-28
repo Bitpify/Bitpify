@@ -207,7 +207,9 @@ export const dhlPaket: CarrierApi = {
     const number = q.number.toUpperCase();
     if (!ID.test(number)) throw new CarrierRefused('Enter the shipment number from DHL’s portal, only digits and letters.');
     const j = await call(ctx, 'GET', `/orders?shipment=${number}&${print(ctx)}`), item = Array.isArray(j?.items) ? j.items[0] : null;
+    // Every label is made with a reference. Without the same one, this may be another order's parcel.
     if (item?.shipmentRefNo && item.shipmentRefNo !== q.reference) throw new CarrierRefused(`That shipment has another reference (${carrierText(item.shipmentRefNo, 40)}).`);
+    if (item && !item.shipmentRefNo) throw new CarrierRefused('DHL does not say which order that shipment belongs to. Print its label in DHL’s portal, close this one here and enter the number on the order.');
     return answer(j, null);
   },
 

@@ -14,7 +14,6 @@ The carrier bills **your own account** with it. The shop only sends the requests
 | FedEx | from your address to any country | to the door | when FedEx answers in the shop's currency (Bitpify asks for it) | until FedEx has the parcel |
 | UPS | from your address to any country | to the door | when your UPS account is in the shop's currency | while UPS still allows it |
 | DHL Express | from your address to any country | to the door | when DHL gives a price in the shop's currency | not possible: tell DHL Express customer service, and close the label here |
-
 | DHL Parcel Germany | from an address in Germany, inside Germany and abroad | address, Packstation, post office | never: DHL's interface for it has no prices | until DHL's day end |
 
 The last four are called *worldwide carriers* below. DHL Parcel Germany has a [section of its own](#dhl-parcel-germany). Their code follows the carriers' published API files and has not been run with a real account: start in test mode, then compare the first real label and price with your account.
