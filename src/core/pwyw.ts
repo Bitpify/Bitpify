@@ -128,7 +128,7 @@ export function priceTip(t: TipSettings, goodsCents: number, choice: TipChoice |
 
 // ── The invariants an invoice is created from ──────────────────────────
 
-export type AmountsOrder = { subtotal_cents: number | null; discount_cents: number | null; total_cents: number; tip_cents?: number | null; tip_max_pct?: number | null; vat_relief_cents?: number | null };
+export type AmountsOrder = { subtotal_cents: number | null; discount_cents: number | null; total_cents: number; tip_cents?: number | null; tip_max_pct?: number | null; vat_relief_cents?: number | null; duty_cents?: number | null };
 export type AmountsLine = {
   slug: string; quantity: number; unit_price_cents: number; line_cents: number;
   /** Its add-ons (core/addons.ts), on top of line_cents. */
@@ -166,7 +166,10 @@ export function checkOrderAmounts(o: AmountsOrder, lines: readonly AmountsLine[]
   }
   if (!Number.isSafeInteger(subtotal)) return 'subtotal too large';
   const relief = o.vat_relief_cents ?? 0;
-  const recorded = o.subtotal_cents ?? o.total_cents + relief - (o.tip_cents ?? 0) + (o.discount_cents ?? 0);
+  // Import duties are worked out by core/duties.ts; here they only have to be a whole amount in the total.
+  const duty = o.duty_cents ?? 0;
+  if (!isWhole(duty) || duty < 0) return 'bad import duties';
+  const recorded = o.subtotal_cents ?? o.total_cents + relief - duty - (o.tip_cents ?? 0) + (o.discount_cents ?? 0);
   if (recorded !== subtotal) return 'the subtotal does not match the lines';
   const discount = o.discount_cents ?? 0;
   if (!isWhole(discount) || discount < 0 || discount > subtotal) return 'bad discount';
@@ -178,6 +181,6 @@ export function checkOrderAmounts(o: AmountsOrder, lines: readonly AmountsLine[]
     if (tip > tipCap(subtotal - discount, pct)) return 'the tip is above its cap';
   }
   if (!isWhole(relief) || relief < 0 || relief > subtotal - discount) return 'bad VAT reduction';
-  if (o.total_cents !== subtotal - discount - relief + tip) return 'the total does not match';
+  if (o.total_cents !== subtotal - discount - relief + tip + duty) return 'the total does not match';
   return null;
 }

@@ -464,14 +464,14 @@ api.patch('/inventory/:key', need('inventory:write'), async (c) => {
 // Named columns only. Buyer name, email, address, phone, note, tracking and receipt data are never selected.
 const ORDER_SQL = `SELECT o.id, o.status, o.company_id, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, COALESCE(o.tip_cents, 0) AS tip_cents, o.tender_cents,
     o.vat_cents, o.vat_rate_bps, o.vat_mode, o.vat_reverse, o.vat_relief_cents, o.vat_bands, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.buyer_country, o.created_at, o.updated_at,
-    m.shipping_cents, m.invoice_total_cents, o.deposit_cents, o.balance_open, o.shipping_quote_cents, o.terms_days, o.owed_less_cents, o.po_number, o.market_id, o.buyer_currency, o.buyer_rate, b.due_at
+    m.shipping_cents, m.invoice_total_cents, o.deposit_cents, o.balance_open, o.shipping_quote_cents, o.terms_days, o.owed_less_cents, o.po_number, o.duty_cents, o.market_id, o.buyer_currency, o.buyer_rate, b.due_at
   FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id LEFT JOIN order_balances b ON b.order_id = o.id`;
 const ORDER_STATUSES = ['reserved', 'awaiting_payment', 'paid', 'shipped', 'cancelled', 'expired'];
 
 type OrderRow = {
   id: string; status: string; company_id: string | null; currency: string; total_cents: number; subtotal_cents: number | null; discount_cents: number | null; tip_cents: number; tender_cents: number | null;
   vat_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; vat_reverse: number; vat_relief_cents: number; vat_bands: string | null; shipping_kind: string; buyer_country: string | null; created_at: string; updated_at: string;
-  shipping_cents: number | null; invoice_total_cents: number | null; deposit_cents: number | null; balance_open: number; shipping_quote_cents: number | null; terms_days: number | null; owed_less_cents: number; po_number: string | null; due_at: number | null; market_id: number | null; buyer_currency: string | null; buyer_rate: number | null;
+  shipping_cents: number | null; invoice_total_cents: number | null; deposit_cents: number | null; balance_open: number; shipping_quote_cents: number | null; terms_days: number | null; owed_less_cents: number; po_number: string | null; due_at: number | null; duty_cents: number; market_id: number | null; buyer_currency: string | null; buyer_rate: number | null;
 };
 type LineRow = { order_id: string; slug: string; quantity: number; unit_price_cents: number; line_cents: number; addon_cents: number; variant_title: string | null; sku: string | null; backorder_qty: number; backorder_date: string | null };
 
@@ -495,6 +495,8 @@ async function orderJson(db: D1Database, rows: OrderRow[]) {
   return rows.map((o) => ({
     id: o.id, status: o.status, currency: o.currency,
     subtotal_cents: o.subtotal_cents ?? o.total_cents, discount_cents: o.discount_cents ?? 0, tip_cents: o.tip_cents,
+    // Import duties and taxes collected at checkout, part of total_cents.
+    ...(o.duty_cents ? { duty_cents: o.duty_cents } : {}),
     // The goods after discounts, plus the tip; less the VAT taken out of the prices under reverse charge.
     total_cents: o.total_cents,
     shipping_cents: o.shipping_cents, shipping_kind: o.shipping_kind,

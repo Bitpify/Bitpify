@@ -19,6 +19,7 @@
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import { countryCode } from './countries.ts';
 import { splitKey } from './catalog.ts';
+import { dutyOf, netsOf, orderDutyTerms } from './duties.ts';
 import { allocateDiscount, formatRate, vatOf, type TaxMode } from './vat.ts';
 
 export type TaxTerms = {
@@ -205,7 +206,7 @@ export function stampedTerms(o: StampedOrder, lines: readonly StampedLine[]): Ta
 
 /** Adds lines to an order's own terms: a product with the standard rate gets the order's, one with a tax class its class's. */
 export async function extendTerms(db: D1Database, t: TaxTerms, slugs: string[]): Promise<TaxTerms> {
-  const fresh = slugs.filter((s) => !(s in t.rates));
+  const fresh = slugs.filter((s) => !Object.hasOwn(t.rates, s));
   if (!fresh.length || !t.stdBps) return t;
   const { results } = await db.prepare(
     `SELECT p.slug, COALESCE(r.rate_bps, k.fallback_bps) AS bps FROM products p JOIN tax_classes k ON k.id = p.tax_class
@@ -222,21 +223,23 @@ export async function extendTerms(db: D1Database, t: TaxTerms, slugs: string[]):
  */
 export async function invoiceTax(
   db: D1Database, todayMode: TaxMode,
-  o: StampedOrder & { buyer_country: string | null; discount_cents: number | null; total_cents: number },
+  o: StampedOrder & { buyer_country: string | null; discount_cents: number | null; total_cents: number; duty_cents?: number | null; duty_terms?: string | null },
   lines: readonly StampedLine[], shippingCents: number,
-): Promise<{ terms: TaxTerms; tax: OrderTax; totalCents: number }> {
+): Promise<{ terms: TaxTerms; tax: OrderTax & { dutyCents: number }; totalCents: number }> {
   const stamped = stampedTerms(o, lines);
   const terms = stamped && stamped.country === (countryCode(o.buyer_country) ?? '')
     ? stamped : await taxTermsFor(db, { mode: todayMode, country: o.buyer_country, slugs: lines.map((l) => l.slug) });
   const tax = orderTax(terms, taxLinesOf(lines), o.discount_cents ?? 0, shippingCents);
-  return { terms, tax, totalCents: o.total_cents + (o.vat_relief_cents ?? 0) - tax.reliefCents };
+  // Import duties can count the shipping price, so they follow it: at the order's own rates (core/duties.ts).
+  const dutyCents = dutyOf(await orderDutyTerms(db, o.duty_terms, lines.map((l) => l.slug)), netsOf(terms, tax)).cents;
+  return { terms, tax: { ...tax, dutyCents }, totalCents: o.total_cents + (o.vat_relief_cents ?? 0) - tax.reliefCents - (o.duty_cents ?? 0) + dutyCents };
 }
 
 /**
  * Stores the VAT of an order's current shape on it and its lines. `moveTotal` also moves total_cents when the VAT taken
- * out of the prices changed; leave it out when the caller has just written the total itself. Repeating it is harmless.
+ * out of the prices, or the import duties, changed; leave it out when the caller has just written the total itself. Repeating it is harmless.
  */
-export function taxStatements(db: D1Database, orderId: string, t: TaxTerms, tax: Pick<OrderTax, 'rateBps' | 'vatCents' | 'reliefCents' | 'bands' | 'lines'>, moveTotal = false): D1PreparedStatement[] {
+export function taxStatements(db: D1Database, orderId: string, t: TaxTerms, tax: Pick<OrderTax, 'rateBps' | 'vatCents' | 'reliefCents' | 'bands' | 'lines'> & { dutyCents?: number }, moveTotal = false): D1PreparedStatement[] {
   const on = t.mode !== 'off';
   return [
     db.prepare(
@@ -250,6 +253,7 @@ export function taxStatements(db: D1Database, orderId: string, t: TaxTerms, tax:
          vat_cents = (SELECT json_extract(j.value, '$.vatCents') FROM json_each(?2) j WHERE json_extract(j.value, '$.slug') = order_lines.slug)
        WHERE order_id = ?1`,
     ).bind(orderId, on ? JSON.stringify(tax.lines.map(({ slug, rateBps, vatCents }) => ({ slug, rateBps, vatCents }))) : '[]'),
+    ...(moveTotal && tax.dutyCents !== undefined ? [db.prepare('UPDATE orders SET total_cents = total_cents - duty_cents + ?2, duty_cents = ?2 WHERE id = ?1').bind(orderId, tax.dutyCents)] : []),
   ];
 }
 

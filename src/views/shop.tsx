@@ -692,6 +692,7 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
             <div class="spread"><span class="muted">{t('Subtotal')}</span><span id="subtotal-fiat"></span></div>
             <div id="discount-row"></div>
             <div class="spread" id="tip-row" hidden><span class="muted">{t('Tip')}</span><span id="tip-fiat"></span></div>
+            <div class="spread" id="duty-row" hidden><span class="muted">{t('Import duties and taxes')}</span><span id="duty-fiat"></span></div>
             <div class="spread" id="shipping-row" hidden><span class="muted" id="shipping-label">{t('Shipping')}</span><span id="shipping-fiat"></span></div>
             <div class="spread" id="tax-row" hidden><span class="muted" id="tax-label">{t('Includes VAT')}</span><span id="tax-fiat"></span></div>
             {/* One row per VAT rate, or what reverse charge takes off (shop.js). */}
@@ -707,6 +708,7 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
               <JsPrice id="cart-total" size="total" />
               <p class="price-note" id="estimate-note" hidden>{estimateNote()}</p>
               <p class="price-note" id="billed-note" hidden></p>
+              <p class="price-note" id="duty-note" role="status" hidden></p>
               <p class="price-note" id="market-note" role="status" hidden></p>
             </div>
           </div>

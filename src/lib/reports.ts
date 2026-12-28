@@ -3,7 +3,7 @@
 
 /**
  * Reports (Admin → Analytics → Reports). "Sales" is the figure of the Analytics page: paid orders (paid or shipped) by
- * payment date in the shop's time zone, goods after discounts plus shipping and tips, without gift card sales (they
+ * payment date in the shop's time zone, goods after discounts plus shipping, tips and import duties, without gift card sales (they
  * count when a card is spent) and without VAT added on top of prices. Refunds are not taken off; they are shown apart.
  * Everything here is totals: no name, email or address is read, and buyers are told apart by the blind email index only.
  */
@@ -78,12 +78,12 @@ type Span = { from: string; to: string };
 const binds = (s: Span, off: number) => [s.from, s.to, off, addDays(s.from, -3)] as const;
 const all = async <T>(db: D1Database, sql: string, ...args: unknown[]) => (await db.prepare(sql).bind(...args).all<T>()).results ?? [];
 
-export type Totals = { orders: number; sales: number; goods: number; shipping: number; tips: number; discounts: number; vatInside: number; vatAdded: number; refunds: number };
+export type Totals = { orders: number; sales: number; goods: number; shipping: number; tips: number; duties: number; discounts: number; vatInside: number; vatAdded: number; refunds: number };
 type DayRow = Omit<Totals, 'refunds'> & { day: string };
 
 async function byDay(db: D1Database, span: Span, off: number): Promise<DayRow[]> {
   return all<DayRow>(db, `SELECT ${sqlDay(PAID_AT)} AS day, COUNT(*) AS orders, SUM(${SALES}) AS sales,
-      SUM(${SALES} - COALESCE(m.shipping_cents, 0) - o.tip_cents) AS goods, SUM(COALESCE(m.shipping_cents, 0)) AS shipping, SUM(o.tip_cents) AS tips,
+      SUM(${SALES} - COALESCE(m.shipping_cents, 0) - o.tip_cents - o.duty_cents) AS goods, SUM(COALESCE(m.shipping_cents, 0)) AS shipping, SUM(o.tip_cents) AS tips, SUM(o.duty_cents) AS duties,
       SUM(o.discount_cents) AS discounts,
       SUM(CASE WHEN o.vat_mode = 'exclusive' THEN 0 ELSE COALESCE(o.vat_cents, 0) END) AS vatInside,
       SUM(CASE WHEN o.vat_mode = 'exclusive' THEN COALESCE(o.vat_cents, 0) ELSE 0 END) AS vatAdded
@@ -97,7 +97,7 @@ async function refundsByDay(db: D1Database, span: Span, off: number): Promise<Ma
   return new Map(rows.map((r) => [r.day, r.cents]));
 }
 
-const zero = (): Totals => ({ orders: 0, sales: 0, goods: 0, shipping: 0, tips: 0, discounts: 0, vatInside: 0, vatAdded: 0, refunds: 0 });
+const zero = (): Totals => ({ orders: 0, sales: 0, goods: 0, shipping: 0, tips: 0, duties: 0, discounts: 0, vatInside: 0, vatAdded: 0, refunds: 0 });
 const add = (into: Totals, r: Partial<Totals>) => { for (const k of Object.keys(into) as (keyof Totals)[]) into[k] += r[k] ?? 0; return into; };
 
 export async function totals(db: D1Database, span: Span, now = Date.now()): Promise<Totals> {
@@ -139,7 +139,7 @@ async function timeReport(db: D1Database, p: Period, off: number, by: By): Promi
     groups.set(key, g);
   }
   return {
-    columns: [text('period', by === 'day' ? 'Day' : by === 'week' ? 'Week of' : 'Month'), col('orders', 'Orders'), money('goods', 'Goods'), money('shipping', 'Shipping'), money('tips', 'Tips'), money('sales', 'Sales'), money('aov', 'Average order'),
+    columns: [text('period', by === 'day' ? 'Day' : by === 'week' ? 'Week of' : 'Month'), col('orders', 'Orders'), money('goods', 'Goods'), money('shipping', 'Shipping'), money('tips', 'Tips'), money('duties', 'Import duties'), money('sales', 'Sales'), money('aov', 'Average order'),
       money('discounts', 'Discounts given'), money('vatInside', 'VAT inside sales'), money('vatAdded', 'VAT added on top'), money('refunds', 'Refunds issued'), ...compareCols],
     rows: [...groups].map(([period, g]) => ({ period, ...g, aov: per(g.sales, g.orders), change: change(g.sales, g.prevSales) })),
     sort: 'period', dir: 'asc',

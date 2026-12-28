@@ -248,6 +248,9 @@ export type OrderView = SiteOrder & { [K in Exclude<keyof OrderMeta, 'order_id'>
   company_id: string | null;
   /** The market it was placed in, and what its buyer read (core/market.ts). Null in the store currency. */
   market_id?: number | null;
+  /** Import duties and taxes collected at checkout, part of total_cents, and the terms they were worked out with (core/duties.ts). */
+  duty_cents?: number;
+  duty_terms?: string | null;
   buyer_currency?: string | null;
   buyer_rate?: number | null;
   buyer_shown?: string | null;

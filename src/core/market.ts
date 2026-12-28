@@ -119,7 +119,7 @@ export function inMarket(products: Product[]): Product[] {
 export type Basket = {
   /** One entry per item: what one costs, how many, and what was added to how many of them (core/addons.ts). */
   lines: readonly { unitCents: number; quantity: number; extras?: readonly { unitCents: number; units: number }[] }[];
-  discountCents: number; reliefCents: number; tipCents: number; shippingCents: number;
+  discountCents: number; reliefCents: number; tipCents: number; /** Import duties and taxes collected at checkout (core/duties.ts). */ dutyCents: number; shippingCents: number;
   /** VAT and other charges on top of the prices. */
   addedCents: number;
 };
@@ -140,7 +140,7 @@ export function sumsShown(v: MoneyView, b: Basket): void {
   v.shown.set(goodsCents, goods);
   const after = goodsCents - b.discountCents, afterShown = goods - s(b.discountCents);
   v.shown.set(after, afterShown);
-  const total = after - b.reliefCents + b.tipCents, totalShown = afterShown - s(b.reliefCents) + s(b.tipCents);
+  const total = after - b.reliefCents + b.tipCents + b.dutyCents, totalShown = afterShown - s(b.reliefCents) + s(b.tipCents) + s(b.dutyCents);
   v.shown.set(total, totalShown);
   v.shown.set(total + b.shippingCents, totalShown + s(b.shippingCents));
   v.shown.set(total + b.shippingCents + b.addedCents, totalShown + s(b.shippingCents) + s(b.addedCents));
@@ -178,4 +178,26 @@ export function moneyOfOrder(o: { buyer_currency?: string | null; buyer_rate?: n
   let pairs: [number, number][] = [];
   try { pairs = JSON.parse(o.buyer_shown || '[]'); } catch { /* the conversion is close enough */ }
   return { currency: o.buyer_currency, rate: o.buyer_rate, shown: new Map(pairs) };
+}
+
+type MoneyOrder = NonNullable<Parameters<typeof moneyOfOrder>[0]> & {
+  discount_cents?: number | null; vat_relief_cents?: number | null; tip_cents?: number | null; duty_cents?: number | null; vat_mode?: string | null; vat_cents?: number | null;
+  shipping_cents?: number | null; shipping_quote_cents?: number | null; deposit_cents?: number | null; tender_cents?: number | null; owed_less_cents?: number | null;
+};
+/**
+ * The same with the order's sums worked out from its lines as they are now: an order that was changed, or invoiced with
+ * another shipping price, still adds up for its buyer.
+ */
+export function moneyOfLines(o: MoneyOrder, lines: readonly { unit_price_cents: number; quantity: number; addons?: readonly { units: number; unitCents: number }[] | null }[]): MoneyView | null {
+  const v = moneyOfOrder(o);
+  if (!v) return null;
+  const shippingCents = o.shipping_cents ?? o.shipping_quote_cents ?? 0, addedCents = o.vat_mode === 'exclusive' ? o.vat_cents ?? 0 : 0;
+  const cost = { discountCents: o.discount_cents ?? 0, reliefCents: o.vat_relief_cents ?? 0, tipCents: o.tip_cents ?? 0, dutyCents: o.duty_cents ?? 0, shippingCents, addedCents };
+  sumsShown(v, { lines: lines.map((l) => ({ unitCents: l.unit_price_cents, quantity: l.quantity, extras: l.addons ?? [] })), ...cost });
+  const whole = lines.reduce((n, l) => n + l.unit_price_cents * l.quantity + (l.addons ?? []).reduce((m, a) => m + a.units * a.unitCents, 0), 0)
+    - cost.discountCents - cost.reliefCents + cost.tipCents + cost.dutyCents + shippingCents + addedCents;
+  if (o.deposit_cents != null) partShown(v, whole, o.deposit_cents);
+  if (o.owed_less_cents) partShown(v, whole, o.owed_less_cents);
+  partShown(v, o.deposit_cents ?? whole, o.tender_cents ?? 0);
+  return v;
 }

@@ -78,7 +78,7 @@ test("Sales is the Analytics page's figure for every preset the two share", asyn
 
 test("sales over time: gift cards and added VAT left out, refunds apart, days filled, compared by day", async () => {
   const t = await totals(db, q("7d"), NOW);
-  assert.deepEqual(t, { orders: 3, sales: 2150 + 500 + 3000 + 1000, goods: 2000 + 3000 + 1000, shipping: 500, tips: 150, discounts: 100, vatInside: 300, vatAdded: 950, refunds: 250 });
+  assert.deepEqual(t, { orders: 3, sales: 2150 + 500 + 3000 + 1000, goods: 2000 + 3000 + 1000, shipping: 500, tips: 150, duties: 0, discounts: 100, vatInside: 300, vatAdded: 950, refunds: 250 });
   const table = await report(db, "time", { period: q("7d"), now: NOW });
   assert.equal(table.rows.length, 7);
   assert.equal(table.rows.reduce((s, x) => s + Number(x.sales), 0), t.sales);

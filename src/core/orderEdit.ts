@@ -19,6 +19,8 @@ export type EditLine = { slug: string; quantity: number; unit_price_cents: numbe
 export type EditTerms = {
   shippingCents: number;
   tipCents: number;
+  /** Import duties and taxes in the total (core/duties.ts); 0 when left out. */
+  dutyCents?: number;
   vatMode: TaxMode;
   rateBps: number;
 };
@@ -26,7 +28,7 @@ export type EditTerms = {
 export type EditTotals = {
   subtotalCents: number;
   discountCents: number;
-  /** orders.total_cents: goods after the discount, plus the tip. */
+  /** orders.total_cents: goods after the discount, plus the tip and import duties. */
   totalCents: number;
   vatCents: number;
   /** What the order is worth: total, shipping, and VAT when it is added on top. */
@@ -36,7 +38,7 @@ export type EditTotals = {
 export function orderTotals(lineCents: number[], discountCents: number, terms: EditTerms): EditTotals {
   const subtotalCents = lineCents.reduce((a, b) => a + b, 0);
   const discount = Math.max(0, Math.min(discountCents, subtotalCents));
-  const totalCents = subtotalCents - discount + terms.tipCents;
+  const totalCents = subtotalCents - discount + terms.tipCents + (terms.dutyCents ?? 0);
   const vat = terms.vatMode === 'exclusive'
     ? orderVatAdded(lineCents, discount, terms.shippingCents, terms.rateBps)
     : orderVat(lineCents, discount, terms.shippingCents, terms.rateBps);
@@ -44,10 +46,10 @@ export function orderTotals(lineCents: number[], discountCents: number, terms: E
 }
 
 /** The same for an order whose rates are stored on it (core/orderTax.ts): lines at their own rates, or reverse charge. */
-export function taxedTotals(tt: TaxTerms, lines: TaxLine[], subtotalCents: number, discountCents: number, shippingCents: number, tipCents: number): EditTotals & { tax: OrderTax } {
+export function taxedTotals(tt: TaxTerms, lines: TaxLine[], subtotalCents: number, discountCents: number, shippingCents: number, tipCents: number, dutyCents = 0): EditTotals & { tax: OrderTax } {
   const discount = Math.max(0, Math.min(discountCents, subtotalCents));
   const tax = orderTax(tt, lines, discount, shippingCents);
-  const totalCents = subtotalCents - discount - tax.reliefCents + tipCents;
+  const totalCents = subtotalCents - discount - tax.reliefCents + tipCents + dutyCents;
   return { subtotalCents, discountCents: discount, totalCents, vatCents: tax.vatCents, valueCents: totalCents + shippingCents + vatOnTop(tt, tax), tax };
 }
 

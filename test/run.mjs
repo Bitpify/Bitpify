@@ -1383,7 +1383,7 @@ console.log('Company accounts');
   ok(r.text.includes('4 Lagerweg') && r.text.includes('name="company_id"'), 'companies: a staff order starts from its address');
   await admin.post('/admin/orders/new', { company_id: id, 'qty_silver-bar-1oz': '1', name: 'Dock 4', email: 'eve@example.com', address: '4 Lagerweg', city: 'Hamburg', postal: '20095', country: 'Germany', next: 'request' });
   ok(one(`SELECT COUNT(*) n FROM orders WHERE company_id = '${id}'`).n === 3, 'companies: and counts as the company’s');
-  ok((await admin.get('/admin/orders/export.csv')).text.split('\n')[0].endsWith(',company_id,terms_days,payment_due,po_number,market_id,buyer_currency,buyer_rate'), 'companies: the orders CSV has the id');
+  ok((await admin.get('/admin/orders/export.csv')).text.split('\n')[0].endsWith(',company_id,terms_days,payment_due,po_number,market_id,buyer_currency,buyer_rate,duty_cents'), 'companies: the orders CSV has the id');
   // Leaving, and deleting the company.
   await boss.post('/account/company/leave', {});
   ok((await boss.get('/account/company')).status === 200, 'companies: the only manager can’t leave the others behind');
@@ -1646,6 +1646,65 @@ console.log('Markets');
   await admin.post(`${mine}/delete`, {});
   ok(one("SELECT value FROM cms_settings WHERE key = 'markets_on'").value === '0' && !(await us.get(page, from('US'))).text.includes('market-switch'), 'markets: deleted, the shop is as before');
   ok((await visitor.get(guest)).text.includes(usd(read(pv.grandTotalCents))), 'markets: and its orders still read the same');
+}
+
+console.log('Import duties');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const BASE = '/admin/settings/taxes/duties', JAR = 'duty-jar';
+  await admin.post('/admin/products/new', { ...newProduct, name: 'Duty Jar', slug: JAR, price: '100.00', status: 'active' });
+  await admin.post('/admin/products/new', { ...newProduct, name: 'Duty Lid', slug: 'duty-lid', price: '50.00', status: 'active' });
+  sql(`UPDATE stock SET qty = 50 WHERE slug IN ('${JAR}', 'duty-lid')`);
+  ok((await admin.get('/admin/settings/taxes')).text.includes('Checkout says nothing about import duties'), 'duties: none until a country is added');
+  const uk = { country: 'GB', mode: 'collect', duty: '5', duty_from: '', tax: '20', tax_from: '', hs: '' };
+  for (const [bad, why] of [[{ country: 'ZZ' }, 'Pick a country'], [{ duty: '301' }, 'percentages like'], [{ duty_from: 'x' }, 'thresholds as amounts'], [{ hs: 'silver 2' }, 'is not an HS code'], [{ duty: '', tax: '' }, 'percentage to collect']]) {
+    r = await admin.post(`${BASE}/new`, { ...uk, ...bad });
+    ok(r.status === 200 && r.text.includes(why), `duties: refused, ${why}`);
+  }
+  r = await admin.follow(await admin.post(`${BASE}/new`, uk));
+  ok(r.text.includes('pays €10.00 duty and €46.00 import tax'), 'duties: saved, with an example', (r.text.match(/Saved now[^<]*/) || [])[0]);
+  ok((await admin.post(`${BASE}/new`, uk)).text.includes('That country is there already'), 'duties: one rule per country');
+  ok((await admin.get(`/admin/products/${JAR}`)).text.includes('name="hs_code"'), 'duties: products can then have an HS code');
+
+  const L = [{ slug: JAR, qty: 1 }];
+  const ask = async (over = {}) => JSON.parse((await visitor.req('POST', '/api/cms/discounts/preview', { json: { lines: L, country: 'United Kingdom', ...over }, origin: W })).text);
+  const pv = await ask(), ship = pv.shippingCents ?? 0, want = 500 + Math.round((10000 + ship + 500) * 0.2);
+  ok(pv.duty?.mode === 'collect' && pv.duty.cents === want && pv.totalCents === 10000 + want && pv.grandTotalCents === 10000 + want + ship, 'duties: checkout adds them for that country', JSON.stringify([pv.duty, pv.totalCents, ship]));
+  ok(!(await ask({ country: 'Germany' })).duty, 'duties: and nowhere else');
+  const buy = (over = {}) => checkout(shopOrder({ lines: L, buyer: { ...shopOrder().buyer, country: 'United Kingdom', email: 'duty@example.com' }, ...over }));
+  r = await buy();
+  ok(r.status === 409 && JSON.parse(r.text).error === 'duty_changed' && JSON.parse(r.text).dutyCents === want, 'duties: an order from a page that did not show them is refused', r.text);
+  r = await buy({ duty: want });
+  const id = JSON.parse(r.text).orderId, row = () => one(`SELECT o.duty_cents d, o.total_cents t, o.status s, m.invoice_total_cents i, m.shipping_cents ship FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id WHERE o.id = '${id}'`);
+  ok(r.status === 201 && row().d === want && row().t === 10000 + want && row().i === row().t + row().ship, 'duties: ordered and invoiced with them', JSON.stringify(row()));
+  const eur = (n) => `€${(n / 100).toFixed(2)}`, guest = guestLinkFor(id);
+  r = await visitor.get(guest);
+  ok(r.text.includes('Import duties and taxes') && r.text.includes(eur(want)), 'duties: the order page has them as a line');
+  ok((await admin.get(`/admin/orders/${id}`)).text.includes('Import duties and taxes') && (await admin.get(`/admin/orders/print?doc=invoice&ids=${id}`)).text.includes(eur(want)), 'duties: so have the admin and the printed invoice');
+
+  // Paid, then changed: what comes off takes its duties with it.
+  const inv = one(`SELECT btcpay_invoice_id i FROM cms_order_meta WHERE order_id = '${id}'`).i;
+  await mock(`/_set/${inv}`, { status: 'Settled' }); await mock(`/_webhook/${inv}`, { type: 'InvoiceSettled' });
+  ok(row().s === 'paid', 'duties: paid');
+  const swap = { [`qty_${JAR}`]: '0', key_0: 'duty-lid', add_0: '1' }, next = 250 + Math.round((5000 + ship + 250) * 0.2);
+  r = await admin.post(`/admin/orders/${id}/change`, { ...swap, step: 'preview' });
+  const got = Object.fromEntries([...r.text.matchAll(/name="(expect_due|expect_owed|expect_value|seen)" value="(\d+)"/g)].map((m) => [m[1], m[2]]));
+  ok(got.expect_owed === String(5000 + want - next), 'duties: changing a paid order changes its duties too', JSON.stringify([got, next]));
+  await admin.post(`/admin/orders/${id}/change`, { ...swap, ...got, step: 'confirm' });
+  ok(row().d === next && row().t === 5000 + next, 'duties: and keeps them on the order', JSON.stringify(row()));
+  ok((await admin.get('/admin/analytics/reports')).text.includes('Import duties'), 'duties: the sales report has a column for them');
+
+  // On delivery.
+  await admin.post(`${BASE}/GB`, { ...uk, mode: 'notice' });
+  const later = await ask();
+  ok(later.duty?.mode === 'notice' && later.duty.cents === 0 && later.totalCents === 10000, 'duties: on delivery, nothing is added');
+  r = await buy();
+  const two = JSON.parse(r.text).orderId;
+  ok(r.status === 201 && (await visitor.get(guestLinkFor(two))).text.includes('Import duties and taxes are not included. You pay them to the carrier on delivery.'), 'duties: and the order page says so', r.text);
+  await admin.post(`/admin/orders/${two}/close`, { to: 'cancelled', restock: '1' });
+  await admin.post(`${BASE}/GB/delete`, {});
+  ok(one('SELECT COUNT(*) n FROM duty_rules').n === 0 && !(await ask()).duty, 'duties: removed, checkout is as before');
+  sql(`UPDATE products SET status = 'archived' WHERE slug IN ('${JAR}', 'duty-lid')`);
 }
 
 console.log('Pre-order deposits');
@@ -4863,7 +4922,7 @@ console.log('Privacy shipping kit');
   const code = (x.text.match(/class="pickup-code">([A-Z0-9]{6})</) || [])[1];
   ok(!!code && x.text.includes(ADDR) && x.text.includes('The buyer sees the address and the pickup code only once the order is paid'), 'kit: staff see the pickup address and the code on the order page');
   x = await admin.get(`/admin/orders/export.csv?ids=${pk.orderId}`);
-  ok(x.status === 200 && /,pickup,\d*,[^,]*,\d*,\d*,,,,,,,,,,\r?$/m.test(x.text) && !x.text.includes(ADDR) && !x.text.includes(code), 'kit: the order export has the delivery kind, not the address or code');
+  ok(x.status === 200 && /,pickup,\d*,[^,]*,\d*,\d*,,,,,,,,,,,0\r?$/m.test(x.text) && !x.text.includes(ADDR) && !x.text.includes(code), 'kit: the order export has the delivery kind, not the address or code');
   x = await admin.get('/admin/orders/export.csv');
   ok(!x.text.includes(ADDR) && !x.text.includes(code), 'kit: nor does the full export');
   ok(!sql('SELECT payload FROM webhook_deliveries').some((d) => d.payload.includes(ADDR) || d.payload.includes(code)) && sql("SELECT 1 x FROM webhook_deliveries WHERE event = 'order.created'").length > 0, 'kit: order.created is queued without the address or code');

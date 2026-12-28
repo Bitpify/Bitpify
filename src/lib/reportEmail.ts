@@ -63,7 +63,7 @@ async function compose(env: Env, settings: Settings, frequency: 'weekly' | 'mont
   const top = products.rows.slice(0, 5).map((r): [string, string] => [String(r.name), `${r.units} sold, ${money(Number(r.sales))}`]);
   const title = `${frequency === 'weekly' ? 'Weekly' : 'Monthly'} report, ${period.from} to ${period.to}`;
   const link = `${env.PUBLIC_URL.replace(/\/$/, '')}/admin/analytics/reports?range=custom&from=${period.from}&to=${period.to}`;
-  const note = 'Sales are paid orders by payment date, with shipping and tips, without gift card sales, VAT added on top or refunds taken off. You get this because scheduled reports are on (Admin → Analytics → Reports).';
+  const note = 'Sales are paid orders by payment date, with shipping, tips and import duties, without gift card sales, VAT added on top or refunds taken off. You get this because scheduled reports are on (Admin → Analytics → Reports).';
   const table = (rows: [string, string][]) => `<table style="border-collapse:collapse;font-size:14px">${rows.map(([a, b]) => `<tr><td style="padding:3px 16px 3px 0">${esc(a)}</td><td style="padding:3px 0">${esc(b)}</td></tr>`).join('')}</table>`;
   return {
     subject: `${settings.store_name}: ${title}`.slice(0, 200),

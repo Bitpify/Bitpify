@@ -6,7 +6,8 @@ import { balanceCents, fullValue } from '../core/deposits';
 import { addonLines, lineTotal } from './addons';
 import { paymentPolicy } from './site';
 import { devMailAllowed } from './devmode';
-import { inMoney, moneyOfOrder } from '../core/market.ts';
+import { dutyOnDelivery } from '../core/duties';
+import { inMoney, moneyOfLines, moneyOfOrder } from '../core/market.ts';
 import { billedAs, chosenAmountText, money, fmtDate } from './util';
 import { carrierOf, trackingLink } from './carrierChoice';
 import { formatRate } from '../core/vat';
@@ -44,7 +45,8 @@ const inOrderLang = <A extends [Settings, { lang?: string | null; buyer_currency
   (...a: A): R => {
     const lang = orderLang(a[0], a[1]);
     // And in the currency the order was placed in (core/market.ts).
-    return withLang(lang, () => inMoney(moneyOfOrder(a[1] ?? {}), () => f(...(lang === shopLanguages(a[0]).def ? a : a.map((x) => (isLines(x) ? inLanguage(x, lang) : x))) as A)));
+    const o = a[1] ?? {}, lines = a.find(isLines);
+    return withLang(lang, () => inMoney(lines ? moneyOfLines(o, lines) : moneyOfOrder(o), () => f(...(lang === shopLanguages(a[0]).def ? a : a.map((x) => (isLines(x) ? inLanguage(x, lang) : x))) as A)));
   };
 const isLines = (x: unknown): x is OrderLine[] => Array.isArray(x) && !!x.length && typeof x[0]?.slug === 'string' && 'line_cents' in x[0];
 /** The lines with their names in the email's language, where they have them (lib/orders.ts getLines). */
@@ -186,6 +188,7 @@ function itemsTable(o: OrderView, lines: OrderLine[]) {
     .join('');
   const disc = orderDiscounts(o).map((d) => row(`${esc(t('Discount'))}${d.title ? ` (${esc(d.title)})` : ''}`, d.freeShipping ? esc(t('Free shipping')) : `−${money(d.amountCents)}`)).join('');
   const tip = o.tip_cents ? row(esc(t('Tip')), money(o.tip_cents)) : '';
+  const duty = o.duty_cents ? row(esc(t('Import duties and taxes')), money(o.duty_cents)) : '';
   const ship = o.shipping_cents != null && o.channel !== 'pos' ? row(esc(t('Shipping')), money(o.shipping_cents)) : '';
   const bands = parseBands(o.vat_bands) ?? [];
   const vat = o.vat_reverse || bands.length > 1
@@ -198,8 +201,8 @@ function itemsTable(o: OrderView, lines: OrderLine[]) {
   const split = o.deposit_cents != null && !!o.balance_open;
   const whole = split ? fullValue(o) : o.tender_cents ? bitcoinPart(o) + o.tender_cents : o.total_cents + (o.shipping_cents ?? 0) + vatAdded(o);
   const paidFrom = o.tender_cents ? `${row(esc(t('Balance applied')), `−${money(o.tender_cents)}`)}${row(esc(t('To pay in Bitcoin')), money(bitcoinPart(o)))}` : '';
-  return `<table width="100%" style="font-size:14px;border-collapse:collapse">${rows}${disc}${tip}${ship}${vat}
-<tr><td style="font-weight:700;padding-top:6px">${esc(t('Total'))}</td><td align="right" style="font-weight:700;padding-top:6px">${money(whole)}</td></tr>${split ? row(esc(t('Deposit')), money(o.deposit_cents!)) : ''}${paidFrom}${split ? row(esc(t('To pay later')), money(balanceCents(o))) : ''}</table>${billedAs(o, whole) ? `<p style="margin:8px 0 0;font-size:13px;color:#71717a">${esc(billedAs(o, whole))}</p>` : ''}${businessBlock(o)}${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>${esc(t('Pre-order:'))}</b> ${th('{note}. We ship when it is ready.', { note: esc(o.preorder_note) })}</p>` : ''}`;
+  return `<table width="100%" style="font-size:14px;border-collapse:collapse">${rows}${disc}${tip}${duty}${ship}${vat}
+<tr><td style="font-weight:700;padding-top:6px">${esc(t('Total'))}</td><td align="right" style="font-weight:700;padding-top:6px">${money(whole)}</td></tr>${split ? row(esc(t('Deposit')), money(o.deposit_cents!)) : ''}${paidFrom}${split ? row(esc(t('To pay later')), money(balanceCents(o))) : ''}</table>${billedAs(o, whole) ? `<p style="margin:8px 0 0;font-size:13px;color:#71717a">${esc(billedAs(o, whole))}</p>` : ''}${dutyOnDelivery(o) ? `<p style="margin:8px 0 0;font-size:13px;color:#71717a">${esc(t('Import duties and taxes are not included. You pay them to the carrier on delivery.'))}</p>` : ''}${businessBlock(o)}${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>${esc(t('Pre-order:'))}</b> ${th('{note}. We ship when it is ready.', { note: esc(o.preorder_note) })}</p>` : ''}`;
 }
 
 export function verifyEmail(s: Settings, href: string): Omit<Mail, 'to'> {

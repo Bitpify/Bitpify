@@ -14,7 +14,7 @@ export const SETTINGS_SECTIONS: readonly (readonly [string, string, string])[] =
   ['shipping', 'Shipping and delivery', 'Shipping zones, rates and carriers'],
   ['markets', 'Markets', 'Prices, and the currency they show in, by country'],
   ['locations', 'Locations', 'Where you keep stock, which places sell online and where they ship'],
-  ['taxes', 'Taxes and duties', 'VAT rates by country, tax classes, business buyers and the tax report'],
+  ['taxes', 'Taxes and duties', 'VAT rates by country, tax classes, business buyers, import duties and the tax report'],
   ['pos', 'Point of sale', 'Sell at a counter, paid in Bitcoin'],
   ['gift-cards', 'Gift cards', 'Sell codes that pay at checkout, and what is outstanding'],
   ['store-credit', 'Store credit', 'Balances customers can pay with, and what is outstanding'],

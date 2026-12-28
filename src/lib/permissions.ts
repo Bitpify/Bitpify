@@ -90,7 +90,7 @@ export function required(path: string): null | Permission[] | 'owner' {
   // The tax report lists orders with buyers' company names and VAT numbers. Changing how VAT is charged is the owner's.
   if (p === '/settings/taxes/report.csv') return ['settings', 'orders', 'export'];
   if (p === '/settings/taxes/report') return ['settings', 'orders'];
-  if (p === '/settings/taxes/business' || under('/settings/taxes/classes')) return 'owner';
+  if (p === '/settings/taxes/business' || under('/settings/taxes/classes') || under('/settings/taxes/duties')) return 'owner';
   // A market changes what every buyer of a country pays.
   if (under('/settings/markets')) return 'owner';
 

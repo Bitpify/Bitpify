@@ -29,7 +29,7 @@ type Done = { ok: true; emailed?: boolean } | { ok: false; error: string };
 const dayCount = (n: number) => Number.isInteger(n) && n >= TERMS_DAYS.min && n <= TERMS_DAYS.max;
 const DAYS_ERROR = `Give the buyer from ${TERMS_DAYS.min} to ${TERMS_DAYS.max} days.`;
 /** How long an invoice being made holds the order (lib/autoInvoice.ts). */
-const CLAIM_MS = 60_000;
+export const CLAIM_MS = 60_000;
 
 /** Why this order can't be paid later, or null. Staff text. */
 export async function termsBlocked(db: D1Database, o: OrderView, lines: readonly OrderLine[]): Promise<string | null> {

@@ -140,7 +140,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 | | |
 |---|---|
 | **Business buyers** | [Company accounts](docs/business.md): several buyers and managers, shared delivery addresses and orders, made out to the company. [Catalogs](docs/business.md#catalogs) give a company its own products, prices, quantities and smallest order, and a product can be for companies only. [Payment terms](docs/business.md#payment-terms): a company pays 30 days later, say, up to a limit you set, with due dates, reminders and its own order number. [Minimums and case sizes](docs/selling.md#quantity-rules), and [wholesale prices](docs/selling.md#price-rules). |
-| **Other countries** | [Markets](docs/markets.md): buyers read prices, cart, order and emails in their own currency, at the daily rate or your own. Per country: a price change, tidy rounding, and exact prices for single items. Orders, VAT and reports stay in your currency. |
+| **Other countries** | [Markets](docs/markets.md): buyers read prices, cart, order and emails in their own currency, at the daily rate or your own. Per country: a price change, tidy rounding, and exact prices for single items. Orders, VAT and reports stay in your currency. [Import duties](docs/duties.md) per country: collect them at checkout at your own percentages, or tell buyers that they pay on delivery. |
 | **Accounts** | Password or emailed code with optional two-step; order history, returns, saved addresses; shoppers can download or delete their data. |
 | **Privacy and security** | Buyer details sealed and erased on schedule, a strict content security policy, passkeys, breach-checked passwords, order limits. [More](#security-and-privacy). |
 | **Team and operations** | Staff access per area, owner-only refunds and activity log, cookie-free analytics, reports by product, variant, country, discount and channel with CSV and a scheduled email, signed webhooks, order alerts by email (with optional ntfy and Telegram). |
@@ -434,6 +434,7 @@ Route only `/admin*`, `/account*` and `/api/cms/*` to the Worker. Your checkout 
 |---|---|
 | `201 {orderId, receiptToken}` | Stock reserved. `GET /api/cms/orders/<id>/summary?t=<receiptToken>` returns the lines and total for the thank-you page, with no buyer data |
 | `400 invalid` + `field` | A field failed validation. `lines.slug` means the product isn't for sale; `lines.addons` (with `slug` and a `message`) means an [add-on](docs/selling.md#add-ons) is missing, too long or no longer offered; `lines.total` (with `minOrderCents` and a `message`) means the order is under the smallest one of the buyer's [catalog](docs/business.md#catalogs); `lines.qty` means the quantity does not fit the item's [quantity rule](docs/selling.md#quantity-rules) (then with `slug`, `rule` and a `message`), or is not a whole number from 1 to 10,000 |
+| `409 duty_changed` + `dutyCents` | `duty` is not what the [import duties](docs/duties.md#for-programs) of the delivery country come to; show the new total and send again |
 | `409 market_changed` | The shop has [markets](docs/markets.md#for-programs), and `market` is not the one of the delivery country at today's rate. Load the prices again with `GET /api/cms/cart-lines?keys=…&country=…`, show the new total, then retry |
 | `409 terms_changed` | `payLater` is not the company's [payment terms](docs/business.md#payment-terms) any more, or the order goes over its limit. Ask `POST /api/cms/discounts/preview` again and look at `terms` |
 | `409 deposit_changed` | `deposit` is not what these items ask for now. Ask `POST /api/cms/discounts/preview` again, show the buyer `deposit.nowCents`, then retry |
@@ -506,7 +507,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0088_markets)
+migrations/          D1 schema (0001_shop … 0089_duties)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules

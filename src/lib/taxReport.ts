@@ -66,11 +66,11 @@ export const reportCountry = (code: string) => countryName(code) ?? code;
 
 const PAID = `o.status IN ('paid', 'shipped') AND o.balance_open = 0 AND COALESCE(m.paid_at, CAST(strftime('%s', o.created_at) AS INTEGER) * 1000) >= ?1
   AND COALESCE(m.paid_at, CAST(strftime('%s', o.created_at) AS INTEGER) * 1000) < ?2`;
-/** What an order is worth (lib/orders.ts orderValue), without its tip and the gift cards it bought. */
+/** What an order is worth (lib/orders.ts orderValue), without its tip, its import duties and the gift cards it bought. */
 const WORTH = `COALESCE((SELECT e.value_cents FROM order_edits e WHERE e.order_id = o.id AND e.status = 'applied' ORDER BY e.rowid DESC LIMIT 1),
     CASE WHEN m.invoice_total_cents IS NOT NULL THEN m.invoice_total_cents + COALESCE(o.tender_cents, 0)
          ELSE o.total_cents + COALESCE(m.shipping_cents, 0) + CASE WHEN o.vat_mode = 'exclusive' THEN COALESCE(o.vat_cents, 0) ELSE 0 END END)
-  - COALESCE(o.tip_cents, 0) - COALESCE((SELECT SUM(g.line_cents) FROM order_lines g WHERE g.order_id = o.id AND g.gift_card = 1), 0)`;
+  - COALESCE(o.tip_cents, 0) - o.duty_cents - COALESCE((SELECT SUM(g.line_cents) FROM order_lines g WHERE g.order_id = o.id AND g.gift_card = 1), 0)`;
 
 export async function loadTaxReport(db: D1Database, period: Period, opts: { reverseLimit?: number } = {}): Promise<TaxReport> {
   const limit = opts.reverseLimit ?? 200;

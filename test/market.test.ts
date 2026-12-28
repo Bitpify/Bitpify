@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatIn, inMarket, inMoney, isWhole, type MarketView, moneyOfOrder, orderMoney, pairsOf, parseSeenMarket, partShown, roundPrice, sameMarket, shownOf, storeOf, sumsShown, withMarket } from '../src/core/market.ts';
+import { formatIn, inMarket, inMoney, isWhole, type MarketView, moneyOfLines, moneyOfOrder, orderMoney, pairsOf, parseSeenMarket, partShown, roundPrice, sameMarket, shownOf, storeOf, sumsShown, withMarket } from '../src/core/market.ts';
 import { withCatalog } from '../src/core/catalogView.ts';
 import { formatMoney, type Product } from '../src/core/catalog.ts';
 import { money } from '../src/lib/util.ts';
@@ -63,12 +63,12 @@ test('the parts of an order add up to its total as shown', () => {
   for (let i = 0; i < 400; i++) {
     const m = market({ rate: 1.0695 });
     const a = 333 + i * 7, b = 1201 + i * 3;
-    sumsShown(m, { lines: [{ unitCents: a, quantity: 3, extras: [{ unitCents: 155, units: 2 }] }, { unitCents: b, quantity: 1 }], discountCents: 217, reliefCents: 0, tipCents: 101, shippingCents: 999, addedCents: 333 });
-    const goods = a * 3 + 310 + b, total = goods - 217 + 101 + 999 + 333;
+    sumsShown(m, { lines: [{ unitCents: a, quantity: 3, extras: [{ unitCents: 155, units: 2 }] }, { unitCents: b, quantity: 1 }], discountCents: 217, reliefCents: 0, tipCents: 101, dutyCents: 57, shippingCents: 999, addedCents: 333 });
+    const goods = a * 3 + 310 + b, total = goods - 217 + 101 + 57 + 999 + 333;
     const s = (n: number) => shownOf(m, n);
     assert.equal(s(a) * 3 + s(155) * 2, s(a * 3 + 310));
     assert.equal(s(goods), s(a * 3 + 310) + s(b));
-    assert.equal(s(total), s(goods) - s(217) + s(101) + s(999) + s(333));
+    assert.equal(s(total), s(goods) - s(217) + s(101) + s(57) + s(999) + s(333));
     if (s(total) !== Math.round(total * 1.0695)) odd++;
     partShown(m, total, 1000);
     assert.equal(s(1000) + s(total - 1000), s(total));
@@ -79,7 +79,7 @@ test('the parts of an order add up to its total as shown', () => {
 test('an order keeps what its buyer saw, and only what the conversion would get wrong', () => {
   const m = market({ items: new Map([['mug', 4901]]) });
   const [p] = withMarket(m, () => inMarket([product()]));
-  sumsShown(m, { lines: [{ unitCents: p.priceCents, quantity: 2 }], discountCents: 0, reliefCents: 0, tipCents: 0, shippingCents: 500, addedCents: 0 });
+  sumsShown(m, { lines: [{ unitCents: p.priceCents, quantity: 2 }], discountCents: 0, reliefCents: 0, tipCents: 0, dutyCents: 0, shippingCents: 500, addedCents: 0 });
   const kept = orderMoney(m), back = moneyOfOrder({ buyer_currency: kept.currency, buyer_rate: kept.rate, buyer_shown: kept.shown })!;
   assert.equal(shownOf(back, p.priceCents), 4901);
   assert.equal(shownOf(back, p.priceCents * 2 + 500), 9802 + shownOf(m, 500));
@@ -115,4 +115,19 @@ test('the market a page showed: the same, another rate, none, or nonsense', () =
   assert.equal(parseSeenMarket(undefined), undefined);
   assert.equal(parseSeenMarket(null), null);
   for (const x of ['x', 5, {}, { id: 'a', rate: 1, currency: 'USD' }, { id: 1, rate: 0, currency: 'USD' }, { id: 1, rate: 1, currency: 'usd' }]) assert.equal(parseSeenMarket(x), 'bad');
+});
+
+test('an order that was changed still adds up for its buyer', () => {
+  const stored = { buyer_currency: 'USD', buyer_rate: 1.0695, buyer_shown: '[[4683,5009]]' };
+  for (let ship = 0; ship < 300; ship += 7) {
+    const o = { ...stored, discount_cents: 211, tip_cents: 97, duty_cents: 333, shipping_cents: ship, deposit_cents: 1501, tender_cents: 250 };
+    const v = moneyOfLines(o, [{ unit_price_cents: 4683, quantity: 3 }, { unit_price_cents: 1207, quantity: 2, addons: [{ units: 2, unitCents: 155 }] }])!, s = (n: number) => shownOf(v, n);
+    const goods = 4683 * 3 + 1207 * 2 + 310, total = goods - 211 + 97 + 333 + ship;
+    assert.equal(s(4683 * 3), 15_027);
+    assert.equal(s(goods), 15_027 + s(1207) * 2 + s(155) * 2);
+    assert.equal(s(total), s(goods) - s(211) + s(97) + s(333) + s(ship));
+    assert.equal(s(1501) + s(total - 1501), s(total));
+    assert.equal(s(250) + s(1501 - 250), s(1501));
+  }
+  assert.equal(moneyOfLines({ buyer_currency: null }, []), null);
 });

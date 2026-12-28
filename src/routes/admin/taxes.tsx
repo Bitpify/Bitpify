@@ -14,12 +14,15 @@ import { loadTaxClasses } from '../../core/orderTax';
 import { canOpen } from '../../lib/permissions';
 import { render } from './common';
 import report from './taxReport';
+import duties, { DutiesCard } from './duties';
+import { loadDutyRules } from '../../core/duties';
 import setup, { BusinessCard, ClassesCard } from './taxSetup';
 import { classUse } from '../../lib/taxClasses';
 
 const r = new Hono<AppEnv>();
 r.route('/', report);
 r.route('/', setup);
+r.route('/duties', duties);
 
 /** "19" or "5,5" → 1900/550. Anything a rate cannot be: null. */
 const bpsOf = (v: string): number | null => {
@@ -36,7 +39,7 @@ const MODES: Array<[TaxModeValue, string, string]> = [
 type TaxModeValue = 'off' | 'inclusive' | 'exclusive';
 
 r.get('/', async (c) => {
-  const [rates, classes, used] = await Promise.all([loadTaxRates(c.env.DB), loadTaxClasses(c.env.DB), classUse(c.env.DB)]);
+  const [rates, classes, used, dutyRules] = await Promise.all([loadTaxRates(c.env.DB), loadTaxClasses(c.env.DB), classUse(c.env.DB), loadDutyRules(c.env.DB)]);
   const byCode = new Map(rates.map((x) => [x.country, x]));
   const mode = taxMode(c.var.settings);
   const rows = rates.map((x) => ({ ...x, name: countryName(x.country) ?? x.country }));
@@ -104,6 +107,7 @@ r.get('/', async (c) => {
       </Annotated>
       <ClassesCard classes={classes} rates={rates} used={used} />
       <BusinessCard s={c.var.settings} />
+      <DutiesCard rules={dutyRules} />
       <p class="hint">Bitpify works out VAT from what you enter here. It is not tax advice: check your rates and settings with an accountant.</p>
     </div>
   ));

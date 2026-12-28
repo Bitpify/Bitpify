@@ -152,7 +152,7 @@ r.get('/', async (c) => {
       </div>
       <Chart id={id} table={table} />
       <Figures table={table} q={q} />
-      <p class="hint mt-12">Sales: paid orders by payment date, in the shop’s time zone, with shipping and tips, without gift card sales (they count when a card is spent) and without VAT added on top of prices. Refunds are not taken off. It is the same figure as on the Analytics page.</p>
+      <p class="hint mt-12">Sales: paid orders by payment date, in the shop’s time zone, with shipping, tips and import duties collected, without gift card sales (they count when a card is spent) and without VAT added on top of prices. Refunds are not taken off. It is the same figure as on the Analytics page.</p>
       {DEFINITIONS[id].map((x) => <p class="hint">{x}</p>)}
       {frequency === null ? null : (
         <form class="card" method="post" action="/admin/analytics/reports/email">

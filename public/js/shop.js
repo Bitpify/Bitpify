@@ -1484,6 +1484,8 @@ function safeUrl(u) {
     document.querySelectorAll('#terms-box input').forEach(function (el) { el.addEventListener('change', function () { refreshTotals(); }); });
     // A pre-order paid in two (src/core/deposits.ts): what the server last said is due now; null when all of it is.
     var depositCents = null;
+    // Import duties and taxes as this page shows them (src/core/duties.ts): the server refuses another amount.
+    var dutyCents = 0;
     function payInTwo() { var r = document.querySelector('#deposit-box input[name="paysplit"]:checked'); return !!r && r.value === 'deposit'; }
     function showDeposit(r) {
       var box = document.getElementById('deposit-box');
@@ -1544,6 +1546,7 @@ function safeUrl(u) {
       // A price from a carrier can change: the server takes the order only at the price shown here.
       var shown = lastShipping && (lastShipping.rates || []).find(function (x) { return x.id === rate; });
       if (shown && shown.live) payload.shippingCents = shown.priceCents;
+      if (dutyCents) payload.duty = dutyCents;
       // The deposit as this page showed it: the server refuses another one.
       if (payLater()) payload.payLater = laterDays;
       else {
@@ -1645,6 +1648,7 @@ function safeUrl(u) {
         if (r.status === 409 && r.body.error === 'deposit_changed') { refreshTotals().then(function () { show(formError, tr('The deposit changed. Check what is due now and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'terms_changed') { refreshTotals().then(function () { show(formError, tr('This order can’t be paid later any more. Check when it is due and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'market_changed') { switchMarket(clean(val('f-country'))).then(function () { return refreshTotals(); }).then(function () { show(formError, tr('The prices for your country changed. Check the new total and send again.')); }); return; }
+        if (r.status === 409 && r.body.error === 'duty_changed') { refreshTotals().then(function () { show(formError, tr('Import duties and taxes changed. Check the new total and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'shipping_changed') { show(formError, tr('The delivery price changed. Check the new total and send again.')); refreshTotals(); return; }
         if (r.status === 409 && r.body.error === 'vat_changed') { sawReverse = false; refreshTotals().then(function () { show(formError, tr('VAT is charged on this order after all. Check the new total and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'price_changed') { show(formError, r.body.message || tr('The price of an item changed. Check your cart and send again.')); refreshTotals(); return; }
@@ -1740,7 +1744,7 @@ function safeUrl(u) {
         if (hasLiveRate() && (liveAddress().city !== sent.city || liveAddress().postalCode !== sent.postalCode)) return refreshTotals(tryCodes, tryGift);
         var on = r.discountCents > 0, ship = r.shippingCents !== null && r.shippingCents !== undefined, tipOn = r.tipCents > 0;
         var creditOn = r.creditCents > 0, giftOn = r.giftCents > 0, paidOn = creditOn || giftOn;
-        if (dLines) dLines.hidden = !on && !ship && !tipOn && !paidOn && !(r.tax && r.tax.reverse);
+        if (dLines) dLines.hidden = !on && !ship && !tipOn && !paidOn && !(r.duty && r.duty.cents) && !(r.tax && r.tax.reverse);
         var creditRow = document.getElementById('credit-row'), dueRow = document.getElementById('due-row');
         if (creditRow) { creditRow.hidden = !creditOn; if (creditOn) document.getElementById('credit-fiat').textContent = '−' + fiat(r.creditCents); }
         if (dueRow) { dueRow.hidden = !paidOn; if (paidOn) document.getElementById('due-fiat').textContent = fiat(r.dueCents); }
@@ -1748,6 +1752,10 @@ function safeUrl(u) {
         if (giftRow) { giftRow.hidden = !giftOn; if (giftOn) document.getElementById('gift-fiat').textContent = '−' + fiat(r.giftCents); }
         var tipRow = document.getElementById('tip-row');
         if (tipRow) { tipRow.hidden = !tipOn; if (tipOn) document.getElementById('tip-fiat').textContent = fiat(r.tipCents); }
+        dutyCents = r.duty ? r.duty.cents : 0;
+        var dutyRow = document.getElementById('duty-row');
+        if (dutyRow) { dutyRow.hidden = !dutyCents; if (dutyCents) document.getElementById('duty-fiat').textContent = fiat(dutyCents); }
+        show(document.getElementById('duty-note'), r.duty && r.duty.mode === 'notice' ? tr('Import duties and taxes are not included. You pay them to the carrier on delivery.') : '');
         if (r.tipError) show(document.getElementById('tip-error'), r.tipError);
         (r.lineErrors || []).forEach(function (x) { if (x.rule) newRule(x.slug, x.rule); lineError(x.slug, x.rule ? changeInCart(ruleText(x.rule, qtyOf(x.slug)) || x.message) : x.addon !== undefined ? extrasProblem(x.message) : said(x.message) + ' ' + tr('Change it on the product page.')); });
         if (r.minOrderCents) { show(linesError, minOrderText(r.minOrderCents) + ' ' + tr('Add more to your cart.')); linesError.dataset.min = '1'; } else if (linesError.dataset.min) { delete linesError.dataset.min; show(linesError, ''); }
@@ -1992,6 +2000,12 @@ function safeUrl(u) {
             var pn = document.createElement('span'); pn.textContent = tr('Tip');
             var pp = document.createElement('span'); pp.textContent = fiat(s.tipCents);
             pl.appendChild(pn); pl.appendChild(pp); list.appendChild(pl);
+          }
+          if (s.dutyCents) {
+            var ul = document.createElement('li');
+            var un = document.createElement('span'); un.textContent = tr('Import duties and taxes');
+            var up = document.createElement('span'); up.textContent = fiat(s.dutyCents);
+            ul.appendChild(un); ul.appendChild(up); list.appendChild(ul);
           }
           if (s.depositCents) {
             var ql = document.createElement('li');

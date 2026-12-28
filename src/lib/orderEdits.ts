@@ -23,7 +23,8 @@ import { htmlCacheBump } from '../core/htmlCacheVersion';
 import { availableSql, forOrder, orderDone, orderLocation, takeAt } from '../core/locations';
 import { notifyOwner } from '../core/notify';
 import { keptDiscount, orderTotals, stockMoves, taxedTotals, type EditTerms, type EditTotals } from '../core/orderEdit';
-import { extendTerms, stampedTerms, taxStatements, type OrderTax, type TaxTerms } from '../core/orderTax';
+import { dutyOf, netsOf, orderDutyTerms } from '../core/duties';
+import { extendTerms, NO_TAX, orderTax, stampedTerms, taxStatements, type OrderTax, type TaxTerms } from '../core/orderTax';
 import { DECREMENT_SQL, GUARD_SQL, keptAddons, pricedLines, sealedAddons, StockError, type ReserveLineInput } from '../core/stock';
 import { CMS_URL } from '../core/store';
 import type { TaxMode } from '../core/vat';
@@ -48,6 +49,8 @@ export type EditRow = {
   id: string; order_id: string; status: 'pending' | 'applied' | 'cancelled' | 'expired';
   lines: string; held: string;
   subtotal_cents: number; discount_cents: number; discount_lines: string | null; total_cents: number; vat_cents: number | null;
+  /** Import duties in the total; null on a change from before they were kept. */
+  duty_cents?: number | null;
   /** The VAT split after the change (JSON: EditTax); null on an order whose rates are not stored. */
   tax?: string | null;
   value_cents: number; paid_before_cents: number; due_cents: number;
@@ -133,6 +136,8 @@ export type ChangeInput = {
 };
 
 export type ChangeQuote = EditTotals & {
+  /** Import duties and taxes in the total after the change. */
+  dutyCents: number;
   tax: EditTax | null;
   /** `addons` with the typed texts opened, not yet sealed for the ones being added (`fresh`). */
   lines: (Omit<StoredLine, 'addons'> & { name: string; addons: OrderAddons[]; fresh: ResolvedAddons[] })[];
@@ -262,6 +267,7 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
   const terms: EditTerms = {
     shippingCents: o.shipping_cents ?? 0,
     tipCents: o.tip_cents ?? 0,
+    dutyCents: o.duty_cents ?? 0,
     vatMode: (o.vat_mode ?? (o.vat_rate_bps ? 'inclusive' : 'off')) as TaxMode,
     rateBps: o.vat_rate_bps ?? 0,
   };
@@ -269,16 +275,23 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
   // The order as it stands must explain what was paid, or the difference would silently include something else.
   const sold = stampedTerms(o, lines);
   const taxTerms = sold && await extendTerms(db, sold, next.map((l) => l.slug));
+  // Import duties collected at checkout: as they were paid for the order as it stands, worked out again for the new items.
+  const duty = await orderDutyTerms(db, o.duty_terms, next.map((l) => l.slug));
+  const dutyFor = (ls: typeof next, discount: number) => {
+    const t = taxTerms ?? NO_TAX;
+    return duty ? dutyOf(duty, netsOf(t, orderTax(t, ls.map((l) => ({ slug: l.slug, cents: l.line_cents, extraCents: l.addon_cents ?? 0 })), discount, terms.shippingCents))).cents : 0;
+  };
   type Totals = EditTotals & { tax?: OrderTax };
   // Orders with a discount are refused above, so there is no price-rule saving to keep on its line.
-  const totalsOf = (ls: { slug: string; line_cents: number; addon_cents?: number }[], discount: number): Totals => (taxTerms
-    ? taxedTotals(taxTerms, ls.map((l) => ({ slug: l.slug, cents: l.line_cents, extraCents: l.addon_cents ?? 0 })), ls.reduce((n, l) => n + lineTotal(l), 0), discount, terms.shippingCents, terms.tipCents)
-    : orderTotals(ls.map(lineTotal), discount, terms));
-  const now = totalsOf(lines, o.discount_cents ?? 0);
+  const totalsOf = (ls: { slug: string; line_cents: number; addon_cents?: number }[], discount: number, dutyCents: number): Totals => (taxTerms
+    ? taxedTotals(taxTerms, ls.map((l) => ({ slug: l.slug, cents: l.line_cents, extraCents: l.addon_cents ?? 0 })), ls.reduce((n, l) => n + lineTotal(l), 0), discount, terms.shippingCents, terms.tipCents, dutyCents)
+    : orderTotals(ls.map(lineTotal), discount, { ...terms, dutyCents }));
+  const now = totalsOf(lines, o.discount_cents ?? 0, terms.dutyCents ?? 0);
   if (o.edited_value_cents == null ? now.valueCents !== paid : now.valueCents > paid) {
     return fail('This order’s items, shipping and VAT don’t add up to what was paid, so it can’t be changed here.');
   }
-  const { tax: nextTax, ...totals } = totalsOf(next, keptDiscount(lines, next, o.discount_cents ?? 0));
+  const off = keptDiscount(lines, next, o.discount_cents ?? 0), dutyCents = dutyFor(next, off);
+  const { tax: nextTax, ...totals } = totalsOf(next, off, dutyCents);
   const due = Math.max(0, totals.valueCents - paid);
   if (due > 0 && due < MIN_CHANGE_DUE_CENTS) return fail(`The difference is ${money(due)}, too little to send in Bitcoin (at least ${money(MIN_CHANGE_DUE_CENTS)}). Choose other items, or keep the order as it is.`);
   // Without an invoice for the first payment there is no connected payment record to refund the whole from later.
@@ -287,7 +300,7 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
   const seen = (await db.prepare('SELECT COUNT(*) AS n FROM order_edits WHERE order_id = ?1').bind(o.id).first<{ n: number }>())!.n;
   return {
     ok: true,
-    quote: { ...totals, tax: taxTerms && nextTax ? { terms: taxTerms, tax: nextTax } : null, lines: next, held, before: items(lines), after: items(next), paidCents: paid, dueCents: due, owedCents: Math.max(0, paid - totals.valueCents), seen },
+    quote: { ...totals, dutyCents, tax: taxTerms && nextTax ? { terms: taxTerms, tax: nextTax } : null, lines: next, held, before: items(lines), after: items(next), paidCents: paid, dueCents: due, owedCents: Math.max(0, paid - totals.valueCents), seen },
   };
 }
 
@@ -332,8 +345,8 @@ function applyStatements(db: D1Database, e: EditRow, at: number): D1PreparedStat
          FROM order_edits e, json_each(e.lines) j, json_each(j.value, '$.addons') a WHERE e.id = ?1`,
     ).bind(e.id),
     db.prepare(
-      `UPDATE orders SET subtotal_cents = ?2, discount_cents = ?3, discount_lines = ?4, total_cents = ?5, vat_cents = ?6, updated_at = ?7 WHERE id = ?1`,
-    ).bind(e.order_id, e.subtotal_cents, e.discount_cents, e.discount_lines, e.total_cents, e.vat_cents, new Date(at).toISOString()),
+      `UPDATE orders SET subtotal_cents = ?2, discount_cents = ?3, discount_lines = ?4, total_cents = ?5, vat_cents = ?6, updated_at = ?7, duty_cents = COALESCE(?8, duty_cents) WHERE id = ?1`,
+    ).bind(e.order_id, e.subtotal_cents, e.discount_cents, e.discount_lines, e.total_cents, e.vat_cents, new Date(at).toISOString(), e.duty_cents ?? null),
     ...(tax ? taxStatements(db, e.order_id, tax.terms, tax.tax) : []),
     // What was paid in Bitcoin grows by the difference; the part a balance paid stays.
     db.prepare('UPDATE cms_order_meta SET invoice_total_cents = ?2 - (SELECT tender_cents FROM orders WHERE id = ?1) + ?3, updated_at = ?4 WHERE order_id = ?1')
@@ -401,7 +414,7 @@ export async function createChange(env: Env, s: Settings, o: OrderView, input: C
     id: randomToken(16), order_id: o.id, status: 'pending',
     lines: JSON.stringify(stored), held: JSON.stringify(quote.held),
     subtotal_cents: quote.subtotalCents, discount_cents: quote.discountCents, discount_lines: kept ? JSON.stringify(capDiscounts(kept, quote.discountCents)) : o.discount_lines ?? null,
-    total_cents: quote.totalCents, vat_cents: quote.tax || o.vat_rate_bps ? quote.vatCents : o.vat_cents ?? null, tax: quote.tax ? JSON.stringify(quote.tax) : null,
+    total_cents: quote.totalCents, duty_cents: quote.dutyCents, vat_cents: quote.tax || o.vat_rate_bps ? quote.vatCents : o.vat_cents ?? null, tax: quote.tax ? JSON.stringify(quote.tax) : null,
     value_cents: quote.valueCents, paid_before_cents: quote.paidCents, due_cents: quote.dueCents,
     invoice_id: null, checkout_link: null, connection: null, invoice_status: null, invoice_checked_at: null,
     summary: summary.slice(0, 2000), author: input.author, created_at: at, closed_at: null,
@@ -409,10 +422,10 @@ export async function createChange(env: Env, s: Settings, o: OrderView, input: C
   const iso = new Date(at).toISOString();
   const statements: D1PreparedStatement[] = [
     db.prepare(
-      `INSERT INTO order_edits (id, order_id, status, lines, held, subtotal_cents, discount_cents, discount_lines, total_cents, vat_cents, value_cents, paid_before_cents, due_cents, summary, author, created_at, tax)
-       SELECT ?1, ?2, 'pending', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16
+      `INSERT INTO order_edits (id, order_id, status, lines, held, subtotal_cents, discount_cents, discount_lines, total_cents, vat_cents, value_cents, paid_before_cents, due_cents, summary, author, created_at, tax, duty_cents)
+       SELECT ?1, ?2, 'pending', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17
         WHERE NOT EXISTS (SELECT 1 FROM order_edits WHERE order_id = ?2 AND status = 'pending')`,
-    ).bind(row.id, o.id, row.lines, row.held, row.subtotal_cents, row.discount_cents, row.discount_lines, row.total_cents, row.vat_cents, row.value_cents, row.paid_before_cents, row.due_cents, row.summary, row.author, at, row.tax),
+    ).bind(row.id, o.id, row.lines, row.held, row.subtotal_cents, row.discount_cents, row.discount_lines, row.total_cents, row.vat_cents, row.value_cents, row.paid_before_cents, row.due_cents, row.summary, row.author, at, row.tax, row.duty_cents),
     db.prepare('INSERT INTO order_change_guard (sentinel) SELECT 1 WHERE changes() <> 1'),
     // Checked inside the transaction: the order is as previewed (a double submit, a shipment, a return or a refund
     // made meanwhile all stop it).

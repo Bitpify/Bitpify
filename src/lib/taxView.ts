@@ -26,7 +26,7 @@ export function vatRows(o: OrderView, addedLabel = (rate: string) => t('VAT ({ra
     ];
   }
   const bands = parseBands(o.vat_bands) ?? [];
-  const net = { label: o.tip_cents ? t('Net excl. VAT and tip') : t('Net excl. VAT'), cents: orderValue(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0) };
+  const net = { label: o.duty_cents ? t('Goods and shipping excl. VAT') : o.tip_cents ? t('Net excl. VAT and tip') : t('Net excl. VAT'), cents: orderValue(o) - (o.vat_cents ?? 0) - (o.tip_cents ?? 0) - (o.duty_cents ?? 0) };
   if (bands.length > 1) {
     const rows = bands.map((b) => ({
       label: added ? t('VAT ({rate}) on {net}', { rate: formatRate(b.rate), net: money(b.net) }) : t('VAT included ({rate}), net {net}', { rate: formatRate(b.rate), net: money(b.net) }),
