@@ -19,6 +19,7 @@ import { cleanLines, completeCheckout, isCheckoutToken, saveCheckout } from '../
 import { clientIp, isEmail, now, str } from '../lib/util';
 import { INDEX_CHECK, PHONE_POLICY, type PhonePolicy } from '../core/store';
 import { depositCents, depositPcts } from '../core/deposits';
+import { fitsRule, MAX_ORDER_QTY, quantityError, quantityRule } from '../core/quantityRules';
 import { cleanPicks, MAX_CART_BYTES, mergeLines, resolveLine, type Picks } from '../core/addons';
 import { parseCodes, pickDiscounts, claimIpSlot, placeOrder, subscriptionSavings } from '../core/placeOrder';
 import { chosenPrice, getProducts, splitKey, STOCK_KEY_RE } from '../core/catalog';
@@ -168,7 +169,7 @@ api.post('/discounts/preview', async (c) => {
   try { body = await c.req.json(); } catch { return c.json({ error: 'invalid' }, 400); }
   type Sent = { slug: string; quantity: number; plan?: number; amount?: number; picks: Picks };
   const sent: Sent[] = Array.isArray(body?.lines) ? body.lines.slice(0, 20).flatMap((l: any) => {
-    if (!(typeof l?.slug === 'string' && STOCK_KEY_RE.test(l.slug) && Number.isInteger(l?.qty) && l.qty > 0 && l.qty <= 200)) return [];
+    if (!(typeof l?.slug === 'string' && STOCK_KEY_RE.test(l.slug) && Number.isInteger(l?.qty) && l.qty > 0 && l.qty <= MAX_ORDER_QTY)) return [];
     const out: Sent = { slug: l.slug, quantity: l.qty, picks: cleanPicks(l.addons) ?? {} };
     if (Number.isInteger(l?.plan) && l.plan > 0) out.plan = l.plan;
     // Pay what you want: the amount is checked against the product below, exactly as at checkout.
@@ -202,6 +203,9 @@ api.post('/discounts/preview', async (c) => {
     if (!p) return [];
     const extras = resolveLine(p, l.quantity, l.addons);
     if (!extras.ok) return [{ slug: l.slug, addon: extras.addon, message: extras.error }];
+    // Checkout refuses it too (core/placeOrder.ts); shop.js words it from the rule, in the buyer's language.
+    const rule = quantityRule(p);
+    if (!fitsRule(rule, l.quantity)) return [{ slug: l.slug, rule, message: quantityError(rule, l.quantity) }];
     if (!p.pwyw && l.amount === undefined) return [];
     if (p.pwyw && l.amount === undefined) return [{ slug: l.slug, message: 'Enter the amount you want to pay.' }];
     const priced = chosenPrice(p, l.slug, l.amount);

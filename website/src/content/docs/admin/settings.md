@@ -68,7 +68,7 @@ Point of sale, business buyers, carrier labels, store credit, gift cards, produc
 | Unpaid order requests per email | 2 |
 | New order requests per IP address per hour | 10 |
 
-Your `store.config.ts` may set other defaults.
+Your `store.config.ts` may set other defaults. A product can have its own maximum, and a minimum or a case size. See [Minimums and case sizes](/sell/products/#minimums-and-case-sizes).
 
 ## Set outside Settings
 

@@ -509,7 +509,7 @@ test("the products file carries the percentage, and refuses one that makes no se
   const at = async () => new Map((await loadProducts(db)).map((p) => [p.slug, p]));
   const csv = exportCsv(await loadProducts(db), await readAllStock(db));
   const rows = csv.split("\r\n");
-  assert.ok(rows[0].endsWith(",deposit_percent") && rows.some((x) => x.startsWith(BAR) && x.endsWith(",30")));
+  assert.ok(rows[0].endsWith(",deposit_percent,min_quantity,case_size,max_quantity") && rows.some((x) => x.startsWith(BAR) && x.endsWith(",30,,,")));
   const run = async (text: string) => { const old = await at(); const plan = planImport(text, old, () => true); if (!plan.errors.length) await applyPlan(db, plan, old, await readAllStock(db)); return plan.errors.map((e) => e.message); };
   assert.deepEqual(await run(`handle,deposit_percent\r\n${BAR},45\r\n`), []);
   assert.equal((await getProduct(db, BAR))!.depositPct, 45);

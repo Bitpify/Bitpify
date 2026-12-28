@@ -26,7 +26,7 @@ const valid = (ref: string, data: unknown) => {
 const SHOP = "https://shop.example.com";
 const product = (slug: string, over: Partial<Product> = {}): Product => ({
   slug, name: slug.replace(/-/g, " "), priceCents: 1000, description: "A **fine** thing.", status: "active", sortKey: 0, mintage: null, weightG: null, specs: [], images: [], image: null,
-  tags: [], productType: "", seoTitle: "", seoDescription: "", preorderNote: "", depositPct: 0, vendor: "", compareAtCents: null, costCents: null, barcode: "", options: [], variants: [], minPriceCents: 1000, maxPriceCents: 1000, createdAt: 0, updatedAt: 0, priceUnit: "fiat", unpriced: false, priceSats: null, compareAtSats: null, kind: "physical", downloadDays: 30, downloadLimit: 5, licenseKeys: false, pwyw: null, perBtc: null, ...over,
+  tags: [], productType: "", seoTitle: "", seoDescription: "", preorderNote: "", depositPct: 0, minQty: 1, qtyStep: 1, maxQty: null, vendor: "", compareAtCents: null, costCents: null, barcode: "", options: [], variants: [], minPriceCents: 1000, maxPriceCents: 1000, createdAt: 0, updatedAt: 0, priceUnit: "fiat", unpriced: false, priceSats: null, compareAtSats: null, kind: "physical", downloadDays: 30, downloadLimit: 5, licenseKeys: false, pwyw: null, perBtc: null, ...over,
 });
 const v = (id: string, options: string[], priceCents: number, sku = "") => ({ id, key: `shirt:${id}`, options, title: options.join(" / "), priceCents, compareAtCents: null, priceSats: null, compareAtSats: null, sku, barcode: "", image: null });
 const shirt = product("shirt", {

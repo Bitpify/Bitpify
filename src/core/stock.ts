@@ -30,6 +30,7 @@
  * paid/shipped, changes nothing.
  */
 
+import { buyableStock, MAX_ORDER_QTY, mostOf, type QuantitySetting } from "./quantityRules.ts";
 import { type Indexer, rowAad, type Sealer, seal } from "./seal.ts";
 import { orderVat, orderVatAdded } from "./vat.ts";
 import { depositCents, depositPcts, type DepositPcts } from "./deposits.ts";
@@ -52,7 +53,6 @@ import { BUNDLE_STOCK_SQL, bundleGuard, componentStatements, lineStock, orderCom
 export const ORDER_ID_PATTERN = new RegExp(`^${ORDER_PREFIX}-\\d{8}-[a-f0-9]{8}$`);
 
 /** Hard cap on one line; stock on the row is the real limit. */
-const MAX_LINE_QTY = 200;
 const HOLDING_STATUSES = ["reserved", "awaiting_payment"] as const;
 const RELEASE_STATUSES = ["cancelled", "expired"] as const;
 
@@ -333,9 +333,10 @@ export async function readStock(db: D1Database, slug: string): Promise<number | 
 /**
  * Shop pages: stock for these products, by stock key. A product with variants
  * also gets an entry under its slug: the sum of its variants (null if any
- * variant's stock is unknown). A failed read shows every key as unknown.
+ * variant's stock is unknown). Fewer than the smallest order (core/quantityRules.ts)
+ * reads as sold out, unless the item is on backorder. A failed read shows every key as unknown.
  */
-export async function readShopStock(db: D1Database | null, products: readonly Pick<Product, "slug" | "variants" | "kind" | "bundle">[]): Promise<ShopStock> {
+export async function readShopStock(db: D1Database | null, products: readonly (Pick<Product, "slug" | "variants" | "kind" | "bundle"> & Partial<QuantitySetting>)[]): Promise<ShopStock> {
   const keys = (p: Pick<Product, "slug" | "variants">) => (p.variants?.length ? [p.slug, ...purchaseKeys(p)] : [p.slug]);
   const unknown = (): ShopStock => ({ known: false, bySlug: Object.fromEntries(products.flatMap(keys).map((k) => [k, null])), backorder: {} });
   if (!db) return unknown();
@@ -355,12 +356,13 @@ export async function readShopStock(db: D1Database | null, products: readonly Pi
       }
     }
     const has = (k: string) => Object.prototype.hasOwnProperty.call(rows, k);
+    const left = (p: (typeof products)[number], k: string) => (!has(k) ? null : backorder[k] ? rows[k] : buyableStock(p, rows[k]));
     const bySlug: Record<string, number | null> = {};
     for (const p of products) {
-      if (!p.variants?.length) { bySlug[p.slug] = has(p.slug) ? rows[p.slug] : null; continue; }
+      if (!p.variants?.length) { bySlug[p.slug] = left(p, p.slug); continue; }
       let sum: number | null = 0;
       for (const v of p.variants) {
-        const q = has(v.key) ? rows[v.key] : null;
+        const q = left(p, v.key);
         bySlug[v.key] = q;
         sum = q === null || sum === null ? null : sum + q;
       }
@@ -407,8 +409,8 @@ export async function pricedLines(db: D1Database, lines: readonly ReserveLineInp
     if (!item) throw new StockError("invalid", `Unknown variant: ${line.slug}`);
     if (seen.has(item.key)) throw new StockError("invalid", `Duplicate line: ${line.slug}`);
     seen.add(item.key);
-    if (!Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > MAX_LINE_QTY) {
-      throw new StockError("invalid", `Quantity for ${line.slug} must be a whole number from 1 to ${MAX_LINE_QTY}.`);
+    if (!Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > mostOf(product)) {
+      throw new StockError("invalid", `Quantity for ${line.slug} must be a whole number from 1 to ${mostOf(product)}.`);
     }
     if (product.bundle && !product.bundle.sellable && !recorded?.has(item.key)) {
       throw new StockError("unavailable", `${product.name} can’t be sold right now: one of its items is not active or no longer fits a bundle.`, item.key);
@@ -954,7 +956,7 @@ export async function reopenExpiredOrder(
  */
 export function keptAddons(rows: readonly OrderAddons[], next: { slug: string; quantity: number; keep?: readonly { n: number; units: number }[] }, wasQuantity: number, required: boolean): OrderAddons[] {
   const left = rows.map((r) => ({ ...r, units: next.keep?.find((k) => k.n === r.n)?.units ?? r.units }));
-  if (left.some((r) => !Number.isInteger(r.units) || r.units < 0 || r.units > MAX_LINE_QTY)) throw new StockError("invalid", "Quantities must be whole numbers.");
+  if (left.some((r) => !Number.isInteger(r.units) || r.units < 0 || r.units > MAX_ORDER_QTY)) throw new StockError("invalid", "Quantities must be whole numbers.");
   const units = left.reduce((n, r) => n + r.units, 0);
   if (units > next.quantity) throw new StockError("invalid", "Say how many of the pieces with extras stay on the order.", next.slug);
   const plainBefore = wasQuantity - rows.reduce((n, r) => n + r.units, 0);

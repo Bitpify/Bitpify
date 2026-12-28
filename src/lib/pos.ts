@@ -16,7 +16,7 @@ import { getProducts, resolveKey, splitKey, type Product } from '../core/catalog
 import { countryCode, countryName } from '../core/countries';
 import { loadLiveDiscounts } from '../core/discounts';
 import { loadLocations, type StockLocation } from '../core/locations';
-import { LIMITS } from '../core/orderLimits';
+import { quantityRule } from '../core/quantityRules';
 import { resolvePicks } from '../core/addons';
 import { paymentPolicy, invoiceExpiryMs } from '../core/paymentPolicy';
 import { pickDiscounts } from '../core/placeOrder';
@@ -103,7 +103,9 @@ export async function quoteSale(env: Env, s: Settings, sale: Sale): Promise<Pric
     const item = p && resolveKey(p, l.slug);
     if (!p || block || !item) return refuse(409, 'not_sellable', p && block ? `${p.name} can’t be sold here: ${block}.` : 'This item is no longer in the shop. Remove it.', l.slug);
     const name = item.title ? `${p.name} — ${item.title}` : p.name;
-    if (l.quantity > LIMITS.maxPerPiece) return refuse(409, 'too_many', `One sale can have at most ${LIMITS.maxPerPiece} of ${name} (Settings → Order limits).`, l.slug);
+    // Minimums and case sizes are for buyers: the counter sells single items from an open case.
+    const most = quantityRule(p).max;
+    if (l.quantity > most) return refuse(409, 'too_many', `One sale can have at most ${most} of ${name} (${p.maxQty === null ? 'Settings → Order limits' : 'set on the product'}).`, l.slug);
     for (const x of sale.sent) {
       if (x.slug !== l.slug) continue;
       const extras = resolvePicks(p, x.picks);

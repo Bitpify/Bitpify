@@ -3,6 +3,7 @@
 
 import { chosenPrice, getProducts, resolveKey, splitKey, STOCK_KEY_RE, type Product } from "./catalog.ts";
 import { depositPcts } from "./deposits.ts";
+import { fitsRule, MAX_ORDER_QTY, MAX_PLAN_QTY, quantityError, quantityRule } from "./quantityRules.ts";
 import { cleanPicks, MAX_CART_BYTES, mergeLines, resolveLine, type LineAddons, type Picks } from "./addons.ts";
 import { parseTipChoice, priceTip, tipSettings, type TipChoice } from "./pwyw.ts";
 import { applyPriceRules, customerSegments, loadPriceRules, type Break } from "./priceRules.ts";
@@ -199,7 +200,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
     if (!line || typeof line !== "object" || Array.isArray(line)) return invalid("lines");
     const row = line as Record<string, unknown>;
     if (typeof row.slug !== "string" || !STOCK_KEY_RE.test(row.slug)) return invalid("lines.slug");
-    if (!Number.isInteger(row.qty) || (row.qty as number) < 1 || (row.qty as number) > LIMITS.maxPerPiece) return invalid("lines.qty");
+    if (!Number.isInteger(row.qty) || (row.qty as number) < 1 || (row.qty as number) > MAX_ORDER_QTY) return invalid("lines.qty");
     if (row.plan != null && (!Number.isInteger(row.plan) || (row.plan as number) < 1)) return invalid("lines.plan");
     // A chosen amount is a whole number of minor units; its bounds are the product's (checked in placeOrder and reserveOrder).
     if (row.amount != null && (typeof row.amount !== "number" || !Number.isSafeInteger(row.amount) || row.amount < 0)) return { error: "invalid", field: "lines.amount", slug: row.slug };
@@ -218,7 +219,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
   // The same item twice is only a cart line of its own when its add-ons differ; the price and plan must be the same.
   const lines = mergeLines(sent, (a, b) => a.plan === b.plan && a.amount === b.amount && a.backorder === b.backorder);
   if ("clash" in lines) return { error: "invalid", field: "lines.slug", slug: lines.clash };
-  if (lines.some((l) => l.quantity > LIMITS.maxPerPiece)) return invalid("lines.qty");
+  if (lines.some((l) => l.quantity > MAX_ORDER_QTY)) return invalid("lines.qty");
 
   // The deposit the page showed, when the buyer pays a pre-order in two (core/deposits.ts). Left out: all of it now.
   if (record.deposit != null && (!Number.isSafeInteger(record.deposit) || (record.deposit as number) < 1)) return invalid("deposit");
@@ -461,6 +462,13 @@ export async function placeOrder(input: {
     return p?.status !== "active" || !resolveKey(p, l.slug);
   });
   if (unknown) return json(400, { error: "invalid", field: "lines.slug", slug: unknown.slug });
+
+  // The shop's limit per item, and each product's own minimum, case size and maximum (core/quantityRules.ts).
+  for (const l of parsed.lines) {
+    const rule = quantityRule(products.get(splitKey(l.slug).slug)!);
+    if (!fitsRule(rule, l.quantity)) return json(400, { error: "invalid", field: "lines.qty", slug: l.slug, rule, message: quantityError(rule, l.quantity) });
+    if (l.plan != null && l.quantity > MAX_PLAN_QTY) return json(400, { error: "invalid", field: "lines.qty", slug: l.slug, rule: { ...rule, max: MAX_PLAN_QTY }, message: `A subscription can hold at most ${MAX_PLAN_QTY} of an item.` });
+  }
 
   // Pay what you want (core/pwyw.ts): such a line needs the buyer's amount, inside the product's terms; any other
   // line must not carry one. A subscription can't be pay what you want (a renewal has nobody to choose its amount).

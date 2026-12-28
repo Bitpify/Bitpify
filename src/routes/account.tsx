@@ -34,9 +34,9 @@ import { creditBalance, creditOn } from '../lib/credit';
 import { eraseReviewsOf, reviewLinks, reviewsOn } from '../lib/reviews';
 import { eidx, openAddress, openOrders, openRow, sealAddress, sealCustomer, sealRow } from '../lib/pii';
 import { DEFAULT_COUNTRY, PHONE_POLICY, shopLink, STORE_NAME } from '../core/store';
+import { fitQuantity, quantityRule } from '../core/quantityRules';
 import { loadProducts, readAllStock } from '../lib/site';
 import { readBackorderDates, today } from '../core/backorders';
-import { LIMITS } from '../core/orderLimits';
 import { beginTotp, confirmTotp, groupSecret, hasTotp, issueRecoveryCodes, otpauthUri, pendingTotpSecret, recoveryLeft, removeTotp, useRecoveryCode, verifyTotpLogin } from '../lib/totp';
 import { qrSvg } from '../lib/qr';
 import { notifyOwner } from '../core/notify';
@@ -531,20 +531,24 @@ acc.post('/account/reset/:token', async (c) => {
 async function buyAgainLines(db: D1Database, orderId: string) {
   const [lines, products, stock, backorder] = await Promise.all([getLines(db, orderId), loadProducts(db, { status: 'active' }), readAllStock(db), readBackorderDates(db)]);
   const live = new Set(products.flatMap((p) => (p.variants.length ? p.variants.map((v) => v.key) : [p.slug])));
-  const add: { slug: string; quantity: number; addons?: Picks }[] = [];
+  /** `max`: the most of the item one order takes, over all its lines. */
+  const add: { slug: string; quantity: number; max: number; addons?: Picks }[] = [];
   let skipped = 0;
   for (const l of lines) {
     const onBackorder = backorder[l.slug] >= today();
     const left = stock[l.slug];
-    if (!live.has(l.slug) || (left === 0 && !onBackorder)) { skipped++; continue; }
+    if (!live.has(l.slug)) { skipped++; continue; }
     // The same add-ons again, each set as its own cart line. Left out when one is gone, or what was typed was erased.
     const p = products.find((x) => x.slug === splitKey(l.slug).slug)!;
-    let room = Math.min(l.quantity, LIMITS.maxPerPiece, onBackorder ? LIMITS.maxPerPiece : left ?? LIMITS.maxPerPiece);
+    // As many as before, brought to what the item's minimum, case size and stock allow now.
+    const rule = quantityRule(p);
+    let room = fitQuantity(rule, l.quantity, onBackorder ? null : left ?? null);
+    if (!room) { skipped++; continue; }
     const sets = againAddons(l);
     if (!sets || sets.some((x) => !resolvePicks(p, x.picks).ok)) { skipped++; continue; }
-    for (const x of sets) {
-      const quantity = Math.min(x.units, room);
-      if (quantity > 0) add.push({ slug: l.slug, quantity, ...(Object.keys(x.picks).length ? { addons: x.picks } : {}) });
+    for (const [i, x] of sets.entries()) {
+      const quantity = i === sets.length - 1 ? room : Math.min(x.units, room);
+      if (quantity > 0) add.push({ slug: l.slug, quantity, max: rule.max, ...(Object.keys(x.picks).length ? { addons: x.picks } : {}) });
       room -= quantity;
     }
   }
@@ -630,7 +634,7 @@ acc.get('/account/orders/:id', requireCustomer, async (c) => {
       <a href="/account" class="muted">{t('← All orders')}</a>
       {again.add.length ? (
         <div style="margin-top:10px">
-          <button class="btn" type="button" data-buy-again={JSON.stringify(again.add)} data-max={String(LIMITS.maxPerPiece)}>{t('Buy again')}</button>
+          <button class="btn" type="button" data-buy-again={JSON.stringify(again.add)}>{t('Buy again')}</button>
           {again.skipped ? <span class="muted" style="margin-left:10px">{again.skipped === 1 ? t('1 item is no longer available and will be left out.') : t('{n} items are no longer available and will be left out.', { n: again.skipped })}</span> : null}
         </div>
       ) : null}

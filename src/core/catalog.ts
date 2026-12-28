@@ -97,6 +97,10 @@ export type Product = {
   preorderNote: string;
   /** Percent of a pre-order paid at checkout (core/deposits.ts); 0: all of it. */
   depositPct: number;
+  /** The fewest of one item per order, the case size, and the most (null: the shop's limit). core/quantityRules.ts. */
+  minQty: number;
+  qtyStep: number;
+  maxQty: number | null;
   /** 'digital': sold as downloads (and license keys), with no shipping and no weight (core/digital.ts). */
   kind: ProductKind;
   /** A gift card (lib/giftcards.ts): digital, and its price is what the card is worth. */
@@ -213,6 +217,9 @@ type ProductRow = {
   seo_description?: string;
   preorder_note?: string;
   deposit_pct?: number;
+  min_qty?: number;
+  qty_step?: number;
+  max_qty?: number | null;
   price_unit?: string;
   kind?: string;
   gift_card?: number;
@@ -274,6 +281,9 @@ export function rowToProduct(row: ProductRow, now = Date.now()): Product {
     seoDescription: row.seo_description ?? '',
     preorderNote: row.preorder_note ?? '',
     depositPct: row.deposit_pct ?? 0,
+    minQty: row.min_qty ?? 1,
+    qtyStep: row.qty_step ?? 1,
+    maxQty: row.max_qty ?? null,
     kind: row.kind === 'digital' ? 'digital' : 'physical',
     giftCard: row.kind === 'digital' && row.gift_card === 1,
     downloadDays: row.download_days ?? 30,

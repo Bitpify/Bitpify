@@ -12,6 +12,7 @@
 import { balanceCents, fullValue } from '../core/deposits';
 import { addonsJson, orderAddons, parseAddons } from '../core/addons';
 import { publishAtFor, scheduleError } from '../core/schedule';
+import { quantityText, settingError, type QuantitySetting } from '../core/quantityRules';
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../types';
 import { CURRENCY, getProduct, loadProducts, MAX_VARIANTS, purchaseKeys, SLUG_RE, splitKey, STOCK_KEY_RE, PRODUCT_STATUSES, type Product, type ProductStatus } from '../core/catalog';
@@ -169,6 +170,8 @@ function productJson(p: Product, custom: Record<string, string>, defs: readonly 
     pay_what_you_want: !!p.pwyw, barcode: p.barcode, vendor: p.vendor, product_type: p.productType, tags: p.tags,
     options: p.options.map((o) => o.name),
     preorder_note: p.preorderNote || null, deposit_percent: p.depositPct || null,
+    // How many a buyer can order at once; max_quantity null: the shop's own limit.
+    min_quantity: p.minQty, case_size: p.qtyStep, max_quantity: p.maxQty,
     // Read only here; set up in the admin. Prices are in the product's own price unit.
     addons: parseAddons(p.addonsRaw).map(({ id, kind, name, required, price, max, choices }) => ({ id, kind, name, required, ...(kind === 'choice' ? { choices } : { price }), ...(kind === 'text' ? { max_length: max } : {}) })),
     variants: p.variants.map((v) => ({ id: v.id, key: v.key, title: v.title, sku: v.sku, barcode: v.barcode, ...prices(v.priceCents, v.priceSats, v.compareAtCents, v.compareAtSats) })),
@@ -197,7 +200,7 @@ api.get('/products/:slug', need('products:read'), async (c) => {
   return c.json({ product: productJson(p, await fieldValuesOf(c.env.DB, 'product', p.slug), await loadFieldDefs(c.env.DB, 'product')) });
 });
 
-const PRODUCT_KEYS = ['name', 'description', 'status', 'publish_at', 'price_cents', 'compare_at_price_cents', 'custom_fields', 'variants', 'if_updated_at'];
+const PRODUCT_KEYS = ['name', 'description', 'status', 'publish_at', 'price_cents', 'compare_at_price_cents', 'min_quantity', 'case_size', 'max_quantity', 'custom_fields', 'variants', 'if_updated_at'];
 const VARIANT_KEYS = ['id', 'price_cents', 'compare_at_price_cents', 'sku', 'barcode'];
 const isPrice = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= MAX_PRICE_CENTS;
 const oneLine = (v: string) => v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -248,6 +251,15 @@ function planProduct(p: Product, body: Record<string, unknown>, defs: readonly F
   if (goesLive !== (p.publishAt ?? null)) { sets.push(['publish_at', goesLive]); changes.push(`publish_at ${p.publishAt ? new Date(p.publishAt).toISOString() : null} → ${goesLive ? new Date(goesLive).toISOString() : null}`); }
   // A date that has passed but is not written down yet (core/catalog.ts publishDueProducts) must not outlive a new status.
   else if (has(body, 'status') && sets.some(([k]) => k === 'status')) sets.push(['publish_at', goesLive]);
+
+  // How many a buyer can order at once (core/quantityRules.ts). null puts one back to its default.
+  if (has(body, 'min_quantity') || has(body, 'case_size') || has(body, 'max_quantity')) {
+    const given = (k: string, now: number | null, none: number | null) => (!has(body, k) ? now : body[k] === null ? none : typeof body[k] === 'number' ? (body[k] as number) : NaN);
+    const q: QuantitySetting = { minQty: given('min_quantity', p.minQty, 1)!, qtyStep: given('case_size', p.qtyStep, 1)!, maxQty: given('max_quantity', p.maxQty, null) };
+    const wrong = settingError(q, p);
+    if (wrong) return bad(wrong);
+    if (quantityText(q) !== quantityText(p)) { sets.push(['min_qty', q.minQty], ['qty_step', q.qtyStep], ['max_qty', q.maxQty]); changes.push(`quantity ${quantityText(p)} → ${quantityText(q)}`); }
+  }
 
   const btc = p.priceUnit === 'btc';
   /** The two price columns of the product or of one variant: the new pair must still make sense together. */

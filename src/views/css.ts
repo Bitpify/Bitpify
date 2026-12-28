@@ -592,7 +592,7 @@ body.shop{background:radial-gradient(1200px 500px at 50% -200px,color-mix(in srg
 .buy h1{font-size:clamp(28px,4vw,40px);letter-spacing:-.02em;margin:0}
 .buy-box{display:flex;flex-direction:column;gap:12px;padding:18px;border:1px solid var(--border);border-radius:16px;background:var(--surface)}
 .buy-actions{display:flex;gap:10px;flex-wrap:wrap}.buy-actions .btn{flex:1 1 160px}
-.qty-row{display:flex;align-items:center;gap:12px}.qty-row label{font-size:13px;color:var(--text-2)}
+.qty-row{display:flex;align-items:center;flex-wrap:wrap;gap:12px}.qty-row .qty-terms{margin:0}.qty-row label{font-size:13px;color:var(--text-2)}
 #add-status:empty{display:none}
 .stepper{display:inline-flex;align-items:center;border:1px solid var(--border-2);border-radius:999px;overflow:hidden;background:var(--bg-2)}
 .stepper button{width:40px;height:40px;background:none;border:0;color:var(--text);font-size:18px;cursor:pointer}

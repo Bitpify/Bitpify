@@ -12,6 +12,7 @@
 import type { Product, Variant } from './catalog';
 import { productImageUrl } from './catalog';
 import { plainText } from './markdown';
+import { quantityRule } from './quantityRules.ts';
 import { searchStore } from './search';
 
 export const UCP_VERSION = '2026-08-25';
@@ -114,7 +115,10 @@ function productOut(p: Product, ls: Line[], cat: Catalog, inputs?: Map<string, {
   const prices = all.map((l) => l.priceCents);
   const lists = all.filter((l) => l.compareAtCents !== null && l.compareAtCents > l.priceCents).map((l) => l.compareAtCents!);
   const media = p.images.map((i) => abs(cat.shopUrl, i)).filter(Boolean).map((url) => ({ type: 'image', url }));
-  const description = plainText(p.description, 5000) || p.name;
+  // The format has no field for these, so an agent reads them where a person would.
+  const { min, step } = quantityRule(p);
+  const terms = [step > 1 ? `Sold in cases of ${step}.` : '', min > step ? `Minimum order: ${min}.` : ''].filter(Boolean).join(' ');
+  const description = [plainText(p.description, 5000) || p.name, terms].filter(Boolean).join('\n');
   return {
     id: p.slug,
     handle: p.slug,

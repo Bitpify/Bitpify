@@ -13,6 +13,7 @@
  * "Paid" stays what the buyer actually paid (lib/orders.ts invoiceTotal), so every refund limit holds as before; the
  * order's new worth is kept beside it (orderValue).
  */
+import { MAX_ORDER_QTY } from '../core/quantityRules.ts';
 import { addonGuard, needsAddons, resolveLine, type LineAddons, type OrderAddons, type Picks, type ResolvedAddons } from '../core/addons';
 import { getProducts, splitKey, CURRENCY } from '../core/catalog';
 import { fillStatement } from '../core/backorders';
@@ -39,7 +40,7 @@ import { money } from './util';
 
 /** The smallest difference that can be invoiced (a few cents cannot be sent on chain). */
 export const MIN_CHANGE_DUE_CENTS = 100;
-const MAX_QTY = 200;
+const MAX_QTY = MAX_ORDER_QTY;
 /** A change with no invoice saved after this was interrupted: it is dropped and its stock goes back. */
 const ORPHAN_MS = 10 * 60_000;
 

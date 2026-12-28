@@ -8,7 +8,7 @@ import type { Product } from "../src/core/catalog";
 
 const base = {
   slug: "bar", name: "Silver bar", description: "\nFirst line of text.\nSecond.", seoTitle: "", seoDescription: "", productType: "Bar",
-  variants: [], minPriceCents: 1999, maxPriceCents: 1999,
+  variants: [], minQty: 1, qtyStep: 1, maxQty: null, minPriceCents: 1999, maxPriceCents: 1999,
 } as unknown as Product;
 
 test("productSeo uses the merchant's text, else the name and the first non-empty line", () => {

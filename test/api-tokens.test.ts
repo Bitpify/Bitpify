@@ -51,7 +51,7 @@ beforeEach(async () => {
   await db.batch([
     db.prepare("DELETE FROM api_tokens"), db.prepare("DELETE FROM api_token_log"), db.prepare("DELETE FROM cms_login_attempts"), db.prepare("DELETE FROM cms_activity"),
     db.prepare("INSERT INTO cms_settings (key, value) VALUES ('api_enabled', '1') ON CONFLICT (key) DO UPDATE SET value = '1'"),
-    db.prepare("UPDATE products SET price_cents = 5900, compare_at_cents = NULL, price_unit = 'fiat', pwyw = 0, gift_card = 0, kind = 'physical', status = 'active', publish_at = NULL, name = 'Bar', description = '' WHERE slug = ?1").bind(BAR),
+    db.prepare("UPDATE products SET price_cents = 5900, compare_at_cents = NULL, price_unit = 'fiat', pwyw = 0, gift_card = 0, kind = 'physical', status = 'active', publish_at = NULL, min_qty = 1, qty_step = 1, max_qty = NULL, name = 'Bar', description = '' WHERE slug = ?1").bind(BAR),
     db.prepare("UPDATE stock SET qty = 10 WHERE slug = ?1").bind(BAR),
   ]);
 });
@@ -405,6 +405,21 @@ test("a product can be scheduled to go live; the date belongs to a draft and nev
   assert.equal((await call("GET", `/products/${BAR}`, t.token)).body.product.status, "active");
   r = await patch({ status: "draft" });
   assert.deepEqual([r.body.product.status, (await product()).publish_at], ["draft", null]);
+});
+
+test("quantity rules are read and changed, one at a time or together", async () => {
+  const t = await token(["products:write", "products:read"]);
+  const patch = (body: object) => call("PATCH", `/products/${BAR}`, t.token, body);
+  const rule = async () => { const p = await product(); return [p.min_qty, p.qty_step, p.max_qty]; };
+  let r = await patch({ min_quantity: 24, case_size: 12, max_quantity: 240 });
+  assert.deepEqual([r.status, r.body.product.min_quantity, r.body.product.case_size, r.body.product.max_quantity], [200, 24, 12, 240], JSON.stringify(r.body));
+  assert.deepEqual(r.body.changed, ["quantity min 1, case 1, max shop limit → min 24, case 12, max 240"]);
+  r = await patch({ max_quantity: null });
+  assert.deepEqual(await rule(), [24, 12, null], "null puts one back, and the others stay");
+  for (const bad of [{ min_quantity: 30 }, { case_size: "12" }, { case_size: 0 }, { max_quantity: 12 }]) assert.equal((await patch(bad)).status, 400, JSON.stringify(bad));
+  assert.equal((await patch({ min_quantity: 24 })).body.changed.length, 0);
+  await patch({ min_quantity: null, case_size: null });
+  assert.deepEqual(await rule(), [1, 1, null]);
 });
 
 test("retention: lines that only read go after 30 days, changes after a year", async () => {

@@ -43,7 +43,7 @@ A sale with any money on it can't be cancelled at the till. To take goods back l
 
 ## What is sold there
 
-Physical products and bundles that are in stock. Not sold at the counter, and refused with the reason: downloads and gift cards (they are delivered by email), pre-orders, items on backorder beyond what is in stock, and pay-what-you-want items. Products with a subscription option are sold once, at the normal price. The limit per item in *Settings → Order limits* applies.
+Physical products and bundles that are in stock. Not sold at the counter, and refused with the reason: downloads and gift cards (they are delivered by email), pre-orders, items on backorder beyond what is in stock, and pay-what-you-want items. Products with a subscription option are sold once, at the normal price. The limit per item in *Settings → Order limits* applies, or the product's own maximum. [Minimums and case sizes](selling.md#quantity-rules) are for buyers and do not.
 
 ## Orders, VAT and customer data
 

@@ -10,6 +10,19 @@ Each discount says which others it may combine with: product discounts (amount o
 
 *Discounts → Price rules* lowers the price of products from a quantity up, for everyone or for the signed-in customers (verified email) in one saved segment, with an optional minimum order (gift card, subscription and pay-what-you-want lines don't count towards it). Variants of a product count together. Where several rules fit, the buyer gets the lowest price; rules don't add up, and each says whether discount codes can be used on top. Pay-what-you-want, gift card and subscription lines keep their normal price, and staff-created orders are not repriced.
 
+## Quantity rules
+
+A product can have a *Minimum quantity*, a *Case size* and a *Maximum quantity* (product page, *Inventory and shipping*). All three are empty to start with, and the product then sells from 1 up to the shop's own limit (*Settings → Order limits*).
+
+- **Case size:** buyers order multiples of it. With 12, the quantity goes 12, 24, 36. The minimum and the maximum have to be multiples of it too.
+- **Maximum:** replaces the shop's limit for this product, and may be higher, up to 10,000. Gift cards and products with license keys stop at 200, because each one sold gets its own code. A subscription holds at most 1,000 of an item.
+- **What counts:** one item, so each variant by itself. Cart lines of the same item with other [add-ons](#add-ons) count together.
+- **In the shop:** the product page says the rule and its quantity box follows it. The cart moves to the next quantity that fits, and says so. An item from before the rule stays in the cart as it was, with a message; checkout refuses it until it fits.
+- **Stock:** when fewer are left than the smallest order, the item shows as sold out, unless it takes [backorders](#backorders).
+- **Buyers only:** orders you create or change yourself, exchanges and the counter can be for any number up to the maximum. Renewals of a running subscription keep their quantity.
+- **Elsewhere:** the [product feed](../README.md#features) gives the price of the smallest order and says so in the title, the structured data has `eligibleQuantity`, and AI agents read the rule in the description.
+- **Programs:** `POST /api/cms/discounts/preview` names a line that does not fit in `lineErrors`, with its `rule` (`min`, `step`, `max`). `POST /api/cms/orders` refuses it with `400` and the field `lines.qty`. The CSV columns are `min_quantity`, `case_size` and `max_quantity`; the [Admin API](api.md) uses the same names.
+
 ## Bundles
 
 A bundle is a product with its own price, made of set quantities of other products or variants: open a product and use *Make this product a bundle*. It has no stock of its own (saving it sets that count to 0): it is available as many times as its items allow, and selling one reserves them in the same transaction as the order, so a bundle and one of its items bought at the same moment cannot oversell. The product page lists the contents, order pages and packing slips show them, and each order keeps the items it was placed with, whatever the bundle holds later. Give the bundle a weight, or leave it empty to use its items' weights together.
