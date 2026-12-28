@@ -16,6 +16,7 @@ import { netShipping, orderTax, taxTermsFor, vatOnTop } from "./orderTax.ts";
 import { decideVat, VIES_PER_IP_HOUR, viesKey } from "../lib/vies.ts";
 import { isEuCountry, parseBuyerVat } from "./euVat.ts";
 import { countryCode } from "./countries.ts";
+import { dutyOf, dutyTermsFor, netsOf } from "./duties.ts";
 import { loadSettings } from "../lib/settings.ts";
 import { LIMITS } from "./orderLimits.ts";
 import { PHONE_POLICY } from "./store.ts";
@@ -100,6 +101,8 @@ export type ParsedOrder = {
   deposit: number | null;
   /** Pay later: the days the page showed (core/terms.ts); null: pay now. Only for a company with such terms. */
   payLater: number | null;
+  /** The import duties and taxes the page showed; 0: none (core/duties.ts). */
+  duty: number;
   /** The market the page showed its prices in (core/market.ts); null: none, or it did not say. */
   market: SeenMarket;
   /** The company's own reference for the order. */
@@ -163,6 +166,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
       deposit: null,
       payLater: null,
       market: null,
+      duty: 0,
       poNumber: null,
       useCredit: false,
       giftCode: null,
@@ -241,6 +245,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
   if (record.payLater != null && (!Number.isSafeInteger(record.payLater) || (record.payLater as number) < 1)) return invalid("payLater");
   const poNumber = cleanPo(record.poNumber);
   if (poNumber === "bad") return invalid("poNumber");
+  if (record.duty != null && (!Number.isSafeInteger(record.duty) || (record.duty as number) < 0)) return invalid("duty");
   const market = parseSeenMarket(record.market);
   if (market === "bad") return invalid("market");
 
@@ -283,6 +288,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
     deposit: (record.deposit as number | null | undefined) ?? null,
     payLater: (record.payLater as number | null | undefined) ?? null,
     market: market ?? null,
+    duty: (record.duty as number | null | undefined) ?? 0,
     poNumber,
     business,
   };
@@ -667,6 +673,10 @@ async function takeOrder(input: PlaceOrderInput, parsed: ParsedOrder, db: import
     return json(409, { error: "shipping_changed", shippingRate: rate.id, shippingCents, message: "The delivery price changed. Check the new total and send again." });
   }
   const vat = orderTax(taxTerms, taxLines, discountCents, shippingCents);
+  // Import duties and taxes of the delivery country. The buyer agrees to an amount they saw, or sends again.
+  const dutyTerms = rate?.kind === "pickup" ? null : await dutyTermsFor(db, parsed.buyerCountry, picked.lineSlugs);
+  const duty = dutyOf(dutyTerms, netsOf(taxTerms, vat));
+  if (duty.cents !== parsed.duty) return json(409, { error: "duty_changed", dutyCents: duty.cents });
 
   // Store credit, when the buyer ticked it. Refused rather than ignored when it can't be used: they were shown a
   // smaller amount to pay. The server decides how much (core/ledger.ts); the browser sends no figure.
@@ -737,6 +747,7 @@ async function takeOrder(input: PlaceOrderInput, parsed: ParsedOrder, db: import
     ackOptional: parsed.ackOptional,
     lang: parsed.lang,
     market,
+    duty: dutyTerms ? { terms: dutyTerms, expectCents: duty.cents } : null,
     status: "reserved",
     seal: sealKeys,
     // Enforced again inside the reservation batch: the count above can be
@@ -801,6 +812,9 @@ async function takeOrder(input: PlaceOrderInput, parsed: ParsedOrder, db: import
     // The buyer agreed to an amount they saw: they look again, then send again.
     if (error instanceof StockError && error.code === "deposit") {
       return json(409, { error: "deposit_changed" });
+    }
+    if (error instanceof StockError && error.code === "duty") {
+      return json(409, { error: "duty_changed" });
     }
     if (error instanceof StockError && error.code === "terms") {
       return json(409, { error: "terms_changed" });

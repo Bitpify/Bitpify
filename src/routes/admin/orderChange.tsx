@@ -78,6 +78,7 @@ async function formPage(c: Context<AppEnv>, o: OrderView, values: Body, preview?
           <dl class="kv">
             <dt>Now</dt><dd>{preview.before}</dd>
             <dt>After</dt><dd>{preview.after}</dd>
+            {preview.dutyCents ? <><dt>Import duties and taxes in it</dt><dd>{money(preview.dutyCents)}</dd></> : null}
             <dt>New order total</dt><dd>{money(preview.valueCents)}</dd>
             <dt>Already paid</dt><dd>{money(preview.paidCents)}</dd>
             {preview.dueCents ? <><dt>Buyer pays</dt><dd><b>{money(preview.dueCents)}</b></dd></> : <><dt>Owed to the buyer</dt><dd><b>{money(preview.owedCents)}</b></dd></>}

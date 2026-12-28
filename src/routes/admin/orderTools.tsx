@@ -35,6 +35,7 @@ import { tenderOfOrder } from '../../core/ledger';
 import { owedCents, pendingChange } from '../../lib/orderEdits';
 import { addEvent, closeOrder, getLines, getOrder, invoiceTotal, ORDER_SELECT, orderValue } from '../../lib/orders';
 import { openOrders } from '../../lib/pii';
+import { dutyOnDelivery } from '../../core/duties';
 import { chosenAmountText, fmtDate, money, moneyOn, parseMoney, str } from '../../lib/util';
 import { AddressBlock, Banner, Icon, PageHeader, orderAddress } from '../../views/ui';
 import { logAccess, render, who } from './common';
@@ -478,6 +479,7 @@ const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller, stockAt,
           <tr><td>Subtotal</td><td class="num">{money(o.subtotal_cents ?? o.total_cents)}</td></tr>
           {orderDiscounts(o).map((d) => <tr><td>Discount{d.title ? ` (${d.title})` : ''}</td><td class="num">{d.freeShipping ? 'Free shipping' : `−${money(d.amountCents)}`}</td></tr>)}
           {o.tip_cents ? <tr><td>Tip</td><td class="num">{money(o.tip_cents)}</td></tr> : null}
+          {o.duty_cents ? <tr><td>Import duties and taxes</td><td class="num">{money(o.duty_cents)}</td></tr> : null}
           <tr><td>Shipping{o.shipping_rate ? ` (${o.shipping_rate})` : ''}</td><td class="num">{o.shipping_cents != null ? money(o.shipping_cents) : 'not quoted yet'}</td></tr>
           {vatRows(o, (rate) => `VAT (${rate}), added at checkout`).map((v) => <tr><td>{v.label}</td><td class="num">{v.minus ? '−' : ''}{money(v.cents)}</td></tr>)}
           <tr class="grand"><td>Total</td><td class="num">{money(orderValue(o))}</td></tr>
@@ -488,6 +490,7 @@ const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller, stockAt,
           {used ? <tr class="grand"><td>{paid ? 'Paid in bitcoin' : 'To pay in bitcoin'}{split ? ' (deposit)' : ''}</td><td class="num">{money(inBitcoin)}</td></tr> : null}
         </tbody></table>
       ) : <p><b>{pieces}</b> item{pieces === 1 ? '' : 's'} in this parcel.</p>}
+      {doc === 'invoice' && dutyOnDelivery(o) ? <p>Import duties and taxes are not included: the buyer pays them on delivery.</p> : null}
       {doc === 'invoice' && o.buyer_currency ? <p>Shown to the buyer as {moneyOn(o, orderValue(o))} (1 {o.currency} = {o.buyer_rate} {o.buyer_currency}).</p> : null}
       {o.vat_reverse ? <p><b>{reverseNote(o)}</b></p> : null}
       {doc === 'slip' && o.buyer_note ? <><h2>Buyer note</h2><div class="note">{o.buyer_note}</div></> : null}

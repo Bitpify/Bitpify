@@ -35,6 +35,7 @@ import { type Indexer, rowAad, type Sealer, seal } from "./seal.ts";
 import { orderVat, orderVatAdded } from "./vat.ts";
 import { depositCents, depositPcts, type DepositPcts } from "./deposits.ts";
 import { termsGuard } from "./terms.ts";
+import { type DutyTerms, dutyOf, netsOf, orderDutyTerms } from "./duties.ts";
 import { extendTerms, NO_TAX, orderTax, stampedTerms, taxStatements, type TaxTerms, vatOnTop } from "./orderTax.ts";
 import { capDiscounts, parseOrderDiscounts } from "./discounts.ts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
@@ -92,6 +93,8 @@ export type ReserveOrderInput = {
   id: string;
   /** The market the buyer orders in (core/market.ts): the order keeps its currency, its rate and the amounts as shown. */
   market?: MarketView | null;
+  /** Import duties and taxes of the delivery country (core/duties.ts). `expectCents`: what the buyer was shown; another amount is refused. */
+  duty?: { terms: DutyTerms; expectCents?: number } | null;
   lines: readonly ReserveLineInput[];
   buyerName: string;
   buyerEmail: string;
@@ -255,7 +258,7 @@ export type ShopStock = {
  * `amount`: a chosen amount was refused; `price_changed`: a product's pay-what-you-want terms moved under the order;
  * `unreachable`: there is stock, but not at locations that ship to the buyer's country.
  */
-export type StockErrorCode = "invalid" | "unavailable" | "unreachable" | "discount" | "email_limit" | "amount" | "addons" | "price_changed" | "pickup_code" | "exchange" | "balance" | "backorder" | "deposit" | "terms";
+export type StockErrorCode = "invalid" | "unavailable" | "unreachable" | "discount" | "email_limit" | "amount" | "addons" | "price_changed" | "pickup_code" | "exchange" | "balance" | "backorder" | "deposit" | "terms" | "duty";
 
 export class StockError extends Error {
   readonly code: StockErrorCode;
@@ -516,7 +519,10 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
   const terms = input.taxTerms && input.taxTerms.mode !== 'off' ? input.taxTerms : null;
   const tax = terms && orderTax(terms, lines.map((l) => ({ slug: l.slug, cents: l.giftCard ? 0 : l.lineCents, breakCents: input.lineBreaks?.[l.slug] ?? 0, extraCents: l.addonCents })),
     discountCents, Math.max(0, Math.round(input.shipping?.quoteCents ?? 0)));
-  const totalCents = subtotalCents - discountCents - (tax?.reliefCents ?? 0) + tipCents;
+  const dutyTax = terms ?? NO_TAX;
+  const dutyCents = input.duty ? dutyOf(input.duty.terms, netsOf(dutyTax, tax ?? orderTax(dutyTax, lines.map((l) => ({ slug: l.slug, cents: l.giftCard ? 0 : l.lineCents, breakCents: input.lineBreaks?.[l.slug] ?? 0, extraCents: l.addonCents })), discountCents, Math.max(0, Math.round(input.shipping?.quoteCents ?? 0))))).cents : 0;
+  if (input.duty?.expectCents !== undefined && input.duty.expectCents !== dutyCents) throw new StockError("duty", "Import duties and taxes changed.");
+  const totalCents = subtotalCents - discountCents - (tax?.reliefCents ?? 0) + tipCents + dutyCents;
   // What each line cost the buyer, VAT included: the deposit is a part of that.
   const deposit = input.deposit
     ? depositCents(orderTax(terms ?? NO_TAX, lines.map((l) => ({ slug: l.slug, cents: l.lineCents, breakCents: input.lineBreaks?.[l.slug] ?? 0, extraCents: l.addonCents })), discountCents, 0).lines, input.deposit.pcts)
@@ -679,10 +685,11 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
   // After the stock guards, which read changes().
   statements.push(...holdStatements(db, input.id, CURRENCY, parts, Date.now()));
   if (terms && tax) statements.push(...taxStatements(db, input.id, terms, tax));
+  if (input.duty) statements.push(db.prepare("UPDATE orders SET duty_cents = ?2, duty_terms = ?3 WHERE id = ?1").bind(input.id, dutyCents, JSON.stringify(input.duty.terms)));
   if (input.market) {
     const basket = lines.map((l) => ({ unitCents: l.unitPriceCents, quantity: l.quantity, extras: l.addons }));
     const m = forLines(input.market, basket), shippingCents = Math.max(0, Math.round(input.shipping?.quoteCents ?? 0)), addedCents = terms && tax ? vatOnTop(terms, tax) : 0;
-    sumsShown(m, { lines: basket, discountCents, reliefCents: tax?.reliefCents ?? 0, tipCents, shippingCents, addedCents });
+    sumsShown(m, { lines: basket, discountCents, reliefCents: tax?.reliefCents ?? 0, tipCents, dutyCents, shippingCents, addedCents });
     const due = totalCents + shippingCents + addedCents;
     if (deposit !== null) partShown(m, due, deposit);
     partShown(m, deposit ?? due, parts.reduce((n, p) => n + p.cents, 0));
@@ -1011,9 +1018,9 @@ export async function editReservedOrder(
 ): Promise<{ subtotalCents: number; discountCents: number; totalCents: number; lines: ReservedOrder["lines"] }> {
   if (!isOrderId(orderId)) throw new StockError("invalid", "Unknown order.");
   const current = await db
-    .prepare("SELECT status, discount_cents, discount_lines, shipping_quote_cents, vat_rate_bps, vat_mode, tip_cents, tip_max_pct, tender_cents, vat_country, vat_std_bps, vat_reverse, stock_location_id, channel, deposit_cents FROM orders WHERE id = ?1")
+    .prepare("SELECT status, discount_cents, discount_lines, shipping_quote_cents, vat_rate_bps, vat_mode, tip_cents, tip_max_pct, tender_cents, vat_country, vat_std_bps, vat_reverse, stock_location_id, channel, deposit_cents, duty_terms FROM orders WHERE id = ?1")
     .bind(orderId)
-    .first<{ status: string; discount_cents: number | null; discount_lines: string | null; shipping_quote_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; tip_cents: number | null; tip_max_pct: number | null; tender_cents: number; vat_country: string | null; vat_std_bps: number | null; vat_reverse: number; stock_location_id: number | null; channel: string | null; deposit_cents: number | null }>();
+    .first<{ status: string; discount_cents: number | null; discount_lines: string | null; shipping_quote_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; tip_cents: number | null; tip_max_pct: number | null; tender_cents: number; vat_country: string | null; vat_std_bps: number | null; vat_reverse: number; stock_location_id: number | null; channel: string | null; deposit_cents: number | null; duty_terms: string | null }>();
   if (!current || current.status !== "reserved") throw new StockError("invalid", "Only order requests that haven't been invoiced can be edited.");
   // The till only sells what can be handed over, at the prices it showed (core/pos.ts).
   if (current.channel === "pos") throw new StockError("invalid", "A counter sale can't be edited. Cancel it at the till and ring it up again.");
@@ -1077,7 +1084,10 @@ export async function editReservedOrder(
   const sold = stampedTerms(current, old ?? []);
   const terms = sold && await extendTerms(db, sold, lines.map((l) => l.slug));
   const tax = terms && orderTax(terms, lines.map((l) => ({ slug: l.slug, cents: l.giftCard ? 0 : l.lineCents, breakCents: breakOf(l), extraCents: l.addonCents })), discountCents, current.shipping_quote_cents ?? 0);
-  const totalCents = subtotalCents - discountCents - (tax?.reliefCents ?? 0) + tipCents;
+  // Import duties follow the new goods, at the rates of the day the order was placed.
+  const duty = await orderDutyTerms(db, current.duty_terms, lines.map((l) => l.slug));
+  const dutyCents = duty ? dutyOf(duty, netsOf(terms ?? NO_TAX, tax || orderTax(NO_TAX, lines.map((l) => ({ slug: l.slug, cents: l.giftCard ? 0 : l.lineCents, breakCents: breakOf(l), extraCents: l.addonCents })), discountCents, current.shipping_quote_cents ?? 0))).cents : 0;
+  const totalCents = subtotalCents - discountCents - (tax?.reliefCents ?? 0) + tipCents + dutyCents;
   // Paid in two: the deposit follows the new lines, each at the percentage it was sold with. When it no longer makes
   // sense (the pre-order was taken off, or what is left is too small), the order is paid at once.
   let deposit: { cents: number; pcts: DepositPcts } | null = null;
@@ -1122,8 +1132,8 @@ export async function editReservedOrder(
   }
   statements.push(...takeAllStock(db, orderId, lines, now, current.stock_location_id));
   statements.push(
-    db.prepare("UPDATE orders SET subtotal_cents = ?2, discount_cents = ?3, total_cents = ?4, vat_rate_bps = ?5, vat_cents = ?6, tip_cents = ?7 WHERE id = ?1")
-      .bind(orderId, subtotalCents, discountCents, totalCents, vat.rateBps, vat.vatCents, tipCents),
+    db.prepare("UPDATE orders SET subtotal_cents = ?2, discount_cents = ?3, total_cents = ?4, vat_rate_bps = ?5, vat_cents = ?6, tip_cents = ?7, duty_cents = ?8, duty_terms = COALESCE(?9, duty_terms) WHERE id = ?1")
+      .bind(orderId, subtotalCents, discountCents, totalCents, vat.rateBps, vat.vatCents, tipCents, dutyCents, duty ? JSON.stringify(duty) : null),
     ...(terms && tax ? taxStatements(db, orderId, terms, tax) : []),
     ...(current.deposit_cents == null ? [] : deposit
       ? [db.prepare("UPDATE orders SET deposit_cents = ?2 WHERE id = ?1").bind(orderId, deposit.cents), db.prepare("UPDATE order_balances SET pcts = ?2 WHERE order_id = ?1").bind(orderId, JSON.stringify(deposit.pcts))]

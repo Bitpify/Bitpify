@@ -20,7 +20,7 @@ import { inParcelRange, PARCEL_RANGES, parseCarrierSettings } from '../../lib/pa
 import type { CarrierApi, CarrierCtx, CarrierService, ExportReason, LockerSize } from '../../lib/parcels/types';
 import { getLines, getOrder } from '../../lib/orders';
 import { awaitsBalance } from '../../core/deposits';
-import { centsToInput, fmtDate, parseMoney, str } from '../../lib/util';
+import { centsToInput, money, fmtDate, parseMoney, str } from '../../lib/util';
 import { Banner, PageHeader } from '../../views/ui';
 import { logAccess, render, who } from './common';
 
@@ -199,7 +199,7 @@ async function worldForm(c: Context<AppEnv>, o: OrderView, api: CarrierApi) {
           <div class="row mt-12">
             <div class="field"><label for="reason">Reason for export</label><select id="reason" name="reason">{Object.entries(CUSTOMS_REASONS).map(([k, v]) => <option value={k}>{v}</option>)}</select></div>
             {api.dutiesByShopOnly ? <div class="field"><span class="lbl">Import duties and taxes</span><span class="hint">Billed to your {api.name} account (DDP). Billing the buyer needs an account number of theirs.</span></div> : (
-              <div class="field"><label for="duties">Import duties and taxes</label><select id="duties" name="duties"><option value="buyer">The buyer pays on delivery (DAP)</option><option value="shop">You pay, on your {api.name} account (DDP)</option></select></div>
+              <div class="field"><label for="duties">Import duties and taxes</label><select id="duties" name="duties"><option value="buyer">The buyer pays on delivery (DAP)</option><option value="shop" selected={!!o.duty_cents}>You pay, on your {api.name} account (DDP)</option></select>{o.duty_cents ? <span class="hint">The buyer paid {money(o.duty_cents)} for them at checkout, so they should be billed to you.</span> : null}</div>
             )}
           </div>
         </div>

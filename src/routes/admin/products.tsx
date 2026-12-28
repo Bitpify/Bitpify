@@ -736,7 +736,7 @@ r.get('/:slug', async (c) => {
   const taxClass = await productTaxClass(c.env.DB, slug);
   // Only a shop with a worldwide carrier, or with something already saved, sees the customs card.
   const customs = p.kind === 'digital' ? null : (await productCustoms(c.env.DB, [slug])).get(slug) ?? null;
-  const customsCard = customs && (customs.hsCode || customs.origin || readyCarriers(c.env, parseCarrierSettings(c.var.settings.carrier_settings)).some((x) => !x.country));
+  const customsCard = customs && (customs.hsCode || customs.origin || await c.env.DB.prepare('SELECT 1 FROM duty_rules LIMIT 1').first() || readyCarriers(c.env, parseCarrierSettings(c.var.settings.carrier_settings)).some((x) => !x.country));
   // A card to bundle items only where one is possible: physical, fixed price, no variants or plans, not itself an item.
   const bundleCard = !!p.bundle || (!p.options.length && p.kind === 'physical' && !p.pwyw && !planRows.results.length && !within.length);
   // Every product is read only when there is a picker to fill.
@@ -928,7 +928,7 @@ const PurchaseOptionsCard = ({ p, plans }: { p: Product; plans: (SubPlan & { sub
 const CustomsCard = ({ slug, v, bundle }: { slug: string; v: ProductCustoms; bundle: boolean }) => (
   <form class="card" method="post" action={`/admin/products/${slug}/customs`} style="margin-top:16px">
     <h2 class="mb-8">Customs</h2>
-    <p class="muted mt-0">For the customs papers of parcels sent abroad. Not shown in the shop.{bundle ? ' A bundle goes on them as one item, with the code given here.' : ''}</p>
+    <p class="muted mt-0">For the customs papers of parcels sent abroad, and for <a href="/admin/settings/taxes#tax-duties">import duties</a> with a rate per HS code. Not shown in the shop.{bundle ? ' A bundle goes on them as one item, with the code given here.' : ''}</p>
     <div class="row">
       <div class="field"><label for="p-hs">HS code</label><input id="p-hs" type="text" name="hs_code" maxlength={20} value={v.hsCode} placeholder="6109.10" autocomplete="off" /><span class="hint">6 to 12 digits. You are responsible for the right code.</span></div>
       <div class="field"><label for="p-origin">Country of origin</label><select id="p-origin" name="origin_country"><option value="">Not set</option>{COUNTRIES.map((x) => <option value={x.code} selected={x.code === v.origin}>{x.name}</option>)}</select><span class="hint">Where it was made, not where you send it from.</span></div>

@@ -201,7 +201,7 @@ export async function pruneCheckouts(db: D1Database, at: number): Promise<number
 export async function pricedFor(db: D1Database, x: Pick<CheckoutRow, 'lines' | 'customer_id' | 'country'>, pii: CheckoutPii | null) {
   return asCustomer(db, x.customer_id, () => inCountry(db, x.country, async () => {
     const market = currentMarket(), priced = await inMoney(market, () => priceLines(db, savedLines(x, pii)));
-    if (market) sumsShown(market, { lines: priced.lines.filter((l) => l.available).map((l) => ({ unitCents: l.priceCents, quantity: l.quantity })), discountCents: 0, reliefCents: 0, tipCents: 0, shippingCents: 0, addedCents: 0 });
+    if (market) sumsShown(market, { lines: priced.lines.filter((l) => l.available).map((l) => ({ unitCents: l.priceCents, quantity: l.quantity })), discountCents: 0, reliefCents: 0, tipCents: 0, dutyCents: 0, shippingCents: 0, addedCents: 0 });
     return { ...priced, money: market };
   }));
 }

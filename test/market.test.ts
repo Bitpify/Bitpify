@@ -63,12 +63,12 @@ test('the parts of an order add up to its total as shown', () => {
   for (let i = 0; i < 400; i++) {
     const m = market({ rate: 1.0695 });
     const a = 333 + i * 7, b = 1201 + i * 3;
-    sumsShown(m, { lines: [{ unitCents: a, quantity: 3, extras: [{ unitCents: 155, units: 2 }] }, { unitCents: b, quantity: 1 }], discountCents: 217, reliefCents: 0, tipCents: 101, shippingCents: 999, addedCents: 333 });
-    const goods = a * 3 + 310 + b, total = goods - 217 + 101 + 999 + 333;
+    sumsShown(m, { lines: [{ unitCents: a, quantity: 3, extras: [{ unitCents: 155, units: 2 }] }, { unitCents: b, quantity: 1 }], discountCents: 217, reliefCents: 0, tipCents: 101, dutyCents: 57, shippingCents: 999, addedCents: 333 });
+    const goods = a * 3 + 310 + b, total = goods - 217 + 101 + 57 + 999 + 333;
     const s = (n: number) => shownOf(m, n);
     assert.equal(s(a) * 3 + s(155) * 2, s(a * 3 + 310));
     assert.equal(s(goods), s(a * 3 + 310) + s(b));
-    assert.equal(s(total), s(goods) - s(217) + s(101) + s(999) + s(333));
+    assert.equal(s(total), s(goods) - s(217) + s(101) + s(57) + s(999) + s(333));
     if (s(total) !== Math.round(total * 1.0695)) odd++;
     partShown(m, total, 1000);
     assert.equal(s(1000) + s(total - 1000), s(total));
@@ -79,7 +79,7 @@ test('the parts of an order add up to its total as shown', () => {
 test('an order keeps what its buyer saw, and only what the conversion would get wrong', () => {
   const m = market({ items: new Map([['mug', 4901]]) });
   const [p] = withMarket(m, () => inMarket([product()]));
-  sumsShown(m, { lines: [{ unitCents: p.priceCents, quantity: 2 }], discountCents: 0, reliefCents: 0, tipCents: 0, shippingCents: 500, addedCents: 0 });
+  sumsShown(m, { lines: [{ unitCents: p.priceCents, quantity: 2 }], discountCents: 0, reliefCents: 0, tipCents: 0, dutyCents: 0, shippingCents: 500, addedCents: 0 });
   const kept = orderMoney(m), back = moneyOfOrder({ buyer_currency: kept.currency, buyer_rate: kept.rate, buyer_shown: kept.shown })!;
   assert.equal(shownOf(back, p.priceCents), 4901);
   assert.equal(shownOf(back, p.priceCents * 2 + 500), 9802 + shownOf(m, 500));

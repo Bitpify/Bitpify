@@ -119,7 +119,7 @@ export function inMarket(products: Product[]): Product[] {
 export type Basket = {
   /** One entry per item: what one costs, how many, and what was added to how many of them (core/addons.ts). */
   lines: readonly { unitCents: number; quantity: number; extras?: readonly { unitCents: number; units: number }[] }[];
-  discountCents: number; reliefCents: number; tipCents: number; shippingCents: number;
+  discountCents: number; reliefCents: number; tipCents: number; /** Import duties and taxes collected at checkout (core/duties.ts). */ dutyCents: number; shippingCents: number;
   /** VAT and other charges on top of the prices. */
   addedCents: number;
 };
@@ -140,7 +140,7 @@ export function sumsShown(v: MoneyView, b: Basket): void {
   v.shown.set(goodsCents, goods);
   const after = goodsCents - b.discountCents, afterShown = goods - s(b.discountCents);
   v.shown.set(after, afterShown);
-  const total = after - b.reliefCents + b.tipCents, totalShown = afterShown - s(b.reliefCents) + s(b.tipCents);
+  const total = after - b.reliefCents + b.tipCents + b.dutyCents, totalShown = afterShown - s(b.reliefCents) + s(b.tipCents) + s(b.dutyCents);
   v.shown.set(total, totalShown);
   v.shown.set(total + b.shippingCents, totalShown + s(b.shippingCents));
   v.shown.set(total + b.shippingCents + b.addedCents, totalShown + s(b.shippingCents) + s(b.addedCents));

@@ -30,7 +30,7 @@ Keys, the email sender and the payment connection also ask for your password.
 | Shipping and delivery | [Zones, rates and carriers](/orders/shipping/), and [labels](/orders/labels-and-live-prices/) | Shipping |
 | Markets | [Prices and currency by country](/sell/markets/) | Settings |
 | Locations | [Where you keep stock](/sell/locations/), which places sell online and where they ship | Settings |
-| Taxes and duties | [VAT, reduced rates, business buyers and the tax report](/orders/taxes/) | Settings |
+| Taxes and duties | [VAT, reduced rates, business buyers and the tax report](/orders/taxes/), and [import duties](/orders/import-duties/) (owner) | Settings |
 | Point of sale | [The till for a counter or market stall](/sell/point-of-sale/) | Settings |
 | Payments | [Payment app and terms](/orders/payments/) | Owner saves |
 | Checkout | Abandoned checkouts, phone number, tips, optional checkbox, "Why shop with us" points | Settings |

@@ -9,6 +9,7 @@ import type { OrderLine, OrderView, Settings } from '../types';
 import { awaitingApproval, bitcoinDue, invoiceTotal, orderValue } from '../lib/orders';
 import { reverseNote, vatRows } from '../lib/taxView';
 import { paymentPolicy, productImageUrl } from '../lib/site';
+import { dutyOnDelivery } from '../core/duties';
 import { billedAs, chosenAmountText, fmtDate, money, relTime } from '../lib/util';
 import { carrierName, carrierOf, trackingLink } from '../lib/carrierChoice';
 import type { ShipmentRow } from '../core/shipments';
@@ -275,6 +276,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
             <span class="muted">{t('Items')}</span><span>{money(o.subtotal_cents ?? o.total_cents)}</span>
             {orderDiscounts(o).map((d) => <><span class="muted">{t('Discount')}{d.title ? ` (${d.title})` : ''}</span><span>{d.freeShipping ? t('Free shipping') : `−${money(d.amountCents)}`}</span></>)}
             {o.tip_cents ? <><span class="muted">{t('Tip')}</span><span>{money(o.tip_cents)}</span></> : null}
+            {o.duty_cents ? <><span class="muted">{t('Import duties and taxes')}</span><span>{money(o.duty_cents)}</span></> : null}
             {atCounter ? null : <><span class="muted">{t('Shipping')}</span><span>{o.shipping_cents != null ? money(o.shipping_cents) : t('Quoted with the invoice')}</span></>}
             {vatRows(o).map((v) => <><span class="muted">{v.label}</span><span>{v.minus ? '−' : ''}{money(v.cents)}</span></>)}
             <span class="grand">{t('Total')}</span><span class="grand">{money(orderValue(o))}</span>
@@ -282,6 +284,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
             {later && o.owed_less_cents ? <><span class="muted">{t('Taken off')}</span><span>−{money(o.owed_less_cents)}</span><span class="muted">{t('To pay')}</span><span>{money(balanceCents(o))}</span></> : null}
             {o.tender_cents ? <><span class="muted">{t('Balance applied')}</span><span>−{money(o.tender_cents)}</span><span class="muted">{t('To pay in Bitcoin')}</span><span>{money(bitcoinDue(o))}</span></> : null}
           </div>
+          {dutyOnDelivery(o) ? <p class="muted mb-0" data-duty>{t('Import duties and taxes are not included. You pay them to the carrier on delivery.')}</p> : null}
           {billedAs(o, orderValue(o)) ? <p class="muted mb-0" data-billed>{billedAs(o, orderValue(o))}</p> : null}
           {o.vat_reverse ? <p class="muted mb-0" data-reverse>{reverseNote(o)}{s.tax_vat_number ? <> {t('Seller’s VAT number: {number}', { number: s.tax_vat_number })}</> : null}</p> : null}
         </div>

@@ -5,8 +5,10 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 ## Unreleased
 
 - **Markets: prices and currency by country.** *Settings → Markets*: choose countries and the currency their buyers see. Prices, the cart, checkout, the order page and emails then show it, at the European Central Bank's daily rate or at your own. Per market: a price change in percent, tidy rounding (.99, .95, whole amounts), and exact prices for single items. Visitors get the prices of the country they connect from and can pick another at the foot of every page; at checkout the delivery country decides. Orders, invoices, VAT, refunds and reports stay in your currency, and every order says what is billed. Nothing changes for a shop without markets. See [docs/markets.md](docs/markets.md). Migration `0088`.
+- **Import duties and taxes per country.** *Settings → Taxes and duties → Import duties*: collect them at checkout, from percentages and thresholds you enter, or tell buyers that they pay on delivery. A duty in percent, also per HS code, and an import tax such as import VAT. They are a line of their own on checkout, the order, emails and the invoice, and no part of your VAT. The label page then bills them to you. Bitpify knows no customs rules: the rates are yours to look up. Nothing changes for a country you don't add. See [docs/duties.md](docs/duties.md). Migration `0089`.
+- **Your own storefront, with import duties:** send `duty`, the amount you showed, see [for programs](docs/duties.md#for-programs).
 - **If you have your own storefront and add a market:** its checkout must send `market` with the order, see [for programs](docs/markets.md#for-programs). Without markets nothing changes.
-- Admin API orders and order webhooks have `market_id`, `shown_currency` and `shown_rate` when they apply, and the orders CSV has three new columns at the end (`market_id`, `buyer_currency`, `buyer_rate`).
+- Admin API orders and order webhooks have `market_id`, `shown_currency`, `shown_rate` and `duty_cents` when they apply, and the orders CSV has four new columns at the end (`market_id`, `buyer_currency`, `buyer_rate`, `duty_cents`).
 
 ## 1.9.0 — 2026-12-28
 

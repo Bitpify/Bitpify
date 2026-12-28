@@ -8,6 +8,7 @@
  */
 import type { D1Database } from '@cloudflare/workers-types';
 import { countryCode } from '../core/countries.ts';
+import { netsOf, type Nets } from '../core/duties.ts';
 import { isEuCountry, parseBuyerVat } from '../core/euVat.ts';
 import { netShipping, NO_TAX, orderTax, taxJson, taxTermsFor, vatOnTop, type TaxJson } from '../core/orderTax.ts';
 import { claimIpSlot } from '../core/placeOrder.ts';
@@ -29,6 +30,8 @@ export type QuotedTax = {
   business: { status: 'format' | VatDecision['why'] } | null;
   /** What each line costs the buyer, VAT included (core/deposits.ts). */
   linePaid: { slug: string; paidCents: number }[];
+  /** Goods and shipping without VAT (core/duties.ts). */
+  nets: Nets;
 };
 
 export async function quoteTax(
@@ -62,6 +65,6 @@ export async function quoteTax(
   return {
     rates: input.rates.map((x) => ({ ...x, priceCents: net(x.priceCents) })), shippingCents, reliefCents: vat.reliefCents, addedCents: vatOnTop(terms, vat),
     tax: taxJson({ ...vat, added: mode === 'exclusive', reverse: terms.reverse }), business,
-    linePaid: vat.lines,
+    linePaid: vat.lines, nets: netsOf(terms, vat),
   };
 }

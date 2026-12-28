@@ -23,7 +23,8 @@ import { countryCode } from '../../core/countries';
 import { lineStockText, orderStockAt } from '../../core/locations';
 import { decideVat, type VatDecision } from '../../lib/vies';
 import { checkLine, vatRows } from '../../lib/taxView';
-import { countryLock, retaxForCountry } from '../../lib/orderTax';
+import { dutyOnDelivery, dutyTermsFor } from '../../core/duties';
+import { countryLock, redutyForCountry, retaxForCountry } from '../../lib/orderTax';
 import { shippingZones } from '../../lib/shipping';
 import { Hono } from 'hono';
 import { raw } from 'hono/html';
@@ -187,7 +188,7 @@ r.get('/export.csv', async (c) => {
     : c.env.DB.prepare(`${ORDER_SELECT} ORDER BY o.created_at`)).all<OrderView>();
   await openOrders(results);
   const cols = ['id', 'created_at', 'status', 'flag', 'buyer_name', 'buyer_email', 'buyer_country', 'subtotal_cents', 'discount_cents', 'discount_title', 'total_cents', 'shipping_cents',
-    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind', 'tip_cents', 'discounts', 'tender_cents', 'vat_relief_cents', 'channel', 'deposit_cents', 'balance_due_cents', 'company_id', 'terms_days', 'payment_due', 'po_number', 'market_id', 'buyer_currency', 'buyer_rate'] as const;
+    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind', 'tip_cents', 'discounts', 'tender_cents', 'vat_relief_cents', 'channel', 'deposit_cents', 'balance_due_cents', 'company_id', 'terms_days', 'payment_due', 'po_number', 'market_id', 'buyer_currency', 'buyer_rate', 'duty_cents'] as const;
   const q = (v: any) => {
     let s = String(v ?? '');
     if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
@@ -340,6 +341,7 @@ r.post('/new', async (c) => {
   if (f.deposit && !pcts) { flash(c, 'err', 'None of these items takes a deposit, or one of them is delivered on payment. Untick the deposit to go on.'); return c.redirect(again, 303); }
   const preorder = [...new Set([...ordered.values()].map((p) => p.preorderNote).filter(Boolean))].join('; ').slice(0, 300);
   try {
+    const dutyTerms = await dutyTermsFor(c.env.DB, country, lines.map((l) => l.slug));
     decision = vatId && c.var.settings.tax_business ? await decideVat(c.env.DB, eidx, c.var.settings, { vatId, country }) : null;
     const input: ReserveOrderInput = {
       id, lines, buyerName: str(f.name, 200), buyerEmail: email, buyerCountry: country,
@@ -347,6 +349,7 @@ r.post('/new', async (c) => {
       buyerPhone: str(f.phone, 40) || null, buyerNote: str(f.note, 1000) || null, status: 'reserved',
       seal: orderSealKeys(), deposit: pcts ? { pcts } : null, company: company || null, vatId: decision?.vatId ?? (co ? vatId || null : null), companyId: co?.id ?? null, companyBuyer: member?.id ?? null, vatCheck: decision?.check ?? null,
       taxTerms: await taxTermsFor(c.env.DB, { mode: taxMode(c.var.settings), country, slugs: lines.map((l) => l.slug), reverse: decision?.reverse }),
+      duty: dutyTerms && { terms: dutyTerms },
     };
     await asStaffFor(c.env.DB, co?.id, () => reserveOrder(c.env.DB, input));
   } catch (e) {
@@ -392,7 +395,7 @@ r.get('/:id', async (c) => {
   const nameOf = (slug: string) => lines.find((l) => l.slug === slug)?.name ?? slug;
   // Invoice shipping: what staff set, else free, else the rate the buyer picked, else the zone's cheapest rate.
   const zoneQuote = o.shipping_cents == null && !o.free_shipping && o.shipping_quote_cents == null
-    ? quoteShipping(await shippingZones(c.env.DB, s), o.buyer_country ?? '', o.total_cents - (o.tip_cents ?? 0), false, lines.reduce((a, l) => a + l.quantity * (l.weightG ?? 0), 0)) : null;
+    ? quoteShipping(await shippingZones(c.env.DB, s), o.buyer_country ?? '', o.total_cents - (o.tip_cents ?? 0) - (o.duty_cents ?? 0), false, lines.reduce((a, l) => a + l.quantity * (l.weightG ?? 0), 0)) : null;
   const stockAt = await orderStockAt(c.env.DB, o.id);
   const returns = await loadReturns(c, o.id);
   const links = await exchangeLinks(c.env.DB, o.id);
@@ -544,6 +547,7 @@ r.get('/:id', async (c) => {
               <span class="muted">Items</span><span><Amount cents={o.subtotal_cents ?? o.total_cents} /></span>
               {orderDiscounts(o).map((d) => <><span class="muted">Discount{d.title ? ` (${d.title})` : ''}</span><span>{d.freeShipping ? 'Free shipping' : <Amount prefix="−" cents={d.amountCents} />}</span></>)}
               {o.tip_cents ? <><span class="muted">Tip from the buyer</span><span><Amount cents={o.tip_cents} /></span></> : null}
+              {o.duty_cents ? <><span class="muted">Import duties and taxes</span><span><Amount cents={o.duty_cents} /></span></> : null}
               <span class="muted">Shipping{o.shipping_rate ? ` (${o.shipping_rate})` : ''}{o.free_shipping ? ' (free shipping discount)' : ''}</span><span>{o.shipping_cents != null ? <Amount cents={o.shipping_cents} /> : o.shipping_quote_cents != null ? <><Amount cents={o.shipping_quote_cents} /> <span class="subtle">picked at checkout</span></> : 'not quoted yet'}</span>
               {vatRows(o).map((v) => <><span class="muted">{v.label}</span><span>{v.minus ? <Amount prefix="−" cents={v.cents} /> : <Amount cents={v.cents} />}</span></>)}
               <span class="grand">{o.tender_cents || o.deposit_cents != null || o.terms_days != null || orderValue(o) !== invoiceTotal(o) ? 'Order total' : 'Invoice total'}</span><span class="grand"><Amount cents={orderValue(o)} /></span>
@@ -554,6 +558,7 @@ r.get('/:id', async (c) => {
               </> : null}
             </div>
             {o.buyer_currency ? <p class="hint" data-buyer-money>The buyer reads this order in {o.buyer_currency}: {moneyOn(o, orderValue(o))}, at 1 {o.currency} = {o.buyer_rate} {o.buyer_currency}. It is billed, paid and refunded in {o.currency}.</p> : null}
+            {dutyOnDelivery(o) ? <p class="hint">The buyer was told that import duties and taxes are not included and are paid on delivery.</p> : null}
             <TermsSection o={o} invoices={balanceRows} admin={c.var.admin} ready={btcpayReady(c.env)} link={await orderLink(c.env, o.id)} />
             <BalanceSection o={o} invoices={balanceRows} owner={isOwner(c.var.admin)} ready={btcpayReady(c.env)} link={await orderLink(c.env, o.id)} />
             {o.vat_reverse || o.vat_check ? <p class="hint" data-vat-check>{o.vat_reverse ? 'Sold without VAT under reverse charge: enter shipping without VAT too. ' : ''}{checkLine(o, (ms) => fmtDate(ms)) ?? ''}</p> : null}
@@ -1073,8 +1078,10 @@ r.post('/:id/address', async (c) => {
   await addEvent(c.env.DB, o.id, 'system', 'Shipping address edited', who(c));
   const retaxed = await retaxForCountry(c.env.DB, c.var.settings, o.id);
   if (retaxed) await addEvent(c.env.DB, o.id, 'system', retaxed, who(c));
+  const reduty = await redutyForCountry(c.env.DB, c.var.settings, o.id, o.buyer_country);
+  if (reduty) await addEvent(c.env.DB, o.id, 'system', reduty, who(c));
   await logAccess(c, 'Edited shipping address', o.id);
-  flash(c, 'ok', `Address updated.${retaxed ? ` ${retaxed}` : ''}`);
+  flash(c, 'ok', `Address updated.${retaxed ? ` ${retaxed}` : ''}${reduty ? ` ${reduty}` : ''}`);
   return back(c, o.id);
 });
 

@@ -3,6 +3,7 @@
 
 import { linesIn } from './lineText.ts';
 import { contentLang, contentShowsMachine } from '../i18n/index.ts';
+import { dutyOnDelivery } from './duties.ts';
 import { moneyJson, type MoneyJson, moneyOfOrder } from './market.ts';
 import { orderAddons, type OrderAddons } from './addons.ts';
 import { keySlugSql } from "./catalog.ts";
@@ -34,6 +35,10 @@ export type OrderSummary = {
   discountCents: number;
   /** A tip at checkout (core/pwyw.ts); 0 for none. */
   tipCents: number;
+  /** Import duties and taxes collected with the order; only when there are any. */
+  dutyCents?: number;
+  /** The buyer pays import duties and taxes on delivery. */
+  dutyOnDelivery?: true;
   /** Paid with store credit; only present when some was used. */
   tenderCents?: number;
   /** What is paid first; only present on an order paid in two whose rest is still open. */
@@ -63,6 +68,8 @@ type SummaryRow = {
   discount_title: string | null;
   discount_lines: string | null;
   tip_cents: number | null;
+  duty_cents?: number;
+  duty_terms?: string | null;
   tender_cents?: number;
   deposit_cents?: number | null;
   balance_open?: number;
@@ -122,7 +129,7 @@ export async function readOrderSummary(db: D1Database | null, id: string, token:
   try {
     row = await db
       .prepare(
-        `SELECT id, status, created_at, currency, total_cents, discount_cents, discount_title, discount_lines, tip_cents, tender_cents, deposit_cents, balance_open, vat_rate_bps, vat_cents, vat_mode, vat_reverse, vat_relief_cents, vat_bands, buyer_currency, buyer_rate, buyer_shown, receipt_sha256, receipt_expires_at
+        `SELECT id, status, created_at, currency, total_cents, discount_cents, discount_title, discount_lines, tip_cents, duty_cents, duty_terms, tender_cents, deposit_cents, balance_open, vat_rate_bps, vat_cents, vat_mode, vat_reverse, vat_relief_cents, vat_bands, buyer_currency, buyer_rate, buyer_shown, receipt_sha256, receipt_expires_at
          FROM orders WHERE id = ?1`,
       )
       .bind(id)
@@ -158,6 +165,8 @@ export async function readOrderSummary(db: D1Database | null, id: string, token:
     discountTitle: row.discount_title ?? null,
     ...(parseOrderDiscounts(row.discount_lines) ? { discounts: parseOrderDiscounts(row.discount_lines)!.map(({ title, amountCents, freeShipping }) => ({ title, amountCents, freeShipping })) } : {}),
     tipCents: row.tip_cents ?? 0,
+    ...(row.duty_cents ? { dutyCents: row.duty_cents } : {}),
+    ...(dutyOnDelivery(row) ? { dutyOnDelivery: true } : {}),
     // Only when a balance paid towards the order.
     ...(row.tender_cents ? { tenderCents: row.tender_cents } : {}),
     ...(row.deposit_cents != null && row.balance_open ? { depositCents: row.deposit_cents } : {}),

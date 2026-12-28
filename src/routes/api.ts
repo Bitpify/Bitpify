@@ -41,6 +41,7 @@ import { getBtcRate } from '../lib/btcRate';
 import { shopData } from '../views/shop';
 import { MAX_QUERY, queryTerms } from '../core/search';
 import { countryCode } from '../core/countries';
+import { dutyOf, dutyTermsFor } from '../core/duties';
 import { currentMarket, forLines, inMoney, type MarketView, pairsOf, parseSeenMarket, partShown, sameMarket, sumsShown, withMarket } from '../core/market.ts';
 import { choice, choose, EVERYWHERE, viewOf } from '../lib/markets';
 import { CURRENCY, productImageUrl } from '../core/catalog';
@@ -291,7 +292,10 @@ async function previewCart(c: Context<AppEnv>, body: any, market: MarketView | n
   });
   if (shipping) shipping = { ...shipping, rates: quoted.rates };
   const shippingCents = quoted.shippingCents;
-  const goodsTotalCents = r.subtotalCents - r.discountCents - quoted.reliefCents + tipCents;
+  // Import duties and taxes of the delivery country, unless the buyer collects the order.
+  const dutyTerms = country.trim() && shipping?.rates.find((x) => x.id === shipping!.selected)?.kind !== 'pickup' ? await dutyTermsFor(c.env.DB, country, lines.map((l) => l.slug)) : null;
+  const duty = dutyOf(dutyTerms, quoted.nets);
+  const goodsTotalCents = r.subtotalCents - r.discountCents - quoted.reliefCents + tipCents + duty.cents;
   const grandTotalCents = goodsTotalCents + (shippingCents ?? 0) + quoted.addedCents;
   // What a gift card, then store credit, would pay of that. Checkout works it all out again. An order that
   // buys a gift card takes no balance (core/placeOrder.ts).
@@ -313,7 +317,7 @@ async function previewCart(c: Context<AppEnv>, body: any, market: MarketView | n
   const creditCents = parts.find((p) => p.account === 'credit')?.cents ?? 0;
   const reads = market && forLines(market, r.basket);
   if (reads) {
-    sumsShown(reads, { lines: r.basket, discountCents: r.discountCents, reliefCents: quoted.reliefCents, tipCents, shippingCents: shippingCents ?? 0, addedCents: quoted.addedCents });
+    sumsShown(reads, { lines: r.basket, discountCents: r.discountCents, reliefCents: quoted.reliefCents, tipCents, dutyCents: duty.cents, shippingCents: shippingCents ?? 0, addedCents: quoted.addedCents });
     if (deposit !== null) partShown(reads, grandTotalCents, deposit);
     partShown(reads, deposit !== null && body?.payDeposit === true ? deposit : grandTotalCents, giftCents + creditCents);
   }
@@ -329,6 +333,7 @@ async function previewCart(c: Context<AppEnv>, body: any, market: MarketView | n
     ...(giftError ? { giftError } : {}),
     subtotalCents: r.subtotalCents, discountCents: r.discountCents, totalCents: goodsTotalCents,
     ...(minOrderCents ? { minOrderCents } : {}),
+    ...(dutyTerms ? { duty: { mode: dutyTerms.mode, cents: duty.cents } } : {}),
     tipCents, tipError: tipped.ok ? null : tipped.error, lineErrors,
     tax: quoted.tax, ...(quoted.business ? { business: quoted.business } : {}),
     subscriptionCents: subs.cents, subscriptionError: subs.bad ? 'A subscription option in your cart isn’t available any more.' : null,

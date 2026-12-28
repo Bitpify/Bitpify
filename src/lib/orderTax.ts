@@ -7,10 +7,12 @@
  */
 import type { D1Database } from '@cloudflare/workers-types';
 import { countryCode } from '../core/countries';
+import { dutyTermsFor } from '../core/duties';
 import { invoiceTax, netShipping, stampedTerms, taxLinesOf, taxStatements } from '../core/orderTax';
 import { taxMode } from '../core/vat';
 import type { OrderView, Settings } from '../types';
 import { getLines, getOrder } from './orders';
+import { money } from './util';
 
 const moved = (o: Pick<OrderView, 'vat_country' | 'vat_reverse'>, country: string) => o.vat_reverse === 1 && (countryCode(country) ?? '') !== o.vat_country;
 
@@ -44,4 +46,20 @@ export async function retaxForCountry(db: D1Database, s: Settings, orderId: stri
     db.prepare("UPDATE orders SET shipping_quote_cents = ?2 WHERE id = ?1").bind(orderId, ship),
   ]);
   return 'The delivery country changed, so this order is no longer under reverse charge: VAT is charged.';
+}
+
+/**
+ * The delivery country of an order was edited: its import duties become those of the new country, while nothing is
+ * invoiced yet. Returns what to say in the timeline, or null when nothing changed.
+ */
+export async function redutyForCountry(db: D1Database, s: Settings, orderId: string, was: string | null): Promise<string | null> {
+  const o = await getOrder(db, orderId);
+  if (!o || countryCode(was) === countryCode(o.buyer_country)) return null;
+  const lines = await getLines(db, orderId), fresh = o.shipping_kind === 'pickup' ? null : await dutyTermsFor(db, o.buyer_country, lines.map((l) => l.slug));
+  if (!fresh && !o.duty_terms) return null;
+  if (o.status !== 'reserved') return `The delivery country changed after the invoice was made, so import duties and taxes stay as they were${o.duty_cents ? ` (${money(o.duty_cents)})` : ''}.`;
+  const next = { ...o, duty_terms: fresh ? JSON.stringify(fresh) : null };
+  const { terms, tax } = await invoiceTax(db, taxMode(s), next, lines, o.shipping_quote_cents ?? 0);
+  await db.batch([db.prepare('UPDATE orders SET duty_terms = ?2 WHERE id = ?1').bind(orderId, next.duty_terms), ...taxStatements(db, orderId, terms, tax, true)]);
+  return tax.dutyCents !== (o.duty_cents ?? 0) ? `The delivery country changed: import duties and taxes are now ${money(tax.dutyCents)}.` : null;
 }
