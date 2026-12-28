@@ -18,6 +18,10 @@ One item for each thing that can be bought: each variant of a product, or the pr
 
 Everything else is left out.
 
+## A feed per market
+
+With [markets](/sell/markets/), each has a feed of its own at `/product-feed.xml?market=<id>`, in its currency, prices and language. The market's page in the admin shows the address. On a market's own address it is `/product-feed.xml`. The links in it open the page at the same prices, wherever the reader is.
+
 ## Fields
 
 | Field | Value |

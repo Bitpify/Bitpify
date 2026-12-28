@@ -15,7 +15,7 @@ import { ensureStockRows } from "../src/core/stock.ts";
 import { pricedFor, saveCheckout } from "../src/lib/checkouts.ts";
 import { FX_MAX_AGE_DAYS, fxQuery, fxRate, parseRates, refreshFx } from "../src/lib/fx.ts";
 import { invoiceEmail } from "../src/lib/mail.ts";
-import { choose, deleteMarket, getMarket, inCountry, inOrderMarket, liveMarkets, listMarkets, marketFor, saveMarket, savePrices, viewOf, type Market } from "../src/lib/markets.ts";
+import { choose, deleteMarket, getMarket, inCountry, inOrderMarket, liveMarkets, listMarkets, marketAlternates, marketFor, saveMarket, savePrices, siteAt, viewOf, type Market } from "../src/lib/markets.ts";
 import { getLines, getOrder } from "../src/lib/orders.ts";
 import { eidx, initPii, sealCustomer } from "../src/lib/pii.ts";
 import { DEFAULT_SETTINGS } from "../src/lib/settings.ts";
@@ -32,7 +32,7 @@ const SEAL = {
 const DAY = 86400_000, NOW = Date.now(), iso = (t: number) => new Date(t).toISOString().slice(0, 10);
 const XML = (usd: string, day = iso(NOW - DAY)) => `<gesmes:Envelope><Cube><Cube time='${day}'><Cube currency='USD' rate='${usd}'/><Cube currency='JPY' rate='173.21'/></Cube></Cube></gesmes:Envelope>`;
 const serve = (body: string, status = 200) => (async () => new Response(body, { status })) as unknown as typeof fetch;
-const US: Omit<Market, "id"> = { name: "US", countries: ["US"], currency: "USD", ownRate: null, percent: 0, rounding: "", active: true };
+const US: Omit<Market, "id"> = { name: "US", countries: ["US"], currency: "USD", ownRate: null, percent: 0, rounding: "", active: true, domain: null, lang: "" };
 
 let mf: Miniflare, db: any, normal = 0;
 const env = () => ({ DB: db, ...SEAL, PUBLIC_URL: "https://shop.example.com", ORDER_LINK_SECRET: "test_order_link_secret_0123456789abcdef" }) as never;
@@ -206,4 +206,19 @@ test("the back office always sees the shop's own prices", async () => {
   await saveMarket(db, null, { ...US, percent: 50 });
   assert.equal((await loadProducts(db)).find((p) => p.slug === BAR)!.priceCents, normal);
   assert.equal((await inCountry(db, "United States", () => loadProducts(db))).find((p) => p.slug === BAR)!.priceCents, Math.round(Math.round(normal * 1.5 * 1.0695) / 1.0695));
+});
+
+test("a market's address: its language without a prefix, and links to each version of a page", async () => {
+  const s = { ...DEFAULT_SETTINGS, default_language: "en", languages: "fr,de" };
+  await saveMarket(db, null, { ...US, name: "FR", countries: ["FR", "BE"], domain: "shop.example.fr", lang: "fr" });
+  await saveMarket(db, null, US);
+  const live = await liveMarkets(db), own = siteAt(live, "www.example.com", s), fr = siteAt(live, "Shop.Example.fr", s);
+  assert.deepEqual([own.home, own.def, own.others], [null, "en", ["fr", "de"]]);
+  assert.deepEqual([fr.base, fr.home!.name, fr.def, fr.others], ["https://shop.example.fr", "FR", "fr", ["en", "de"]]);
+  assert.deepEqual(marketAlternates(live, "/shop/x", s).map((a) => `${a.lang} ${a.href}`), [
+    "fr-FR https://shop.example.fr/shop/x", "fr-BE https://shop.example.fr/shop/x", "en-FR https://shop.example.fr/en/shop/x", "en-BE https://shop.example.fr/en/shop/x",
+    "de-FR https://shop.example.fr/de/shop/x", "de-BE https://shop.example.fr/de/shop/x",
+  ]);
+  assert.equal(siteAt(live, "shop.example.fr", { ...s, languages: "de" }).def, "en", "its language is off: the shop's");
+  await assert.rejects(saveMarket(db, null, { ...US, name: "Two", countries: ["LU"], domain: "shop.example.fr" }), /UNIQUE/);
 });

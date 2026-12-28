@@ -39,6 +39,28 @@ The percentage and the rounding apply to product prices. Shipping, extras, tips 
 
 An order keeps the rate it was placed at. Its page and emails read the same later.
 
+## Give a market its own address
+
+A market can have an address such as `shop.example.fr`, and open in its own language.
+
+1. In Cloudflare, open the shop's Worker. Under **Settings**, **Domains & Routes**, add the address as a **Custom domain**.
+2. Open your Turnstile widget and add the address under **Hostname management**. Without this, orders placed there are refused by the bot check.
+3. On the market's page, under **Address and language**, enter the address and pick the **Language**. Save.
+4. Open the address and check a product's price.
+
+Everyone who opens that address sees this market. The country picker leads from one address to the other and takes the cart along. Search engines are told which address is for which country and language.
+
+- The admin stays at the shop's own address.
+- Customers sign in on each address separately, with the same password.
+- Emails link to the shop's own address.
+- A market for **Every other country** can't have an address.
+
+## Send a market's products to shopping services
+
+Turn on the product feed under **Online store**, **Preferences**. Each active market then shows its own feed address on its page, with its prices, currency and language. See [Product feed](/developers/product-feed/) for the format.
+
+Some services only take shops with a card or bank payment. Check their rules first.
+
 ## On an order
 
 The order page in the admin shows amounts in your currency, and one line with what the buyer read and at which rate. The printed invoice is in your currency and says the same.
@@ -54,6 +76,6 @@ Refunds are in your currency. The refund email shows the buyer the amount in the
 ## Good to know
 
 - Each renewal of a subscription costs what the delivery country pays on that day.
-- Orders you create yourself, the counter and the product feed use your normal prices.
+- Orders you create yourself and counter sales use your normal prices.
 - A company with a [catalog](/sell/business-customers/) keeps its catalog's prices, shown in the buyer's currency.
 - To stop, turn a market off or delete it. Its countries see your normal prices again, and old orders stay as they were.
