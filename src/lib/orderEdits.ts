@@ -211,7 +211,10 @@ export async function quoteChange(db: D1Database, o: OrderView, input: ChangeInp
   for (const [slug, x] of taken) {
     // With several locations: only what can ship to this buyer.
     const have = (await db.prepare(`SELECT ${availableSql('?1', '?2')} AS qty`).bind(o.id, slug).first<{ qty: number }>())!.qty;
-    if (have < x.quantity) return fail(`Not enough stock of ${x.name} (${have} left).`);
+    if (have < x.quantity) {
+      const all = (await db.prepare('SELECT qty FROM stock WHERE slug = ?1').bind(slug).first<{ qty: number }>())?.qty ?? 0;
+      return fail(`Not enough stock of ${x.name} (${have} left${all > have ? ' that can go to this buyer' : ''}).`);
+    }
   }
   // A bundle line being added is listed with nothing to take, so its stock row stays while the change waits.
   const held = [

@@ -55,6 +55,22 @@ export async function readStockAt(db: D1Database, locationId: number): Promise<R
   return Object.fromEntries([...own.results, ...bundles.results].map((r) => [r.slug, r.qty]));
 }
 
+/**
+ * What an order (already written) can take now on top of what it holds, by stock key: only what can ship to its buyer
+ * (order_sources). Null in a shop without locations, where that is simply the stock. A bundle's figure is what its items allow.
+ */
+export async function readStockFor(db: D1Database, orderId: string): Promise<Record<string, number> | null> {
+  if (!(await db.prepare('SELECT 1 AS x FROM stock_locations LIMIT 1').first())) return null;
+  const mine = 'SELECT slug, SUM(qty) AS qty FROM order_sources WHERE order_id = ?1 GROUP BY slug';
+  const [own, bundles] = await db.batch<{ slug: string; qty: number }>([
+    db.prepare(mine).bind(orderId),
+    db.prepare(`SELECT b.bundle_slug AS slug, MIN(CASE WHEN ${ITEM_OK_SQL} THEN COALESCE(s.qty, 0) / b.quantity ELSE 0 END) AS qty
+      FROM bundle_items b LEFT JOIN products p ON p.slug = ${productOf('b.slug')}
+      LEFT JOIN (${mine}) s ON s.slug = b.slug GROUP BY b.bundle_slug`).bind(orderId),
+  ]);
+  return Object.fromEntries([...own.results, ...bundles.results].map((r) => [r.slug, r.qty]));
+}
+
 /** The bundles among these product slugs (all of them when left out), by slug. */
 export async function loadBundles(db: D1Database, slugs?: readonly string[]): Promise<Map<string, Bundle>> {
   const sql = `SELECT b.bundle_slug, b.slug, b.quantity, p.name, p.weight_g, v.option1, v.option2, v.option3, ${ITEM_OK_SQL} AS ok

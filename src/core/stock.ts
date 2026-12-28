@@ -42,7 +42,7 @@ import { balanceOf, holdStatements, planTender, releaseStatement, type TenderPar
 import { htmlCacheBump } from "./htmlCacheVersion.ts";
 import { countedReturnSql, overReturnedSql } from "./exchange.ts";
 import { canBackorder, fillStatement, returnedSql, shippedSql, today, waitingOf, waitingSql } from "./backorders.ts";
-import { availableSql, forOrder, orderDone, orderLocation, reachesSql, stockForCountry, takeAt } from "./locations.ts";
+import { availableSql, forOrder, orderDone, orderLocation, reachesSql, stockAroundOrder, stockForCountry, takeAt } from "./locations.ts";
 import { countryCode } from "./countries.ts";
 import { BUNDLE_STOCK_SQL, bundleGuard, componentStatements, lineStock, orderComponents, type Component, sameItems } from "./bundles.ts";
 
@@ -694,6 +694,19 @@ async function unreachableLine(db: D1Database, lines: ReservedOrder["lines"], co
 }
 
 /**
+ * After an edit or a reopening was refused for stock: there is enough, but not where it can ship to the buyer. Null when
+ * something is short everywhere, or the shop has no locations.
+ */
+async function farFromOrder(db: D1Database, orderId: string, need: ReadonlyMap<string, number>, nameOf: (key: string) => string): Promise<StockError | null> {
+  const around = await stockAroundOrder(db, orderId);
+  const short = [...need].filter(([slug, n]) => (around.get(slug)?.near ?? 0) < n);
+  if (!short.length || short.some(([slug, n]) => (around.get(slug)?.all ?? 0) < n)) return null;
+  const to = (await db.prepare("SELECT buyer_country AS country FROM orders WHERE id = ?1").bind(orderId).first<{ country: string | null }>())?.country;
+  const item = nameOf(short[0][0]);
+  return new StockError("unreachable", `No location that ships to ${to || "the buyer's country"} has enough of ${item} in stock. Nothing was changed.`, item);
+}
+
+/**
  * Takes the stock of the lines just written: each decrement is followed by its guard, which reads changes(). A short
  * item of a bundle is reported as the bundle's line, which is what the buyer has in the cart. Lines of their own go
  * first: their backordered units were worked out from the stock as it was, and a bundle only takes what is left.
@@ -871,6 +884,8 @@ export async function reopenExpiredOrder(
     const guard = readGuardFailure(error);
     if (!guard.failed) throw error;
     if (guard.slug === "order-moved-on") throw new StockError("invalid", "This order is not expired any more.");
+    const far = at === null ? await farFromOrder(db, orderId, new Map((held ?? []).filter((s) => s.units > 0).map((s) => [s.slug, s.units])), (k) => k).catch(() => null) : null;
+    if (far) throw far;
     throw new StockError("unavailable", "Not enough stock to reopen this order.", guard.slug);
   }
 }
@@ -991,7 +1006,12 @@ export async function editReservedOrder(
       throw new StockError("invalid", "The order moved on meanwhile (invoiced or closed), so it can't be edited.");
     }
     const guard = readGuardFailure(error);
-    if (guard.failed) throw new StockError("unavailable", "Not enough stock for this change.", lineOf(lines, guard.slug));
+    if (guard.failed) {
+      const need = new Map<string, number>();
+      for (const s of lines.flatMap((l) => lineStock(l))) need.set(s.slug, (need.get(s.slug) ?? 0) + s.quantity);
+      const far = current.stock_location_id === null ? await farFromOrder(db, orderId, need, (k) => lineOf(lines, k) ?? k).catch(() => null) : null;
+      throw far ?? new StockError("unavailable", "Not enough stock for this change.", lineOf(lines, guard.slug));
+    }
     throw error;
   }
   return { subtotalCents, discountCents, totalCents, lines };

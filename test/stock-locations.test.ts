@@ -11,8 +11,8 @@ import { after, before, beforeEach, test } from "node:test";
 import type { Miniflare } from "miniflare";
 import { newMiniflare } from "./miniflare.ts";
 import { loadProducts, seedCatalog } from "../src/core/catalog.ts";
-import { saveBundle } from "../src/core/bundles.ts";
-import { lineStockText, loadLocations, orderStockAt } from "../src/core/locations.ts";
+import { readStockFor, saveBundle } from "../src/core/bundles.ts";
+import { leftText, lineStockText, loadLocations, orderStockAt } from "../src/core/locations.ts";
 import { placeOrder } from "../src/core/placeOrder.ts";
 import { applyPlan, exportCsv, planImport } from "../src/core/productCsv.ts";
 import { b64url } from "../src/core/seal.ts";
@@ -316,6 +316,51 @@ test("the location was closed while the sale was sent: nothing is taken", async 
 });
 
 // ── Giving it back ───────────────────────────────────────────────────────
+test("an edit or a reopening says why: in stock, but not for that country", async () => {
+  await stockAt(BAR, 3, 5);
+  await stockAt(CHIP, 9, 0);
+  const { id } = await buy([{ slug: BAR, quantity: 2 }]); // Portugal: only Kyiv ships there
+  const before = await checkStock(db);
+  const no = (lines: { slug: string; quantity: number }[]) => editReservedOrder(db, id, lines).then(() => assert.fail("must be refused"), (e: StockError) => e);
+  const far = await no([{ slug: BAR, quantity: 4 }]);
+  assert.equal(far.code, "unreachable");
+  assert.equal(far.slug, BAR);
+  assert.match(far.message, /ships to Portugal has enough of silver-bar-1oz/);
+  assert.equal((await no([{ slug: BAR, quantity: 9 }])).code, "unavailable", "short everywhere, its own 2 included");
+  const set = await no([{ slug: SET, quantity: 2 }]);
+  assert.deepEqual([set.code, set.slug], ["unreachable", SET], "a bundle is named, not its item");
+  assert.deepEqual(await checkStock(db), before, "refused edits moved nothing");
+  await editReservedOrder(db, id, [{ slug: BAR, quantity: 3 }]); // what it holds counts
+
+  // What the edit page shows for this order.
+  const near = (await readStockFor(db, id))!;
+  assert.deepEqual([near[BAR] ?? 0, near[CHIP], near[SET]], [0, 9, 0]);
+  assert.equal(leftText(await stockOf(BAR), near[BAR] ?? 0), "0 more for this buyer, 5 elsewhere");
+  assert.equal(leftText(9, near[CHIP]), "9 more in stock");
+  assert.equal(leftText(4, null), "4 more in stock");
+
+  // Expired, and Kyiv's units are sold meanwhile.
+  await restoreOrder(db, id, "expired");
+  await raw.prepare("UPDATE orders SET status = 'expired' WHERE id = ?1").bind(id).run();
+  await stockAt(BAR, 1, 5);
+  await assert.rejects(reopenExpiredOrder(db, id, { releaseAt: null }), (e: StockError) => e.code === "unreachable" && /Portugal/.test(e.message));
+  await stockAt(BAR, 1, 1);
+  await assert.rejects(reopenExpiredOrder(db, id, { releaseAt: null }), (e: StockError) => e.code === "unavailable");
+  // Pickup doesn't ship, so nothing is out of reach.
+  await stockAt(BAR, 0, 5);
+  const pickup = await buy([{ slug: BAR, quantity: 1 }], { shipping: { name: "Pickup", quoteCents: 0, kind: "pickup" } });
+  assert.equal((await readStockFor(db, pickup.id))![BAR], 4);
+  await checkStock(db);
+});
+
+test("without locations an edit is simply short of stock", async () => {
+  for (const t of ["stock_levels", "stock_locations"]) await raw.prepare(`DELETE FROM ${t}`).run();
+  await raw.prepare("UPDATE stock SET qty = 2").run();
+  const { id } = await buy([{ slug: BAR, quantity: 1 }]);
+  assert.equal(await readStockFor(db, id), null);
+  await assert.rejects(editReservedOrder(db, id, [{ slug: BAR, quantity: 3 }]), (e: StockError) => e.code === "unavailable");
+});
+
 test("cancel, expiry, edit, reopen and return give units back to where they came from, once", async () => {
   await stockAt(BAR, 2, 5);
   const { id } = await buy([{ slug: BAR, quantity: 4 }], { buyerCountry: "Germany" });
@@ -363,7 +408,7 @@ test("a paid order's change takes and gives back at the right locations", async 
   const id = await paid([{ slug: BAR, quantity: 3 }]);
   // More of it: held while the difference is unpaid, then dropped.
   await stockAt(BAR, 1, 4);
-  assert.match(((await change(id, { quantities: [{ slug: BAR, quantity: 5 }], add: [] })) as { error: string }).error, /Not enough stock/, "Warsaw doesn't ship to Portugal");
+  assert.match(((await change(id, { quantities: [{ slug: BAR, quantity: 5 }], add: [] })) as { error: string }).error, /Not enough stock.*can go to this buyer/, "Warsaw doesn't ship to Portugal");
   assert.ok((await change(id, { quantities: [{ slug: BAR, quantity: 4 }], add: [{ slug: CHIP, quantity: 1 }] })).ok);
   assert.deepEqual([await levels(BAR), await level(CHIP, KYIV)], [[0, 4, 0], 1]);
   await checkStock(db, "waiting");

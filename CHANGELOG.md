@@ -6,6 +6,9 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 - **Docs: help pages for what 1.7.0 added.** Point of sale, stock in several locations, VAT and taxes, reports, shipping labels and live prices, and moving from another shop. Most how-to sections now show an animated walkthrough with numbered steps, which can be paused or enlarged. Menu names and limits that had changed since the pages were written are corrected.
 
+- **Fixed: editing an order said "Not enough stock" while the page showed units left.** With several locations, *Edit order* and *Change items* now show what can ship to that buyer and what is only elsewhere. Editing or reopening an order says when the stock is at locations that don't ship to the buyer's country, as checkout already did. What an order can take has not changed.
+- **Fixed: BTC totals on Home ran into the next box** in windows up to about 1,100 px wide and on phones. On phones, the Analytics page no longer scrolls sideways.
+
 ## 1.7.0 — 2026-12-27
 
 Sell from more places and to more buyers: stock in several locations, a point of sale for the counter, VAT for businesses in the EU, labels and live prices from parcel carriers, reports, up to 500 variants per product, and an importer for moving from another shop. Everything new is off, or changes nothing, until you set it up.

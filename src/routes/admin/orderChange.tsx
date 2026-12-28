@@ -6,6 +6,8 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { AppEnv, OrderView } from '../../types';
 import { loadProducts, purchaseKeys, resolveKey } from '../../core/catalog';
+import { readStockFor } from '../../core/bundles';
+import { leftText } from '../../core/locations';
 import { readAllStock } from '../../core/stock';
 import { flash } from '../../lib/auth';
 import { cancelChange, changeBlocked, createChange, quoteChange, refreshChange, type ChangeInput, type ChangeQuote } from '../../lib/orderEdits';
@@ -26,13 +28,17 @@ r.use('/:id/change/*', async (c, next) => (isOwner(c.var.admin) ? next() : c.tex
 r.use('/:id/change', async (c, next) => (isOwner(c.var.admin) ? next() : c.text('Only the owner can change a paid order.', 403)));
 
 async function formPage(c: Context<AppEnv>, o: OrderView, values: Body, preview?: ChangeQuote) {
-  const [lines, products, stock] = await Promise.all([getLines(c.env.DB, o.id), loadProducts(c.env.DB), readAllStock(c.env.DB)]);
+  const [lines, products, stock, near] = await Promise.all([getLines(c.env.DB, o.id), loadProducts(c.env.DB), readAllStock(c.env.DB), readStockFor(c.env.DB, o.id)]);
+  // With several locations: what can ship to this buyer, and what is only elsewhere.
+  const left = (key: string) => (near ? near[key] ?? 0 : stock[key] ?? 0);
+  const far = (key: string) => (stock[key] ?? 0) > left(key);
   const inOrder = new Set(lines.map((l) => l.slug));
   const addable = products.filter((p) => p.status !== 'archived' && p.kind === 'physical' && !p.giftCard && !p.preorderNote && !p.pwyw).flatMap((p) => purchaseKeys(p).flatMap((key) => {
     const item = resolveKey(p, key);
-    return item ? [{ key, label: `${p.name}${item.title ? ` — ${item.title}` : ''}`, price: item.priceCents, stock: stock[key] ?? 0, draft: p.status === 'draft' }] : [];
+    return item ? [{ key, label: `${p.name}${item.title ? ` — ${item.title}` : ''}`, price: item.priceCents, stock: left(key), far: far(key), draft: p.status === 'draft' }] : [];
   })).filter((x) => !inOrder.has(x.key));
   const v = (k: string) => String(values[k] ?? '');
+  const elsewhere = lines.some((l) => far(l.slug)) || addable.some((x) => x.far);
   return render(c, `Change items ${o.id}`, 'orders', (
     <form class="page-narrow" method="post" action={`/admin/orders/${o.id}/change`} data-nosavebar>
       <PageHeader title="Change items" back={`/admin/orders/${o.id}`} sub={`${o.id} · paid ${money(invoiceTotal(o))}, not shipped`} />
@@ -44,16 +50,17 @@ async function formPage(c: Context<AppEnv>, o: OrderView, values: Body, preview?
             <div class="line">
               <div class="flex-1"><div class="fw-6">{l.name}</div><div class="muted">{money(l.unit_price_cents)} each</div></div>
               <input type="number" name={`qty_${l.slug}`} value={v(`qty_${l.slug}`) || String(l.quantity)} min={0} max={200} style="width:80px" aria-label={`Quantity of ${l.name}`} />
-              <span class="subtle" style="min-width:110px;text-align:right">{stock[l.slug] ?? 0} more in stock</span>
+              <span class="subtle" style="min-width:110px;text-align:right">{leftText(stock[l.slug] ?? 0, near ? left(l.slug) : null)}</span>
             </div>
           ))}
         </div>
+        {elsewhere ? <p class="hint">Elsewhere: in stock at locations that don’t ship to this buyer’s country. Move units on the <a href="/admin/stock">Inventory</a> page, or change where a location ships to in <a href="/admin/settings/locations">Locations</a>.</p> : null}
         <div class="card-section">
           <h3 class="mb-8">Add products</h3>
           {Array.from({ length: ADD_ROWS }, (_, i) => (
             <div class="row">
               <div class="field" style="flex:3"><label for={`c-key-${i}`}>Product {i + 1}</label>
-                <select id={`c-key-${i}`} name={`key_${i}`}><option value="">—</option>{addable.map((x) => <option value={x.key} selected={v(`key_${i}`) === x.key} disabled={!x.stock}>{x.label} · {money(x.price)} · {x.stock ? `${x.stock} in stock` : 'sold out'}{x.draft ? ' · draft' : ''}</option>)}</select></div>
+                <select id={`c-key-${i}`} name={`key_${i}`}><option value="">—</option>{addable.map((x) => <option value={x.key} selected={v(`key_${i}`) === x.key} disabled={!x.stock}>{x.label} · {money(x.price)} · {x.stock ? `${x.stock} in stock` : x.far ? 'none for this buyer' : 'sold out'}{x.draft ? ' · draft' : ''}</option>)}</select></div>
               <div class="field flex-1"><label for={`c-qty-${i}`}>Quantity</label><input id={`c-qty-${i}`} type="number" name={`add_${i}`} value={v(`add_${i}`) || '1'} min={1} max={200} /></div>
             </div>
           ))}

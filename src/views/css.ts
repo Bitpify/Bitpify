@@ -147,13 +147,15 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
 .seg a{padding:5px 10px;border-radius:7px;font-size:12.5px;font-weight:550;color:var(--text-2)}
 .seg a:hover{color:var(--text)}.seg a.on{background:var(--surface-3,#26262b);color:var(--text)}
 .dash .card{margin-top:0}
-.dash-card{padding:0;overflow:hidden;margin-bottom:12px}
-.dash-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));border-bottom:1px solid var(--border)}
-.dash-metric{display:flex;flex-direction:column;gap:4px;padding:14px 16px;color:var(--text);border-right:1px solid var(--border);border-top:3px solid transparent}
+.dash-card{padding:0;overflow:hidden;margin-bottom:12px;container-type:inline-size}
+.dash-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));border-bottom:1px solid var(--border)}
+.dash-metric{display:flex;flex-direction:column;gap:4px;min-width:0;padding:14px 16px;color:var(--text);border-right:1px solid var(--border);border-top:3px solid transparent}
 .dash-metric:last-child{border-right:0}.dash-metric:hover{background:var(--surface-2)}
 .dash-metric.on{border-top-color:var(--accent);background:var(--surface-2)}
 .dash-lbl{font-size:12.5px;color:var(--text-2);font-weight:550}
 .dash-val{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.dash-val .amt-btc{white-space:normal}
+@container (max-width:819px){.dash-metrics{grid-template-columns:repeat(auto-fit,minmax(40%,1fr))}.dash-metric:nth-child(even){border-right:0}.dash-metric:nth-child(n+3){box-shadow:0 -1px var(--border)}.dash-val{font-size:clamp(15px,4.6cqw,22px)}}
 .dash-ch{font-size:12px;color:var(--text-2)}.dash-ch.up{color:var(--ok)}.dash-ch.down{color:var(--bad)}
 .dash-chart{margin:0;padding:16px 16px 10px}
 .dash-chart svg{display:block;width:100%;height:170px}
@@ -395,6 +397,7 @@ dialog.picker-dialog{width:min(520px,calc(100vw - 32px))}
   .cols{grid-template-columns:1fr}
   .email-cols{grid-template-columns:1fr}
   .stats{grid-template-columns:1fr 1fr}
+  .actions:has(.tabs){flex:1 1 100%;flex-wrap:wrap;min-width:0}.actions .tabs{min-width:0;max-width:100%}
   .adm-search{display:none}
   .menu-btn{display:inline-flex!important}
   .adm-top .hstack .btn-plain,.brand small,.adm-top .brand-label{display:none}
@@ -488,7 +491,7 @@ dialog.picker-dialog{width:min(520px,calc(100vw - 32px))}
 .kpi-label{font-size:12.5px;color:var(--text-2)}.kpi-value{font-size:22px;font-weight:650;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
 .kpi-delta{font-size:12px}.kpi-delta.up{color:var(--ok,#3fb950)}.kpi-delta.down{color:var(--bad,#f85149)}
 .charts,.cols-2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
-.cols-3{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-bottom:12px}
+.cols-3{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:12px;margin-bottom:12px}
 .cols-2>.card,.cols-3>.card,.charts>.card{margin:0}
 @media (max-width:900px){.charts,.cols-2{grid-template-columns:1fr}}
 .an-chart{position:relative;display:block;margin:0;padding:14px 16px}.an-chart .chart-title{font-weight:600;margin-bottom:6px}
