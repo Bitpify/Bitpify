@@ -2,6 +2,8 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { isLocal, parseTime, storedTime, timeOf, timeText } from '../../core/localDelivery';
+import { deliveryMovedEmail, outForDeliveryEmail } from '../../lib/mail';
 import { getProducts } from '../../core/catalog';
 import { asStaffFor } from '../../lib/catalogs';
 import type { ReserveOrderInput } from '../../core/stock';
@@ -135,9 +137,11 @@ r.get('/', async (c) => {
   const { results } = await c.env.DB.prepare(`${ORDER_SELECT} WHERE ${where.join(' AND ')} ORDER BY o.created_at DESC LIMIT ? OFFSET ?`)
     .bind(...binds, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE).all<OrderView>();
   await openOrders(results);
+  const own = await c.env.DB.prepare("SELECT EXISTS (SELECT 1 FROM shipping_rates WHERE local_codes <> '') OR EXISTS (SELECT 1 FROM orders WHERE local_delivery IS NOT NULL) AS n").first<{ n: number }>().then((x) => !!x?.n);
   return render(c, 'Orders', 'orders', (
     <div class="page">
       <PageHeader title="Orders">
+        {own ? <a class="btn" href="/admin/orders/deliveries">Local deliveries</a> : null}
         {canOpen(c.var.admin!, '/admin/orders/export.csv') ? <a class="btn" href="/admin/orders/export.csv">Export</a> : null}
         <a class="btn btn-primary" href="/admin/orders/new"><Icon name="plus" />Create order</a>
       </PageHeader>
@@ -476,9 +480,10 @@ r.get('/:id', async (c) => {
               </div>
             ) : null}
             {awaitsBalance(o) ? <div class="card-section"><p class="m-0"><b>{BALANCE_FIRST}</b> Ask for it under Payment when the items are ready.</p></div> : null}
+            {isLocal(o) && o.status !== 'cancelled' && o.status !== 'expired' ? <LocalDelivery o={o} blocked={!!change} /> : null}
             {o.status === 'paid' && !awaitsBalance(o) && !pickup && !change ? (
               <form method="post" action={`/admin/orders/${o.id}/ship`} class="card-section">
-                <h3 class="mb-12">{shipments.length ? 'Ship the rest' : 'Ship this order'}</h3>
+                <h3 class="mb-12">{isLocal(o) ? 'Or ship it with a carrier' : shipments.length ? 'Ship the rest' : 'Ship this order'}</h3>
                 {shipLines.length < lines.length ? <p class="muted mt-0">Digital items are delivered by download; only the items below ship.</p> : null}
                 {shipLines.reduce((a, l) => a + l.quantity, 0) > 1 ? (
                   <fieldset class="parcel mb-12">
@@ -911,6 +916,84 @@ r.post('/:id/ship', async (c) => {
   if (plan.completes) await emitWebhook(c.env, 'order.shipped', o.id, { ctx: c.executionCtx });
   if (plan.completes && hasLiveTracking(carrier)) c.executionCtx.waitUntil(refreshTracking(c.env, [(await getOrder(db, o.id))!]));
   flash(c, 'ok', plan.completes ? 'Marked as shipped.' : `Parcel saved. ${count} item${count === 1 ? '' : 's'} shipped, the rest is still to ship.`);
+  return back(c, o.id);
+});
+
+/** The shop's own delivery (core/localDelivery.ts): the time, and out for delivery → delivered. */
+const LocalDelivery = ({ o, blocked }: { o: OrderView; blocked: boolean }) => {
+  const when = timeText(o, 'en-GB'), t = timeOf(o.local_delivery);
+  return (
+    <div class="card-section" data-local>
+      <h3 class="mb-8">Local delivery</h3>
+      <dl class="kv">
+        <dt>Time</dt><dd>{when || 'The buyer picked none'}</dd>
+        {o.status === 'paid' || o.status === 'shipped' ? <><dt>Status</dt><dd>{o.status === 'paid' ? 'To deliver' : o.delivered_at ? `Delivered ${fmtDate(o.delivered_at)}` : `Out for delivery since ${fmtDate(o.shipped_at ?? 0)}`}</dd></> : null}
+      </dl>
+      {o.status === 'paid' && !awaitsBalance(o) && !blocked ? (
+        <form method="post" action={`/admin/orders/${o.id}/local-out`} class="spread mt-8">
+          <label class="check"><input type="checkbox" name="notify" value="1" checked /> Email the buyer that it is on its way</label>
+          <button class="btn btn-primary" type="submit"><Icon name="truck" />Out for delivery</button>
+        </form>
+      ) : null}
+      {o.status === 'shipped' && !o.delivered_at ? (
+        <div class="hstack mt-8">
+          <form class="inline" method="post" action={`/admin/orders/${o.id}/delivered`}><button class="btn btn-primary" type="submit">Mark as delivered</button></form>
+          <form class="inline" method="post" action={`/admin/orders/${o.id}/unship`} data-confirm="Set the order back to paid, not out for delivery?"><button class="btn btn-plain" type="submit">Undo</button></form>
+        </div>
+      ) : null}
+      {o.status !== 'shipped' ? (
+        <details class="mt-8"><summary class="link">Change the time</summary>
+          <form method="post" action={`/admin/orders/${o.id}/delivery-time`} class="mt-8" data-nosavebar>
+            <div class="row3">
+              <div class="field"><label for="dt-on">Day</label><input id="dt-on" type="date" name="on" value={t?.on ?? ''} required /></div>
+              <div class="field"><label for="dt-from">From</label><input id="dt-from" type="time" name="from" value={t?.from ?? ''} required /></div>
+              <div class="field"><label for="dt-to">To</label><input id="dt-to" type="time" name="to" value={t?.to === '24:00' ? '23:59' : t?.to ?? ''} required /></div>
+            </div>
+            <div class="spread"><label class="check"><input type="checkbox" name="notify" value="1" checked /> Email the buyer the new time</label><button class="btn" type="submit">Save time</button></div>
+          </form>
+        </details>
+      ) : null}
+    </div>
+  );
+};
+
+r.post('/:id/local-out', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  const f = await c.req.parseBody(), db = c.env.DB;
+  if (!isLocal(o) || o.status !== 'paid') { flash(c, 'err', 'Only a paid order with local delivery can go out for delivery.'); return back(c, o.id); }
+  if (awaitsBalance(o)) { flash(c, 'err', BALANCE_FIRST); return back(c, o.id); }
+  if (await pendingChange(db, o.id)) { flash(c, 'err', CHANGE_WAITS); return back(c, o.id); }
+  if (await labelOpen(db, o.id)) { flash(c, 'err', 'A label for this order is unfinished. Finish or close it first.'); return back(c, o.id); }
+  const res = await db.prepare("UPDATE orders SET status = 'shipped', updated_at = ? WHERE id = ? AND status = 'paid'").bind(new Date().toISOString(), o.id).run();
+  if (!res.meta.changes) { flash(c, 'err', 'Only a paid order with local delivery can go out for delivery.'); return back(c, o.id); }
+  await updateMeta(db, o.id, { shipped_at: now(), delivered_at: null });
+  await addEvent(db, o.id, 'fulfillment', 'Out for delivery', who(c));
+  const after = (await getOrder(db, o.id))!;
+  if (f.notify && !after.pii_erased_at) {
+    const m = await sendMail(c.env, { to: after.buyer_email, ...outForDeliveryEmail(c.var.settings, after, await orderLink(c.env, o.id)) });
+    await addEvent(db, o.id, 'email', m.ok ? 'Out-for-delivery email sent to the buyer' : `Out-for-delivery email failed: ${m.error}`);
+  }
+  await emitWebhook(c.env, 'order.shipped', o.id, { ctx: c.executionCtx });
+  flash(c, 'ok', 'Out for delivery.');
+  return back(c, o.id);
+});
+
+/** Staff may pick any time, also a full one or one the shop doesn't offer: they know what they can do. */
+r.post('/:id/delivery-time', async (c) => {
+  const o = await load(c); if (!o) return c.notFound();
+  const f = await c.req.parseBody(), at = parseTime({ on: str(f.on, 10), from: str(f.from, 5), to: str(f.to, 5) }), db = c.env.DB;
+  if (!at || at === 'bad' || at.from >= at.to) { flash(c, 'err', 'Enter a day, and a time that ends after it begins.'); return back(c, o.id); }
+  const res = await db.prepare("UPDATE orders SET local_delivery = ?2 WHERE id = ?1 AND local_delivery IS NOT NULL AND status IN ('reserved', 'awaiting_payment', 'paid')").bind(o.id, storedTime(at)).run();
+  if (!res.meta.changes) { flash(c, 'err', 'The time of this order can’t change any more.'); return back(c, o.id); }
+  const after = (await getOrder(db, o.id))!;
+  await addEvent(db, o.id, 'fulfillment', `Delivery time: ${timeText(after, 'en-GB')}`, who(c));
+  let mailed = '';
+  if (f.notify && !after.pii_erased_at) {
+    const m = await sendMail(c.env, { to: after.buyer_email, ...deliveryMovedEmail(c.var.settings, after, await orderLink(c.env, o.id)) });
+    await addEvent(db, o.id, 'email', m.ok ? 'New delivery time emailed to the buyer' : `Email with the new delivery time failed: ${m.error}`);
+    mailed = m.ok ? ' The buyer was emailed.' : ' The email to the buyer failed.';
+  }
+  flash(c, 'ok', `Delivery time saved.${mailed}`);
   return back(c, o.id);
 });
 

@@ -28,7 +28,7 @@ export default defineConfig({
       sidebar: [
         group('Get started', ['start/what-is-bitpify', 'start/try-locally', 'start/deploy-button', 'start/self-host', 'start/first-steps', 'start/move-from-another-shop', 'start/upgrade']),
         group('Products and selling', ['sell/products', 'sell/inventory', 'sell/locations', 'sell/purchasing', 'sell/bundles-and-price-breaks', 'sell/digital-and-subscriptions', 'sell/discounts-and-gift-cards', 'sell/business-customers', 'sell/markets', 'sell/point-of-sale']),
-        group('Payments, orders and shipping', ['orders/payments', 'orders/orders', 'orders/shipping', 'orders/labels-and-live-prices', 'orders/taxes', 'orders/import-duties', 'orders/returns-and-refunds', 'orders/customers']),
+        group('Payments, orders and shipping', ['orders/payments', 'orders/orders', 'orders/shipping', 'orders/local-delivery', 'orders/labels-and-live-prices', 'orders/taxes', 'orders/import-duties', 'orders/returns-and-refunds', 'orders/customers']),
         group('Online store and marketing', ['store/themes', 'store/pages-and-content', 'store/languages', 'store/marketing', 'store/reports', 'store/search-engines-and-speed']),
         group('Run your shop safely', ['admin/staff-and-sign-in', 'admin/settings', 'admin/privacy-and-data']),
         group('Developers', ['developers/overview', 'developers/admin-api', 'developers/webhooks', 'developers/ai-agents', 'developers/product-feed', 'developers/configuration', 'developers/architecture']),

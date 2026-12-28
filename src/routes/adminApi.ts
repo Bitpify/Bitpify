@@ -9,6 +9,7 @@
  * so a web page on another site cannot call it. There are no routes for settings, staff, secrets, customers, refunds,
  * store credit or gift cards, and order answers select no column that holds buyer data.
  */
+import { isLocal, timeOf } from '../core/localDelivery';
 import { balanceCents, fullValue } from '../core/deposits';
 import { addonsJson, orderAddons, parseAddons } from '../core/addons';
 import { publishAtFor, scheduleError } from '../core/schedule';
@@ -463,14 +464,14 @@ api.patch('/inventory/:key', need('inventory:write'), async (c) => {
 // ── Orders (read only) ───────────────────────────────────────────────────
 // Named columns only. Buyer name, email, address, phone, note, tracking and receipt data are never selected.
 const ORDER_SQL = `SELECT o.id, o.status, o.company_id, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, COALESCE(o.tip_cents, 0) AS tip_cents, o.tender_cents,
-    o.vat_cents, o.vat_rate_bps, o.vat_mode, o.vat_reverse, o.vat_relief_cents, o.vat_bands, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.buyer_country, o.created_at, o.updated_at,
+    o.vat_cents, o.vat_rate_bps, o.vat_mode, o.vat_reverse, o.vat_relief_cents, o.vat_bands, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.local_delivery, o.buyer_country, o.created_at, o.updated_at,
     m.shipping_cents, m.invoice_total_cents, o.deposit_cents, o.balance_open, o.shipping_quote_cents, o.terms_days, o.owed_less_cents, o.po_number, o.duty_cents, o.market_id, o.buyer_currency, o.buyer_rate, b.due_at
   FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id LEFT JOIN order_balances b ON b.order_id = o.id`;
 const ORDER_STATUSES = ['reserved', 'awaiting_payment', 'paid', 'shipped', 'cancelled', 'expired'];
 
 type OrderRow = {
   id: string; status: string; company_id: string | null; currency: string; total_cents: number; subtotal_cents: number | null; discount_cents: number | null; tip_cents: number; tender_cents: number | null;
-  vat_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; vat_reverse: number; vat_relief_cents: number; vat_bands: string | null; shipping_kind: string; buyer_country: string | null; created_at: string; updated_at: string;
+  vat_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; vat_reverse: number; vat_relief_cents: number; vat_bands: string | null; shipping_kind: string; local_delivery: string | null; buyer_country: string | null; created_at: string; updated_at: string;
   shipping_cents: number | null; invoice_total_cents: number | null; deposit_cents: number | null; balance_open: number; shipping_quote_cents: number | null; terms_days: number | null; owed_less_cents: number; po_number: string | null; due_at: number | null; duty_cents: number; market_id: number | null; buyer_currency: string | null; buyer_rate: number | null;
 };
 type LineRow = { order_id: string; slug: string; quantity: number; unit_price_cents: number; line_cents: number; addon_cents: number; variant_title: string | null; sku: string | null; backorder_qty: number; backorder_date: string | null };
@@ -500,6 +501,8 @@ async function orderJson(db: D1Database, rows: OrderRow[]) {
     // The goods after discounts, plus the tip; less the VAT taken out of the prices under reverse charge.
     total_cents: o.total_cents,
     shipping_cents: o.shipping_cents, shipping_kind: o.shipping_kind,
+    // The shop's own delivery, and the time picked (in the shop's time zone). Not on other orders.
+    ...(isLocal(o) ? { local_delivery: timeOf(o.local_delivery) ?? {} } : {}),
     vat_cents: o.vat_cents, vat_rate_bps: o.vat_rate_bps, vat_mode: o.vat_mode,
     reverse_charge: o.vat_reverse === 1, vat_relief_cents: o.vat_relief_cents,
     // Net and VAT per rate; null on orders from before they were stored.

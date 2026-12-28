@@ -30,6 +30,7 @@
  * paid/shipped, changes nothing.
  */
 
+import { storedTime, type DeliveryTime } from "./localDelivery.ts";
 import { buyableStock, MAX_ORDER_QTY, mostOf, type QuantitySetting } from "./quantityRules.ts";
 import { type Indexer, rowAad, type Sealer, seal } from "./seal.ts";
 import { orderVat, orderVatAdded } from "./vat.ts";
@@ -153,7 +154,7 @@ export type ReserveOrderInput = {
    * The shipping rate the buyer picked and its price (0 with free shipping). `kind` and `rateId` record how it
    * is delivered (migrations/0054); omitted, the order ships to an address as before.
    */
-  shipping?: { name: string; quoteCents: number; kind?: "ship" | "pickup" | "locker"; rateId?: number | null } | null;
+  shipping?: { name: string; quoteCents: number; kind?: "ship" | "pickup" | "locker"; rateId?: number | null; /** The shop's own delivery (core/localDelivery.ts), at the time picked. A time without a place left aborts with code "delivery_time". */ local?: { time: DeliveryTime | null } } | null;
   /** Locker or parcel shop id the buyer typed (locker rates). Sealed with the buyer's details; needs `seal`. */
   locker?: string | null;
   /**
@@ -258,7 +259,7 @@ export type ShopStock = {
  * `amount`: a chosen amount was refused; `price_changed`: a product's pay-what-you-want terms moved under the order;
  * `unreachable`: there is stock, but not at locations that ship to the buyer's country.
  */
-export type StockErrorCode = "invalid" | "unavailable" | "unreachable" | "discount" | "email_limit" | "amount" | "addons" | "price_changed" | "pickup_code" | "exchange" | "balance" | "backorder" | "deposit" | "terms" | "duty";
+export type StockErrorCode = "invalid" | "unavailable" | "unreachable" | "discount" | "email_limit" | "amount" | "addons" | "price_changed" | "pickup_code" | "delivery_time" | "exchange" | "balance" | "backorder" | "deposit" | "terms" | "duty";
 
 export class StockError extends Error {
   readonly code: StockErrorCode;
@@ -668,6 +669,10 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
     );
   }
 
+  // The trigger orders_delivery_time_full (migrations/0094) refuses a time that has no place left.
+  const own = input.shipping?.local;
+  if (own) statements.push(db.prepare("UPDATE orders SET local_delivery = ?2 WHERE id = ?1").bind(input.id, storedTime(own.time)));
+
   let addonRows = 0;
   for (const line of lines) {
     statements.push(insertLine(db, input.id, line, input.lineBreaks?.[line.slug] ?? 0, undefined, locationId));
@@ -726,6 +731,9 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
     }
     if (message.includes("discount_unavailable")) {
       throw new StockError("discount", "This discount is no longer available.");
+    }
+    if (message.includes("delivery_time_full")) {
+      throw new StockError("delivery_time", "This delivery time is full.");
     }
     if (message.includes("pickup_code_idx")) {
       throw new StockError("pickup_code", "This pickup code is already in use.");

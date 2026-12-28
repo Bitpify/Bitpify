@@ -790,6 +790,11 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
             <legend>{t('Shipping')}</legend>
             <div id="shipping-options" class="ship-options"></div>
             <p class="field-error" id="shipping-error" role="alert" hidden></p>
+            <div class="field" id="delivery-box" hidden>
+              <label for="f-delivery">{t('Delivery time')}<span class="req" aria-hidden="true"> *</span></label>
+              <select id="f-delivery"></select>
+              <p class="field-error" id="f-delivery-error" role="alert" hidden></p>
+            </div>
           </fieldset>
         </div>
         <fieldset class="acks">

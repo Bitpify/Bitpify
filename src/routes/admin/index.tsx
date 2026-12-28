@@ -42,6 +42,7 @@ import { like, logActivity, logAccess, OrderTable, render } from './common';
 import { analyticsReport, RANGES, type RangeId } from '../../lib/analytics';
 import orders from './orders';
 import checkoutsAdmin from './checkouts';
+import deliveries from './deliveries';
 import reviewsAdmin from './reviews';
 import issuesAdmin, { countOpenIssues } from './issues';
 import stock from './stock';
@@ -763,6 +764,7 @@ admin.use('/orders/*', async (c, next) => {
   return asStaffFor(c.env.DB, order?.company_id, () => inOrderMarket(c.env.DB, order ?? {}, () => next()));
 });
 admin.route('/orders/abandoned', checkoutsAdmin);
+admin.route('/orders/deliveries', deliveries);
 admin.route('/orders/issues', issuesAdmin);
 admin.route('/orders', labelsAdmin);
 admin.route('/orders', exchangesAdmin);

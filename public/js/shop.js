@@ -1022,7 +1022,9 @@ function safeUrl(u) {
   // What the server says to a company's buyers (src/core/placeOrder.ts), in the page's language.
   function said(m) {
     return m === 'Discount codes can’t be used with your company’s prices.' ? tr('Discount codes can’t be used with your company’s prices.')
-      : m === 'Subscriptions aren’t offered with your company’s prices. Buy it once.' ? tr('Subscriptions aren’t offered with your company’s prices. Buy it once.') : m;
+      : m === 'Subscriptions aren’t offered with your company’s prices. Buy it once.' ? tr('Subscriptions aren’t offered with your company’s prices. Buy it once.')
+      : m === 'Enter your postal code to see if we deliver to you.' ? tr('Enter your postal code to see if we deliver to you.') : m === 'We don’t deliver to this postal code.' ? tr('We don’t deliver to this postal code.')
+      : m === 'No delivery time is free right now. Try again later or email us.' ? tr('No delivery time is free right now. Try again later or email us.') : m;
   }
   function minOrderText(cents) { return tr('The smallest order is {amount}.', { amount: fiatText(cents) }); }
   function codeMessages(r) {
@@ -1424,9 +1426,26 @@ function safeUrl(u) {
       }
       if (phonePolicy !== 'required') setError('f-phone', '');
     }
+    // The shop's own delivery: the buyer picks one of the times the server says are open, day by day.
+    var locale = document.documentElement.lang || 'en';
+    function dayText(on) { return new Date(on + 'T12:00:00Z').toLocaleDateString(locale === 'en' ? 'en-GB' : locale, { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }); }
+    function showTimes(rate) {
+      var box = document.getElementById('delivery-box'), sel = document.getElementById('f-delivery');
+      if (!box || !sel) return;
+      var times = (rate && rate.local) || [], was = sel.value;
+      box.hidden = !times.length;
+      setError('f-delivery', '');
+      var pick = document.createElement('option'); pick.value = ''; pick.textContent = tr('Pick a time');
+      // The day is in each one, so the box says it once a time is picked.
+      sel.replaceChildren.apply(sel, [pick].concat(times.map(function (x) {
+        var o = document.createElement('option'); o.value = [x.on, x.from, x.to].join(' '); o.textContent = dayText(x.on) + ', ' + x.from + '–' + x.to; return o;
+      })));
+      if (times.some(function (x) { return [x.on, x.from, x.to].join(' ') === was; })) sel.value = was;
+    }
     function applyKind() {
       var rate = lastShipping && (lastShipping.rates || []).find(function (x) { return x.id === selectedRate(); });
       shipKind = rate && (rate.kind === 'pickup' || rate.kind === 'locker') ? rate.kind : 'ship';
+      showTimes(rate);
       var addr = document.getElementById('address-fields'), locker = document.getElementById('locker-fields'), note = document.getElementById('pickup-note');
       if (addr) addr.hidden = shipKind !== 'ship';
       if (locker) locker.hidden = shipKind !== 'locker';
@@ -1445,7 +1464,7 @@ function safeUrl(u) {
       if (note) note.hidden = !digitalOnly;
       if (digitalOnly) SHIP_FIELDS.forEach(function (f) { var id = idFor[f]; if (id) setError(id, ''); });
     }
-    var idFor = { 'buyer.note': 'f-note', poNumber: 'f-po', 'business.vatId': 'f-vat', 'acks.payInvoicedAmount': 'f-ack-pay', 'acks.readPayPage': 'f-ack-read', turnstileToken: 'turnstile' };
+    var idFor = { delivery: 'f-delivery', 'buyer.note': 'f-note', poNumber: 'f-po', 'business.vatId': 'f-vat', 'acks.payInvoicedAmount': 'f-ack-pay', 'acks.readPayPage': 'f-ack-read', turnstileToken: 'turnstile' };
     fields.forEach(function (f) { idFor[f[0]] = f[1]; });
 
     var clean = function (v) { return String(v || '').replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim(); };
@@ -1454,7 +1473,7 @@ function safeUrl(u) {
     var unavailable = document.getElementById('unavailable');
     function setError(id, msg) {
       var el = document.getElementById(id);
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) {
         if (msg) { el.setAttribute('aria-invalid', 'true'); el.setAttribute('aria-describedby', id + '-error'); } else el.removeAttribute('aria-invalid');
       }
       show(document.getElementById(id + '-error'), msg);
@@ -1569,6 +1588,11 @@ function safeUrl(u) {
       // A price from a carrier can change: the server takes the order only at the price shown here.
       var shown = lastShipping && (lastShipping.rates || []).find(function (x) { return x.id === rate; });
       if (shown && shown.live) payload.shippingCents = shown.priceCents;
+      if (shown && shown.local && shown.local.length) {
+        var at = val('f-delivery').split(' ');
+        if (at.length !== 3) return { errors: [{ field: 'delivery', msg: tr('Pick a delivery time.') }] };
+        payload.delivery = { on: at[0], from: at[1], to: at[2] };
+      }
       if (dutyCents) payload.duty = dutyCents;
       // The deposit as this page showed it: the server refuses another one.
       if (payLater()) payload.payLater = laterDays;
@@ -1673,6 +1697,7 @@ function safeUrl(u) {
         if (r.status === 409 && r.body.error === 'market_changed') { switchMarket(clean(val('f-country'))).then(function () { return refreshTotals(); }).then(function () { show(formError, tr('The prices for your country changed. Check the new total and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'duty_changed') { refreshTotals().then(function () { show(formError, tr('Import duties and taxes changed. Check the new total and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'shipping_changed') { show(formError, tr('The delivery price changed. Check the new total and send again.')); refreshTotals(); return; }
+        if (r.status === 409 && r.body.error === 'delivery_changed') { refreshTotals().then(function () { setError('f-delivery', tr('This time is taken now. Pick another one.')); var s = document.getElementById('f-delivery'); if (s) s.focus(); }); return; }
         if (r.status === 409 && r.body.error === 'vat_changed') { sawReverse = false; refreshTotals().then(function () { show(formError, tr('VAT is charged on this order after all. Check the new total and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'price_changed') { show(formError, r.body.message || tr('The price of an item changed. Check your cart and send again.')); refreshTotals(); return; }
         if (r.status === 409 && r.body.error === 'backorder_changed') {
@@ -1818,9 +1843,10 @@ function safeUrl(u) {
         showFreeShipping(r);
       });
     };
-    /** True when a delivery price comes from a carrier, which can depend on the city. */
+    /** True when what is offered depends on the address: a carrier's price, or the shop's own delivery. */
     function liveAddress() { return { city: clean(val('f-city')), postalCode: clean(val('f-postal')) }; }
-    function hasLiveRate() { return !!lastShipping && (lastShipping.rates || []).some(function (x) { return x.live; }); }
+    /** Also when the shop delivers itself: which postal codes it does. */
+    function hasLiveRate() { return !!lastShipping && (lastShipping.asksPostal || (lastShipping.rates || []).some(function (x) { return x.live; })); }
     function selectedRate() {
       var el = document.querySelector('#shipping-options input[name="shipping-rate"]:checked');
       return el ? Number(el.value) : null;
@@ -1832,7 +1858,7 @@ function safeUrl(u) {
       if (!box || !opts) { applyKind(); return; }
       if (!s) { box.hidden = true; opts.replaceChildren(); show(err, ''); applyKind(); return; }
       box.hidden = false;
-      show(err, s.error || '');
+      show(err, said(s.error || ''));
       var current = selectedRate();
       opts.replaceChildren();
       (s.rates || []).forEach(function (rate) {
@@ -1840,6 +1866,9 @@ function safeUrl(u) {
         var input = document.createElement('input'); input.type = 'radio'; input.name = 'shipping-rate'; input.value = String(rate.id);
         input.checked = rate.id === (s.rates.some(function (x) { return x.id === current; }) ? current : s.selected);
         var name = document.createElement('span'); name.className = 'ship-name'; name.textContent = rate.name;
+        if (rate.local) {
+          var own = document.createElement('span'); own.className = 'ship-sub'; own.textContent = tr('We deliver it ourselves'); name.appendChild(own);
+        }
         if (rate.kind === 'pickup' || rate.kind === 'locker') {
           var sub = document.createElement('span'); sub.className = 'ship-sub';
           sub.textContent = rate.kind === 'pickup' ? tr('Pickup') + (rate.area ? ' · ' + rate.area : '') : tr('Parcel locker or parcel shop');

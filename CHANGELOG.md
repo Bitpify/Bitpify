@@ -4,6 +4,7 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Local delivery.** A shipping rate can be your own delivery: for the postal codes you choose, with delivery times that buyers pick from, a limit per time, hours of notice and closed days. *Orders → Local deliveries* lists them by day and prints the route. Off until you add such a rate. See [docs/local-delivery.md](docs/local-delivery.md). Migration `0094`.
 - **Transfers you can follow** between your locations. *Inventory → Transfers*: send units, see what is on the way, receive them in parts, and send the rest back or write it off. Buyers can't order units on the way. See [docs/purchasing.md](docs/purchasing.md#transfers). Migration `0093`.
 - **Purchase orders.** *Products → Purchase orders*: suppliers, orders in their currency, and what arrived. Print an order, email it or download it as CSV. *Inventory* shows what is incoming. Goods can be received in parts; each item's cost becomes the average of what you held and what came, with its share of freight and customs. See [docs/purchasing.md](docs/purchasing.md). Migration `0092`.
 - **A cost per variant,** in the variants table and as `variant_cost`, a new last column of the product CSV. Empty: the product's cost. Migration `0091`.
