@@ -99,6 +99,27 @@ export async function stockForCountry(db: D1Database, country: string, pickup = 
   return Object.fromEntries((results ?? []).map((r) => [r.slug, r.qty]));
 }
 
+/**
+ * For explaining why an order couldn't take its units: by stock key, all that active online locations hold (`all`) and
+ * what of it can ship to the buyer (`near`). What the order holds itself counts, as an edit gives that back first.
+ */
+export async function stockAroundOrder(db: D1Database, orderId: string): Promise<Map<string, { all: number; near: number }>> {
+  const { results } = await db.prepare(
+    `SELECT v.slug, SUM(v.qty) AS total, SUM(CASE WHEN x.reaches OR EXISTS (SELECT 1 FROM products p
+              WHERE p.slug = substr(v.slug, 1, instr(v.slug || ':', ':') - 1) AND p.kind = 'digital') THEN v.qty ELSE 0 END) AS near
+       FROM (SELECT slug, location_id, qty FROM stock_levels UNION ALL SELECT slug, location_id, qty FROM order_stock WHERE order_id = ?1) v
+       JOIN order_locations x ON x.order_id = ?1 AND x.location_id = v.location_id
+      GROUP BY v.slug`,
+  ).bind(orderId).all<{ slug: string; total: number; near: number }>();
+  return new Map((results ?? []).map((r) => [r.slug, { all: r.total, near: r.near }]));
+}
+
+/** Staff's view of what is left of an item for an order. `near` is null in a shop without locations. */
+export function leftText(all: number, near: number | null): string {
+  if (near === null || all <= near) return `${near ?? all} more in stock`;
+  return `${near} more for this buyer, ${all - near} elsewhere`;
+}
+
 export type OrderStockAt = { slug: string; locationId: number; name: string; qty: number };
 
 /** Where the units an order holds were taken from. Empty for one placed before the first location. */

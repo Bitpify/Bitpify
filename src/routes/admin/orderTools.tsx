@@ -15,7 +15,8 @@ import { formatRate } from '../../core/vat';
 import { orderTax, singleRate, stampedTerms, taxLinesOf } from '../../core/orderTax';
 import { reverseNote, vatRows } from '../../lib/taxView';
 import { formatShipDate, readBackorderDates, today } from '../../core/backorders';
-import { lineStockText, orderStockAt, type OrderStockAt } from '../../core/locations';
+import { readStockFor } from '../../core/bundles';
+import { leftText, lineStockText, orderStockAt, type OrderStockAt } from '../../core/locations';
 import { editReservedOrder, readAllStock, recordReturn, RETURN_REASONS, StockError, type ReturnReason } from '../../core/stock';
 import { addOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags';
 import { MAX_TAGS_PER_ORDER, parseOrderTags } from '../../core/orderTags';
@@ -49,14 +50,18 @@ r.get('/:id/edit', async (c) => {
   if (!o) return c.notFound();
   if (o.status !== 'reserved') { flash(c, 'err', 'Only order requests that haven’t been invoiced can be edited.'); return back(c, o.id); }
   if (o.channel === 'pos') { flash(c, 'err', 'A counter sale can’t be edited. Cancel it at the till and ring it up again.'); return back(c, o.id); }
-  const [lines, products, stock, backorder] = await Promise.all([getLines(c.env.DB, o.id), loadProducts(c.env.DB), readAllStock(c.env.DB), readBackorderDates(c.env.DB)]);
+  const [lines, products, stock, near, backorder] = await Promise.all([getLines(c.env.DB, o.id), loadProducts(c.env.DB), readAllStock(c.env.DB), readStockFor(c.env.DB, o.id), readBackorderDates(c.env.DB)]);
+  // With several locations: what can ship to this buyer, and what is only elsewhere.
+  const left = (key: string) => (near ? near[key] ?? 0 : stock[key] ?? 0);
+  const far = (key: string) => (stock[key] ?? 0) > left(key);
   const inOrder = new Set(lines.map((l) => l.slug));
   const addable = products.filter((p) => p.status !== 'archived').flatMap((p) => purchaseKeys(p).flatMap((key) => {
     // A product priced in BTC can't be added while there is no BTC rate.
     const item = resolveKey(p, key);
     if (!item) return [];
-    return [{ key, label: `${p.name}${item.title ? ` — ${item.title}` : ''}`, price: item.priceCents, stock: stock[key] ?? 0, draft: p.status === 'draft', backorder: p.kind === 'physical' && backorder[key] >= today() ? backorder[key] : null }];
+    return [{ key, label: `${p.name}${item.title ? ` — ${item.title}` : ''}`, price: item.priceCents, stock: left(key), far: far(key), draft: p.status === 'draft', backorder: p.kind === 'physical' && backorder[key] >= today() ? backorder[key] : null }];
   })).filter((x) => !inOrder.has(x.key));
+  const elsewhere = lines.some((l) => far(l.slug)) || addable.some((x) => x.far);
   return render(c, `Edit ${o.id}`, 'orders', (
     <form class="page-narrow" method="post" action={`/admin/orders/${o.id}/edit`}>
       <PageHeader title="Edit order" back={`/admin/orders/${o.id}`} sub={`${o.id} · before the invoice is sent`} />
@@ -69,16 +74,17 @@ r.get('/:id/edit', async (c) => {
               <div class="flex-1"><div class="fw-6">{l.name}</div><div class="muted mono">{l.slug}</div></div>
               <div class="muted">{money(l.unit_price_cents)} ×</div>
               <input type="number" name={`qty_${l.slug}`} value={String(l.quantity)} min={0} max={100} style="width:80px" aria-label={`Quantity of ${l.name}`} />
-              <span class="subtle" style="min-width:110px;text-align:right">{stock[l.slug] ?? 0} more in stock{backorder[l.slug] >= today() ? ', then backorder' : ''}</span>
+              <span class="subtle" style="min-width:110px;text-align:right">{leftText(stock[l.slug] ?? 0, near ? left(l.slug) : null)}{backorder[l.slug] >= today() ? ', then backorder' : ''}</span>
             </div>
           ))}
         </div>
+        {elsewhere ? <p class="hint">Elsewhere: in stock at locations that don’t ship to this buyer’s country. Move units on the <a href="/admin/stock">Inventory</a> page, or change where a location ships to in <a href="/admin/settings/locations">Locations</a>.</p> : null}
         {addable.length ? (
           <div class="card-section">
             <h3 class="mb-8">Add a product</h3>
             <div class="row">
               <div class="field" style="flex:3"><label for="e-add">Product</label>
-                <select id="e-add" name="add_key"><option value="">—</option>{addable.map((x) => <option value={x.key} disabled={!x.stock && !x.backorder}>{x.label} · {money(x.price)} · {x.stock ? `${x.stock} in stock` : x.backorder ? `backorder, ships by ${formatShipDate(x.backorder, 'en-GB')}` : 'sold out'}{x.draft ? ' · draft' : ''}</option>)}</select></div>
+                <select id="e-add" name="add_key"><option value="">—</option>{addable.map((x) => <option value={x.key} disabled={!x.stock && !x.backorder}>{x.label} · {money(x.price)} · {x.stock ? `${x.stock} in stock` : x.backorder ? `backorder, ships by ${formatShipDate(x.backorder, 'en-GB')}` : x.far ? 'none for this buyer' : 'sold out'}{x.draft ? ' · draft' : ''}</option>)}</select></div>
               <div class="field flex-1"><label for="e-qty">Quantity</label><input id="e-qty" type="number" name="add_qty" value="1" min={1} max={100} /></div>
             </div>
           </div>
