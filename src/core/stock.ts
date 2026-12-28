@@ -35,9 +35,10 @@ import { type Indexer, rowAad, type Sealer, seal } from "./seal.ts";
 import { orderVat, orderVatAdded } from "./vat.ts";
 import { depositCents, depositPcts, type DepositPcts } from "./deposits.ts";
 import { termsGuard } from "./terms.ts";
-import { extendTerms, NO_TAX, orderTax, stampedTerms, taxStatements, type TaxTerms } from "./orderTax.ts";
+import { extendTerms, NO_TAX, orderTax, stampedTerms, taxStatements, type TaxTerms, vatOnTop } from "./orderTax.ts";
 import { capDiscounts, parseOrderDiscounts } from "./discounts.ts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
+import { forLines, type MarketView, orderMoney, partShown, sumsShown } from "./market.ts";
 import { chosenPrice, CURRENCY, getProducts, purchaseKeys, resolveKey, splitKey, type PriceUnit, type Product } from "./catalog.ts";
 import { PWYW_HARD_MAX, tipCap, TIP_PERCENT_RANGE } from "./pwyw.ts";
 import { ORDER_PREFIX } from "./store.ts";
@@ -89,6 +90,8 @@ export const SEALED = "[sealed]";
 
 export type ReserveOrderInput = {
   id: string;
+  /** The market the buyer orders in (core/market.ts): the order keeps its currency, its rate and the amounts as shown. */
+  market?: MarketView | null;
   lines: readonly ReserveLineInput[];
   buyerName: string;
   buyerEmail: string;
@@ -676,6 +679,16 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
   // After the stock guards, which read changes().
   statements.push(...holdStatements(db, input.id, CURRENCY, parts, Date.now()));
   if (terms && tax) statements.push(...taxStatements(db, input.id, terms, tax));
+  if (input.market) {
+    const basket = lines.map((l) => ({ unitCents: l.unitPriceCents, quantity: l.quantity, extras: l.addons }));
+    const m = forLines(input.market, basket), shippingCents = Math.max(0, Math.round(input.shipping?.quoteCents ?? 0)), addedCents = terms && tax ? vatOnTop(terms, tax) : 0;
+    sumsShown(m, { lines: basket, discountCents, reliefCents: tax?.reliefCents ?? 0, tipCents, shippingCents, addedCents });
+    const due = totalCents + shippingCents + addedCents;
+    if (deposit !== null) partShown(m, due, deposit);
+    partShown(m, deposit ?? due, parts.reduce((n, p) => n + p.cents, 0));
+    const seen = m.currency === CURRENCY ? null : orderMoney(m);
+    statements.push(db.prepare("UPDATE orders SET market_id = ?2, buyer_currency = ?3, buyer_rate = ?4, buyer_shown = ?5 WHERE id = ?1").bind(input.id, input.market.id, seen?.currency ?? null, seen?.rate ?? null, seen?.shown ?? null));
+  }
   if (deposit !== null) {
     statements.push(
       db.prepare("UPDATE orders SET deposit_cents = ?2, balance_open = 1 WHERE id = ?1").bind(input.id, deposit),

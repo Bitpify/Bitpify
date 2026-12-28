@@ -6,7 +6,8 @@ import { balanceCents, fullValue } from '../core/deposits';
 import { addonLines, lineTotal } from './addons';
 import { paymentPolicy } from './site';
 import { devMailAllowed } from './devmode';
-import { chosenAmountText, money, fmtDate } from './util';
+import { inMoney, moneyOfOrder } from '../core/market.ts';
+import { billedAs, chosenAmountText, money, fmtDate } from './util';
 import { carrierOf, trackingLink } from './carrierChoice';
 import { formatRate } from '../core/vat';
 import { parseBands } from '../core/orderTax';
@@ -39,10 +40,11 @@ export function orderLang(s: Settings, o: { lang?: string | null }): Lang {
   const { def, others } = shopLanguages(s);
   return isLang(o.lang) && (o.lang === def || others.includes(o.lang)) ? o.lang : def;
 }
-const inOrderLang = <A extends [Settings, { lang?: string | null }, ...unknown[]], R>(f: (...a: A) => R) =>
+const inOrderLang = <A extends [Settings, { lang?: string | null; buyer_currency?: string | null; buyer_rate?: number | null; buyer_shown?: string | null }, ...unknown[]], R>(f: (...a: A) => R) =>
   (...a: A): R => {
     const lang = orderLang(a[0], a[1]);
-    return withLang(lang, () => f(...(lang === shopLanguages(a[0]).def ? a : a.map((x) => (isLines(x) ? inLanguage(x, lang) : x))) as A));
+    // And in the currency the order was placed in (core/market.ts).
+    return withLang(lang, () => inMoney(moneyOfOrder(a[1] ?? {}), () => f(...(lang === shopLanguages(a[0]).def ? a : a.map((x) => (isLines(x) ? inLanguage(x, lang) : x))) as A)));
   };
 const isLines = (x: unknown): x is OrderLine[] => Array.isArray(x) && !!x.length && typeof x[0]?.slug === 'string' && 'line_cents' in x[0];
 /** The lines with their names in the email's language, where they have them (lib/orders.ts getLines). */
@@ -197,7 +199,7 @@ function itemsTable(o: OrderView, lines: OrderLine[]) {
   const whole = split ? fullValue(o) : o.tender_cents ? bitcoinPart(o) + o.tender_cents : o.total_cents + (o.shipping_cents ?? 0) + vatAdded(o);
   const paidFrom = o.tender_cents ? `${row(esc(t('Balance applied')), `−${money(o.tender_cents)}`)}${row(esc(t('To pay in Bitcoin')), money(bitcoinPart(o)))}` : '';
   return `<table width="100%" style="font-size:14px;border-collapse:collapse">${rows}${disc}${tip}${ship}${vat}
-<tr><td style="font-weight:700;padding-top:6px">${esc(t('Total'))}</td><td align="right" style="font-weight:700;padding-top:6px">${money(whole)}</td></tr>${split ? row(esc(t('Deposit')), money(o.deposit_cents!)) : ''}${paidFrom}${split ? row(esc(t('To pay later')), money(balanceCents(o))) : ''}</table>${businessBlock(o)}${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>${esc(t('Pre-order:'))}</b> ${th('{note}. We ship when it is ready.', { note: esc(o.preorder_note) })}</p>` : ''}`;
+<tr><td style="font-weight:700;padding-top:6px">${esc(t('Total'))}</td><td align="right" style="font-weight:700;padding-top:6px">${money(whole)}</td></tr>${split ? row(esc(t('Deposit')), money(o.deposit_cents!)) : ''}${paidFrom}${split ? row(esc(t('To pay later')), money(balanceCents(o))) : ''}</table>${billedAs(o, whole) ? `<p style="margin:8px 0 0;font-size:13px;color:#71717a">${esc(billedAs(o, whole))}</p>` : ''}${businessBlock(o)}${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>${esc(t('Pre-order:'))}</b> ${th('{note}. We ship when it is ready.', { note: esc(o.preorder_note) })}</p>` : ''}`;
 }
 
 export function verifyEmail(s: Settings, href: string): Omit<Mail, 'to'> {

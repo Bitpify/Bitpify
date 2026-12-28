@@ -37,7 +37,7 @@ Checked before the allowlist, and each has a test:
 - Customer account pages (`/account…`), including signed order links (`/account/order/<id>?t=…`).
 - Cart, checkout, order pages and cart-recovery links (`/shop/cart`, `/shop/checkout`, `/shop/order/…`, `/shop/recover/…`).
 - Downloads (`/download/…`) and review links (`/reviews/write/…`).
-- Any request carrying one of Bitpify's cookies: customer session `bp_sess`, admin session `bp_admin`, flash message `bp_flash`, store password `bp_storepass`, sign-in steps `bp_admin_2fa`, `bp_cust_2fa`, `bp_login_code`, admin device `bp_device`, with or without the `__Host-` / `__Secure-` prefix. The cart and checkout token live in the browser's local storage, not in a cookie. A test fails if any cookie the code sets is not named `bp_…`, or if a new `setCookie` call appears without being added to that test. Cookies the Worker never reads (Cloudflare's own, for example) do not stop caching.
+- Any request carrying one of Bitpify's cookies: customer session `bp_sess`, admin session `bp_admin`, flash message `bp_flash`, store password `bp_storepass`, sign-in steps `bp_admin_2fa`, `bp_cust_2fa`, `bp_login_code`, admin device `bp_device`, picked delivery country `bp_country`, with or without the `__Host-` / `__Secure-` prefix. The cart and checkout token live in the browser's local storage, not in a cookie. A test fails if any cookie the code sets is not named `bp_…`, or if a new `setCookie` call appears without being added to that test. Cookies the Worker never reads (Cloudflare's own, for example) do not stop caching.
 - Any request with an `Authorization` header.
 - The password page, and every page while the store is password protected (the setting is read on every request, so this is immediate).
 - Search (`/search`, `/api/cms/search`).
@@ -48,7 +48,7 @@ Checked before the allowlist, and each has a test:
 - Any response that is not `200`, not `text/html`, sets a cookie, varies on a request header other than `Accept-Encoding`, or says `private`.
 - Any page rendered for a signed-in customer, with a flash message, or in the editor (checked again on the rendered response, behind the request checks).
 
-Bitpify has no language or currency switch per visitor; if one is added, it must become part of the key or a bypass.
+The language, and in a shop with [markets](markets.md) the visitor's market with its rate, are part of the build in the key. Anything else a page may differ by per visitor must become part of the key or a bypass.
 
 ## Changes show at once: the version
 

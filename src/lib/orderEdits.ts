@@ -36,7 +36,7 @@ import { orderChangedEmail, orderChangeInvoiceEmail, sendMail } from './mail';
 import { addEvent, connectionOf, ERASED, getLines, getOrder, invoiceAmountMatches, invoiceTotal, orderLink, orderValue, raiseIssue, updateMeta } from './orders';
 import { orderSealKeys } from './pii';
 import { invoiceExpiryMinutes, speedPolicy } from './site';
-import { money } from './util';
+import { money, moneyOn } from './util';
 
 /** The smallest difference that can be invoiced (a few cents cannot be sent on chain). */
 export const MIN_CHANGE_DUE_CENTS = 100;
@@ -485,7 +485,7 @@ export async function createChange(env: Env, s: Settings, o: OrderView, input: C
   let emailed = false;
   const fresh = (await getOrder(db, o.id))!;
   if (fresh.buyer_email !== ERASED) {
-    const r = await sendMail(env, { to: fresh.buyer_email, ...orderChangeInvoiceEmail(s, fresh, quote.lines.map((l) => ({ ...l, addons: [...l.addons, ...l.fresh.map((a) => ({ ...a, n: 0, line_slug: l.slug, pii: null }))] })), money(quote.dueCents), money(quote.valueCents), link, await orderLink(env, o.id)) });
+    const r = await sendMail(env, { to: fresh.buyer_email, ...orderChangeInvoiceEmail(s, fresh, quote.lines.map((l) => ({ ...l, addons: [...l.addons, ...l.fresh.map((a) => ({ ...a, n: 0, line_slug: l.slug, pii: null }))] })), moneyOn(o, quote.dueCents), moneyOn(o, quote.valueCents), link, await orderLink(env, o.id)) });
     await addEvent(db, o.id, 'email', r.ok ? 'Invoice for the difference emailed to the buyer' : `Email about the change failed: ${r.error}`);
     emailed = r.ok;
   }
@@ -498,7 +498,7 @@ async function tellBuyer(env: Env, s: Settings, orderId: string, e: EditRow): Pr
   if (!o.buyer_email || o.buyer_email === ERASED) return false;
   const lines: OrderLine[] = await getLines(env.DB, orderId);
   const owed = Math.max(0, e.paid_before_cents - e.value_cents);
-  const r = await sendMail(env, { to: o.buyer_email, ...orderChangedEmail(s, o, lines, money(e.value_cents), e.due_cents ? money(e.due_cents) : '', owed ? money(owed) : '', await orderLink(env, orderId)) });
+  const r = await sendMail(env, { to: o.buyer_email, ...orderChangedEmail(s, o, lines, moneyOn(o, e.value_cents), e.due_cents ? moneyOn(o, e.due_cents) : '', owed ? moneyOn(o, owed) : '', await orderLink(env, orderId)) });
   await addEvent(env.DB, orderId, 'email', r.ok ? 'Order change emailed to the buyer' : `Email about the change failed: ${r.error}`);
   return r.ok;
 }

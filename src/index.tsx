@@ -62,6 +62,11 @@ import { alternates, listedInLanguages, localizable, localizeAbsolute, localizeH
 import { localizeHtml } from './i18n/rewrite.ts';
 import { escapeHtml } from './core/markdown';
 import { rateFreshUntil } from './lib/btcRate';
+import { inMoney, withMarket } from './core/market.ts';
+import { choose, liveMarkets, viewOf } from './lib/markets';
+import { refreshFx, setLocalFxSource } from './lib/fx';
+import marketRoute, { chosenCountry, marketSwitcher } from './routes/market';
+import { visitorCountry } from './lib/util';
 
 // Serves the whole shop host: storefront (/, /shop…), /account*, /admin*,
 // /api/cms/*. Static files in public/ are served before the Worker runs.
@@ -98,6 +103,7 @@ app.use('*', async (c, next) => {
   noteDevRequest(c.env, c.req.url, c.req.header('host'));
   // Tests only: a local-dev request may read the BTC rate from the mock server instead of mempool.space.
   setLocalRateSource(local ? c.env.BTC_RATE_URL ?? null : null);
+  setLocalFxSource(local ? c.env.FX_RATE_URL ?? null : null);
   if (blocked) {
     console.error(blocked);
     c.header('cache-control', 'no-store');
@@ -146,7 +152,7 @@ app.use('*', async (c, next) => {
   // subscription actions, review forms) builds orders and emails from the stored text, never a translation.
   const reading = c.req.method === 'GET' || c.req.method === 'HEAD';
   await withLang(lang, () => next(), lang !== def && reading ? lang : null, !c.var.settings.machine_translation_approval);
-  if (!asked && !others.length) return;
+  if (!asked && !others.length && !c.var.markets) return;
   const prefix = prefixFor(lang, def);
   const res = c.res;
   const loc = res.headers.get('location');
@@ -171,7 +177,11 @@ app.use('*', async (c, next) => {
     // browsers read as another site) links to each language's home page instead.
     ? switcherHtml(lang, def, others, localizable(path) ? path + new URL(c.req.url).search : '/', t('Language', undefined, lang))
     : '';
-  c.res = localizeHtml(res, { prefix, origin: base, head, switcher });
+  // Where to deliver, which decides the prices and the currency (core/market.ts).
+  const back = localizable(path) ? localizeHref(path + new URL(c.req.url).search, prefix) : '/';
+  const country = c.var.markets && !c.var.themeEditor && !path.startsWith('/account') ? marketSwitcher(c.var.markets.all, chosenCountry(c) ?? visitorCountry(c), back, lang) : '';
+  if (!prefix && !head && !switcher && !country) return;
+  c.res = localizeHtml(res, { prefix, origin: base, head, switcher: country + switcher });
 });
 
 // Every visitor sees the public shop: products for companies only are not there (core/catalogView.ts). That includes
@@ -179,13 +189,25 @@ app.use('*', async (c, next) => {
 const BACK_ROOM = /^\/(?:admin|api\/admin|api\/cms\/btcpay|api\/cms\/email)(?:\/|$)/;
 app.use('*', (c, next) => (BACK_ROOM.test(c.req.path) ? next() : withCatalog(null, () => next())));
 
+// The market of this visitor: the country they picked, else the one they connect from. Only what a cached page's key
+// needs; its own prices are read further down, for pages that are rendered. Not for the feed or the agent catalog.
+const NO_MARKET = /^\/(?:ucp|\.well-known|health|media|css|email|download|product-feed\.xml|speculationrules\.json)(?:\/|$)/;
+app.use('*', async (c, next) => {
+  if (c.var.settings.markets_on && !previewOf(c.req.raw) && !BACK_ROOM.test(c.req.path) && !NO_MARKET.test(c.req.path)) {
+    const live = await liveMarkets(c.env.DB);
+    c.set('markets', live);
+    c.set('market', choose(live, chosenCountry(c) ?? visitorCountry(c)));
+  }
+  await next();
+});
+
 // Storefront HTML caching, off by default (lib/htmlCache.ts, docs/html-caching.md). After the settings, before the
 // theme and every page's own reads, so a cached page costs only the configuration and settings reads above. It wraps
 // everything registered below, so the copy it stores carries their headers.
 app.use('*', htmlCache({
   cache: () => (globalThis as { caches?: { default?: Cache } }).caches?.default,
-  // The language is part of the key: /fr/shop and /shop share a path once the prefix is taken off.
-  build: (c) => `${STORE_CSS_URL}:${c.env.CORE_VERSION ?? ''}:${c.var.lang ?? ''}`,
+  // The language is part of the key: /fr/shop and /shop share a path once the prefix is taken off. So are the market and its rate.
+  build: (c) => `${STORE_CSS_URL}:${c.env.CORE_VERSION ?? ''}:${c.var.lang ?? ''}${c.var.market ? `:${c.var.market.market.id}:${c.var.market.rate}` : ''}`,
   suspended: (c) => storeSuspended(c.env),
   editor: (c) => !!previewOf(c.req.raw),
   rateFreshUntil: () => rateFreshUntil(),
@@ -252,6 +274,14 @@ app.use('*', loadCompany);
 app.use('*', (c, next) => (c.var.company?.company.catalogId && !BACK_ROOM.test(c.req.path)
   ? catalogView(c.env.DB, c.var.company.company.catalogId).then((view) => withCatalog(view, () => next()))
   : next()));
+// The prices of the visitor's market (core/market.ts). What they read is in its currency too, except in the account and
+// on an order, where each order shows in the currency it was placed in. The API answers in store cents.
+app.use('*', async (c, next) => {
+  if (!c.var.market) return next();
+  const view = await viewOf(c.env.DB, c.var.market);
+  const page = (c.req.method === 'GET' || c.req.method === 'HEAD') && !/^\/(?:account|api)(?:\/|$)/.test(c.req.path);
+  await withMarket(view, () => (page ? inMoney(view, () => next()) : next()));
+});
 // Webhook events queued by a payment notice or an admin action go out right away instead of waiting for the next cron minute.
 app.use('*', async (c, next) => {
   await next();
@@ -277,6 +307,7 @@ app.route('/api/cms', api);
 app.route('/admin', admin);
 app.route('/', account);
 app.route('/', companyAccount);
+app.route('/', marketRoute);
 app.route('/', shop);
 
 app.notFound(async (c) => {
@@ -379,6 +410,9 @@ async function scheduled(ev: ScheduledController, env: Env) {
   if (!suspended) await runSubscriptions(env, s, t).catch((e) => console.error('subscriptions', e instanceof Error ? e.name : 'Error'));
   await deliverDueWebhooks(env).catch((e) => console.error('webhooks', e instanceof Error ? e.name : 'Error'));
   if (minute % 5 === 0) await sendOrderEmails(env, s, t).catch((e) => console.error('order emails', e instanceof Error ? e.name : 'Error'));
+
+  // Exchange rates for markets: the bank publishes once a day, asked again every few hours (lib/fx.ts).
+  if (s.markets_on && minute % 30 === 11) await refreshFx(env.DB, t).catch((e) => console.error('exchange rates', e instanceof Error ? e.name : 'Error'));
 
   if (minute % 30 === 0) {
     // Live tracking, one carrier at a time so each keeps its own quota and spacing.

@@ -36,6 +36,8 @@ http.createServer(async (req, res) => {
   const p = url.pathname;
   const auth = req.headers.authorization;
   try {
+    // ── Exchange rates (the ECB's daily XML, lib/fx.ts) ──
+    if (req.method === 'GET' && p === '/fx.xml') { res.writeHead(200, { 'content-type': 'application/xml' }); return res.end(`<Cube><Cube time='${new Date(Date.now() - 86400_000).toISOString().slice(0, 10)}'><Cube currency='USD' rate='1.0695'/><Cube currency='JPY' rate='173.21'/><Cube currency='PLN' rate='4.4243'/></Cube></Cube>`); }
     // ── BTC rate (mempool.space /api/v1/prices shape) ──
     if (req.method === 'POST' && p === '/_rate') { const b = JSON.parse((await body(req)) || '{}'); btcRate = typeof b.EUR === 'number' ? b.EUR : null; return json(res, 200, {}); }
     if (req.method === 'GET' && p === '/prices') return btcRate ? json(res, 200, { time: Math.floor(Date.now() / 1000), EUR: btcRate }) : json(res, 404, {});

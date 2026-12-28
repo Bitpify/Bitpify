@@ -7,6 +7,7 @@
  * the first time it is empty. Stock lives in the `stock` table.
  */
 import { inCatalog } from './catalogView.ts';
+import { currentMoney, formatIn, inMarket } from './market.ts';
 import config from 'bitpify-store-config';
 import type { ProductSpec } from './config.ts';
 import type { ProductKind } from './digital.ts';
@@ -428,13 +429,13 @@ export async function loadProducts(db: D1Database, opts: { status?: ProductStatu
   const { results } = await stmt.all<ProductRow>();
   const now = Date.now();
   const rows = (results ?? []).map((x) => rowToProduct(x, now)).filter((p) => !opts.status || p.status === opts.status);
-  return inPageLanguage(db, await withBtcPrices(inCatalog(await withBundles(db, await withVariants(db, rows.sort(byDisplayOrder)), true))));
+  return inPageLanguage(db, inMarket(await withBtcPrices(inCatalog(await withBundles(db, await withVariants(db, rows.sort(byDisplayOrder)), true)))));
 }
 
 export async function getProduct(db: D1Database, slug: string): Promise<Product | null> {
   if (!SLUG_RE.test(slug)) return null;
   const row = await db.prepare('SELECT * FROM products WHERE slug = ?1').bind(slug).first<ProductRow>();
-  return row ? (await inPageLanguage(db, await withBtcPrices(inCatalog(await withBundles(db, await withVariants(db, [rowToProduct(row)]))))))[0] ?? null : null;
+  return row ? (await inPageLanguage(db, inMarket(await withBtcPrices(inCatalog(await withBundles(db, await withVariants(db, [rowToProduct(row)])))))))[0] ?? null : null;
 }
 
 /** Products by slug, for the given slugs only. */
@@ -445,7 +446,7 @@ export async function getProducts(db: D1Database, slugs: readonly string[]): Pro
     .prepare('SELECT * FROM products WHERE slug IN (SELECT value FROM json_each(?1))')
     .bind(JSON.stringify(wanted))
     .all<ProductRow>();
-  const list = await inPageLanguage(db, await withBtcPrices(inCatalog(await withBundles(db, await withVariants(db, (results ?? []).map((x) => rowToProduct(x)))))));
+  const list = await inPageLanguage(db, inMarket(await withBtcPrices(inCatalog(await withBundles(db, await withVariants(db, (results ?? []).map((x) => rowToProduct(x))))))));
   return new Map(list.map((p) => [p.slug, p]));
 }
 
@@ -527,8 +528,11 @@ export function resetCatalogSeedForTests(): void {
   seeded = false;
 }
 
-export function formatMoney(cents: number, currency: string = CURRENCY): string {
-  return new Intl.NumberFormat(numberLocale(), { style: 'currency', currency }).format(cents / 100);
+/** Without a currency: the store's, or what the buyer reads it in (core/market.ts inMoney). */
+export function formatMoney(cents: number, currency?: string): string {
+  const shown = currency ? null : currentMoney();
+  if (shown) return formatIn(shown, cents, numberLocale());
+  return new Intl.NumberFormat(numberLocale(), { style: 'currency', currency: currency ?? CURRENCY }).format(cents / 100);
 }
 
 /** URL for an image reference: uploads are served from /media/…, site paths as they are. */

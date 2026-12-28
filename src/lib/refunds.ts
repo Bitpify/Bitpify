@@ -12,7 +12,7 @@ import { cardRefundEmail, creditRefundEmail, refundEmail, sendMail } from './mai
 import { addEvent, bitcoinDue, ERASED, invoiceTotal } from './orders';
 import { creditAccount, giftAccount } from '../core/ledger';
 import { creditAccountForOrder, creditOn } from './credit';
-import { money } from './util';
+import { money, moneyOn } from './util';
 import { emitWebhook } from './webhooks';
 import { revokeAccess } from './digital';
 import { pendingChange } from './orderEdits';
@@ -133,7 +133,7 @@ export async function issueCardRefund(
   await afterBalanceRefund(env, o, check.cents, 'gift_card', `to the gift card ending ${g.card.last4}`, opts);
   let emailed = false;
   if (opts.emailBuyer && o.buyer_email && o.buyer_email !== ERASED) {
-    const m = await sendMail(env, { to: o.buyer_email, ...cardRefundEmail(s, o, money(check.cents), g.card.last4) });
+    const m = await sendMail(env, { to: o.buyer_email, ...cardRefundEmail(s, o, moneyOn(o, check.cents), g.card.last4) });
     await addEvent(env.DB, o.id, 'email', m.ok ? 'Gift card refund email sent to the buyer' : `Refund email failed: ${m.error}`);
     emailed = m.ok;
   }
@@ -193,7 +193,7 @@ export async function issueCreditRefund(
   await afterBalanceRefund(env, o, check.cents, 'store_credit', 'to the customer’s store credit', opts);
   let emailed = false;
   if (opts.emailBuyer && o.buyer_email && o.buyer_email !== ERASED) {
-    const m = await sendMail(env, { to: o.buyer_email, ...creditRefundEmail(s, o, money(check.cents), `${env.PUBLIC_URL.replace(/\/$/, '')}/account/credit`) });
+    const m = await sendMail(env, { to: o.buyer_email, ...creditRefundEmail(s, o, moneyOn(o, check.cents), `${env.PUBLIC_URL.replace(/\/$/, '')}/account/credit`) });
     await addEvent(env.DB, o.id, 'email', m.ok ? 'Store credit email sent to the buyer' : `Refund email failed: ${m.error}`);
     emailed = m.ok;
   }
@@ -255,7 +255,7 @@ export async function issueRefund(
   if (await revokeAccess(env.DB, o.id)) await addEvent(env.DB, o.id, 'digital', 'Downloads closed by the refund', opts.by);
   let emailed = false;
   if (opts.emailBuyer && o.buyer_email) {
-    const m = await sendMail(env, { to: o.buyer_email, ...refundEmail(s, o, money(check.cents), pp.viewLink) });
+    const m = await sendMail(env, { to: o.buyer_email, ...refundEmail(s, o, moneyOn(o, check.cents), pp.viewLink) });
     await addEvent(env.DB, o.id, 'email', m.ok ? 'Refund claim link emailed to the buyer' : `Refund email failed: ${m.error}`);
     emailed = m.ok;
   }

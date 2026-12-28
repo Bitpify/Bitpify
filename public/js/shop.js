@@ -149,8 +149,35 @@ function safeUrl(u) {
   // Prices show in BTC, with the store-currency value below. Products priced
   // in BTC carry exact sats; others are converted at the shop rate. Without a
   // rate, store-currency prices only. Same rules as views/shop.tsx <Price>.
-  var fiatFmt = new Intl.NumberFormat(NUM_LOCALE, { style: 'currency', currency: DATA.currency });
-  function fiatText(cents) { return fiatFmt.format((cents || 0) / 100); }
+  // Amounts are cents of the store currency. A visitor of a market (src/core/market.ts) reads them in its currency: at
+  // its rate, and where the market has its own prices, exactly as the server says (SHOWN: store cents to hundredths).
+  var MONEY = null, SHOWN = {}, fiatFmt;
+  function numberFormat(currency, whole) {
+    return new Intl.NumberFormat(NUM_LOCALE, Object.assign({ style: 'currency', currency: currency }, whole ? { minimumFractionDigits: 0, maximumFractionDigits: 0 } : {}));
+  }
+  function learn(pairs) { (pairs || []).forEach(function (x) { SHOWN[x[0]] = x[1]; }); }
+  function useMoney(m) {
+    MONEY = m || null; SHOWN = {};
+    if (MONEY) learn(MONEY.shown);
+    fiatFmt = numberFormat(MONEY ? MONEY.currency : DATA.currency, MONEY && MONEY.whole);
+  }
+  useMoney(DATA.market);
+  function shownOf(cents) {
+    if (!MONEY) return cents;
+    if (cents < 0) return -shownOf(-cents);
+    if (Object.prototype.hasOwnProperty.call(SHOWN, cents)) return SHOWN[cents];
+    return MONEY.whole ? Math.round(cents * MONEY.rate / 100) * 100 : Math.round(cents * MONEY.rate);
+  }
+  function fiatText(cents) { return fiatFmt.format(shownOf(cents || 0) / 100); }
+  function shopText(cents) { return numberFormat(DATA.currency).format((cents || 0) / 100); }
+  /** An amount typed in the visitor's currency, in store cents; one that reads the same as a limit is that limit. */
+  function typedCents(hundredths, lo, hi) {
+    if (hundredths === null || !MONEY) return hundredths;
+    if (lo !== undefined && shownOf(lo) === hundredths) return lo;
+    if (hi !== undefined && shownOf(hi) === hundredths) return hi;
+    return Math.round(hundredths / MONEY.rate);
+  }
+  function seenMarket() { return DATA.market ? { id: DATA.market.id, rate: DATA.market.rate, currency: DATA.market.currency } : null; }
   function sats(cents) { return DATA.rate ? Math.round((cents * 1e6) / DATA.rate.perBtc) : null; }
   function btcText(s) {
     var t = (Math.abs(s) / 1e8).toFixed(8).replace(/\.?0+$/, '');
@@ -294,7 +321,7 @@ function safeUrl(u) {
       var extras = extrasOf(l.slug, picksOf(l));
       priceCents += extras.cents;
       if (priceSats !== null) priceSats += extras.sats;
-      if (qty > 0) lines.push({ id: id, addons: picksOf(l), extras: extras.text, problem: extras.problem, backorder: short ? p.backorder : '', backorderQty: short, slug: l.slug, name: p.name, variant: p.variant || '', preorder: p.preorder || '', deposit: p.deposit || 0, image: p.image, priceCents: priceCents, priceSats: priceSats, quantity: qty, lineCents: priceCents * qty, lineSats: priceSats != null ? priceSats * qty : null, plan: plan, planLabel: plan ? String(l.planLabel || 'Subscription').slice(0, 80) : '', amount: amount, amountLabel: amount !== null ? 'Your price: ' + amountText(amount, p.pwyw.unit) + ' each' : '' });
+      if (qty > 0) lines.push({ id: id, addons: picksOf(l), extras: extras.text, problem: extras.problem, backorder: short ? p.backorder : '', backorderQty: short, slug: l.slug, name: p.name, variant: p.variant || '', preorder: p.preorder || '', deposit: p.deposit || 0, image: p.image, priceCents: priceCents, extraCents: extras.cents, priceSats: priceSats, quantity: qty, lineCents: priceCents * qty, lineSats: priceSats != null ? priceSats * qty : null, plan: plan, planLabel: plan ? String(l.planLabel || 'Subscription').slice(0, 80) : '', amount: amount, amountLabel: amount !== null ? 'Your price: ' + amountText(amount, p.pwyw.unit) + ' each' : '' });
     });
     // The item's rule counts all its lines together.
     lines.forEach(function (l) {
@@ -302,6 +329,15 @@ function safeUrl(u) {
       if (l.ruleText && lines.some(function (x) { return x !== l && x.slug === l.slug; })) l.ruleText += ' ' + tr('Lines of the same item count together.');
     });
     var total = lines.reduce(function (s, l) { return s + l.lineCents; }, 0);
+    // A line reads as its shown price times the quantity, and the total as the sum of the lines, as on the order.
+    if (MONEY) {
+      var sum = 0;
+      lines.forEach(function (l) {
+        var one = shownOf(l.priceCents - l.extraCents) + shownOf(l.extraCents);
+        SHOWN[l.priceCents] = one; SHOWN[l.lineCents] = one * l.quantity; sum += one * l.quantity;
+      });
+      SHOWN[total] = sum;
+    }
     return { lines: lines, removed: removed, totalCents: total, totalSats: lines.length ? totalSats(lines) : null };
   }
   function othersOf(ref) {
@@ -756,6 +792,7 @@ function safeUrl(u) {
       var min = Number(pwywBox.getAttribute('data-pwyw-min')), max = Number(pwywBox.getAttribute('data-pwyw-max'));
       var input = document.getElementById('pwyw-amount');
       var n = parseAmount(input ? input.value : '', unit);
+      if (unit !== 'btc') n = typedCents(n, min, max);
       var msg = n === null ? (unit === 'btc' ? tr('Enter an amount in BTC, like 0.0005.') : tr('Enter an amount, like 12.50.'))
         : n < min ? tr('The minimum is {amount}.', { amount: amountText(min, unit) }) : n > max ? tr('The most this item takes is {amount}.', { amount: amountText(max, unit) }) : '';
       var err = document.getElementById('pwyw-error');
@@ -791,6 +828,7 @@ function safeUrl(u) {
       if (!out) return;
       var x = extrasOf(productSlug, readPicks());
       if (!x.cents || !item || item.pwyw) { show(out, x.cents ? tr('Extras: {amount} for each item.', { amount: '+' + both(x.cents, x.sats || null) }) : ''); return; }
+      if (MONEY) SHOWN[item.priceCents + x.cents] = shownOf(item.priceCents) + shownOf(x.cents);
       show(out, tr('With extras: {amount} for each item.', { amount: both(item.priceCents + x.cents, item.priceSats != null ? item.priceSats + x.sats : null) }));
     };
     if (extrasBox) {
@@ -1020,9 +1058,37 @@ function safeUrl(u) {
     box.hidden = !rows.length;
   }
   var previewSeq = 0;
-  function previewDiscount(lines, codes, extra) {
+  /** Loads the prices of the market for this delivery country (none given: this visitor's) and shows them everywhere on the page. */
+  function switchMarket(country) {
+    var keys = readLines().map(function (l) { return l.slug; }).filter(function (k, i, all) { return all.indexOf(k) === i; }).slice(0, 20);
+    if (!keys.length) return Promise.resolve(false);
+    return fetch('/api/cms/cart-lines?lang=' + encodeURIComponent(document.documentElement.lang || '') + (country ? '&country=' + encodeURIComponent(country) : '') + '&keys=' + encodeURIComponent(keys.join(',')), { credentials: 'same-origin', headers: { accept: 'application/json' } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j || !j.products) return false;
+        DATA.market = j.market; DATA.addons = Object.assign({}, DATA.addons, j.addons);
+        Object.assign(DATA.products, unpack(j).products);
+        useMoney(DATA.market);
+        var credit = document.getElementById('credit-label'), tip = document.querySelector('label[for="tip-custom"]');
+        if (credit) credit.textContent = tr('Use my store credit ({amount})', { amount: fiatText(Number(credit.dataset.cents)) });
+        if (tip) tip.textContent = tr('Tip ({currency})', { currency: MONEY ? MONEY.currency : DATA.currency });
+        renderLines(!!document.querySelector('[data-page="cart"]'));
+        show(document.getElementById('market-note'), country ? tr('These are the prices for delivery to {country}.', { country: country }) : '');
+        window.dispatchEvent(new CustomEvent('bitpify:market'));
+        return true;
+      }).catch(function () { return false; });
+  }
+  /** What the order is billed as, when the page shows another currency. */
+  function billedNote(cents) {
+    var el = document.getElementById('billed-note');
+    if (!el) return;
+    var on = !!MONEY && MONEY.currency !== DATA.currency && cents > 0;
+    show(el, on ? tr('Billed as {amount}. The invoice and the bitcoin amount are worked out from that.', { amount: shopText(cents) }) : '');
+  }
+  function previewDiscount(lines, codes, extra, again) {
     var seq = ++previewSeq;
     var body = { lines: lines, codes: codes.length ? codes : undefined };
+    body.market = seenMarket();
     if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; if (extra.city) body.city = extra.city; if (extra.postalCode) body.postalCode = extra.postalCode; if (extra.tip) body.tip = extra.tip; if (extra.useCredit) body.useCredit = true; if (extra.giftCard) body.giftCard = extra.giftCard; if (extra.business) body.business = extra.business; if (extra.payDeposit) body.payDeposit = true; }
     return fetch('/api/cms/discounts/preview', {
       method: 'POST',
@@ -1030,7 +1096,13 @@ function safeUrl(u) {
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify(body),
     }).then(function (res) {
-      return res.json().catch(function () { return {}; }).then(function (b) { return seq === previewSeq ? (b || {}) : null; });
+      return res.json().catch(function () { return {}; }).then(function (b) {
+        if (seq !== previewSeq) return null;
+        // Prices for another country than the page shows: load those, then ask again. Once, so it can never go round.
+        if (b && b.marketChanged) return again ? {} : switchMarket(extra && extra.country).then(function (ok) { return ok ? previewDiscount(lines, codes, extra, true) : {}; });
+        if (b) learn(b.shown);
+        return b || {};
+      });
     }).catch(function () { return seq === previewSeq ? {} : null; });
   }
   // The VAT of a quote or an order as rows: one per rate, or what reverse charge takes off. A single rate is one row.
@@ -1164,13 +1236,14 @@ function safeUrl(u) {
   function loadMissingProducts() {
     var missing = readLines().map(function (l) { return l.slug; }).filter(function (k) { return !DATA.products[k]; });
     if (!missing.length || typeof fetch !== 'function') return Promise.resolve();
-    return fetch('/api/cms/cart-lines?lang=' + encodeURIComponent(document.documentElement.lang || '') + '&keys=' + encodeURIComponent(missing.slice(0, 20).join(',')), { credentials: 'same-origin', headers: { accept: 'application/json' } })
+    return fetch('/api/cms/cart-lines?lang=' + encodeURIComponent(document.documentElement.lang || '') + '&market=' + (DATA.market ? DATA.market.id : 0) + '&keys=' + encodeURIComponent(missing.slice(0, 20).join(',')), { credentials: 'same-origin', headers: { accept: 'application/json' } })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j) {
         if (!j || !j.products) return;
         Object.keys(unpack(j).products).forEach(function (k) { if (!DATA.products[k]) DATA.products[k] = j.products[k]; });
         DATA.addons = Object.assign({}, j.addons, DATA.addons);
         if (!DATA.rate && j.rate) DATA.rate = j.rate;
+        if (j.market) learn(j.market.shown);
       })
       .catch(function () { /* the lines we know are still shown */ });
   }
@@ -1261,6 +1334,7 @@ function safeUrl(u) {
     else if (!panel.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
   });
   window.addEventListener('bitpify:cart', function () { if (drawerOpen()) renderDrawer(); });
+  window.addEventListener('bitpify:market', function () { if (drawerOpen()) renderDrawer(); });
   // The theme editor swaps the page's body: a drawer that was open does not survive it.
   window.addEventListener('bitpify:rerender', function () { document.documentElement.classList.remove('cd-lock'); });
 
@@ -1387,7 +1461,7 @@ function safeUrl(u) {
       var r = document.querySelector('#tip-box input[name="tip"]:checked');
       if (!r || r.value === 'none') return null;
       if (r.value.charAt(0) === 'p') return { percent: Number(r.value.slice(1)) };
-      var cents = parseAmount(val('tip-custom'), 'fiat');
+      var cents = typedCents(parseAmount(val('tip-custom'), 'fiat'));
       return cents === null ? 'bad' : { cents: cents };
     }
     // A company with payment terms (src/core/terms.ts): the days the server offers for this order; null when it is paid now.
@@ -1458,7 +1532,7 @@ function safeUrl(u) {
       if (note) buyer.note = note;
       var acks = { payInvoicedAmount: true, readPayPage: true };
       if (checked('f-ack-optional')) acks.optional = true;
-      var payload = { lines: lines, buyer: buyer, acks: acks, turnstileToken: token(), website: '', lang: document.documentElement.lang || '' };
+      var payload = { lines: lines, buyer: buyer, acks: acks, turnstileToken: token(), website: '', lang: document.documentElement.lang || '', market: seenMarket() };
       var tip = selectedTip();
       if (tip === 'bad') return { errors: [{ field: 'tip', msg: tr('Enter the tip as an amount, like 2.00, or pick another option.') }] };
       if (tip) payload.tip = tip;
@@ -1568,6 +1642,7 @@ function safeUrl(u) {
         if (r.status === 409 && r.body.error === 'balance_changed') { show(formError, tr('Your balance changed. Check the new total and send again.')); refreshTotals(); return; }
         if (r.status === 409 && r.body.error === 'deposit_changed') { refreshTotals().then(function () { show(formError, tr('The deposit changed. Check what is due now and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'terms_changed') { refreshTotals().then(function () { show(formError, tr('This order can’t be paid later any more. Check when it is due and send again.')); }); return; }
+        if (r.status === 409 && r.body.error === 'market_changed') { switchMarket(clean(val('f-country'))).then(function () { return refreshTotals(); }).then(function () { show(formError, tr('The prices for your country changed. Check the new total and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'shipping_changed') { show(formError, tr('The delivery price changed. Check the new total and send again.')); refreshTotals(); return; }
         if (r.status === 409 && r.body.error === 'vat_changed') { sawReverse = false; refreshTotals().then(function () { show(formError, tr('VAT is charged on this order after all. Check the new total and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'price_changed') { show(formError, r.body.message || tr('The price of an item changed. Check your cart and send again.')); refreshTotals(); return; }
@@ -1705,6 +1780,7 @@ function safeUrl(u) {
           }
         }
         fillPrice(document.getElementById('cart-total'), ship ? r.grandTotalCents : r.totalCents);
+        billedNote(ship ? r.grandTotalCents : r.totalCents);
         showTerms(r); showDeposit(r);
         showFreeShipping(r);
       });
@@ -1894,6 +1970,8 @@ function safeUrl(u) {
         .then(function (s) {
           if (!s || !Array.isArray(s.lines)) return fallback();
           if (loading) loading.hidden = true;
+          // As the buyer saw it: an order keeps its currency and rate.
+          DATA.currency = s.currency; useMoney(s.market);
           var list = document.getElementById('summary-lines');
           s.lines.forEach(function (l) {
             var li = document.createElement('li');
@@ -1932,6 +2010,7 @@ function safeUrl(u) {
             tl.appendChild(tn); tl.appendChild(tp); list.appendChild(tl);
           });
           fillPrice(document.getElementById('summary-total'), s.totalCents);
+          billedNote(s.totalCents);
           document.getElementById('summary').hidden = false;
         })
         .catch(fallback);

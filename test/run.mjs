@@ -1383,7 +1383,7 @@ console.log('Company accounts');
   ok(r.text.includes('4 Lagerweg') && r.text.includes('name="company_id"'), 'companies: a staff order starts from its address');
   await admin.post('/admin/orders/new', { company_id: id, 'qty_silver-bar-1oz': '1', name: 'Dock 4', email: 'eve@example.com', address: '4 Lagerweg', city: 'Hamburg', postal: '20095', country: 'Germany', next: 'request' });
   ok(one(`SELECT COUNT(*) n FROM orders WHERE company_id = '${id}'`).n === 3, 'companies: and counts as the company’s');
-  ok((await admin.get('/admin/orders/export.csv')).text.split('\n')[0].endsWith(',company_id,terms_days,payment_due,po_number'), 'companies: the orders CSV has the id');
+  ok((await admin.get('/admin/orders/export.csv')).text.split('\n')[0].endsWith(',company_id,terms_days,payment_due,po_number,market_id,buyer_currency,buyer_rate'), 'companies: the orders CSV has the id');
   // Leaving, and deleting the company.
   await boss.post('/account/company/leave', {});
   ok((await boss.get('/account/company')).status === 200, 'companies: the only manager can’t leave the others behind');
@@ -1554,6 +1554,98 @@ console.log('Payment terms');
   ok(order(mine).status === 'cancelled' && (await admin.get(base)).text.includes('Owes nothing now'), 'terms: cancelled, it owes nothing');
   await admin.post(`${base}/delete`, {});
   ok(one(`SELECT COUNT(*) n FROM companies WHERE id = '${cid}'`).n === 0, 'terms: settled, the company can go');
+}
+
+console.log('Markets');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const BASE = '/admin/settings/markets', JAR = 'market-jar', from = (cc) => ({ headers: { 'cf-ipcountry': cc } });
+  await admin.post('/admin/products/new', { ...newProduct, name: 'Market Jar', slug: JAR, price: '49.00', status: 'active' });
+  await admin.post('/admin/products/new', { ...newProduct, name: 'Market Lid', slug: 'market-lid', price: '10.00', status: 'active' });
+  sql(`UPDATE stock SET qty = 50 WHERE slug IN ('${JAR}', 'market-lid')`);
+  const us = new Browser(), page = `/shop/${JAR}`;
+  ok(!(await us.get(page, from('US'))).text.includes('market-switch'), 'markets: a shop without any has no country picker');
+  r = await admin.get(BASE);
+  ok(r.text.includes('Everyone sees your prices in EUR') && one('SELECT COUNT(*) n FROM fx_rates').n === 4, 'markets: opening the page fetches the daily rates', JSON.stringify(sql('SELECT currency FROM fx_rates')));
+  const usa = { name: 'United States', active: '1', scope: 'list', countries: ['US'], currency: 'usd', own_rate: '', percent: '', rounding: '' };
+  for (const [bad, why] of [[{ countries: [] }, 'Pick at least one country'], [{ currency: 'XXQ' }, 'three letters'], [{ currency: 'UAH' }, 'There is no daily rate for UAH'], [{ own_rate: '-2' }, 'rate as a number'], [{ percent: '900' }, 'whole number from -90']]) {
+    r = await admin.post(`${BASE}/new`, { ...usa, ...bad });
+    ok(r.status === 200 && r.text.includes(why), `markets: refused, ${why}`);
+  }
+  ok(one('SELECT COUNT(*) n FROM markets').n === 0, 'markets: none of those was saved');
+  const mine = (await admin.post(`${BASE}/new`, usa)).loc;
+  r = await admin.post(`${BASE}/new`, usa);
+  ok(r.text.includes('already in another market'), 'markets: a country is in one market only');
+  r = await us.get(page, from('US'));
+  ok(r.text.includes('$52.41') && !r.text.includes('€49.00') && r.text.includes('"priceCurrency":"USD","price":"52.41"'), 'markets: a visitor from there reads the converted price', (r.text.match(/data-price-main[^<]*<?[^<]{0,40}/) || [])[0]);
+  ok((await visitor.get(page, from('DE'))).text.includes('€49.00'), 'markets: everyone else reads the shop price');
+  ok(/<option value="US" selected>United States · USD<\/option>/.test(r.text) && r.text.includes('Other countries · EUR'), 'markets: the country picker shows where they are');
+  await admin.post(`${mine}/items?page=1`, { [`price_${JAR}`]: 'abc' });
+  await admin.post(`${mine}/items?page=1`, { [`price_${JAR}`]: '49.00' });
+  ok(one(`SELECT price, currency FROM market_items WHERE item_key = '${JAR}'`)?.price === 4900, 'markets: a price of its own, in its currency');
+  r = await us.get(page, from('US'));
+  ok(r.text.includes('$49.00') && /"market":\{"id":\d+,"currency":"USD","rate":1\.0695/.test(r.text), 'markets: and buyers read exactly that');
+  ok((await us.get('/fr' + page, from('US'))).status < 500, 'markets: languages still route');
+
+  // Page caching keeps the markets apart.
+  await admin.post('/admin/theme/preferences/caching', { html_cache: '1', html_cache_ttl: '60' });
+  const anon = async (cc) => new Browser().get(page, from(cc));
+  await anon('US'); await anon('DE');
+  const [hitUs, hitDe] = [await anon('US'), await anon('DE')];
+  ok(hitUs.headers.get('x-bitpify-cache') === 'hit' && hitUs.text.includes('$49.00') && hitDe.headers.get('x-bitpify-cache') === 'hit' && hitDe.text.includes('€49.00'), 'markets: cached pages are kept per market', `${hitUs.headers.get('x-bitpify-cache')} ${hitDe.headers.get('x-bitpify-cache')}`);
+  sql("DELETE FROM cms_settings WHERE key IN ('html_cache', 'html_cache_ttl')");
+
+  // The picker, on any page, without scripts.
+  r = await us.post('/market', { country: '*', back: `${page}?variant=1` });
+  ok(r.status === 303 && r.loc === `${page}?variant=1`, 'markets: the picker comes back to the page');
+  ok((await us.get(page, from('US'))).text.includes('€49.00'), 'markets: a picked country counts more than where they connect from');
+  for (const back of ['//evil.example', 'https://evil.example/', '/\\evil.example', '/admin']) ok((await us.post('/market', { country: 'US', back })).loc === '/', `markets: the picker never leaves the shop (${back})`);
+  ok((await us.get(page, from('DE'))).text.includes('$49.00'), 'markets: and back');
+
+  // Checkout: the delivery country decides.
+  const rate = 1.0695, id = Number(mine.split('/').pop()), seen = { id, rate, currency: 'USD' };
+  const L = [{ slug: JAR, qty: 3 }, { slug: 'market-lid', qty: 1 }];
+  const ask = async (over = {}) => JSON.parse((await us.req('POST', '/api/cms/discounts/preview', { json: { lines: L, country: 'United States', market: seen, ...over }, origin: W })).text);
+  ok((await ask({ market: null })).marketChanged && (await ask({ country: 'Germany' })).marketChanged && (await ask({ market: { ...seen, rate: 1.05 } })).marketChanged, 'markets: a page with other prices is told to load the right ones');
+  r = JSON.parse((await us.get(`/api/cms/cart-lines?keys=${JAR}&country=Germany`)).text);
+  ok(!r.market && r.products[JAR].priceCents === 4900, 'markets: and gets them by the delivery country', JSON.stringify(r).slice(0, 200));
+  r = JSON.parse((await us.get(`/api/cms/cart-lines?keys=${JAR},market-lid&country=United%20States`)).text);
+  ok(r.market?.currency === 'USD' && r.products[JAR].priceCents === 4582 && r.market.shown.some((x) => x[0] === 4582 && x[1] === 4900) === (Math.round(4582 * rate) !== 4900), 'markets: in store cents, with what they read as', JSON.stringify(r.market));
+  const pv = await ask(), read = (c) => (pv.shown.find((x) => x[0] === c) ?? [0, Math.round(c * rate)])[1];
+  ok(pv.subtotalCents === 3 * 4582 + 1000 && read(pv.subtotalCents) === 3 * 4900 + 1070, 'markets: the subtotal reads as the sum of its lines', JSON.stringify([pv.subtotalCents, read(pv.subtotalCents)]));
+  ok(read(pv.grandTotalCents) === read(pv.subtotalCents) + read(pv.shippingCents ?? 0) + (pv.tax?.added ? read(pv.tax.vatCents) : 0), 'markets: and the total as the sum of what is above it', JSON.stringify(pv));
+  const buy = (over = {}) => checkout(shopOrder({ lines: L, market: seen, buyer: { ...shopOrder().buyer, country: 'United States', email: 'market@example.com' }, ...over }));
+  r = await buy({ market: undefined });
+  ok(r.status === 409 && JSON.parse(r.text).error === 'market_changed', 'markets: an order from a page that showed other prices is refused', r.text);
+  ok((await buy({ market: 'USD' })).status === 400, 'markets: nonsense is refused');
+  r = await buy();
+  const oid = JSON.parse(r.text).orderId, o = one(`SELECT currency, total_cents, buyer_currency, buyer_rate, buyer_shown, market_id FROM orders WHERE id = '${oid}'`);
+  ok(r.status === 201 && o.currency === 'EUR' && o.total_cents === pv.totalCents && o.buyer_currency === 'USD' && o.buyer_rate === rate && o.market_id === id, 'markets: the order is in the store currency and keeps the buyer’s, with its rate', r.text + JSON.stringify(o));
+  const usd = (n) => `US$${(n / 100).toFixed(2)}`, eur = (n) => `€${(n / 100).toFixed(2)}`;
+  const guest = guestLinkFor(oid);
+  r = await visitor.get(guest);
+  ok(r.text.includes(usd(3 * 4900)) && r.text.includes(usd(read(pv.grandTotalCents))) && r.text.includes(`Billed as ${eur(pv.grandTotalCents)}`), 'markets: the order page reads in the buyer’s currency and says what is billed', (r.text.match(/US\$[\d.,]+/g) || []).join(' '));
+  r = await admin.get(`/admin/orders/${oid}`);
+  ok(r.text.includes('data-buyer-money') && r.text.includes(eur(pv.subtotalCents)), 'markets: staff see the store currency, and what the buyer reads');
+  ok((await admin.get(`/admin/orders/print?doc=invoice&ids=${oid}`)).text.includes('Shown to the buyer as US$'), 'markets: the printed invoice is in the store currency and says it');
+  // A new rate changes no order.
+  sql("UPDATE fx_rates SET per_eur = 2 WHERE currency = 'USD'");
+  ok((await visitor.get(guest)).text.includes(usd(read(pv.grandTotalCents))), 'markets: a new rate leaves the order as it was');
+  r = await us.get(page, from('US'));
+  ok(r.text.includes('$49.00') && r.text.includes('"rate":2'), 'markets: a price of its own stays, whatever the rate does');
+  sql(`UPDATE fx_rates SET per_eur = ${rate} WHERE currency = 'USD'`);
+  // Too old a rate is not used.
+  sql("UPDATE fx_rates SET day = '2020-01-01'");
+  ok((await us.get('/shop/market-lid', from('US'))).text.includes('€10.00') && (await admin.get(BASE)).text.includes('No exchange rate for United States'), 'markets: without a fresh rate it shows the store currency, and the admin says so');
+  await admin.post(mine, { ...usa, currency: 'USD', own_rate: '1.5', percent: '10', rounding: '99' });
+  ok((await us.get('/shop/market-lid', from('US'))).text.includes('$16.99'), 'markets: your own rate, a price change and rounding', ((await us.get('/shop/market-lid', from('US'))).text.match(/\$[\d.]+/g) || []).slice(0, 3).join(' '));
+  r = await us.get('/shop?min=16&max=17', from('US'));
+  ok(r.text.includes('href="/shop/market-lid"') && !r.text.includes(`href="/shop/${JAR}"`), 'markets: the price filter is in the visitor’s currency');
+  ok((await visitor.get('/product-feed.xml', from('US'))).text.indexOf('USD') < 0, 'markets: the product feed keeps the store currency');
+  await admin.post(`/admin/orders/${oid}/close`, { to: 'cancelled', restock: '1' });
+  await admin.post(`${mine}/delete`, {});
+  ok(one("SELECT value FROM cms_settings WHERE key = 'markets_on'").value === '0' && !(await us.get(page, from('US'))).text.includes('market-switch'), 'markets: deleted, the shop is as before');
+  ok((await visitor.get(guest)).text.includes(usd(read(pv.grandTotalCents))), 'markets: and its orders still read the same');
 }
 
 console.log('Pre-order deposits');
@@ -4771,7 +4863,7 @@ console.log('Privacy shipping kit');
   const code = (x.text.match(/class="pickup-code">([A-Z0-9]{6})</) || [])[1];
   ok(!!code && x.text.includes(ADDR) && x.text.includes('The buyer sees the address and the pickup code only once the order is paid'), 'kit: staff see the pickup address and the code on the order page');
   x = await admin.get(`/admin/orders/export.csv?ids=${pk.orderId}`);
-  ok(x.status === 200 && /,pickup,\d*,[^,]*,\d*,\d*,,,,,,,\r?$/m.test(x.text) && !x.text.includes(ADDR) && !x.text.includes(code), 'kit: the order export has the delivery kind, not the address or code');
+  ok(x.status === 200 && /,pickup,\d*,[^,]*,\d*,\d*,,,,,,,,,,\r?$/m.test(x.text) && !x.text.includes(ADDR) && !x.text.includes(code), 'kit: the order export has the delivery kind, not the address or code');
   x = await admin.get('/admin/orders/export.csv');
   ok(!x.text.includes(ADDR) && !x.text.includes(code), 'kit: nor does the full export');
   ok(!sql('SELECT payload FROM webhook_deliveries').some((d) => d.payload.includes(ADDR) || d.payload.includes(code)) && sql("SELECT 1 x FROM webhook_deliveries WHERE event = 'order.created'").length > 0, 'kit: order.created is queued without the address or code');

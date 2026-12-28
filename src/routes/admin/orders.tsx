@@ -48,7 +48,7 @@ import { hasLiveTracking, refreshTracking } from '../../lib/tracking';
 import { creditOn } from '../../lib/credit';
 import { cardsOfOrder } from '../../lib/giftcards';
 import { GiftCardRow } from './giftCards';
-import { centsToInput, chosenAmountText, fmtDate, isEmail, money, now, parseMoney, str } from '../../lib/util';
+import { centsToInput, chosenAmountText, fmtDate, isEmail, money, moneyOn, now, parseMoney, str } from '../../lib/util';
 import { carrierName, carrierOf, moreChoices, shipChoices, trackingLink } from '../../lib/carrierChoice';
 import { AddressBlock, Banner, EmptyState, FulBadge, Icon, PageHeader, Pager, PayBadge, ProductBadge, orderAddress, Amount } from '../../views/ui';
 import { eidx, openOrders, orderSealKeys, sealOrderPii } from '../../lib/pii';
@@ -187,7 +187,7 @@ r.get('/export.csv', async (c) => {
     : c.env.DB.prepare(`${ORDER_SELECT} ORDER BY o.created_at`)).all<OrderView>();
   await openOrders(results);
   const cols = ['id', 'created_at', 'status', 'flag', 'buyer_name', 'buyer_email', 'buyer_country', 'subtotal_cents', 'discount_cents', 'discount_title', 'total_cents', 'shipping_cents',
-    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind', 'tip_cents', 'discounts', 'tender_cents', 'vat_relief_cents', 'channel', 'deposit_cents', 'balance_due_cents', 'company_id', 'terms_days', 'payment_due', 'po_number'] as const;
+    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind', 'tip_cents', 'discounts', 'tender_cents', 'vat_relief_cents', 'channel', 'deposit_cents', 'balance_due_cents', 'company_id', 'terms_days', 'payment_due', 'po_number', 'market_id', 'buyer_currency', 'buyer_rate'] as const;
   const q = (v: any) => {
     let s = String(v ?? '');
     if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
@@ -553,6 +553,7 @@ r.get('/:id', async (c) => {
                 <span class="grand">Invoice total</span><span class="grand"><Amount cents={bitcoinDue(o)} /></span>
               </> : null}
             </div>
+            {o.buyer_currency ? <p class="hint" data-buyer-money>The buyer reads this order in {o.buyer_currency}: {moneyOn(o, orderValue(o))}, at 1 {o.currency} = {o.buyer_rate} {o.buyer_currency}. It is billed, paid and refunded in {o.currency}.</p> : null}
             <TermsSection o={o} invoices={balanceRows} admin={c.var.admin} ready={btcpayReady(c.env)} link={await orderLink(c.env, o.id)} />
             <BalanceSection o={o} invoices={balanceRows} owner={isOwner(c.var.admin)} ready={btcpayReady(c.env)} link={await orderLink(c.env, o.id)} />
             {o.vat_reverse || o.vat_check ? <p class="hint" data-vat-check>{o.vat_reverse ? 'Sold without VAT under reverse charge: enter shipping without VAT too. ' : ''}{checkLine(o, (ms) => fmtDate(ms)) ?? ''}</p> : null}

@@ -4,6 +4,10 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Markets: prices and currency by country.** *Settings → Markets*: choose countries and the currency their buyers see. Prices, the cart, checkout, the order page and emails then show it, at the European Central Bank's daily rate or at your own. Per market: a price change in percent, tidy rounding (.99, .95, whole amounts), and exact prices for single items. Visitors get the prices of the country they connect from and can pick another at the foot of every page; at checkout the delivery country decides. Orders, invoices, VAT, refunds and reports stay in your currency, and every order says what is billed. Nothing changes for a shop without markets. See [docs/markets.md](docs/markets.md). Migration `0088`.
+- **If you have your own storefront and add a market:** its checkout must send `market` with the order, see [for programs](docs/markets.md#for-programs). Without markets nothing changes.
+- Admin API orders and order webhooks have `market_id`, `shown_currency` and `shown_rate` when they apply, and the orders CSV has three new columns at the end (`market_id`, `buyer_currency`, `buyer_rate`).
+
 ## 1.9.0 — 2026-12-28
 
 Business buyers: company accounts with several buyers, products and prices of their own, orders paid later by a due date, and minimums and case sizes. Nothing changes until you set one up.

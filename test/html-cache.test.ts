@@ -56,7 +56,7 @@ test('never a path with escapes, dot segments or double slashes (the router coul
 });
 
 // Every cookie the Worker sets: a request carrying any one of them never uses the cache.
-const COOKIES = ['bp_sess', 'bp_admin', 'bp_flash', 'bp_storepass', 'bp_admin_2fa', 'bp_cust_2fa', 'bp_login_code', 'bp_device'];
+const COOKIES = ['bp_sess', 'bp_admin', 'bp_flash', 'bp_storepass', 'bp_admin_2fa', 'bp_cust_2fa', 'bp_login_code', 'bp_device', 'bp_country'];
 test('never a request carrying a session, cart, password-page, flash or admin cookie (every name the code sets)', () => {
   for (const base of COOKIES) {
     for (const name of [base, `__Host-${base}`, `__Secure-${base}`]) {
@@ -83,7 +83,7 @@ test('every cookie name in the code starts with bp_, so the cookie check above c
     for (const m of src.matchAll(/'bp_[a-z0-9_]+'/g)) assert.ok(COOKIES.includes(m[0].slice(1, -1)), `${f}: ${m[0]} is not in the cookie list of this test`);
   }
   // A new setCookie call must be added to COOKIES above (and named bp_…) before this count changes.
-  assert.equal(calls, 7, 'number of setCookie calls in src/');
+  assert.equal(calls, 8, 'number of setCookie calls in src/');
 });
 
 test('every stock or review write outside the admin also bumps the cache version', () => {

@@ -11,7 +11,7 @@
  * that nobody gets the same automation twice.
  */
 import { withCatalog } from '../core/catalogView';
-import { asCustomer } from './catalogs';
+import { inMoney } from '../core/market.ts';
 import type { Env, Settings } from '../types';
 import { formatMoney, loadProducts, productImageUrl } from '../core/catalog';
 import {
@@ -20,7 +20,7 @@ import {
 } from '../core/emailBlocks';
 import { svixVerify } from '../core/svix';
 import { cartReminderEmail, marketingEmail, sendMail } from './mail';
-import { newRecoveryToken, openCheckoutPii, priceLines, savedLines, type CheckoutRow } from './checkouts';
+import { newRecoveryToken, openCheckoutPii, pricedFor, type CheckoutRow } from './checkouts';
 import { eidx, subscriberEmail } from './pii';
 import { PEOPLE } from './people';
 import { now } from './util';
@@ -200,11 +200,11 @@ async function runAbandoned(env: Env, s: Settings, a: Automation, t: number): Pr
     const claim = await env.DB.prepare('INSERT OR IGNORE INTO cms_automation_sends (key, email, sent_at) VALUES (?, ?, ?)').bind('abandoned', c.id, t).run();
     if (claim.meta.changes !== 1) continue;
     const pii = await openCheckoutPii(c);
-    const lines = (await asCustomer(env.DB, c.customer_id, () => priceLines(env.DB, savedLines(c, pii)))).lines.filter((l) => l.available);
+    const priced = await pricedFor(env.DB, c, pii), lines = priced.lines.filter((l) => l.available);
     if (!pii || !lines.length) continue;
     const token = await newRecoveryToken(env.DB, c.id, t);
     const unsub = c.sub_status === 'subscribed' && c.unsub_token ? `${base(env)}/account/newsletter/unsubscribe?u=${encodeURIComponent(c.unsub_token)}` : null;
-    const res = await sendMail(env, { to: pii.email, ...cartReminderEmail(s, { subject: a.subject, preheader: a.preheader, ...body }, lines, `${base(env)}/shop/recover/${token}`, unsub) });
+    const res = await sendMail(env, { to: pii.email, ...inMoney(priced.money, () => cartReminderEmail(s, { subject: a.subject, preheader: a.preheader, ...body }, lines, `${base(env)}/shop/recover/${token}`, unsub)) });
     if (res.ok) sent++;
     else await env.DB.batch([
       env.DB.prepare('DELETE FROM cms_automation_sends WHERE key = ? AND email = ?').bind('abandoned', c.id),

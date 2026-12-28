@@ -119,7 +119,7 @@ export function required(path: string): null | Permission[] | 'owner' {
   // A cashier with only this sees counter sales, never the Orders area (routes/admin/pos.tsx limits it to today and open ones).
   if (under('/pos')) return ['pos'];
   if (under('/newsletter')) return ['newsletter'];
-  if (['/settings/general', '/settings/limits', '/settings/checkout-text', '/settings/reviews', '/settings/privacy', '/settings/checkout', '/settings/notifications', '/settings/emails', '/settings/taxes'].includes(p) || under('/settings/locations')) return ['settings'];
+  if (['/settings/general', '/settings/limits', '/settings/checkout-text', '/settings/reviews', '/settings/privacy', '/settings/checkout', '/settings/notifications', '/settings/emails', '/settings/taxes'].includes(p) || under('/settings/locations') || under('/settings/markets')) return ['settings'];
 
   // Staff management (/settings/staff/add, /settings/staff/<id>…) and anything new.
   return 'owner';

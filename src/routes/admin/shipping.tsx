@@ -164,7 +164,7 @@ function validate(f: ZoneForm, others: Zone[]): { ok: true; v: Clean } | { ok: f
   return { ok: true, v: { name, countries, phone: f.phone, rates, remove } };
 }
 
-const CountryPicker = ({ selected, taken }: { selected: string[]; taken: Map<string, string> }) => (
+export const CountryPicker = ({ selected, taken, of = 'zone' }: { selected: string[]; taken: Map<string, string>; of?: string }) => (
   <div class="field">
     <label for="z-filter">Countries</label>
     <input id="z-filter" type="search" placeholder="Filter countries" data-country-filter autocomplete="off" />
@@ -178,7 +178,7 @@ const CountryPicker = ({ selected, taken }: { selected: string[]; taken: Map<str
         );
       })}
     </div>
-    <span class="hint"><span data-country-count>{selected.length}</span> selected. Countries already in another zone are greyed out.</span>
+    <span class="hint"><span data-country-count>{selected.length}</span> selected. Countries already in another {of} are greyed out.</span>
   </div>
 );
 

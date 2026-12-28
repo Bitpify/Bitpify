@@ -15,6 +15,9 @@
  * restores the cart on this shopper's browser. A checkout that is not
  * completed is deleted 30 days after its last change.
  */
+import { currentMarket, inMoney, sumsShown } from '../core/market.ts';
+import { asCustomer } from './catalogs';
+import { inCountry } from './markets';
 import type { Env } from '../types';
 import { chosenPrice, getProducts, resolveKey, STOCK_KEY_RE, type Product } from '../core/catalog';
 import { addonText, cleanPicks, resolvePicks, type Picks } from '../core/addons';
@@ -189,4 +192,16 @@ export async function pruneCheckouts(db: D1Database, at: number): Promise<number
     db.prepare('DELETE FROM checkouts WHERE completed_at IS NOT NULL AND completed_at < ?').bind(at - 365 * 86400_000),
   ]);
   return (r[0].meta.changes ?? 0) + (r[1].meta.changes ?? 0);
+}
+
+/**
+ * The lines of a saved checkout as its shopper would see them now: their company's catalog, and the prices of the country
+ * they typed. `money` is the currency they read (core/market.ts inMoney): an email shows it, the admin the store's.
+ */
+export async function pricedFor(db: D1Database, x: Pick<CheckoutRow, 'lines' | 'customer_id' | 'country'>, pii: CheckoutPii | null) {
+  return asCustomer(db, x.customer_id, () => inCountry(db, x.country, async () => {
+    const market = currentMarket(), priced = await inMoney(market, () => priceLines(db, savedLines(x, pii)));
+    if (market) sumsShown(market, { lines: priced.lines.filter((l) => l.available).map((l) => ({ unitCents: l.priceCents, quantity: l.quantity })), discountCents: 0, reliefCents: 0, tipCents: 0, shippingCents: 0, addedCents: 0 });
+    return { ...priced, money: market };
+  }));
 }

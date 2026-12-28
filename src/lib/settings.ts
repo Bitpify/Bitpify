@@ -78,9 +78,10 @@ export const DEFAULT_SETTINGS: Settings = {
   payment_app: '',
   setup_cards: 0,
   sells: '',
+  markets_on: 0,
 };
 
-const NUMERIC: (keyof Settings)[] = ['ship_domestic_cents', 'ship_intl_cents', 'low_stock_threshold', 'reserved_expiry_hours', 'retain_delivered_days', 'retain_shipped_days', 'retain_closed_contact_days', 'retain_expired_invoice_days', 'retain_log_days', 'require_staff_2fa', 'max_per_piece', 'max_open_orders', 'orders_per_ip_hour', 'pay_signed_off', 'pay_confirmations', 'pay_invoice_hours', 'pay_overpay_cents', 'pay_auto_invoice', 'pay_grace_minutes', 'pay_reminder_hours', 'storefront_lock', 'abandoned_checkouts', 'reviews_enabled', 'review_request_days', 'html_cache', 'html_cache_ttl', 'ucp_catalog', 'product_feed', 'api_enabled', 'pos_enabled', 'language_switcher', 'machine_translation_approval', 'machine_translation_monthly_chars', 'tips_enabled', 'tip_custom', 'tip_max_percent', 'store_credit', 'gift_cards', 'setup_cards', 'tax_business'];
+const NUMERIC: (keyof Settings)[] = ['ship_domestic_cents', 'ship_intl_cents', 'low_stock_threshold', 'reserved_expiry_hours', 'retain_delivered_days', 'retain_shipped_days', 'retain_closed_contact_days', 'retain_expired_invoice_days', 'retain_log_days', 'require_staff_2fa', 'max_per_piece', 'max_open_orders', 'orders_per_ip_hour', 'pay_signed_off', 'pay_confirmations', 'pay_invoice_hours', 'pay_overpay_cents', 'pay_auto_invoice', 'pay_grace_minutes', 'pay_reminder_hours', 'storefront_lock', 'abandoned_checkouts', 'reviews_enabled', 'review_request_days', 'html_cache', 'html_cache_ttl', 'ucp_catalog', 'product_feed', 'api_enabled', 'pos_enabled', 'language_switcher', 'machine_translation_approval', 'machine_translation_monthly_chars', 'tips_enabled', 'tip_custom', 'tip_max_percent', 'store_credit', 'gift_cards', 'setup_cards', 'tax_business', 'markets_on'];
 
 export async function loadSettings(db: D1Database): Promise<Settings> {
   const s: any = { ...DEFAULT_SETTINGS };
