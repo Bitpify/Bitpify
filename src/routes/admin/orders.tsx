@@ -228,7 +228,7 @@ r.get('/drafts', async (c) => {
 r.get('/new', async (c) => {
   const stock = await readAllStock(c.env.DB).catch(() => ({} as Record<string, number>));
   const backorder = await readBackorderDates(c.env.DB);
-  const products = (await asStaffFor(c.env.DB, c.req.query('company'), () => loadProducts(c.env.DB))).filter((p) => p.status !== 'archived');
+  const products = (await asStaffFor(c.env.DB, can(c.var.admin!, 'customers') ? c.req.query('company') : undefined, () => loadProducts(c.env.DB))).filter((p) => p.status !== 'archived');
   const email = c.req.query('email') ?? '';
   // Started from a company's page (Customers → Companies): made out to it, with one of its addresses filled in.
   // Its people and addresses are customer data: the Customers permission, as for its page.

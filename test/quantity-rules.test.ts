@@ -71,6 +71,12 @@ test("a rule in numbers: every bound is a multiple of the case size", () => {
   assert.ok(!hasQuantityRule(NO_RULE) && hasQuantityRule({ ...NO_RULE, maxQty: 50 }));
 });
 
+test("license keys turned on after a large minimum: the item can still be bought", () => {
+  const r = quantityRule({ minQty: 300, qtyStep: 12, maxQty: null, licenseKeys: true });
+  assert.deepEqual(r, { min: 192, step: 12, max: 192 });
+  assert.deepEqual(quantityRule({ minQty: 500, qtyStep: 500, maxQty: null, giftCard: true }), { min: 200, step: 200, max: 200 });
+});
+
 test("fitting a quantity: up to the next case, down to what is left", () => {
   const r = { min: 24, step: 12, max: 120 };
   assert.deepEqual([1, 24, 25, 500].map((n) => fitQuantity(r, n)), [24, 24, 36, 120]);
