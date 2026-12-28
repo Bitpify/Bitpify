@@ -30,6 +30,7 @@ import { getBtcRate, setDisplayRate } from '../../lib/btcRate';
 import { bumpHtmlCache } from '../../core/htmlCacheVersion';
 import type { Child } from 'hono/jsx';
 import { BREACHED_MESSAGE, passwordBreached } from '../../lib/pwned';
+import { listCompanies } from '../../lib/companies';
 import { mailConfigured, resetEmail, securityNoticeEmail, sendMail } from '../../lib/mail';
 import { pendingSetupCards } from '../../lib/setupCards';
 import { SetupCards } from '../../views/setupCards';
@@ -49,6 +50,7 @@ import productAddons from './productAddons';
 import theme from './theme';
 import collections from './collections';
 import discounts from './discounts';
+import companies from './companies';
 import priceRules from './priceRules';
 import giftCards from './giftCards';
 import shipping from './shipping';
@@ -706,6 +708,9 @@ admin.get('/search', async (c) => {
         db.prepare(seeDiscounts ? "SELECT id, code, title, method FROM discounts WHERE title LIKE ?1 ESCAPE '\\' OR code LIKE ?1 ESCAPE '\\' ORDER BY title LIMIT 10" : 'SELECT id, code, title, method FROM discounts WHERE 0 AND ?1').bind(like(q)),
       ])
     : [{ results: [] }, { results: [] }];
+  // Company names are sealed: read and compared here.
+  const firms = q && seeAccounts ? (await listCompanies(db)).filter((x) => x.name.toLowerCase().includes(q.toLowerCase()) || (x.vatId && x.vatId.toLowerCase() === q.toLowerCase())).slice(0, 10) : [];
+  if (firms.length) await logAccess(c, 'Viewed companies in search', firms.map((x) => x.id).join(', '));
   return render(c, 'Search', 'home', (
     <div class="page">
       <PageHeader title={`Search: “${q}”`} />
@@ -729,6 +734,10 @@ admin.get('/search', async (c) => {
         ))}</tbody></table>
       </div> : null}
       {seeOrders ? <div class="card card-flush"><div class="card-h" style="padding-bottom:12px"><h2>Orders</h2></div><OrderTable compact orders={os.results} /></div> : null}
+      {firms.length ? <div class="card card-flush mt-16">
+        <div class="card-h" style="padding-bottom:12px"><h2>Companies</h2></div>
+        <table class="tbl"><tbody>{firms.map((x) => <tr data-href={`/admin/companies/${x.id}`}><td><a href={`/admin/companies/${x.id}`}><b>{x.name}</b></a></td><td class="muted">{x.vatId}</td></tr>)}</tbody></table>
+      </div> : null}
       {seeAccounts ? <div class="card mt-16">
         <h2 class="mb-8">Accounts</h2>
         {accounts.length ? accounts.map((x) => <div style="padding:4px 0"><a href={`/admin/customers/view?k=${x.email_key}`}>{x.first_name} {x.last_name}</a> <span class="muted">{x.email}</span></div>) : <p class="muted m-0">None (accounts are found by exact email)</p>}
@@ -786,6 +795,7 @@ admin.route('/settings/locations', locations);
 admin.route('/analytics', analytics);
 admin.route('/stock', stock);
 admin.route('/customers', customers);
+admin.route('/companies', companies);
 admin.route('/newsletter', newsletter);
 admin.route('/settings', settings);
 

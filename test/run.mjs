@@ -1321,6 +1321,78 @@ console.log('Quantity rules');
   sql(`UPDATE products SET status = 'archived' WHERE slug = '${CASE}'`);
 }
 
+console.log('Company accounts');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const PW = 'company-long-password-1';
+  const join = async (email, first) => {
+    const b = new Browser();
+    await b.post('/account/register', { email, password: PW, first_name: first, last_name: 'Example' });
+    const v = lastLink('http://localhost:8787/account/verify\\?t=[\\w-]+');
+    await b.post('/account/verify', { t: new URL(v).searchParams.get('t'), password: PW });
+    return b;
+  };
+  await admin.post('/admin/companies/new', { name: '' });
+  ok(one('SELECT COUNT(*) n FROM companies').n === 0, 'companies: a name is needed');
+  r = await admin.post('/admin/companies/new', { name: 'Acme Example GmbH', vat_id: 'DE123456789', phone: '', note: 'Pays on time' });
+  const base = r.loc, id = base.split('/').pop();
+  ok(/^\/admin\/companies\/co_/.test(base) && !JSON.stringify(sql('SELECT * FROM companies')).includes('Acme'), 'companies: added, with its name sealed', base);
+  ok((await admin.get('/admin/companies?q=acme')).text.includes('Acme Example GmbH') && !(await admin.get('/admin/companies?q=zzz')).text.includes('Acme Example GmbH'), 'companies: listed and found by name');
+  const boss = await join('boss@example.com', 'Bea');
+  r = await admin.post(`${base}/invite`, { email: 'boss@example.com', role: 'manager' });
+  ok(/Buy for Acme Example GmbH at/.test(fs.readFileSync(LOG, 'utf8')), 'companies: the invitation is emailed');
+  ok((await boss.get('/account/company')).loc === '/account', 'companies: invited is not joined');
+  r = await boss.get('/account');
+  const inv = (r.text.match(/\/account\/invites\/([\w-]+)/) || [])[1];
+  ok(!!inv && r.text.includes('Acme Example GmbH invited you') && r.text.includes('its managers can see them'), 'companies: the account shows the invitation and what it means');
+  const eve = await join('eve@example.com', 'Eve');
+  await eve.post(`/account/invites/${inv}`, { action: 'accept' });
+  ok((await eve.get('/account/company')).loc === '/account', 'companies: nobody else can accept it');
+  await boss.post(`/account/invites/${inv}`, { action: 'accept' });
+  r = await boss.get('/account/company');
+  ok(r.status === 200 && r.text.includes('Company orders') && r.text.includes('Invite by email'), 'companies: a manager sees its orders and people');
+  await boss.post('/account/company/addresses', { label: 'Warehouse', name: 'Dock 4', phone: '+49 30 1', address: '4 Lagerweg', city: 'Hamburg', postal_code: '20095', country: 'Germany' });
+  await boss.post('/account/company/invite', { email: 'eve@example.com', role: 'buyer' });
+  const inv2 = ((await eve.get('/account')).text.match(/\/account\/invites\/([\w-]+)/) || [])[1];
+  await eve.post(`/account/invites/${inv2}`, { action: 'accept' });
+  r = await eve.get('/account/company');
+  ok(r.status === 200 && r.text.includes('4 Lagerweg') && !r.text.includes('Company orders') && !r.text.includes('boss@example.com'), 'companies: a buyer sees the addresses, not the people or orders');
+  for (const [path, body] of [['invite', { email: 'x@example.com' }], ['addresses', { name: 'X', phone: '1', address: 'X', city: 'X', postal_code: '1', country: 'Germany' }], [`people/${one(`SELECT customer_id c FROM company_members WHERE role = 'manager'`).c}`, { action: 'remove' }]]) {
+    ok((await eve.post(`/account/company/${path}`, body)).status === 404, `companies: a buyer can't post ${path.split('/')[0]}`);
+  }
+  // Checkout: prefilled from the company, and made out to it whatever the page sends.
+  r = await eve.get('/shop/checkout');
+  ok(r.text.includes('You are ordering for Acme Example GmbH.') && r.text.includes('id="company-address"') && !r.text.includes('id="f-business"'), 'companies: checkout says who it is for');
+  ok(!(await visitor.get('/shop/checkout')).text.includes('company-note'), 'companies: other visitors see nothing of it');
+  const me = JSON.parse((await eve.get('/api/cms/me')).text);
+  ok(me.companyAddresses?.[0]?.label === 'Warehouse' && me.companyAddresses[0].postalCode === '20095', 'companies: its addresses are offered');
+  const place = (b, over = {}) => b.req('POST', '/api/cms/orders', { json: { ...shopOrder(), lines: [{ slug: 'silver-bar-1oz', qty: 1 }], buyer: { ...shopOrder().buyer, name: 'Eve Example', email: 'eve@example.com' }, ...over }, origin: W });
+  sql("UPDATE stock SET qty = 20 WHERE slug = 'silver-bar-1oz'");
+  r = await place(eve, { business: { company: 'Somebody Else Ltd', vatId: '' } });
+  const oid = JSON.parse(r.text).orderId;
+  ok(r.status === 201 && order(oid).company_id === id, 'companies: the order is the company’s', r.text);
+  ok((await boss.get('/account/company')).text.includes(oid) && (await boss.get(`/account/orders/${oid}`)).text.includes(oid), 'companies: its manager can open it');
+  r = await admin.get(`/admin/orders/${oid}`);
+  ok(r.text.includes('Acme Example GmbH') && !r.text.includes('Somebody Else') && r.text.includes(`/admin/companies/${id}`), 'companies: the admin order shows the company, linked');
+  ok((await admin.get(base)).text.includes(oid), 'companies: and the company page lists it');
+  r = await place(boss, { buyer: { ...shopOrder().buyer, name: 'Bea', email: 'boss@example.com' } });
+  const own = JSON.parse(r.text).orderId;
+  ok((await eve.get(`/account/orders/${own}`)).status === 404, 'companies: a buyer can’t open a colleague’s order');
+  // Staff order for the company, from its page.
+  r = await admin.get(`/admin/orders/new?company=${id}`);
+  ok(r.text.includes('4 Lagerweg') && r.text.includes('name="company_id"'), 'companies: a staff order starts from its address');
+  await admin.post('/admin/orders/new', { company_id: id, 'qty_silver-bar-1oz': '1', name: 'Dock 4', email: 'eve@example.com', address: '4 Lagerweg', city: 'Hamburg', postal: '20095', country: 'Germany', next: 'request' });
+  ok(one(`SELECT COUNT(*) n FROM orders WHERE company_id = '${id}'`).n === 3, 'companies: and counts as the company’s');
+  ok((await admin.get('/admin/orders/export.csv')).text.split('\n')[0].endsWith(',company_id'), 'companies: the orders CSV has the id');
+  // Leaving, and deleting the company.
+  await boss.post('/account/company/leave', {});
+  ok((await boss.get('/account/company')).status === 200, 'companies: the only manager can’t leave the others behind');
+  await eve.post('/account/company/leave', {});
+  ok((await eve.get('/account/company')).loc === '/account' && (await eve.get(`/account/orders/${oid}`)).status === 200, 'companies: who leaves keeps the orders they placed');
+  await admin.post(`${base}/delete`, {});
+  ok((await boss.get('/account/company')).loc === '/account' && order(oid).company_id === null && (await admin.get(`/admin/orders/${oid}`)).text.includes('Acme Example GmbH'), 'companies: deleted, its orders stay as they were made out');
+}
+
 console.log('Pre-order deposits');
 {
   const CUP = 'preorder-cup', page = `/admin/products/${CUP}`;
@@ -4508,7 +4580,7 @@ console.log('Privacy shipping kit');
   const code = (x.text.match(/class="pickup-code">([A-Z0-9]{6})</) || [])[1];
   ok(!!code && x.text.includes(ADDR) && x.text.includes('The buyer sees the address and the pickup code only once the order is paid'), 'kit: staff see the pickup address and the code on the order page');
   x = await admin.get(`/admin/orders/export.csv?ids=${pk.orderId}`);
-  ok(x.status === 200 && /,pickup,\d*,[^,]*,\d*,\d*,,,\r?$/m.test(x.text) && !x.text.includes(ADDR) && !x.text.includes(code), 'kit: the order export has the delivery kind, not the address or code');
+  ok(x.status === 200 && /,pickup,\d*,[^,]*,\d*,\d*,,,,\r?$/m.test(x.text) && !x.text.includes(ADDR) && !x.text.includes(code), 'kit: the order export has the delivery kind, not the address or code');
   x = await admin.get('/admin/orders/export.csv');
   ok(!x.text.includes(ADDR) && !x.text.includes(code), 'kit: nor does the full export');
   ok(!sql('SELECT payload FROM webhook_deliveries').some((d) => d.payload.includes(ADDR) || d.payload.includes(code)) && sql("SELECT 1 x FROM webhook_deliveries WHERE event = 'order.created'").length > 0, 'kit: order.created is queued without the address or code');

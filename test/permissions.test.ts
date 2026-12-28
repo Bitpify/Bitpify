@@ -34,6 +34,7 @@ test("every staff member opens home, search, the settings index and their own si
 
 test("areas map to their paths, and exports need the area and export", () => {
   assert.deepEqual(required("/orders/EXM-1/edit"), ["orders"]);
+  assert.deepEqual([required("/companies"), required("/companies/co_x/delete")], [["customers"], ["customers"]]);
   assert.deepEqual(required("/stock"), ["products"]);
   assert.deepEqual(required("/collections/new"), ["products"]);
   assert.deepEqual(required("/settings/policies"), ["content"]);

@@ -33,6 +33,10 @@ The customer page shows the amount spent, the paid orders, the average order and
 - Add or remove store credit, if store credit is on. Only the owner can add it.
 - **Delete account**. Their login, saved addresses, sessions and reviews are removed. Their orders stay, with their shipping details, until you erase them or the retention period ends.
 
+## Companies
+
+**Companies**, under **Customers**, is for business customers with several buyers. See [Business customers](/sell/business-customers/).
+
 ## Import customers from a CSV file
 
 This import takes this shop's own file format. For a file from another shop, use [Move from another shop](/start/move-from-another-shop/#2-customers).

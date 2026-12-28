@@ -139,6 +139,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 
 | | |
 |---|---|
+| **Business buyers** | [Company accounts](docs/business.md): several buyers and managers, shared delivery addresses and orders, made out to the company. [Minimums and case sizes](docs/selling.md#quantity-rules), and [wholesale prices](docs/selling.md#price-rules). |
 | **Accounts** | Password or emailed code with optional two-step; order history, returns, saved addresses; shoppers can download or delete their data. |
 | **Privacy and security** | Buyer details sealed and erased on schedule, a strict content security policy, passkeys, breach-checked passwords, order limits. [More](#security-and-privacy). |
 | **Team and operations** | Staff access per area, owner-only refunds and activity log, cookie-free analytics, reports by product, variant, country, discount and channel with CSV and a scheduled email, signed webhooks, order alerts by email (with optional ntfy and Telegram). |
@@ -502,7 +503,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0084_quantity_rules)
+migrations/          D1 schema (0001_shop … 0085_companies)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules

@@ -5,7 +5,7 @@
 import { Hono } from 'hono';
 import { policyLinks } from './core/content';
 import type { AppEnv, Env, OrderView } from './types';
-import { loadCustomer, loadFlash, sameOrigin } from './lib/auth';
+import { loadCompany, loadCustomer, loadFlash, sameOrigin } from './lib/auth';
 import { sendCampaignBatch } from './lib/newsletter';
 import { runBalances } from './lib/balances';
 import { refreshChanges } from './lib/orderEdits';
@@ -23,6 +23,7 @@ import { setLocalRateSource } from './lib/btcRate';
 import { now } from './lib/util';
 import { StoreLayout } from './views/ui';
 import { renderAccountPage } from './views/shell';
+import companyAccount from './routes/companyAccount';
 import account from './routes/account';
 import admin from './routes/admin';
 import api, { btcpayWebhook } from './routes/api';
@@ -238,6 +239,7 @@ app.use('*', suspendedStore);
 app.use('*', storefrontLock);
 app.use('*', loadFlash);
 app.use('*', loadCustomer);
+app.use('*', loadCompany);
 // Webhook events queued by a payment notice or an admin action go out right away instead of waiting for the next cron minute.
 app.use('*', async (c, next) => {
   await next();
@@ -262,6 +264,7 @@ app.use('*', async (c, next) => {
 app.route('/api/cms', api);
 app.route('/admin', admin);
 app.route('/', account);
+app.route('/', companyAccount);
 app.route('/', shop);
 
 app.notFound(async (c) => {

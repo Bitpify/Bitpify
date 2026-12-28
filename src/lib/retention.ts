@@ -8,6 +8,7 @@ import { closeOrder, erasePii, eraseShippingDetails, ERASED, ORDER_SELECT } from
 import { now } from './util';
 import { RETENTION_DEFAULTS, retentionPolicy } from '../core/retentionPolicy';
 import { pruneCheckouts } from './checkouts';
+import { pruneInvites } from './companies';
 import { LOG_READ_DAYS } from './apiTokens';
 import { pruneLabelFiles } from './parcels/files';
 
@@ -121,6 +122,9 @@ export async function runRetention(env: Env, s: Settings, t = now()): Promise<Re
 
   // Abandoned checkouts: 30 days after their last change (lib/checkouts.ts).
   done.checkouts = await pruneCheckouts(db, t).catch(() => 0);
+
+  // Invitations to a company nobody answered (lib/companies.ts).
+  done.companyInvites = await pruneInvites(env, t).catch(() => 0);
 
   // Kept label and invoice files (lib/parcels/files.ts).
   await pruneLabelFiles(db, t);

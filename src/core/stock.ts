@@ -175,6 +175,9 @@ export type ReserveOrderInput = {
   vatCheck?: object | null;
   /** A business buyer's company name and VAT number. Sealed with the buyer's details; needs `seal`. */
   company?: string | null;
+  /** The company account it is placed for (lib/companies.ts), and the member who placed it. */
+  companyId?: string | null;
+  companyBuyer?: string | null;
   vatId?: string | null;
   /**
    * A tip (core/pwyw.ts), already priced by the caller, with the cap in percent of the goods after discounts that
@@ -673,6 +676,11 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
       db.prepare("UPDATE orders SET deposit_cents = ?2, balance_open = 1 WHERE id = ?1").bind(input.id, deposit),
       db.prepare("INSERT INTO order_balances (order_id, pcts) VALUES (?1, ?2)").bind(input.id, JSON.stringify(input.deposit!.pcts)),
     );
+  }
+  if (input.companyId) {
+    statements.push(db.prepare("UPDATE orders SET company_id = ?2 WHERE id = ?1").bind(input.id, input.companyId));
+    // Listed in the buyer's account by the account itself, whatever email they typed.
+    if (input.companyBuyer) statements.push(db.prepare("INSERT INTO cms_order_meta (order_id, customer_id, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(order_id) DO UPDATE SET customer_id = excluded.customer_id").bind(input.id, input.companyBuyer, Date.now()));
   }
   if (input.vatCheck) statements.push(db.prepare("UPDATE orders SET vat_check = ?2 WHERE id = ?1").bind(input.id, JSON.stringify(input.vatCheck)));
   statements.push(...(input.also ?? []));

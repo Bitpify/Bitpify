@@ -33,6 +33,7 @@ import { cleanHit, recordHit } from '../core/analytics';
 import { shippingZones } from '../lib/shipping';
 import { withLiveRates } from '../lib/parcels/rates';
 import { storeSearch } from './shop';
+import { addressesOf } from '../lib/companies';
 import { readShopStock } from '../core/stock';
 import { getBtcRate } from '../lib/btcRate';
 import { shopData } from '../views/shop';
@@ -74,6 +75,8 @@ api.get('/me', async (c) => {
     email: cu.email,
     name: `${cu.first_name} ${cu.last_name}`.trim(),
     address: a ? { name: a.name, phone: a.phone, country: a.country, city: a.city, address: a.address, postalCode: a.postal_code } : null,
+    // The addresses of the company they buy for (lib/companies.ts), the default first.
+    companyAddresses: c.var.company ? (await addressesOf(c.env.DB, c.var.company.company.id)).map((x) => ({ label: x.label, name: x.name, phone: x.phone, country: x.country, city: x.city, address: x.address, postalCode: x.postal_code })) : [],
   });
 });
 
@@ -98,6 +101,7 @@ api.post('/orders', async (c) => {
     // Tests only: wrangler.test.toml raises the per-IP cap (one IP places every test order).
     ipLimitPerHour: localDevOrderIpLimit(c.env, c.req.url, c.req.header('host')),
     customer: c.var.customer ? { id: c.var.customer.id, verified: !!c.var.customer.email_verified_at } : null,
+    company: c.var.company ? { id: c.var.company.company.id, name: c.var.company.company.name, vatId: c.var.company.company.vatId } : null,
   });
   // The checkout this browser saved (Abandoned checkouts) is now an order.
   const token = c.req.header('x-bp-checkout');
@@ -264,7 +268,7 @@ api.post('/discounts/preview', async (c) => {
   // contain it (grand total unchanged); exclusive prices have it added on top. A confirmed business in another EU
   // country pays neither (lib/taxQuote.ts).
   const quoted = await quoteTax(c.env.DB, eidx, c.var.settings, {
-    country, ip: requestIp(c.req.raw), vatId: body?.business?.vatId, lineCents: r.lineCents, lineSlugs: r.lineSlugs, lineBreaks: r.lineBreaks, lineExtras: r.lineExtras, discountCents: r.discountCents,
+    country, ip: requestIp(c.req.raw), vatId: c.var.company ? c.var.company.company.vatId : body?.business?.vatId, lineCents: r.lineCents, lineSlugs: r.lineSlugs, lineBreaks: r.lineBreaks, lineExtras: r.lineExtras, discountCents: r.discountCents,
     rates: shipping?.rates ?? [], selected: shipping?.selected ?? null,
   });
   if (shipping) shipping = { ...shipping, rates: quoted.rates };

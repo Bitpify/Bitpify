@@ -317,6 +317,8 @@ async function renew(env: Env, s: Settings, sub: Subscription, t: number): Promi
       extraDiscounts: saveCents > 0 ? [{ title: 'Subscribe and save', amountCents: saveCents }] : [],
       shipping: rate ? { name: rate.name, quoteCents: shippingCents } : null,
       taxTerms, vatCheck: decision?.check ?? null, company: addr.company, vatId: addr.vatId,
+      // Still theirs to order for: a member who left renews for themselves.
+      companyId: addr.company ? (await env.DB.prepare('SELECT company_id FROM company_members WHERE customer_id = ?1').bind(sub.customer_id).first<{ company_id: string }>())?.company_id ?? null : null,
     });
   } catch (e) {
     if (e instanceof StockError && (e.code === 'unavailable' || e.code === 'unreachable')) return pause('stock', 'the item is out of stock');

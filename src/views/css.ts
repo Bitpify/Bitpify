@@ -60,6 +60,7 @@ input[type=file]{color:var(--text-2);font-size:13px}
 .perm-grid{border:0;margin:0 0 12px;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 18px}.perm-grid legend{font-weight:600;margin-bottom:8px;padding:0}.perm-grid .hint{font-weight:400}.perm-grid>p{grid-column:1/-1}@media(max-width:700px){.perm-grid{grid-template-columns:1fr}}.check{display:flex;align-items:flex-start;gap:9px;cursor:pointer;color:var(--text);font-size:14px}
 .check input{margin-top:2px}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.person-row{padding:10px 0;border-bottom:1px solid var(--border);gap:12px;flex-wrap:wrap}.addr-row{padding:10px 0;border-bottom:1px solid var(--border)}.person-row+.card-section,.addr-row+.card-section{border-top:0}
 .row3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
 .stack{display:flex;flex-direction:column;gap:16px}
 .hstack{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -86,7 +87,7 @@ body.shop .b-ok,body.shop .stock-badge.in{color:color-mix(in srgb,var(--ok) 45%,
 .mb-12{margin-bottom:12px!important}.mt-0{margin-top:0!important}.fs-12{font-size:12px!important}.mb-8{margin-bottom:8px!important}.m-0{margin:0!important}.fw-6{font-weight:600!important}.ml-8{margin-left:8px!important}.pagination{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:28px}.pagination ul{display:flex;gap:6px;list-style:none;margin:0;padding:0;flex-wrap:wrap;justify-content:center}.pagination .gap{padding:0 4px;color:var(--muted,#888)}.pagination .is-off{opacity:.4;pointer-events:none}.parcel{border:0;padding:0;margin:0}.parcel-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0}.parcel-row input{width:80px}.addon-row:not([hidden]){display:grid;gap:10px;margin:0 0 14px;padding:12px;border:1px solid var(--border);border-radius:8px}.addon-row .field{margin:0}.addon-sets{display:grid;gap:6px;flex:0 1 300px}.addon-edit{border:0;border-top:1px solid var(--border);padding:14px 0 4px;margin:14px 0 0;min-width:0}.addon-edit .hstack{flex-wrap:wrap;gap:16px;margin-bottom:10px}.parcel-line{padding:6px 0;border-bottom:1px solid var(--border)}.parcel-line:last-of-type{border-bottom:0}.mt-16{margin-top:16px!important}.mt-8{margin-top:8px!important}.flex-1{flex:1!important}.mt-12{margin-top:12px!important}.mb-4{margin-bottom:4px!important}
 
 .flash{padding:11px 14px;border-radius:var(--r-sm);margin-bottom:16px;font-size:14px;border:1px solid}
-.flash-ok{background:var(--ok-soft);border-color:rgba(61,220,151,.3);color:#b9f5dc}
+.flash-ok{background:var(--ok-soft);border-color:rgba(61,220,151,.3);color:#b9f5dc;color:color-mix(in srgb,var(--ok) 35%,var(--text))}
 .key-group{border:0;border-top:1px solid var(--border);margin:14px 0 0;padding:12px 0 0;min-width:0}.key-group legend{padding:0 8px 0 0;float:left;width:100%;margin-bottom:4px}
 .confirm-box{margin-top:16px;padding:16px;border:1px solid rgba(255,107,107,.45);border-radius:12px;background:var(--bad-soft)}.confirm-box h3{margin:0;font-size:14px;font-weight:600;color:var(--bad)}.confirm-box>.hint{margin:4px 0 12px}.confirm-box .field{max-width:360px}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
@@ -108,7 +109,7 @@ body.shop .b-ok,body.shop .stock-badge.in{color:color-mix(in srgb,var(--ok) 45%,
 .recovery-codes{columns:2;column-gap:32px;font-size:16px;line-height:2;padding-left:24px;margin:12px 0}
 .inline-form .row{margin-bottom:6px}
 .perm-level{display:flex;flex-direction:column;gap:6px;font-size:14px}.perm-level select{max-width:200px}
-.flash-err{background:var(--bad-soft);border-color:rgba(255,107,107,.35);color:#ffc9c9}
+.flash-err{background:var(--bad-soft);border-color:rgba(255,107,107,.35);color:#ffc9c9;color:color-mix(in srgb,var(--bad) 35%,var(--text))}
 .banner{padding:12px 14px;border-radius:var(--r-sm);border:1px solid var(--accent-line);background:var(--accent-soft);color:#ffd9a8;margin-bottom:16px;font-size:14px}
 
 table.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
@@ -291,6 +292,8 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
 .banner-region{margin:0 0 16px}
 .banner{display:flex;align-items:center;gap:10px;padding:10px 8px 10px 14px;border-radius:12px;font-size:14px;font-weight:600;color:#fff;box-shadow:0 1px 0 rgba(255,255,255,.06) inset}
 .banner-ok{background:#047b5d}.banner-err{background:#c43b3b}.banner-warn{background:#8a5a00}.banner-info{background:#2d4a7a}
+/* On the account pages it sits on the theme's own light or dark ground. */
+.banner:not([class*="banner-"]){color:var(--text)}
 .banner .banner-cta{color:inherit;text-decoration:underline;font-weight:700;margin-left:4px}
 .toast-host{position:fixed;top:66px;left:50%;transform:translateX(-50%);z-index:80;pointer-events:none}
 .toast-pop{pointer-events:auto;padding:10px 16px;border-radius:10px;background:#f4f4f5;color:#111;font-size:14px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.45);animation:toast-in .18s ease-out}
@@ -592,7 +595,7 @@ body.shop{background:radial-gradient(1200px 500px at 50% -200px,color-mix(in srg
 .buy h1{font-size:clamp(28px,4vw,40px);letter-spacing:-.02em;margin:0}
 .buy-box{display:flex;flex-direction:column;gap:12px;padding:18px;border:1px solid var(--border);border-radius:16px;background:var(--surface)}
 .buy-actions{display:flex;gap:10px;flex-wrap:wrap}.buy-actions .btn{flex:1 1 160px}
-.qty-row{display:flex;align-items:center;flex-wrap:wrap;gap:12px}.qty-row .qty-terms{margin:0}.qty-row label{font-size:13px;color:var(--text-2)}
+.qty-row{display:flex;align-items:center;flex-wrap:wrap;gap:12px}.qty-row .qty-terms{margin:0}.company-note{display:block}.company-note p{margin:0}.company-note p+p{margin-top:4px}.qty-row label{font-size:13px;color:var(--text-2)}
 #add-status:empty{display:none}
 .stepper{display:inline-flex;align-items:center;border:1px solid var(--border-2);border-radius:999px;overflow:hidden;background:var(--bg-2)}
 .stepper button{width:40px;height:40px;background:none;border:0;color:var(--text);font-size:18px;cursor:pointer}

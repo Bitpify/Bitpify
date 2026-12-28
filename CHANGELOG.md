@@ -5,6 +5,9 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 ## Unreleased
 
 - **Quantity rules: a minimum, a case size and a maximum per product.** Sell by the case (12, 24, 36), from a smallest order up, or more of one item than the shop's own limit. The product page says the rule, its quantity box and the cart follow it, and checkout enforces it. Fewer left than the smallest order shows as sold out. Orders you create yourself and the counter can be for any number. In the product CSV and the Admin API too. Nothing changes for products without a rule. See [docs/selling.md](docs/selling.md#quantity-rules). *Migration 0084.*
+- **Company accounts.** *Customers → Companies*: a business customer with several buyers. You add the company and invite its people by email; each accepts in their own account. Their orders are then made out to the company, with its own name and VAT number. Managers see all orders of the company and keep its people and delivery addresses. Checkout offers those addresses. You can start an order for a company from its page. Everything that names someone is stored encrypted. Nothing changes for a shop without companies. See [docs/business.md](docs/business.md). *Migration 0085.*
+- Admin API orders have `company_id`, webhook orders have it when there is one, and the orders CSV has it as a new last column.
+- **Fixed: messages on account pages were too pale to read on light shop themes** ("Saved", errors, and the note to confirm an email address).
 - The most of one item in an order you create or change yourself is now 10,000 (it was 200, and 100 when editing an order request). The products CSV has three more columns at the end (`min_quantity`, `case_size`, `max_quantity`).
 
 ## 1.8.0 — 2026-12-28
