@@ -385,6 +385,17 @@ test("asked for, reminded once, then the owner hears it is late; the order is ne
   assert.equal((await db.prepare("SELECT reminded FROM order_balances WHERE order_id = ?1").bind(id).first()).reminded, 0);
 });
 
+test("a payment on its way holds the reminder back without losing it", async () => {
+  const id = await deposited(), t0 = Date.now();
+  await askForBalance(env(), S, await order(id), { days: 14, author: "owner", at: t0 });
+  const x = await open(id);
+  await arrive(x.invoice_id, "Processing");
+  const said = async (t: number) => { await runBalances(env(), S, t, app); return (await db.prepare("SELECT reminded FROM order_balances WHERE order_id = ?1").bind(id).first()).reminded; };
+  assert.equal(await said(t0 + 12 * DAY), 0);
+  await arrive(x.invoice_id, "Invalid");
+  assert.equal(await said(t0 + 12 * DAY + 60_000), 1);
+});
+
 test("the job finds a payment whose webhook was missed", async () => {
   const id = await deposited();
   const x = await open(id);
