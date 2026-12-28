@@ -343,8 +343,7 @@ test("an invoice opened just after the old one was voided stops the change: it i
 test("accepting is all or nothing: without its VAT nothing changes", async () => {
   const co = await company(), id = await reserve(co);
   await db.prepare("CREATE TRIGGER boom BEFORE UPDATE OF vat_bands ON orders BEGIN SELECT RAISE(ABORT, 'boom'); END").run();
-  await assert.rejects(acceptOnTerms(env(), S, await order(id), { days: 30 }), /boom/);
-  await db.prepare("DROP TRIGGER boom").run();
+  try { await assert.rejects(acceptOnTerms(env(), S, await order(id), { days: 30 }), /boom/); } finally { await db.prepare("DROP TRIGGER boom").run(); }
   const o = await order(id);
   assert.deepEqual([o.status, o.balance_open, o.balance_due_at], ["reserved", 0, null]);
 });
@@ -453,11 +452,10 @@ test("checkout: accepted at once, or waiting for a shop that approves by hand; n
 test("checkout: when it can't be accepted by itself, it waits for the shop and the buyer is told it arrived", async () => {
   const co = await company();
   await db.prepare("CREATE TRIGGER boom BEFORE INSERT ON order_balances BEGIN SELECT RAISE(ABORT, 'boom'); END").run();
-  const r = await checkout(co, { payLater: 30 });
-  await db.prepare("DROP TRIGGER boom").run();
+  const r = await checkout(co, { payLater: 30 }).finally(() => db.prepare("DROP TRIGGER boom").run());
   const o = await order(r.body.orderId);
   assert.deepEqual([r.status, r.body.checkoutUrl, o.status, o.terms_days], [201, undefined, "reserved", 30]);
-  assert.ok((await events(o.id)).some((m) => /received/i.test(m)), (await events(o.id)).join(" | "));
+  assert.ok((await events(o.id)).some((m) => m.startsWith("Order-received email")), (await events(o.id)).join(" | "));
   assert.ok((await acceptOnTerms(env(), S, o, { days: 30 })).ok, "staff can still accept it");
 });
 

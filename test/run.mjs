@@ -2952,6 +2952,10 @@ ok((await staff.get('/admin/customers')).status === 403, '…and customers are a
   const o1 = await draft('kim1@example.com'), at = (id) => one(`SELECT status, owed_less_cents less, (SELECT due_at FROM order_balances b WHERE b.order_id = o.id) due FROM orders o WHERE id = '${id}'`);
   await staff.post(`/admin/orders/${o1}/terms/accept`, { days: '30', shipping: '0' });
   ok(at(o1).status === 'reserved', 'terms: staff can’t give terms to a company that has none');
+  sql(`UPDATE orders SET terms_days = 30 WHERE id = '${o1}'`);
+  await admin.post(`/admin/companies/${co}/delete`, {});
+  ok(one(`SELECT COUNT(*) n FROM companies WHERE id = '${co}'`).n === 1, 'terms: a company with an order waiting to be accepted on terms can’t be deleted');
+  sql(`UPDATE orders SET terms_days = NULL WHERE id = '${o1}'`);
   await staff.post(`/admin/companies/${co}/terms`, { days: '30' });
   await admin.post(`/admin/companies/${co}/terms`, { days: '30', limit: '500', pause: '1' });
   await staff.post(`/admin/orders/${o1}/terms/accept`, { days: '60', shipping: '0' });
@@ -2966,6 +2970,7 @@ ok((await staff.get('/admin/customers')).status === 403, '…and customers are a
   ok(at(o1).less === 0 && at(o1).due === due && !one(`SELECT 1 x FROM order_returns WHERE order_id = '${o1}'`) && !page.includes('Take something off'), 'terms: only the owner lowers or delays what is owed');
   await admin.post(`/admin/orders/${o1}/close`, { to: 'cancelled', restock: '1' });
   await admin.post(`/admin/companies/${co}/delete`, {});
+  ok(one(`SELECT COUNT(*) n FROM companies WHERE id = '${co}'`).n === 0, 'terms: once it owes nothing, it can');
 }
 // Hono routes on the decoded path: an escaped letter must not move a request into a looser rule.
 ok((await staff.get('/admin/orders/%65xport.csv')).status === 403, 'an escaped export path is checked as the export it routes to, not as a plain orders page');
