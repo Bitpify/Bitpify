@@ -17,16 +17,17 @@ An order placed in a market with another currency keeps that currency, its rate 
 - **Only converted:** shipping, add-ons, tips, minimum orders, discounts of a fixed amount, gift cards, pay what you want, and products priced in BTC (their percentage applies in satoshis). A company with a [catalog](business.md#catalogs) keeps its catalog's prices, shown in the market's currency.
 - **Sums add up.** Each line is its shown price times the quantity, and each total is the sum of what stands above it. Converting the total alone would often be a cent off.
 - Currencies whose prices have no decimals in daily use (JPY, KRW, HUF, UAH and others) are shown without.
+- Two different prices less than a cent of the store currency apart can read the same, one of them off by a cent. What is billed is not affected.
 
 ## Exchange rates
 
-The European Central Bank's daily reference rates, for about 30 currencies. The Worker asks for them every few hours while a market is active, never while a buyer waits. A failed answer, or an older file, changes nothing. A rate 14 days old is no longer used: the market then shows the store currency, and *Settings → Markets* says so.
+The European Central Bank's daily reference rates, for about 30 currencies. The Worker asks for them every few hours while a market is active, never while a buyer waits. A failed answer, an older file, or a rate that doubled or halved since the last one changes nothing. A rate 14 days old is no longer used: the market then shows the store currency, and *Settings → Markets* says so.
 
-For any other currency, or to fix a rate yourself, enter your own. A market can also use the store currency, to change prices only.
+For any other currency, such as UAH, or to fix a rate yourself, enter your own. A market can also use the store currency, to change prices only.
 
 ## Who gets which market
 
-1. The country picked at the foot of a shop page. It is kept in the cookie `bp_country` for 180 days: a two-letter code, nothing else.
+1. The country picked at the foot of a shop page, or typed at checkout. It is kept in the cookie `bp_country` for 180 days: a two-letter code, nothing else.
 2. Otherwise the country the visitor connects from, as Cloudflare reports it. It is used for that request and not stored.
 3. A country in no market gets the market for *every other country*, if you made one, and otherwise the normal prices.
 

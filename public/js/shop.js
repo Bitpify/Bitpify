@@ -1069,6 +1069,8 @@ function safeUrl(u) {
         DATA.market = j.market; DATA.addons = Object.assign({}, DATA.addons, j.addons);
         Object.assign(DATA.products, unpack(j).products);
         useMoney(DATA.market);
+        // The other pages of the shop follow, as with the country picker at their foot.
+        if (country) fetch('/market', { method: 'POST', credentials: 'same-origin', redirect: 'manual', body: new URLSearchParams({ country: country }) }).catch(function () { /* this page is right either way */ });
         var credit = document.getElementById('credit-label'), tip = document.querySelector('label[for="tip-custom"]');
         if (credit) credit.textContent = tr('Use my store credit ({amount})', { amount: fiatText(Number(credit.dataset.cents)) });
         if (tip) tip.textContent = tr('Tip ({currency})', { currency: MONEY ? MONEY.currency : DATA.currency });

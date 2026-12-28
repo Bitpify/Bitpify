@@ -73,6 +73,12 @@ test("rates: asked again after a few hours, an answer that fails or is older cha
   assert.equal(await usd(), 1.0695, "an older file");
   await refreshFx(db, later + 4 * 3600_000, serve(XML("1.1")));
   assert.equal(await usd(), 1.1);
+  assert.equal(await refreshFx(db, later + 8 * 3600_000, serve(XML("1.2", iso(NOW + 30 * DAY)))), false, "a day that has not come yet");
+  assert.equal(await refreshFx(db, later + 8 * 3600_000, serve(XML("1.2") + " ".repeat(100_000))), false, "a file far too large");
+  await refreshFx(db, later + 8 * 3600_000, serve(XML("110", iso(NOW))));
+  assert.equal(await usd(), 1.1, "a hundred times the last one is a mistake");
+  await refreshFx(db, NOW + 20 * DAY, serve(XML("110", iso(NOW + 20 * DAY))));
+  assert.equal(await usd(), 110, "unless the last one is long gone");
 });
 
 test("a rate that is too old, or is not there, is no rate", async () => {

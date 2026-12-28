@@ -7,7 +7,7 @@ The worst possible bug in this feature is a cached page that shows one visitor's
 ## How it works
 
 - The Worker decides. It looks pages up in the Workers Cache API (`caches.default`) and stores them there itself. No zone cache rule, no `Cache-Control: public` to browsers: every page, cached or not, still tells browsers `no-store`.
-- The middleware runs right after the settings are read and before the theme, the catalog or any page code. A hit skips all of that; a miss renders the page as usual and stores a copy that carries every header the later middleware set (CSP, HSTS and the rest).
+- The middleware runs right after the settings are read and before the theme, the catalog or any page code. A hit skips all of that; a miss renders the page as usual and stores a copy that carries every header the later middleware set (CSP, HSTS and the rest). In a shop with markets it also reads the active markets and their rates first, because they are part of the key.
 - The cache key is `<request origin>/__bitpify-html-cache/<version>/<build>/<path>?<query>`:
   - **version** changes on every change that can show on a public page (below);
   - **build** is the stylesheet fingerprint plus `CORE_VERSION`, so a deploy with new styles never serves a page whose stylesheet URL is gone (an old fingerprint is a 404). A deploy that changes neither can serve a page rendered by the previous code for at most one TTL;

@@ -16,6 +16,10 @@ const REFRESH_MS = 3 * 3600_000;
 /** Older than this, a rate is not used: the market shows the store currency until there is a new one. */
 export const FX_MAX_AGE_DAYS = 14;
 
+/** The real file has about 2 KB. */
+const MAX_FILE = 100_000;
+const TAKE = `excluded.day >= day AND (excluded.per_eur BETWEEN per_eur / 2 AND per_eur * 2 OR excluded.day > date(day, '+${FX_MAX_AGE_DAYS} days'))`;
+
 export type FxRates = { day: string; perEur: Record<string, number> };
 
 /** The bank's XML: `<Cube time='2026-12-24'><Cube currency='USD' rate='1.0695'/>…`. Null when it does not look like that. */
@@ -43,13 +47,17 @@ export async function refreshFx(db: D1Database, now = Date.now(), fetchImpl: typ
   let rates: FxRates | null = null;
   try {
     const res = await fetchImpl(localSource ?? SOURCE, { signal: AbortSignal.timeout(5000), headers: { accept: 'application/xml' } });
-    if (res.ok) rates = parseRates((await res.text()).slice(0, 100_000));
+    const xml = res.ok ? await res.text() : '';
+    if (xml.length <= MAX_FILE) rates = parseRates(xml);
   } catch { /* the old rates stay */ }
-  if (!rates) return false;
-  // Never back in time: an old copy from a cache would undo a newer rate.
+  // A day that has not come yet would never be replaced, nor grow old.
+  if (!rates || Date.parse(rates.day) > now + 2 * DAY) return false;
+  // Never back in time: an old copy from a cache would undo a newer rate. Nor to twice or half of what it was overnight:
+  // then the last one stays, and stops counting when it is too old, unless the owner enters their own.
   await db.batch(Object.entries(rates.perEur).map(([code, rate]) => db.prepare(
     `INSERT INTO fx_rates (currency, per_eur, day, fetched_at) VALUES (?1, ?2, ?3, ?4)
-     ON CONFLICT(currency) DO UPDATE SET per_eur = CASE WHEN excluded.day >= day THEN excluded.per_eur ELSE per_eur END, day = MAX(day, excluded.day), fetched_at = excluded.fetched_at`,
+     ON CONFLICT(currency) DO UPDATE SET fetched_at = excluded.fetched_at,
+       per_eur = CASE WHEN ${TAKE} THEN excluded.per_eur ELSE per_eur END, day = CASE WHEN ${TAKE} THEN excluded.day ELSE day END`,
   ).bind(code, rate, rates.day, now)));
   return true;
 }

@@ -43,7 +43,6 @@ import { MAX_QUERY, queryTerms } from '../core/search';
 import { countryCode } from '../core/countries';
 import { currentMarket, forLines, inMoney, type MarketView, pairsOf, parseSeenMarket, partShown, sameMarket, sumsShown, withMarket } from '../core/market.ts';
 import { choice, choose, EVERYWHERE, viewOf } from '../lib/markets';
-import { chooseCountry } from './market';
 import { CURRENCY, productImageUrl } from '../core/catalog';
 
 const api = new Hono<AppEnv>();
@@ -365,7 +364,6 @@ api.get('/cart-lines', async (c) => {
   const country = c.req.query('country')?.trim() ? countryCode(c.req.query('country')) ?? EVERYWHERE : null, id = Number(c.req.query('market') ?? NaN), all = c.var.markets?.all ?? [];
   const market = !c.var.markets ? null : country ? await viewOf(c.env.DB, choose(c.var.markets, country))
     : c.req.query('market') === '0' ? null : all.some((m) => m.id === id) ? await viewOf(c.env.DB, choice(c.var.markets, all.find((m) => m.id === id)!)) : currentMarket();
-  if (country && c.var.markets) chooseCountry(c, country);
   return withMarket(market, () => cartLinesFor(c, keys));
 });
 async function cartLinesFor(c: Context<AppEnv>, keys: string[]): Promise<Response> {

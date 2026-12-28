@@ -26,7 +26,7 @@ A market does not decide where you ship. Set that under [Shipping](/orders/shipp
 | Tidy prices | Choose a **Rounding**, such as **Ending in .99**. |
 | One exact price for an item | Type it in the table **Prices per item** on the market's page. It stays the same whatever the rate does. |
 | A rate that doesn't move | Enter **Your own exchange rate**. |
-| A currency without a daily rate, such as UAH | Enter **Your own exchange rate**. It is required then. |
+| A currency without a daily rate, such as UAH | Enter **Your own exchange rate**. The market can't be active without it. |
 
 The percentage and the rounding apply to product prices. Shipping, extras, tips and discounts of a fixed amount are only converted.
 
