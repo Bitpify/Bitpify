@@ -40,6 +40,9 @@ import { readShopStock } from '../core/stock';
 import { getBtcRate } from '../lib/btcRate';
 import { shopData } from '../views/shop';
 import { MAX_QUERY, queryTerms } from '../core/search';
+import { countryCode } from '../core/countries';
+import { currentMarket, forLines, inMoney, type MarketView, pairsOf, parseSeenMarket, partShown, sameMarket, sumsShown, withMarket } from '../core/market.ts';
+import { choice, choose, EVERYWHERE, viewOf } from '../lib/markets';
 import { CURRENCY, productImageUrl } from '../core/catalog';
 
 const api = new Hono<AppEnv>();
@@ -104,6 +107,7 @@ api.post('/orders', async (c) => {
     ipLimitPerHour: localDevOrderIpLimit(c.env, c.req.url, c.req.header('host')),
     customer: c.var.customer ? { id: c.var.customer.id, verified: !!c.var.customer.email_verified_at } : null,
     company: c.var.company?.company ?? null,
+    markets: c.var.markets ?? null,
   });
   // The checkout this browser saved (Abandoned checkouts) is now an order.
   const token = c.req.header('x-bp-checkout');
@@ -173,6 +177,16 @@ api.post('/discounts/preview', async (c) => {
   }
   let body: any;
   try { body = await c.req.json(); } catch { return c.json({ error: 'invalid' }, 400); }
+  // The delivery country decides the prices, as at checkout. A page that shows others loads the right ones first.
+  // One typed by hand that is no country gets the prices for everywhere else, there and here.
+  const typed = typeof body?.country === 'string' && !!body.country.trim();
+  const market = c.var.markets ? (typed ? await viewOf(c.env.DB, choose(c.var.markets, countryCode(body.country))) : currentMarket()) : null;
+  const seen = parseSeenMarket(body?.market);
+  if (seen === 'bad') return c.json({ error: 'invalid' }, 400);
+  if (seen !== undefined && !sameMarket(seen, market)) return c.json({ marketChanged: true });
+  return withMarket(market, () => inMoney(market, () => previewCart(c, body, market)));
+});
+async function previewCart(c: Context<AppEnv>, body: any, market: MarketView | null): Promise<Response> {
   type Sent = { slug: string; quantity: number; plan?: number; amount?: number; picks: Picks };
   const sent: Sent[] = Array.isArray(body?.lines) ? body.lines.slice(0, 20).flatMap((l: any) => {
     if (!(typeof l?.slug === 'string' && STOCK_KEY_RE.test(l.slug) && Number.isInteger(l?.qty) && l.qty > 0 && l.qty <= MAX_ORDER_QTY)) return [];
@@ -297,13 +311,19 @@ api.post('/discounts/preview', async (c) => {
   const parts = planTender(balances, deposit !== null && body?.payDeposit === true ? deposit : grandTotalCents);
   const giftCents = parts.find((p) => p.account !== 'credit')?.cents ?? 0;
   const creditCents = parts.find((p) => p.account === 'credit')?.cents ?? 0;
+  const reads = market && forLines(market, r.basket);
+  if (reads) {
+    sumsShown(reads, { lines: r.basket, discountCents: r.discountCents, reliefCents: quoted.reliefCents, tipCents, shippingCents: shippingCents ?? 0, addedCents: quoted.addedCents });
+    if (deposit !== null) partShown(reads, grandTotalCents, deposit);
+    partShown(reads, deposit !== null && body?.payDeposit === true ? deposit : grandTotalCents, giftCents + creditCents);
+  }
   // A company with payment terms: may this order be paid later? Checked again when it is placed.
   const co = c.var.company?.company;
   const terms = co && co.termsDays !== null ? termsOffer(co, await owedBy(c.env.DB, co.id), grandTotalCents, !lineErrors.length && termsItems(products, lines)) : null;
   return c.json({
     shipping, shippingCents, digitalOnly, ...(terms ? { terms } : {}),
     ...(buysGiftCard && (body?.useCredit === true || (typeof body?.giftCard === 'string' && body.giftCard.trim())) ? { balanceError: true } : {}),
-    grandTotalCents,
+    grandTotalCents, ...(reads ? { shown: pairsOf(reads) } : {}),
     ...(giftCents + creditCents > 0 ? { giftCents, creditCents, dueCents: (deposit !== null && body?.payDeposit === true ? deposit : grandTotalCents) - giftCents - creditCents } : {}),
     ...(deposit !== null ? { deposit: { nowCents: deposit, laterCents: grandTotalCents - deposit } } : {}),
     ...(giftError ? { giftError } : {}),
@@ -320,7 +340,7 @@ api.post('/discounts/preview', async (c) => {
     // The single-code form of the same answer.
     code: codes.length === 1 && !codeError ? codes[0] : null, codeError,
   });
-});
+}
 
 /**
  * The cart drawer shows on any page, but a page only knows its own products.
@@ -340,13 +360,20 @@ api.get('/cart-lines', async (c) => {
   const keys = [...new Set((c.req.query('keys') ?? '').split(',').filter((k) => STOCK_KEY_RE.test(k)))].slice(0, 20);
   if (!keys.length) return c.json(shopData([], {}, null));
   if (!(await claimIpSlot(c.env.DB, await ipKey(c, 'cartlines'), CART_LINES_PER_MIN, Date.now(), 60_000))) return c.json({ error: 'rate_limited' }, 429);
+  // The market a page shows: by its id, or by the delivery country just picked at checkout.
+  const country = c.req.query('country')?.trim() ? countryCode(c.req.query('country')) ?? EVERYWHERE : null, id = Number(c.req.query('market') ?? NaN), all = c.var.markets?.all ?? [];
+  const market = !c.var.markets ? null : country ? await viewOf(c.env.DB, choose(c.var.markets, country))
+    : c.req.query('market') === '0' ? null : all.some((m) => m.id === id) ? await viewOf(c.env.DB, choice(c.var.markets, all.find((m) => m.id === id)!)) : currentMarket();
+  return withMarket(market, () => cartLinesFor(c, keys));
+});
+async function cartLinesFor(c: Context<AppEnv>, keys: string[]): Promise<Response> {
   const products = [...(await inAskedLang(c, () => getProducts(c.env.DB, keys))).values()].filter((p) => p.status === 'active');
   const [stock, rate] = await Promise.all([
     readShopStock(c.env.DB, products),
     getBtcRate((p) => { try { c.executionCtx.waitUntil(p); } catch { /* no ctx in tests */ } }),
   ]);
   return c.json(shopData(products, stock.bySlug, rate, stock.backorder));
-});
+}
 
 /**
  * Store search as JSON, for a storefront hosted elsewhere (or a search-as-you-

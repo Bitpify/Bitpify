@@ -72,6 +72,8 @@ export interface Env {
   ORDER_IP_LIMIT_PER_HOUR?: string;
   /** Local end-to-end tests only (wrangler.test.toml): where the BTC rate is read from. Ignored unless the request is local dev. */
   BTC_RATE_URL?: string;
+  /** Local tests only: a mock of the exchange rate source (lib/fx.ts). */
+  FX_RATE_URL?: string;
   PUBLIC_TURNSTILE_SITE_KEY?: string;
   /** '1': serve before PUBLIC_URL, MAIL_FROM and the Turnstile keys are set (lib/setupAfterDeploy.ts). */
   SETUP_AFTER_DEPLOY?: string;
@@ -244,6 +246,11 @@ export type OrderView = SiteOrder & { [K in Exclude<keyof OrderMeta, 'order_id'>
   created_ms: number;
   /** The company it was placed for (lib/companies.ts). */
   company_id: string | null;
+  /** The market it was placed in, and what its buyer read (core/market.ts). Null in the store currency. */
+  market_id?: number | null;
+  buyer_currency?: string | null;
+  buyer_rate?: number | null;
+  buyer_shown?: string | null;
   /** Paid in two (core/deposits.ts): what the first payment is for, and 1 until the rest is paid. Null, 0: paid at once. */
   deposit_cents?: number | null;
   balance_open?: number;
@@ -345,6 +352,9 @@ export type AppVars = {
   themeEditor: boolean;
   /** The storefront language of this request (i18n/index.ts); the default language outside a prefixed page. */
   lang: Lang;
+  /** The shop's active markets, and the one of this visitor (lib/markets.ts). Not set in a shop without any. */
+  markets?: import('./lib/markets').LiveMarkets;
+  market?: import('./lib/markets').Choice | null;
   /** Store policies that have text (storefront footer and checkout). */
   policies: { path: string; title: string }[];
 };
@@ -471,6 +481,7 @@ export interface Settings {
   email_style: string;
   /** 1 shows the "Set up your store" cards on the admin home (lib/setupCards.ts). Off by default; a host turns it on. */
   setup_cards: number;
+  markets_on: number; // 1 while a market is active; written by lib/markets.ts, never typed
   /** What the shop sells, a comma list of physical, digital, subscriptions. Empty = physical. Orders the setup cards. */
   sells: string;
 }

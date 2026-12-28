@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
+import { currentMoney, shownOf } from './market.ts';
 import type { Product } from './catalog';
 import { plainText } from './markdown';
 import { isGtin } from './pricing';
@@ -17,7 +18,8 @@ export const productSeo = (p: Pick<Product, 'name' | 'description' | 'seoTitle' 
   description: p.seoDescription || plainText(p.description.split('\n').find((l) => l.trim()) ?? '', 200) || fallback,
 });
 
-const money = (cents: number) => (cents / 100).toFixed(2);
+/** In the currency the page shows (core/market.ts). */
+const money = (cents: number) => ((currentMoney() ? shownOf(currentMoney()!, cents) : cents) / 100).toFixed(2);
 
 /**
  * schema.org/Product. `stock` is the available quantity of the product's

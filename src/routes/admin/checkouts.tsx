@@ -2,14 +2,14 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
-import { asCustomer } from '../../lib/catalogs';
+import { inMoney } from '../../core/market.ts';
 import { Hono } from 'hono';
 import type { AppEnv } from '../../types';
 import { flash } from '../../lib/auth';
 import { fmtDate, money, now, publicUrl, relTime } from '../../lib/util';
 import { productImageUrl } from '../../core/catalog';
 import { mailConfigured, recoveryEmail, sendMail } from '../../lib/mail';
-import { ABANDONED_AFTER_MS, CHECKOUT_KEEP_DAYS, newRecoveryToken, openCheckoutPii, priceLines, savedLines, type CheckoutRow } from '../../lib/checkouts';
+import { ABANDONED_AFTER_MS, CHECKOUT_KEEP_DAYS, newRecoveryToken, openCheckoutPii, pricedFor, type CheckoutRow } from '../../lib/checkouts';
 import { Banner, EmptyState, PageHeader, Amount } from '../../views/ui';
 import { logAccess, logActivity, render } from './common';
 import { abandonedReminder } from '../../lib/email';
@@ -106,7 +106,7 @@ r.get('/:id', async (c) => {
   const x = await load(c);
   if (!x) return c.notFound();
   const pii = await openCheckoutPii(x);
-  const priced = await asCustomer(c.env.DB, x.customer_id, () => priceLines(c.env.DB, savedLines(x, pii)));
+  const priced = await pricedFor(c.env.DB, x, pii);
   const canEmail = !x.completed_at && !!pii && mailConfigured(c.env);
   return render(c, `Checkout ${shortId(x.id)}`, 'abandoned', (
     <div class="page">
@@ -169,11 +169,11 @@ r.post('/:id/email', async (c) => {
   if (x.completed_at || !pii) { flash(c, 'err', 'This checkout is already an order.'); return c.redirect(back, 303); }
   if (!mailConfigured(c.env)) { flash(c, 'err', 'Set up email first, in Settings → Notifications.'); return c.redirect(back, 303); }
   if (x.recovery_sent_at && now() - x.recovery_sent_at < 10 * 60_000) { flash(c, 'err', 'A recovery email was sent less than 10 minutes ago.'); return c.redirect(back, 303); }
-  const priced = await asCustomer(c.env.DB, x.customer_id, () => priceLines(c.env.DB, savedLines(x, pii)));
+  const priced = await pricedFor(c.env.DB, x, pii);
   const lines = priced.lines.filter((l) => l.available);
   if (!lines.length) { flash(c, 'err', 'None of these items are on sale any more, so there is nothing to bring back.'); return c.redirect(back, 303); }
   const token = await newRecoveryToken(c.env.DB, x.id, now());
-  const sent = await sendMail(c.env, { to: pii.email, ...recoveryEmail(c.var.settings, pii.name, lines, publicUrl(c, `/shop/recover/${token}`)) });
+  const sent = await sendMail(c.env, { to: pii.email, ...inMoney(priced.money, () => recoveryEmail(c.var.settings, pii.name, lines, publicUrl(c, `/shop/recover/${token}`))) });
   if (!sent.ok) { flash(c, 'err', 'The email could not be sent. Try again in a moment.'); return c.redirect(back, 303); }
   await logAccess(c, 'Emailed a cart recovery link', `checkout ${x.id}`);
   await logActivity(c, `Cart recovery email sent: checkout ${x.id}`);

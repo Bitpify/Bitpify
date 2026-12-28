@@ -10,7 +10,7 @@ import {
   removeMember, saveCompanyAddress, setRole, type Membership,
 } from '../lib/companies';
 import { companyInviteEmail, sendMail } from '../lib/mail';
-import { fmtDate, isEmail, money, publicUrl, str } from '../lib/util';
+import { fmtDate, isEmail, money, moneyOn, publicUrl, str } from '../lib/util';
 import { invoiceTotal } from '../lib/orders';
 import { balanceCents } from '../core/deposits';
 import { owedBy } from '../core/terms';
@@ -65,7 +65,7 @@ r.get(HOME, requireCustomer, async (c) => {
                     <td><a class="strong mono" href={`/account/orders/${o.id}`}>{o.id}</a></td>
                     <td>{fmtDate(o.balance_due_at ?? 0, false)}<div><PayBadge o={o} /></div></td>
                     <td>{o.po_number ?? <span class="subtle">—</span>}</td>
-                    <td class="num">{money(balanceCents(o))}</td>
+                    <td class="num">{moneyOn(o, balanceCents(o))}{o.buyer_currency ? <div class="subtle fs-12">{money(balanceCents(o))}</div> : null}</td>
                   </tr>
                 ))}
               </tbody>
@@ -88,7 +88,7 @@ r.get(HOME, requireCustomer, async (c) => {
                     <td>{o.pii_erased_at ? <span class="subtle">—</span> : o.buyer_name}</td>
                     <td><PayBadge o={o} /></td>
                     <td>{o.status === 'paid' || o.status === 'shipped' ? <FulBadge o={o} /> : <span class="subtle">—</span>}</td>
-                    <td class="num">{money(invoiceTotal(o))}</td>
+                    <td class="num">{moneyOn(o, invoiceTotal(o))}</td>
                   </tr>
                 ))}
               </tbody>

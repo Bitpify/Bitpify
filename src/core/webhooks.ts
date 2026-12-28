@@ -63,7 +63,7 @@ export async function signWebhook(secret: string, tSeconds: number, body: string
 /** Delay before attempt number `attempts + 1`, or null when the delivery has used all its attempts. */
 export const retryDelay = (attempts: number): number | null => (attempts >= 1 && attempts <= RETRY_DELAYS_MS.length ? RETRY_DELAYS_MS[attempts - 1] : null);
 
-export type OrderRow = { id: string; status: string; currency: string; total_cents: number; subtotal_cents: number | null; discount_cents: number | null; tip_cents?: number | null; tender_cents?: number | null; vat_relief_cents?: number | null; deposit_cents?: number | null; balance_cents?: number; company_id?: string | null; terms_days?: number | null; owed_less_cents?: number | null; due_at?: number | null; po_number?: string | null; buyer_country: string | null; created_at: string };
+export type OrderRow = { market_id?: number | null; buyer_currency?: string | null; buyer_rate?: number | null; id: string; status: string; currency: string; total_cents: number; subtotal_cents: number | null; discount_cents: number | null; tip_cents?: number | null; tender_cents?: number | null; vat_relief_cents?: number | null; deposit_cents?: number | null; balance_cents?: number; company_id?: string | null; terms_days?: number | null; owed_less_cents?: number | null; due_at?: number | null; po_number?: string | null; buyer_country: string | null; created_at: string };
 /** chosen_*: pay what you want (core/pwyw.ts), what the buyer chose for one item in chosen_unit's minor units. */
 export type LineRow = { slug: string; quantity: number; unit_price_cents: number; chosen_amount?: number | null; chosen_unit?: string | null; backorder_qty?: number; backorder_date?: string | null; components?: { slug: string; quantity: number }[]; addon_cents?: number; addons?: OrderAddons[] };
 
@@ -91,6 +91,7 @@ export function webhookBody(id: string, event: string, tSeconds: number, order: 
         // Only on an order on payment terms (core/terms.ts): it ships before it is paid, so `status` 'paid' does not mean the money is there.
         ...(order.terms_days != null ? { terms_days: order.terms_days, balance_due_cents: order.balance_cents ?? 0, ...(order.due_at ? { due_at: new Date(order.due_at).toISOString() } : {}), ...(order.owed_less_cents ? { taken_off_cents: order.owed_less_cents } : {}) } : {}),
         ...(order.po_number ? { po_number: order.po_number } : {}),
+        ...(order.market_id ? { market_id: order.market_id, ...(order.buyer_currency ? { shown_currency: order.buyer_currency, shown_rate: order.buyer_rate } : {}) } : {}),
         // Only on an order for a company account: its id, never its name.
         ...(order.company_id ? { company_id: order.company_id } : {}),
         country: order.buyer_country ?? null, created_at: order.created_at,

@@ -29,6 +29,7 @@ The rule: the owner edits business settings in the admin; platform and security 
 | A rate's price from a carrier, with an extra percentage or amount and a price for when the carrier gives none (see [carriers.md](carriers.md)) | Settings → Shipping → a zone's rates | In the admin |
 | A rate's delivery: to an address, pickup (area shown before payment; address and instructions shown once paid) or locker / parcel shop | Settings → Shipping → a zone's rates | In the admin |
 | Phone number at checkout per zone (follow the store, optional, not asked; never more than the store) | Settings → Shipping → a zone | In the admin |
+| Markets: countries, the currency buyers see, exchange rate, price change, rounding and prices per item (none by default; see [markets.md](markets.md)) | Settings → Markets (owner) | In the admin |
 | Stock locations: name, country, active, sells online, countries it ships to, order they are used in (none by default: one count per item) | Settings → Locations; counts and moves in Inventory | In the admin |
 | VAT mode and rates | Settings → Taxes | In the admin |
 | Tax classes: reduced or zero rates per country, and the class of a product (none by default; see [Taxes](#taxes)) | Settings → Taxes (owner), and the product's page | In the admin |

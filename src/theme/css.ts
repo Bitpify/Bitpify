@@ -679,6 +679,9 @@ html.t-editor [data-t-section]:hover{outline:2px dashed color-mix(in srgb,#3b82f
 html.t-editor [data-t-section].t-selected{outline:2px solid #3b82f6;outline-offset:-2px}
 html.t-editor [data-t-block].t-selected{outline:2px solid #60a5fa;outline-offset:2px;border-radius:4px}
 /* Language switcher (i18n/routing.ts), added at the end of the page when more than one language is on. */
+.market-switch{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;padding:14px 16px 6px;font-size:13px;color:var(--text-2)}
+.market-switch select,.market-switch button{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:7px 10px;min-height:36px;max-width:100%}
+.market-switch button{cursor:pointer}
 .lang-switch{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 14px;padding:14px 16px 22px;font-size:13px}
 .lang-switch a{color:var(--text-2);text-decoration:none}
 .lang-switch a[href]:hover{color:var(--text);text-decoration:underline}

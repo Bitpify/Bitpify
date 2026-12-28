@@ -11,10 +11,11 @@
  * (M or L); different options must all match. Pure: no database.
  */
 import type { Product } from './catalog';
+import { currentMarket, shownOf } from './market.ts';
 
 export type Filters = {
   available: boolean;
-  /** Minor units of the store currency. */
+  /** Minor units of the currency the visitor sees (core/market.ts). */
   min: number | null;
   max: number | null;
   /** Option name → chosen values, both spelled as the facets spell them. */
@@ -86,7 +87,8 @@ export function applyFilters(products: readonly Product[], stock: Record<string,
   if (!f.available && !isNarrowed(f)) return [...products];
   const wanted = Object.entries(f.options).map(([name, values]) => [fold(name), new Set(values.map(fold))] as const);
   const priced = f.min !== null || f.max !== null;
-  const inRange = (cents: number) => (f.min === null || cents >= f.min) && (f.max === null || cents <= f.max);
+  const market = currentMarket();
+  const inRange = (store: number) => { const cents = market ? shownOf(market, store) : store; return (f.min === null || cents >= f.min) && (f.max === null || cents <= f.max); };
   // Stock that can't be read counts as in stock, as on the product page.
   const inStock = (key: string) => (stock[key] ?? 1) > 0;
   return products.filter((p) => {

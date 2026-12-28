@@ -7,7 +7,7 @@ The worst possible bug in this feature is a cached page that shows one visitor's
 ## How it works
 
 - The Worker decides. It looks pages up in the Workers Cache API (`caches.default`) and stores them there itself. No zone cache rule, no `Cache-Control: public` to browsers: every page, cached or not, still tells browsers `no-store`.
-- The middleware runs right after the settings are read and before the theme, the catalog or any page code. A hit skips all of that; a miss renders the page as usual and stores a copy that carries every header the later middleware set (CSP, HSTS and the rest).
+- The middleware runs right after the settings are read and before the theme, the catalog or any page code. A hit skips all of that; a miss renders the page as usual and stores a copy that carries every header the later middleware set (CSP, HSTS and the rest). In a shop with markets it also reads the active markets and their rates first, because they are part of the key.
 - The cache key is `<request origin>/__bitpify-html-cache/<version>/<build>/<path>?<query>`:
   - **version** changes on every change that can show on a public page (below);
   - **build** is the stylesheet fingerprint plus `CORE_VERSION`, so a deploy with new styles never serves a page whose stylesheet URL is gone (an old fingerprint is a 404). A deploy that changes neither can serve a page rendered by the previous code for at most one TTL;
@@ -37,7 +37,7 @@ Checked before the allowlist, and each has a test:
 - Customer account pages (`/account…`), including signed order links (`/account/order/<id>?t=…`).
 - Cart, checkout, order pages and cart-recovery links (`/shop/cart`, `/shop/checkout`, `/shop/order/…`, `/shop/recover/…`).
 - Downloads (`/download/…`) and review links (`/reviews/write/…`).
-- Any request carrying one of Bitpify's cookies: customer session `bp_sess`, admin session `bp_admin`, flash message `bp_flash`, store password `bp_storepass`, sign-in steps `bp_admin_2fa`, `bp_cust_2fa`, `bp_login_code`, admin device `bp_device`, with or without the `__Host-` / `__Secure-` prefix. The cart and checkout token live in the browser's local storage, not in a cookie. A test fails if any cookie the code sets is not named `bp_…`, or if a new `setCookie` call appears without being added to that test. Cookies the Worker never reads (Cloudflare's own, for example) do not stop caching.
+- Any request carrying one of Bitpify's cookies: customer session `bp_sess`, admin session `bp_admin`, flash message `bp_flash`, store password `bp_storepass`, sign-in steps `bp_admin_2fa`, `bp_cust_2fa`, `bp_login_code`, admin device `bp_device`, picked delivery country `bp_country`, with or without the `__Host-` / `__Secure-` prefix. The cart and checkout token live in the browser's local storage, not in a cookie. A test fails if any cookie the code sets is not named `bp_…`, or if a new `setCookie` call appears without being added to that test. Cookies the Worker never reads (Cloudflare's own, for example) do not stop caching.
 - Any request with an `Authorization` header.
 - The password page, and every page while the store is password protected (the setting is read on every request, so this is immediate).
 - Search (`/search`, `/api/cms/search`).
@@ -48,7 +48,7 @@ Checked before the allowlist, and each has a test:
 - Any response that is not `200`, not `text/html`, sets a cookie, varies on a request header other than `Accept-Encoding`, or says `private`.
 - Any page rendered for a signed-in customer, with a flash message, or in the editor (checked again on the rendered response, behind the request checks).
 
-Bitpify has no language or currency switch per visitor; if one is added, it must become part of the key or a bypass.
+The language, and in a shop with [markets](markets.md) the visitor's market with its rate, are part of the build in the key. Anything else a page may differ by per visitor must become part of the key or a bypass.
 
 ## Changes show at once: the version
 

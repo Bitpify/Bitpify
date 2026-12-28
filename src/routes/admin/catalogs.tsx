@@ -117,8 +117,8 @@ r.post('/new', async (c) => {
 const load = async (c: Context<AppEnv>) => { const id = Number(c.req.param('id')); return Number.isInteger(id) && id > 0 ? getCatalog(c.env.DB, id) : null; };
 
 /** One line per price: the product, or each of its variants. Quantities are asked once per product, on its first line. */
-type Item = { key: string; first: boolean; p: Product; title: string | null; normal: number };
-const itemsIn = (p: Product): Item[] => {
+export type Item = { key: string; first: boolean; p: Product; title: string | null; normal: number };
+export const itemsIn = (p: Product): Item[] => {
   const btc = p.priceUnit === 'btc';
   return p.variants.length
     ? p.variants.map((v, i) => ({ key: v.key, first: i === 0, p, title: v.title, normal: btc ? v.priceSats ?? 0 : v.priceCents }))

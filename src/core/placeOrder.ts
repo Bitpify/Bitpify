@@ -20,6 +20,8 @@ import { loadSettings } from "../lib/settings.ts";
 import { LIMITS } from "./orderLimits.ts";
 import { PHONE_POLICY } from "./store.ts";
 import { loadIndexer, loadSealer } from "./seal.ts";
+import { type Basket, currentMarket, inMoney, parseSeenMarket, sameMarket, type SeenMarket, withMarket } from "./market.ts";
+import { choose, type LiveMarkets, viewOf } from "../lib/markets.ts";
 import { isSameOrigin, json } from "./http.ts";
 import { issueCheckoutInvoice } from "../lib/autoInvoice.ts";
 import { sendReceivedEmail } from "../lib/orderEmails.ts";
@@ -98,6 +100,8 @@ export type ParsedOrder = {
   deposit: number | null;
   /** Pay later: the days the page showed (core/terms.ts); null: pay now. Only for a company with such terms. */
   payLater: number | null;
+  /** The market the page showed its prices in (core/market.ts); null: none, or it did not say. */
+  market: SeenMarket;
   /** The company's own reference for the order. */
   poNumber: string | null;
   buyerName: string;
@@ -158,6 +162,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
       tip: null,
       deposit: null,
       payLater: null,
+      market: null,
       poNumber: null,
       useCredit: false,
       giftCode: null,
@@ -236,6 +241,8 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
   if (record.payLater != null && (!Number.isSafeInteger(record.payLater) || (record.payLater as number) < 1)) return invalid("payLater");
   const poNumber = cleanPo(record.poNumber);
   if (poNumber === "bad") return invalid("poNumber");
+  const market = parseSeenMarket(record.market);
+  if (market === "bad") return invalid("market");
 
   const tip = parseTipChoice(record.tip);
   if (tip === "invalid") return invalid("tip");
@@ -275,6 +282,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
     tip,
     deposit: (record.deposit as number | null | undefined) ?? null,
     payLater: (record.payLater as number | null | undefined) ?? null,
+    market: market ?? null,
     poNumber,
     business,
   };
@@ -331,7 +339,7 @@ export async function pickDiscounts(
   customerId: string | null = null,
   /** Nobody to count a once-per-customer discount against (a counter sale without an email): those are left out. */
   anonymous = false,
-): Promise<{ applied: Applied[]; waiting: string[]; codeErrors: CodeError[]; subtotalCents: number; discountCents: number; goodsCents: number; lineExtras: Record<string, number>; breaks: Break[]; breakCents: number; lineBreaks: Record<string, number>; freeShipping: boolean; lineCents: number[]; lineSlugs: string[] }> {
+): Promise<{ applied: Applied[]; waiting: string[]; codeErrors: CodeError[]; subtotalCents: number; discountCents: number; goodsCents: number; lineExtras: Record<string, number>; breaks: Break[]; breakCents: number; lineBreaks: Record<string, number>; freeShipping: boolean; lineCents: number[]; lineSlugs: string[]; basket: Basket['lines'] }> {
   const bySlug = new Map(products.map((p) => [p.slug, p]));
   const priced = lines.flatMap((l) => {
     const price = unitPriceOf(bySlug.get(splitKey(l.slug).slug), l);
@@ -339,17 +347,17 @@ export async function pickDiscounts(
   });
   const goodsCents = priced.reduce((n, l) => n + l.unitPriceCents * l.quantity, 0);
   // Add-ons (core/addons.ts) count towards what the order is worth, and are never discounted.
-  const lineExtras: Record<string, number> = {};
+  const lineExtras: Record<string, number> = {}, extrasOf: Record<string, { unitCents: number; units: number }[]> = {};
   for (const l of lines) {
     const p = bySlug.get(splitKey(l.slug).slug);
     const r = p && l.addons?.length && priced.some((x) => x.slug === l.slug) ? resolveLine(p, l.quantity, l.addons) : null;
-    if (r?.ok && r.cents) lineExtras[l.slug] = r.cents;
+    if (r?.ok && r.cents) { lineExtras[l.slug] = r.cents; extrasOf[l.slug] = r.addons; }
   }
   const subtotalCents = goodsCents + Object.values(lineExtras).reduce((a, b) => a + b, 0);
   // A gift card is money, not goods: no VAT when it is sold (it is due when the card is spent), and no discount.
   const isGift = (slug: string) => !!bySlug.get(splitKey(slug).slug)?.giftCard;
   const lineCents = priced.map((l) => (isGift(l.slug) ? 0 : l.unitPriceCents * l.quantity));
-  const lineSlugs = priced.map((l) => l.slug);
+  const lineSlugs = priced.map((l) => l.slug), basket = priced.map((l) => ({ unitCents: l.unitPriceCents, quantity: l.quantity, extras: extrasOf[l.slug] }));
   const [all, rules] = await Promise.all([loadLiveDiscounts(db), loadPriceRules(db)]);
   // A company's catalog has its own prices: codes and automatic discounts only on top where it says so.
   const catalog = currentCatalog(), ownPrices = !!catalog && !catalog.allowDiscounts;
@@ -357,7 +365,7 @@ export async function pickDiscounts(
   const live = ownPrices ? [] : anonymous ? all.filter((d) => !d.oncePerCustomer) : all;
   if (!live.length && !rules.length) {
     const codeErrors = codes.map((code) => ({ code, message: refused }));
-    return { applied: [], waiting: [], codeErrors, subtotalCents, goodsCents, lineExtras, discountCents: 0, breaks: [], breakCents: 0, lineBreaks: {}, freeShipping: false, lineCents, lineSlugs };
+    return { applied: [], waiting: [], codeErrors, subtotalCents, goodsCents, lineExtras, discountCents: 0, breaks: [], breakCents: 0, lineBreaks: {}, freeShipping: false, lineCents, lineSlugs, basket };
   }
   // A price the buyer named is not lowered again: those lines neither count towards a discount nor receive one.
   // Free shipping still applies to the order.
@@ -374,7 +382,7 @@ export async function pickDiscounts(
   const forDiscounts = cart.map((l) => soldAt.get(l.key) ?? l).filter((l) => !breaks.noDiscount.has(l.key));
   const r = chooseDiscounts(live, codes, forDiscounts, Date.now(), usage, shippingCentsFor(subtotalCents - breaks.breakCents));
   const discountCents = Math.min(goodsCents - breaks.breakCents, r.applied.reduce((n, a) => n + a.amountCents, 0));
-  return { applied: r.applied, waiting: r.waiting, codeErrors: ownPrices ? r.errors.map((e) => ({ ...e, message: refused })) : r.errors, subtotalCents, goodsCents, lineExtras, discountCents, breaks: breaks.breaks, breakCents: breaks.breakCents, lineBreaks: breaks.lineBreaks, freeShipping: r.applied.some((a) => a.freeShipping), lineCents, lineSlugs };
+  return { applied: r.applied, waiting: r.waiting, codeErrors: ownPrices ? r.errors.map((e) => ({ ...e, message: refused })) : r.errors, subtotalCents, goodsCents, lineExtras, discountCents, breaks: breaks.breaks, breakCents: breaks.breakCents, lineBreaks: breaks.lineBreaks, freeShipping: r.applied.some((a) => a.freeShipping), lineCents, lineSlugs, basket };
 }
 
 /**
@@ -425,7 +433,7 @@ export async function claimIpSlot(db: NonNullable<OrderEnv["DB"]>, key: string, 
   return res.meta.last_row_id;
 }
 
-export async function placeOrder(input: {
+export type PlaceOrderInput = {
   request: Request;
   env: OrderEnv;
   ctx?: WaitUntil;
@@ -443,9 +451,13 @@ export async function placeOrder(input: {
   customer?: { id: string; verified: boolean } | null;
   /** The company that customer buys for (lib/companies.ts). Its own name and VAT number go on the order, not what the page sent. */
   company?: { id: string; name: string; vatId: string } & Partial<CompanyTerms> | null;
+  /** The shop's active markets (lib/markets.ts); null or left out: it has none. */
+  markets?: LiveMarkets | null;
   /** Overrides the pickup code generator (tests: forcing a collision). */
   newPickupCode?: () => string;
-}): Promise<Response> {
+};
+
+export async function placeOrder(input: PlaceOrderInput): Promise<Response> {
   if (input.request.method !== "POST") return json(405, { error: "method_not_allowed" });
   if (!isSameOrigin(input.request)) return json(403, { error: "bad_origin" });
 
@@ -485,6 +497,15 @@ export async function placeOrder(input: {
   const db = getDb({ runtime: { env: { DB: input.env.DB } } });
   if (!db) return json(503, { error: "not_configured" });
 
+  // The delivery country decides the market, whatever the page showed: nobody picks a cheaper one. A page that showed
+  // other prices, or another day's rate, is told, and the buyer sees the new total before anything is ordered.
+  const market = input.markets ? await viewOf(db, choose(input.markets, countryCode(parsed.buyerCountry))) : null;
+  if (!sameMarket(parsed.market, market)) return json(409, { error: "market_changed" });
+  return withMarket(market, () => takeOrder(input, parsed, db));
+}
+
+async function takeOrder(input: PlaceOrderInput, parsed: ParsedOrder, db: import("@cloudflare/workers-types").D1Database): Promise<Response> {
+  const market = currentMarket();
   // Prices and availability come from the products table, never the client.
   const products = await getProducts(db, parsed.lines.map((l) => l.slug));
   const unknown = parsed.lines.find((l) => {
@@ -577,11 +598,12 @@ export async function placeOrder(input: {
 
   // Discounts: computed here from the products table, never sent by the browser.
   const emailIdx = await sealKeys.indexer(parsed.buyerEmail);
-  const picked = await pickDiscounts(db, [...products.values()], parsed.lines, parsed.discountCodes, emailIdx, (goodsCents) =>
+  // What it says about a code names amounts in the currency the buyer reads.
+  const picked = await inMoney(market, () => pickDiscounts(db, [...products.values()], parsed.lines, parsed.discountCodes, emailIdx, (goodsCents) =>
     digitalOnly ? 0 : freeShippingValue(zones, parsed.buyerCountry, goodsCents - planCents, weightG, parsed.shippingRate, planLines.length > 0),
-    input.customer?.verified ? input.customer.id : null);
+    input.customer?.verified ? input.customer.id : null));
   const short = belowMinimum(picked.goodsCents);
-  if (short) return json(400, { error: "invalid", field: "lines.total", minOrderCents: short, message: `The smallest order is ${formatMoney(short)}.` });
+  if (short) return json(400, { error: "invalid", field: "lines.total", minOrderCents: short, message: `The smallest order is ${inMoney(market, () => formatMoney(short))}.` });
   const refused = picked.codeErrors[0];
   if (refused) return json(400, { error: "invalid", field: "discountCode", code: refused.code, message: refused.message });
   // Price breaks, then codes and automatic discounts, then the subscription saving; never below zero.
@@ -714,6 +736,7 @@ export async function placeOrder(input: {
     ackReadPayPage: true,
     ackOptional: parsed.ackOptional,
     lang: parsed.lang,
+    market,
     status: "reserved",
     seal: sealKeys,
     // Enforced again inside the reservation batch: the count above can be

@@ -91,6 +91,8 @@ export function required(path: string): null | Permission[] | 'owner' {
   if (p === '/settings/taxes/report.csv') return ['settings', 'orders', 'export'];
   if (p === '/settings/taxes/report') return ['settings', 'orders'];
   if (p === '/settings/taxes/business' || under('/settings/taxes/classes')) return 'owner';
+  // A market changes what every buyer of a country pays.
+  if (under('/settings/markets')) return 'owner';
 
   // Money, and data that can't be brought back: the owner only, whatever the area permission says.
   // Marking paid without a BTCPay payment lets goods leave for nothing; erasing and deleting are final.

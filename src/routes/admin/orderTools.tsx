@@ -35,7 +35,7 @@ import { tenderOfOrder } from '../../core/ledger';
 import { owedCents, pendingChange } from '../../lib/orderEdits';
 import { addEvent, closeOrder, getLines, getOrder, invoiceTotal, ORDER_SELECT, orderValue } from '../../lib/orders';
 import { openOrders } from '../../lib/pii';
-import { chosenAmountText, fmtDate, money, parseMoney, str } from '../../lib/util';
+import { chosenAmountText, fmtDate, money, moneyOn, parseMoney, str } from '../../lib/util';
 import { AddressBlock, Banner, Icon, PageHeader, orderAddress } from '../../views/ui';
 import { logAccess, render, who } from './common';
 import { orderDiscounts } from '../../core/discounts';
@@ -488,6 +488,7 @@ const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller, stockAt,
           {used ? <tr class="grand"><td>{paid ? 'Paid in bitcoin' : 'To pay in bitcoin'}{split ? ' (deposit)' : ''}</td><td class="num">{money(inBitcoin)}</td></tr> : null}
         </tbody></table>
       ) : <p><b>{pieces}</b> item{pieces === 1 ? '' : 's'} in this parcel.</p>}
+      {doc === 'invoice' && o.buyer_currency ? <p>Shown to the buyer as {moneyOn(o, orderValue(o))} (1 {o.currency} = {o.buyer_rate} {o.buyer_currency}).</p> : null}
       {o.vat_reverse ? <p><b>{reverseNote(o)}</b></p> : null}
       {doc === 'slip' && o.buyer_note ? <><h2>Buyer note</h2><div class="note">{o.buyer_note}</div></> : null}
       <div class="foot">{doc === 'invoice' && onTerms(o)

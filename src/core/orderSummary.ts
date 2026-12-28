@@ -3,6 +3,7 @@
 
 import { linesIn } from './lineText.ts';
 import { contentLang, contentShowsMachine } from '../i18n/index.ts';
+import { moneyJson, type MoneyJson, moneyOfOrder } from './market.ts';
 import { orderAddons, type OrderAddons } from './addons.ts';
 import { keySlugSql } from "./catalog.ts";
 import type { D1Database } from "@cloudflare/workers-types";
@@ -26,6 +27,8 @@ export type OrderSummary = {
   status: string;
   createdAt: string;
   currency: string;
+  /** How the buyer read it, when that is another currency (core/market.ts): amounts stay in minor units of `currency`. */
+  market?: MoneyJson;
   /** After discounts, with the tip. */
   totalCents: number;
   discountCents: number;
@@ -69,6 +72,9 @@ type SummaryRow = {
   vat_reverse?: number;
   vat_relief_cents?: number;
   vat_bands?: string | null;
+  buyer_currency?: string | null;
+  buyer_rate?: number | null;
+  buyer_shown?: string | null;
   receipt_sha256: string | null;
   receipt_expires_at: string | null;
 };
@@ -116,7 +122,7 @@ export async function readOrderSummary(db: D1Database | null, id: string, token:
   try {
     row = await db
       .prepare(
-        `SELECT id, status, created_at, currency, total_cents, discount_cents, discount_title, discount_lines, tip_cents, tender_cents, deposit_cents, balance_open, vat_rate_bps, vat_cents, vat_mode, vat_reverse, vat_relief_cents, vat_bands, receipt_sha256, receipt_expires_at
+        `SELECT id, status, created_at, currency, total_cents, discount_cents, discount_title, discount_lines, tip_cents, tender_cents, deposit_cents, balance_open, vat_rate_bps, vat_cents, vat_mode, vat_reverse, vat_relief_cents, vat_bands, buyer_currency, buyer_rate, buyer_shown, receipt_sha256, receipt_expires_at
          FROM orders WHERE id = ?1`,
       )
       .bind(id)
@@ -140,11 +146,13 @@ export async function readOrderSummary(db: D1Database | null, id: string, token:
 
   const named = await linesIn(db, lineRows.map((l) => ({ ...l, name: l.name ?? l.slug, addons: addons.filter((a) => a.line_slug === l.slug) })), contentLang(), !contentShowsMachine());
 
+  const money = moneyOfOrder(row);
   const summary: OrderSummary = {
     orderId: row.id,
     status: row.status,
     createdAt: row.created_at,
     currency: row.currency,
+    ...(money ? { market: moneyJson(money) } : {}),
     totalCents: row.total_cents,
     discountCents: row.discount_cents ?? 0,
     discountTitle: row.discount_title ?? null,

@@ -32,7 +32,8 @@ import { addEvent, getLines, getOrder, orderLink } from './orders';
 import { owedCents } from './orderEdits';
 import { orderSealKeys } from './pii';
 import { exchangedCents, giftContext, listRefunds, refundedCents } from './refunds';
-import { money } from './util';
+import { currentMarket } from '../core/market.ts';
+import { money, moneyOn } from './util';
 import { emitWebhook } from './webhooks';
 
 export type ItemQty = { slug: string; quantity: number };
@@ -231,6 +232,8 @@ export async function createExchange(env: Env, s: Settings, o: OrderView, input:
     buyerPostalCode: o.buyer_postal_code,
     buyerPhone: o.buyer_phone,
     lang: o.lang,
+    // The replacement reads in the currency of the order it replaces (set for the request, routes/admin/index.tsx).
+    market: currentMarket(),
     seal: orderSealKeys(),
     extraDiscounts: [{ title: t('Exchange credit', undefined, orderLang(s, o)), amountCents: quote.discountCents }],
     // Replacements ship free of charge, the same way as the order they replace.
@@ -288,7 +291,7 @@ export async function createExchange(env: Env, s: Settings, o: OrderView, input:
   let emailed = false;
   if (free) {
     await emitWebhook(env, 'order.paid', id, { ctx });
-    const r = await sendMail(env, { to: fresh.buyer_email, ...exchangeEmail(s, fresh, await getLines(db, id), o.id, quote.refundCents ? money(quote.refundCents) : '', await orderLink(env, id)) });
+    const r = await sendMail(env, { to: fresh.buyer_email, ...exchangeEmail(s, fresh, await getLines(db, id), o.id, quote.refundCents ? moneyOn(o, quote.refundCents) : '', await orderLink(env, id)) });
     await addEvent(db, id, 'email', r.ok ? 'Exchange confirmation emailed to the buyer' : `Exchange email failed: ${r.error}`);
     emailed = r.ok;
   } else if (btcpayReady(env)) {

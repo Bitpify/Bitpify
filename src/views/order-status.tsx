@@ -9,7 +9,7 @@ import type { OrderLine, OrderView, Settings } from '../types';
 import { awaitingApproval, bitcoinDue, invoiceTotal, orderValue } from '../lib/orders';
 import { reverseNote, vatRows } from '../lib/taxView';
 import { paymentPolicy, productImageUrl } from '../lib/site';
-import { chosenAmountText, fmtDate, money, relTime } from '../lib/util';
+import { billedAs, chosenAmountText, fmtDate, money, relTime } from '../lib/util';
 import { carrierName, carrierOf, trackingLink } from '../lib/carrierChoice';
 import type { ShipmentRow } from '../core/shipments';
 import { AddressBlock, FulBadge, Icon, orderAddress, PayBadge } from './ui';
@@ -282,6 +282,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
             {later && o.owed_less_cents ? <><span class="muted">{t('Taken off')}</span><span>−{money(o.owed_less_cents)}</span><span class="muted">{t('To pay')}</span><span>{money(balanceCents(o))}</span></> : null}
             {o.tender_cents ? <><span class="muted">{t('Balance applied')}</span><span>−{money(o.tender_cents)}</span><span class="muted">{t('To pay in Bitcoin')}</span><span>{money(bitcoinDue(o))}</span></> : null}
           </div>
+          {billedAs(o, orderValue(o)) ? <p class="muted mb-0" data-billed>{billedAs(o, orderValue(o))}</p> : null}
           {o.vat_reverse ? <p class="muted mb-0" data-reverse>{reverseNote(o)}{s.tax_vat_number ? <> {t('Seller’s VAT number: {number}', { number: s.tax_vat_number })}</> : null}</p> : null}
         </div>
         <div class="card">

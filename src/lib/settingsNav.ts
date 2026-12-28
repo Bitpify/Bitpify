@@ -12,6 +12,7 @@ export const SETTINGS_SECTIONS: readonly (readonly [string, string, string])[] =
   ['checkout-text', 'Checkout', 'Optional checkbox and the "Why shop with us" points'],
   ['limits', 'Order limits', 'How much one buyer can hold before paying'],
   ['shipping', 'Shipping and delivery', 'Shipping zones, rates and carriers'],
+  ['markets', 'Markets', 'Prices, and the currency they show in, by country'],
   ['locations', 'Locations', 'Where you keep stock, which places sell online and where they ship'],
   ['taxes', 'Taxes and duties', 'VAT rates by country, tax classes, business buyers and the tax report'],
   ['pos', 'Point of sale', 'Sell at a counter, paid in Bitcoin'],

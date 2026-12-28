@@ -9,6 +9,7 @@ import { planLabel, type Plan } from '../core/subscriptions';
 import type { Context } from 'hono';
 import type { AppEnv } from '../types';
 import { CURRENCY, getProduct, getProducts, loadProducts, productImageUrl, seedCatalog, splitKey, type Product } from '../core/catalog';
+import { currentMoney } from '../core/market.ts';
 import { paginate } from '../core/paging';
 import { applyFilters, facetsOf, filterParams, isNarrowed, parseFilters, type Filters } from '../core/filters';
 import { breadcrumbLd, organizationLd, productLd, productSeo, websiteLd } from '../core/seo';
@@ -377,7 +378,7 @@ async function productPage(c: Context<AppEnv>, attempt?: ReviewAttempt, status =
     description: seo.description, image, ogType: 'product',
     jsonLd: [
       // Ratings and reviews only from approved reviews, and only while reviews are on.
-      { ...productLd(p, { url, image, currency: CURRENCY, inStock, backorder: onBackorder, description: seo.description }), ...(reviews ? reviewsLd(reviews.rating, reviews.page === 1 ? reviews.list : (await approvedReviews(db, p.slug, 1)).list) : {}) },
+      { ...productLd(p, { url, image, currency: currentMoney()?.currency ?? CURRENCY, inStock, backorder: onBackorder, description: seo.description }), ...(reviews ? reviewsLd(reviews.rating, reviews.page === 1 ? reviews.list : (await approvedReviews(db, p.slug, 1)).list) : {}) },
       breadcrumbLd([{ name: t('Home'), url: SHOP_URL }, { name: t('Shop'), url: `${SHOP_URL}/shop` }, { name: p.name, url }]),
     ],
     active: 'shop', sections: true, status,

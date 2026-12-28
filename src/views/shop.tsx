@@ -16,6 +16,7 @@ import { saleOf } from '../core/pricing';
 import type { Product, Variant } from '../core/catalog';
 import type { Collection, CollectionSort } from '../core/collections';
 import { pageWindow } from '../core/paging';
+import { currentMarket, currentMoney, marketJson, type MarketJson, shownOf } from '../core/market.ts';
 import { formatMoney, CURRENCY, productImageUrl } from '../core/catalog';
 import { isNarrowed, priceValue, type Facets, type Filters } from '../core/filters';
 import { LIMITS } from '../core/orderLimits';
@@ -45,6 +46,9 @@ import { formatShipDate } from '../core/backorders';
 
 export { COMPACT_ABOVE };
 
+/** The currency a visitor reads and types amounts in. */
+const shownCurrency = () => currentMoney()?.currency ?? CURRENCY;
+
 export type ShopData = {
   currency: string;
   maxPerPiece: number;
@@ -56,13 +60,17 @@ export type ShopData = {
   products: Record<string, { /** How many a buyer can order (core/quantityRules.ts); left out: 1 up to maxPerPiece. */ rule?: QuantityRule; name: string; variant: string | null; options: string[] | null; product: string; priceCents: number; wasCents?: number; /** Exact price in sats when the product is priced in BTC. */ priceSats?: number; wasSats?: number; image: string; stock: number | null; /** Ship date when the item can be backordered (core/backorders.ts). */ backorder?: string; preorder?: string; /** Percent of a pre-order paid at checkout (core/deposits.ts). */ deposit?: number; /** Pay what you want (core/pwyw.ts): the bounds and suggestion, in the product's price unit. The server checks them again. */ pwyw?: PwywTerms }>;
   /** What can be added to a product (core/addons.ts), by its slug. */
   addons?: Record<string, PublicAddon[]>;
+  /** The visitor's market (core/market.ts): how store cents read in its currency. */
+  market?: MarketJson;
 };
 
 export function shopData(products: readonly Product[], stock: Record<string, number | null>, rate: BtcRate | null, backorder: Record<string, string> = {}): ShopData {
   const bo = (key: string) => (backorder[key] ? { backorder: backorder[key] } : {});
   const ruled = (p: Product) => (hasQuantityRule(p) ? { rule: quantityRule(p) } : {});
+  const market = currentMarket();
   return {
     currency: CURRENCY,
+    ...(market ? { market: marketJson(market) } : {}),
     maxPerPiece: LIMITS.maxPerPiece,
     rate: rate && !isRateExpired(rate) ? rate : null,
     invoiceHours: paymentPolicy.invoiceExpiryHours,
@@ -206,8 +214,8 @@ const FilterMenus: FC<{ facets: Facets; filters: Filters }> = ({ facets, filters
         <details class="facet" name="facet">
           <summary>{t('Price')}{priced ? ' (1)' : ''}</summary>
           <div class="facet-panel">
-            <label>{t('Minimum price')} ({CURRENCY})<input type="number" name="min" min="0" step="0.01" inputmode="decimal" value={priceValue(filters.min)} /></label>
-            <label>{t('Maximum price')} ({CURRENCY})<input type="number" name="max" min="0" step="0.01" inputmode="decimal" value={priceValue(filters.max)} /></label>
+            <label>{t('Minimum price')} ({shownCurrency()})<input type="number" name="min" min="0" step="0.01" inputmode="decimal" value={priceValue(filters.min)} /></label>
+            <label>{t('Maximum price')} ({shownCurrency()})<input type="number" name="max" min="0" step="0.01" inputmode="decimal" value={priceValue(filters.max)} /></label>
             <button class="btn" type="submit">{t('Apply')}</button>
           </div>
         </details>
@@ -237,7 +245,7 @@ export const ShopIndexPage: FC<{
       {image ? <img class="collection-image" src={productImageUrl(image)} alt="" /> : null}
       <div>
         <h1>{title}</h1>
-        {description ? paragraphs(description).map((t) => <p class="muted">{t}</p>) : <p class="muted">{t('Prices in {currency}, paid in bitcoin.', { currency: CURRENCY })}{rate ? ' ' + t('BTC amounts are estimates until your invoice.') : ''}</p>}
+        {description ? paragraphs(description).map((t) => <p class="muted">{t}</p>) : <p class="muted">{t('Prices in {currency}, paid in bitcoin.', { currency: shownCurrency() })}{rate ? ' ' + t('BTC amounts are estimates until your invoice.') : ''}</p>}
       </div>
     </div>
     ) : <h1 class="sr-only">{title}</h1>}
@@ -283,7 +291,7 @@ export const CollectionsPage: FC<{ items: { c: Collection; count: number; image:
 // ── Product ─────────────────────────────────────────────────────────────
 
 /** An amount in a price unit's minor units, as typed in the field: "12.50" or "0.0005". */
-const amountInput = (t: Pick<PwywTerms, 'unit'>, n: number) => (t.unit === 'btc' ? satsToInput(n) : centsToInput(n));
+const amountInput = (t: Pick<PwywTerms, 'unit'>, n: number) => (t.unit === 'btc' ? satsToInput(n) : centsToInput(currentMoney() ? shownOf(currentMoney()!, n) : n));
 const amountText = (t: Pick<PwywTerms, 'unit'>, n: number) => (t.unit === 'btc' ? formatBtc(n) : formatMoney(n));
 
 /**
@@ -292,7 +300,7 @@ const amountText = (t: Pick<PwywTerms, 'unit'>, n: number) => (t.unit === 'btc' 
  */
 const PwywField: FC<{ t: PwywTerms }> = ({ t: w }) => (
   <div class="field pwyw-field" data-pwyw data-pwyw-unit={w.unit} data-pwyw-min={String(w.min)} data-pwyw-max={String(w.max)}>
-    <label for="pwyw-amount">{t('Name your price ({unit})', { unit: w.unit === 'btc' ? 'BTC' : CURRENCY })}</label>
+    <label for="pwyw-amount">{t('Name your price ({unit})', { unit: w.unit === 'btc' ? 'BTC' : shownCurrency() })}</label>
     <input id="pwyw-amount" type="text" inputmode="decimal" autocomplete="off" value={amountInput(w, w.suggested ?? w.min)} aria-describedby="pwyw-hint pwyw-error" />
     <p class="hint" id="pwyw-hint">{w.max < PWYW_HARD_MAX[w.unit] ? t('Pay what you want: at least {min}, up to {max} for each item.', { min: amountText(w, w.min), max: amountText(w, w.max) }) : t('Pay what you want: at least {min} for each item.', { min: amountText(w, w.min) })}{w.suggested !== null ? ' ' + t('Suggested: {amount}.', { amount: amountText(w, w.suggested) }) : ''}</p>
     <p class="field-error" id="pwyw-error" role="alert" hidden></p>
@@ -631,7 +639,7 @@ const TipBox: FC<{ t: TipSettings }> = ({ t: tips }) => (
     </div>
     {tips.custom ? (
       <div class="field" id="tip-custom-field" hidden>
-        <label for="tip-custom">{t('Tip ({currency})', { currency: CURRENCY })}</label>
+        <label for="tip-custom">{t('Tip ({currency})', { currency: shownCurrency() })}</label>
         <input id="tip-custom" type="text" inputmode="decimal" autocomplete="off" placeholder="2.00" aria-describedby="tip-error" />
       </div>
     ) : null}
@@ -679,7 +687,7 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
               <p class="discount-tag" id="gift-tag" hidden><span id="gift-tag-code"></span><button type="button" class="link-btn" id="gift-remove" aria-label={t('Remove the gift card')}>{t('Remove')}</button></p>
             </div>
           ) : null}
-          {credit > 0 ? <label class="check" id="credit-box"><input type="checkbox" id="use-credit" /> {t('Use my store credit ({amount})', { amount: money(credit) })}</label> : null}
+          {credit > 0 ? <label class="check" id="credit-box"><input type="checkbox" id="use-credit" /> <span id="credit-label" data-cents={String(credit)}>{t('Use my store credit ({amount})', { amount: money(credit) })}</span></label> : null}
           <div class="sub-lines" id="discount-lines" hidden>
             <div class="spread"><span class="muted">{t('Subtotal')}</span><span id="subtotal-fiat"></span></div>
             <div id="discount-row"></div>
@@ -698,6 +706,8 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
             <div>
               <JsPrice id="cart-total" size="total" />
               <p class="price-note" id="estimate-note" hidden>{estimateNote()}</p>
+              <p class="price-note" id="billed-note" hidden></p>
+              <p class="price-note" id="market-note" role="status" hidden></p>
             </div>
           </div>
           <p class="hint" id="shipping-note">{t('Shipping is quoted with the invoice.')}</p>
