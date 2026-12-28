@@ -27,6 +27,8 @@ For any other currency, such as UAH, or to fix a rate yourself, enter your own. 
 
 ## Who gets which market
 
+On a market's [own address](#an-address-of-its-own), everyone gets that market. Elsewhere:
+
 1. The country picked at the foot of a shop page, or typed at checkout. It is kept in the cookie `bp_country` for 180 days: a two-letter code, nothing else.
 2. Otherwise the country the visitor connects from, as Cloudflare reports it. It is used for that request and not stored.
 3. A country in no market gets the market for *every other country*, if you made one, and otherwise the normal prices.
@@ -39,8 +41,37 @@ For any other currency, such as UAH, or to fix a rate yourself, enter your own. 
 - **Saved carts:** a reminder email shows the prices and the currency of the country that was typed.
 - **Changes and exchanges:** an item added to an order costs what its market charges, at the order's own rate.
 - **Orders you create yourself, and the counter,** use the normal prices.
-- **The product feed, the agent catalog and marketing emails** use the normal prices.
+- **The agent catalog and marketing emails** use the normal prices.
+- **The product feed** has one address per market, see [below](#a-product-feed-per-market).
 - **Page caching:** the market and its rate are part of the key of a cached page. A visitor who picked a country is not served from the cache.
+
+## An address of its own
+
+A market of specific countries can have a host name of its own, such as `shop.example.fr` or `fr.example.com`, and a language to open in. Migration `0090`.
+
+1. **Add the host name to the shop's Worker** in Cloudflare (*Workers → your Worker → Settings → Domains & Routes → Add → Custom domain*). Without this it leads nowhere.
+2. **Add it to the Turnstile widget**, under *Hostname management*. Otherwise the bot check refuses orders placed there.
+3. **Enter it** on the market's page.
+
+What it does:
+
+- **Everyone there sees that market,** in its language, wherever they connect from. That language has no prefix there; the others do (`shop.example.fr/en/shop`).
+- **The country picker** leads from one address to the other: to the same page, in the same language, with the cart. At checkout nobody is sent elsewhere: the page switches to the prices of the delivery country, as on the shop's own address.
+- **Search engines:** each address names itself as canonical and has its own `sitemap.xml`. Every page lists all its versions with `hreflang`, per language and country, plus `x-default` for the shop's own address.
+- **The admin, the Admin API and the agent catalog answer `404` there.** Cloudflare Access and passkeys are set up for the shop's own address only.
+- **Accounts:** a sign-in is per address. A customer can sign in with the same password on each.
+- **Emails, order pages and the way back from the payment page** use the shop's own address.
+- Taking the address off the market makes the host show the shop as usual, with canonical links to the shop's own address. Remove the host from the Worker in Cloudflare too when you no longer use it. `/admin` opens on no host without a valid Cloudflare Access token, because the Worker checks it itself (unless you set `ADMIN_WITHOUT_ACCESS=1`: then the shop's own sign-in guards it).
+
+The market for *every other country* can't have one: its visitors use the shop's own address.
+
+**Without addresses of their own,** all markets share the shop's pages. Search engines mostly read them from the United States, so a market for it also decides the prices they see there.
+
+## A product feed per market
+
+While the [product feed](product-feed.md) is on, `/product-feed.xml?market=<id>` has the prices, currency and language of that market. The market's page shows the address. On a market's own address it is simply `/product-feed.xml`. An id without an active market is a `404`.
+
+The page a feed links to must show the same price to whoever opens it. A market's own address does that by itself. Elsewhere the link names a country (`?country=FR`), which counts for that page only and is not remembered. While markets are active, the links of the shop's own feed have `?country=*`: the prices of a country that no market names.
 
 ## For programs
 

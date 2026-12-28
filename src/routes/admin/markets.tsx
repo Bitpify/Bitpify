@@ -9,7 +9,11 @@ import { CURRENCY, loadProducts, productImageUrl } from '../../core/catalog';
 import { COUNTRIES, countryName } from '../../core/countries';
 import { isWhole, roundPrice, ROUNDINGS, type Rounding } from '../../core/market.ts';
 import { FX_MAX_AGE_DAYS, fxQuery, refreshFx, type FxRow } from '../../lib/fx';
-import { deleteMarket, EVERYWHERE, getMarket, listMarkets, MAX_MARKETS, pricesOf, rateOf, saveMarket, savePrices, type Market } from '../../lib/markets';
+import { FEED_PATH } from '../../core/productFeed';
+import { SHOP_URL } from '../../core/store';
+import { shopLanguages, type Lang } from '../../i18n/index.ts';
+import { LANGUAGES } from '../../i18n/languages.ts';
+import { baseOf, deleteMarket, EVERYWHERE, getMarket, listMarkets, MAX_MARKETS, pricesOf, rateOf, saveMarket, savePrices, type Market } from '../../lib/markets';
 import { describeCountries } from '../../core/shipping';
 import { centsToInput, fmtDate, money, parseMoney, str } from '../../lib/util';
 import { Banner, Icon, PageHeader } from '../../views/ui';
@@ -29,9 +33,9 @@ const ROUND_LABEL = (currency: string): Record<Rounding, string> => (isWhole(cur
   ? { '': 'As converted', whole: 'Whole amounts', 99: 'Ending in 9', 95: 'Ending in 5', five: 'To the nearest 5', ten: 'To the nearest 10' }
   : { '': 'As converted', whole: 'Whole amounts', 99: 'Ending in .99', 95: 'Ending in .95', five: 'To the nearest 5', ten: 'To the nearest 10' });
 
-type Form = { name: string; active: boolean; rest: boolean; countries: string[]; currency: string; ownRate: string; percent: string; rounding: Rounding };
-const blank: Form = { name: '', active: true, rest: false, countries: [], currency: '', ownRate: '', percent: '', rounding: '' };
-const toForm = (m: Market): Form => ({ name: m.name, active: m.active, rest: m.countries.includes(EVERYWHERE), countries: m.countries.filter((x) => x !== EVERYWHERE), currency: m.currency, ownRate: m.ownRate ? String(m.ownRate) : '', percent: m.percent ? String(m.percent) : '', rounding: m.rounding });
+type Form = { name: string; active: boolean; rest: boolean; countries: string[]; currency: string; ownRate: string; percent: string; rounding: Rounding; domain: string; lang: string };
+const blank: Form = { name: '', active: true, rest: false, countries: [], currency: '', ownRate: '', percent: '', rounding: '', domain: '', lang: '' };
+const toForm = (m: Market): Form => ({ name: m.name, active: m.active, rest: m.countries.includes(EVERYWHERE), countries: m.countries.filter((x) => x !== EVERYWHERE), currency: m.currency, ownRate: m.ownRate ? String(m.ownRate) : '', percent: m.percent ? String(m.percent) : '', rounding: m.rounding, domain: m.domain ?? '', lang: m.lang });
 
 async function readForm(c: Context<AppEnv>, others: Market[], fx: FxRow[]): Promise<{ f: Form; v: Omit<Market, 'id'> | string }> {
   const b = await c.req.parseBody({ all: true });
@@ -42,7 +46,10 @@ async function readForm(c: Context<AppEnv>, others: Market[], fx: FxRow[]): Prom
     name: one('name').replace(/\s+/g, ' ').trim(), active: !!b.active, rest: one('scope', 10) === 'rest',
     countries: [...new Set((Array.isArray(b.countries) ? b.countries : b.countries === undefined ? [] : [b.countries]).map(String).filter((x) => known.has(x)))],
     currency: one('currency', 10).trim().toUpperCase(), ownRate: one('own_rate', 20).trim().replace(',', '.'), percent: one('percent', 6).trim(), rounding: ROUNDINGS.includes(rounding) ? rounding : '',
+    domain: one('domain', 300).trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, ''), lang: one('lang', 2),
   };
+  const { def, others: langs } = shopLanguages(c.var.settings);
+  if (f.lang === def || !langs.some((l) => l === f.lang)) f.lang = '';
   const countries = f.rest ? [EVERYWHERE] : f.countries;
   const percent = f.percent === '' ? 0 : Number(f.percent), own = f.ownRate === '' || f.currency === CURRENCY ? null : Number(f.ownRate);
   const taken = countries.filter((x) => others.some((m) => m.countries.includes(x)));
@@ -52,8 +59,12 @@ async function readForm(c: Context<AppEnv>, others: Market[], fx: FxRow[]): Prom
         : !knownCurrency(f.currency) ? 'Enter the currency as its three letters, like USD.'
           : own !== null && !(/^\d{1,9}(\.\d{1,9})?$/.test(f.ownRate) && own > 0) ? 'Enter your rate as a number above 0, like 4.25, or leave it empty.'
             : !Number.isInteger(percent) || percent < -90 || percent > 300 ? 'The price change is a whole number from -90 to 300, or empty.'
+              : f.domain && !/^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/.test(f.domain) ? 'Enter the address as a host name, like shop.example.fr.'
+              : f.domain && f.domain === new URL(SHOP_URL).hostname ? 'That is the shop’s own address. Leave it empty, or enter another one.'
+              : f.domain && others.some((m) => m.domain === f.domain) ? 'Another market has that address.'
+              : f.domain && f.rest ? 'A market for every other country can’t have an address of its own: visitors from there use the shop’s.'
               : f.active && !rateOf({ currency: f.currency, ownRate: own }, fx) ? `There is no daily rate for ${f.currency}${rateOf({ currency: 'USD', ownRate: null }, fx) || rateOf({ currency: 'EUR', ownRate: null }, fx) ? '' : ' right now'}. Enter your own rate, or save the market turned off.` : '';
-  return { f, v: wrong || { name: f.name, countries, currency: f.currency, ownRate: own, percent, rounding: f.rounding, active: f.active } };
+  return { f, v: wrong || { name: f.name, countries, currency: f.currency, ownRate: own, percent, rounding: f.rounding, active: f.active, domain: f.domain || null, lang: f.lang } };
 }
 
 const rows = async (c: Context<AppEnv>) => (await fxQuery(c.env.DB).all<FxRow>()).results;
@@ -66,7 +77,7 @@ const change = (n: number) => (n ? `${n > 0 ? '+' : '−'}${Math.abs(n)}%` : 'No
 /** An amount in hundredths of any currency. */
 const local = (hundredths: number, currency: string) => money(hundredths, currency);
 
-const Fields = ({ f, others, fx }: { f: Form; others: Market[]; fx: FxRow[] }) => {
+const Fields = ({ f, others, fx, langs }: { f: Form; others: Market[]; fx: FxRow[]; langs: { def: Lang; others: Lang[] } }) => {
   const taken = new Map(others.flatMap((m) => m.countries.map((x): [string, string] => [x, m.name])));
   const restTaken = taken.has(EVERYWHERE), daily = f.currency && f.currency !== CURRENCY ? rateOf({ currency: f.currency, ownRate: null }, fx) : null;
   const at = f.currency ? rateOf({ currency: f.currency, ownRate: Number(f.ownRate) || null }, fx) : null;
@@ -98,6 +109,13 @@ const Fields = ({ f, others, fx }: { f: Form; others: Market[]; fx: FxRow[] }) =
         </div>
         <p class="hint" style="margin-bottom:0">Orders, invoices, VAT, refunds, gift cards and reports stay in {CURRENCY}. The order keeps the rate it was placed at. The price change and rounding apply to product prices; shipping, extras, discounts of a fixed amount and tips are only converted. A company with a catalog keeps its catalog’s prices, shown in this currency.</p>
       </div>
+      <div class="card">
+        <h2 class="mb-12">Address and language</h2>
+        <div class="row">
+          <div class="field"><label for="m-domain">Address of its own</label><input id="m-domain" type="text" name="domain" value={f.domain} maxlength={300} placeholder="shop.example.fr" autocomplete="off" spellcheck={false} /><span class="hint">Optional. In Cloudflare, first add it to the shop’s Worker (<b>Domains &amp; Routes</b>) and to your Turnstile widget, or nobody can order there. Everyone there sees this market. The admin stays at {new URL(SHOP_URL).host}.</span></div>
+          <div class="field"><label for="m-lang">Language</label><select id="m-lang" name="lang"><option value="">{LANGUAGES[langs.def].native}</option>{langs.others.map((l) => <option value={l} selected={l === f.lang}>{LANGUAGES[l].native}</option>)}</select><span class="hint">Pages at its own address open in it, and its product feed is written in it.{langs.others.length ? '' : ' More languages: Online store, Preferences.'}</span></div>
+        </div>
+      </div>
     </>
   );
 };
@@ -118,7 +136,7 @@ r.get('/', async (c) => {
             <thead><tr><th>Market</th><th>Countries</th><th>Currency</th><th>Prices</th><th>Status</th></tr></thead>
             <tbody>{all.map((m) => (
               <tr class="click" data-href={`${BASE}/${m.id}`}>
-                <td><a class="strong" href={`${BASE}/${m.id}`}>{m.name}</a></td>
+                <td><a class="strong" href={`${BASE}/${m.id}`}>{m.name}</a>{m.domain ? <div class="subtle fs-12">{m.domain}</div> : null}</td>
                 <td class="muted">{m.countries.includes(EVERYWHERE) ? 'Every other country' : describeCountries(m.countries, 4)}</td>
                 <td>{m.currency}<div class="subtle fs-12">{rateText(m, fx)}</div></td>
                 <td class="muted">{[change(m.percent), m.rounding ? ROUND_LABEL(m.currency)[m.rounding].toLowerCase() : '', m.own ? `${m.own} set by hand` : ''].filter(Boolean).join(' · ')}</td>
@@ -137,7 +155,7 @@ const NewPage = (c: Context<AppEnv>, f: Form, others: Market[], fx: FxRow[], err
   <form class="page" method="post" action={`${BASE}/new`}>
     <PageHeader title="Add market" back={BASE} sub="Next, you can set prices of its own per item." />
     {error ? <div class="flash flash-err" role="alert">{error}</div> : null}
-    <Fields f={f} others={others} fx={fx} />
+    <Fields f={f} others={others} fx={fx} langs={shopLanguages(c.var.settings)} />
     <div class="save-bar"><a class="btn" href={BASE}>Discard</a><button class="btn btn-primary" type="submit">Save market</button></div>
   </form>
 ));
@@ -168,9 +186,10 @@ const EditPage = async (c: Context<AppEnv>, m: Market, f: Form, error?: string, 
       {error ? <div class="flash flash-err" role="alert">{error}</div> : null}
       {m.active && !at ? <Banner tone="warn" title={`There is no exchange rate for ${m.currency}.`}>This market shows prices in {CURRENCY} until there is one, or until you enter your own.</Banner> : null}
       <form method="post" action={`${BASE}/${m.id}`}>
-        <Fields f={f} others={all.filter((x) => x.id !== m.id)} fx={fx} />
+        <Fields f={f} others={all.filter((x) => x.id !== m.id)} fx={fx} langs={shopLanguages(c.var.settings)} />
         <div class="save-bar"><button class="btn btn-primary" type="submit">Save</button></div>
       </form>
+      {m.active ? <div class="card"><h2 class="mb-8">Product feed</h2><p class="muted mt-0">For shopping services, with this market’s prices{m.lang ? ' and language' : ''}. {c.var.settings.product_feed ? '' : <>It answers once the feed is on: <a href="/admin/theme/preferences">Online store, Preferences</a>.</>}</p><p class="mono m-0" style="overflow-wrap:anywhere">{baseOf(m)}{FEED_PATH}{m.domain ? '' : `?market=${m.id}`}</p></div> : null}
       <div class="card card-flush" id="prices">
         <div class="card-h" style="padding-bottom:6px"><h2>Prices per item</h2><span class="muted">{found.length} product{found.length === 1 ? '' : 's'}</span></div>
         <p class="muted" style="padding:0 16px;margin:0 0 10px">A price you type here is charged in {m.currency} as it is, whatever the rate does. Leave it empty for the converted price. Products priced in BTC, gift cards and pay what you want are only converted.</p>

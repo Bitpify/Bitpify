@@ -3,6 +3,10 @@
 
 import { TURNSTILE_HOSTS } from "./store.ts";
 
+/** The addresses of markets with a domain of their own (lib/markets.ts): the same for every request, set with the markets. */
+let marketHosts: readonly string[] = [];
+export const setMarketHosts = (hosts: readonly string[]): void => { marketHosts = hosts; };
+
 const SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
 const TOKEN_RE = /^[A-Za-z0-9._-]{1,2048}$/;
@@ -12,7 +16,7 @@ const IPV6_RE = /^[0-9a-f:]{2,64}$/i;
 const LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 
 /** Exact host, or one DNS label in front of a "*.suffix" entry (preview deploys). */
-export function turnstileHostnameAllowed(hostname: string, allowed: readonly string[] = TURNSTILE_HOSTS): boolean {
+export function turnstileHostnameAllowed(hostname: string, allowed: readonly string[] = [...TURNSTILE_HOSTS, ...marketHosts]): boolean {
   const h = hostname.toLowerCase();
   return allowed.some((entry) => {
     const e = entry.toLowerCase();

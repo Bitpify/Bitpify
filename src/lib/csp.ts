@@ -41,3 +41,6 @@ export const CSP_STOREFRONT = `${CSP}; require-trusted-types-for 'script'; trust
  * can't vet, so these pages alone keep 'unsafe-inline' for scripts.
  */
 export const CSP_EXTERNAL_SHELL = directives("'self' 'unsafe-inline' https://challenges.cloudflare.com").replace("script-src-attr 'none'; ", '');
+
+/** The country picker can lead to the address of another market: a form may only be sent on to those. */
+export const withFormTargets = (csp: string, origins: readonly string[]) => csp.replace("form-action 'self'", `form-action ${["'self'", ...origins].join(' ')}`);

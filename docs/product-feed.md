@@ -13,10 +13,10 @@ One item for each thing that can be bought: a product, or each of its variants (
 | Field | From |
 |---|---|
 | `g:id` | The product's address name, or product and variant id (shortened with a hash past 50 characters) |
-| `title`, `description` | Name (with the variant), and the description as plain text, in the shop's default language |
+| `title`, `description` | Name (with the variant), and the description as plain text, in the shop's default language, or the [market's](markets.md#a-product-feed-per-market) |
 | `link` | The product page, opened on that variant |
 | `g:image_link`, `g:additional_image_link` | Full addresses of the pictures (the variant's own first) |
-| `g:price`, `g:sale_price` | The price the shop shows, in the store currency; a struck-through price becomes `g:price` and the current one `g:sale_price`. An item with a [minimum or a case size](selling.md#quantity-rules) has the price of the smallest order, and `× 12` in its title |
+| `g:price`, `g:sale_price` | The price the shop shows, in the store currency or the [market's](markets.md#a-product-feed-per-market); a struck-through price becomes `g:price` and the current one `g:sale_price`. An item with a [minimum or a case size](selling.md#quantity-rules) has the price of the smallest order, and `× 12` in its title |
 | `g:availability` | `in_stock` or `out_of_stock`; a product with a pre-order note that is in stock is sent as `preorder`; a sold-out item that takes [backorders](selling.md#backorders) is `backorder` |
 | `g:availability_date` | The ship date, for `backorder` items only |
 | `g:brand`, `g:gtin`, `g:product_type` | Vendor, the barcode when it is a valid GTIN, product type |
@@ -34,7 +34,7 @@ One item for each thing that can be bought: a product, or each of its variants (
 
 - No shipping or tax fields are sent: set shipping in the service's own account. Prices are those the shop shows, so a shop that adds VAT on top shows prices without it here too.
 - A pre-order note is free text, so no availability date is sent; a service may ask for one.
-- One language (the default one) and one currency (the store's).
+- One language and one currency per address: the shop's own, or those of a [market](markets.md#a-product-feed-per-market).
 
 ## When it answers nothing
 

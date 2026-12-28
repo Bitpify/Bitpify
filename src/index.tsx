@@ -2,7 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { policyLinks } from './core/content';
 import type { AppEnv, Env, OrderView } from './types';
 import { loadCompany, loadCustomer, loadFlash, sameOrigin } from './lib/auth';
@@ -37,7 +37,7 @@ import { loadLiveTheme } from './theme/store';
 import { localizeTheme } from './theme/texts';
 import { previewOf, setPreviewApp } from './theme/preview';
 
-import { CSP } from './lib/csp';
+import { CSP, withFormTargets } from './lib/csp';
 import { withSecrets } from './lib/secrets';
 import { withShopAddress } from './lib/setupAfterDeploy';
 import { STORE_CSS_URL, stylesheet } from './views/assets';
@@ -63,7 +63,8 @@ import { localizeHtml } from './i18n/rewrite.ts';
 import { escapeHtml } from './core/markdown';
 import { rateFreshUntil } from './lib/btcRate';
 import { inMoney, withMarket } from './core/market.ts';
-import { choose, liveMarkets, viewOf } from './lib/markets';
+import { baseOf, choice, choose, EVERYWHERE, liveMarkets, marketAlternates, siteAt, viewOf } from './lib/markets';
+import { setMarketHosts } from './core/turnstile';
 import { refreshFx, setLocalFxSource } from './lib/fx';
 import marketRoute, { chosenCountry, marketSwitcher } from './routes/market';
 import { visitorCountry } from './lib/util';
@@ -122,15 +123,48 @@ app.use('*', async (c, next) => {
   await next();
 });
 
+// Every visitor sees the public shop, see below. The admin, its API and payment notices work with all products.
+const BACK_ROOM = /^\/(?:admin|api\/admin|api\/cms\/btcpay|api\/cms\/email)(?:\/|$)/;
+// The market of this visitor: on the address of a market, that one; else the country in a link (the product feed's), the
+// one they picked, or the one they connect from. Only what a cached page's key needs; its own prices are read further
+// down, for pages that are rendered. Not for the feed or the agent catalog, which say themselves whose prices they give.
+const NO_MARKET = /^\/(?:ucp|\.well-known|health|media|css|email|download|product-feed\.xml|speculationrules\.json)(?:\/|$)/;
+/** Only at the shop's own address: Cloudflare Access and passkeys are set up for that one. */
+const HOME_ONLY = /^\/(?:admin|api\/admin|ucp|\.well-known)(?:\/|$)/;
+app.use('*', async (c, next) => {
+  if (!c.var.settings.markets_on) { setMarketHosts([]); return next(); }
+  if (previewOf(c.req.raw)) return next();
+  const url = new URL(c.req.url), away = url.hostname !== new URL(SHOP_URL).hostname, apart = BACK_ROOM.test(c.req.path) || NO_MARKET.test(c.req.path);
+  if (apart && !away) return next();
+  const live = await liveMarkets(c.env.DB), site = siteAt(live, url.hostname, c.var.settings);
+  if (site.home && HOME_ONLY.test(c.req.path)) return c.text('Not found', 404, { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+  if (apart) return next();
+  const reading = c.req.method === 'GET' || c.req.method === 'HEAD', asked = reading && !c.req.path.startsWith('/api/') ? url.searchParams.get('country') : null;
+  const linked = asked === EVERYWHERE ? EVERYWHERE : asked && /^[A-Z]{2}$/.test(asked) ? asked : null;
+  const country = [linked, chosenCountry(c), visitorCountry(c)].find((x) => x && (!site.home || site.home.countries.includes(x))) ?? site.home?.countries[0] ?? null;
+  c.set('markets', live);
+  c.set('site', site);
+  c.set('country', country);
+  c.set('market', site.home ? choice(live, site.home) : choose(live, country));
+  setMarketHosts(live.all.flatMap((m) => (m.domain ? [m.domain] : [])));
+  await next();
+});
+
 // Storefront language (i18n/, docs/i18n.md). The fetch handler below took any /<code>/ prefix off the URL before
 // routing, so every route keeps its plain path; here the prefix is checked against the shop's languages, t() and the
 // formatters get the page language for the rest of the request, and a page in another language than the default is
 // rewritten (links, canonical, hreflang, switcher). The admin, API, webhooks, media, the agent catalog and the product feed stay out of it.
+/** This page in every language, and at the address of every market that has one: for search engines (hreflang). */
+const pagesElsewhere = (c: Context<AppEnv>, path: string) => {
+  const { def, others } = shopLanguages(c.var.settings);
+  return [...alternates(SHOP_URL, path, def, others), ...(c.var.markets ? marketAlternates(c.var.markets, path, c.var.settings) : [])];
+};
 const BACK_OFFICE = /^\/(?:admin|api|health|ucp|\.well-known|email|media|download|css|speculationrules\.json|product-feed\.xml)(?:\/|$)/;
 app.use('*', async (c, next) => {
   const asked = prefixedLang.get(c.req.raw) ?? null;
   const path = c.req.path;
-  const { def, others } = shopLanguages(c.var.settings);
+  // On the address of a market: its language has no prefix. The stored text is in the shop's own default language.
+  const { def, others } = c.var.site ?? shopLanguages(c.var.settings), stored = shopLanguages(c.var.settings).def;
   if (asked) {
     const search = new URL(c.req.url).search;
     if (asked === def && localizable(path) && c.req.method === 'GET') return c.redirect(path + search, 301);
@@ -151,14 +185,14 @@ app.use('*', async (c, next) => {
   // Content translations (core/translations.ts) only on pages that are read: a POST under a prefix (account and
   // subscription actions, review forms) builds orders and emails from the stored text, never a translation.
   const reading = c.req.method === 'GET' || c.req.method === 'HEAD';
-  await withLang(lang, () => next(), lang !== def && reading ? lang : null, !c.var.settings.machine_translation_approval);
+  await withLang(lang, () => next(), lang !== stored && reading ? lang : null, !c.var.settings.machine_translation_approval);
   if (!asked && !others.length && !c.var.markets) return;
   const prefix = prefixFor(lang, def);
   const res = c.res;
   const loc = res.headers.get('location');
   if (prefix && loc && res.status >= 300 && res.status < 400) {
     const origin = new URL(c.req.url).origin;
-    const to = loc.startsWith('/') ? localizeHref(loc, prefix) : localizeAbsolute(localizeAbsolute(loc, origin, prefix), SHOP_URL, prefix);
+    const to = loc.startsWith('/') ? localizeHref(loc, prefix) : localizeAbsolute(localizeAbsolute(loc, origin, prefix), c.var.site?.base ?? SHOP_URL, prefix);
     // In place: Hono's c.res setter copies the old response's headers over a new one, Location included.
     if (to !== loc) {
       try { res.headers.set('location', to); } catch { const h = new Headers(res.headers); h.set('location', to); c.res = undefined as unknown as Response; c.res = new Response(res.body, { status: res.status, headers: h }); }
@@ -167,10 +201,10 @@ app.use('*', async (c, next) => {
   }
   if (c.req.method !== 'GET' || !(res.headers.get('content-type') ?? '').startsWith('text/html')) return;
   // Pages write canonical links from the shop's configured address (core/store.ts), so alternates use it too.
-  const base = SHOP_URL;
+  const base = c.var.site?.base ?? SHOP_URL;
   const multi = others.length > 0;
-  const head = multi && res.status === 200 && listedInLanguages(path)
-    ? alternates(base, path, def, others).map((a) => `<link rel="alternate" hreflang="${a.lang}" href="${escapeHtml(a.href)}">`).join('')
+  const head = (multi || c.var.markets?.all.some((m) => m.domain)) && res.status === 200 && listedInLanguages(path)
+    ? pagesElsewhere(c, path).map((a) => `<link rel="alternate" hreflang="${a.lang}" href="${escapeHtml(a.href)}">`).join('')
     : '';
   const switcher = multi && c.var.settings.language_switcher && !c.var.themeEditor
     // Only a storefront path links to itself in each language. Any other address (a 404 for //host or /\host, which
@@ -179,27 +213,17 @@ app.use('*', async (c, next) => {
     : '';
   // Where to deliver, which decides the prices and the currency (core/market.ts).
   const back = localizable(path) ? localizeHref(path + new URL(c.req.url).search, prefix) : '/';
-  const country = c.var.markets && !c.var.themeEditor && !path.startsWith('/account') ? marketSwitcher(c.var.markets.all, chosenCountry(c) ?? visitorCountry(c), back, lang) : '';
+  const country = c.var.markets && !c.var.themeEditor && !path.startsWith('/account') ? marketSwitcher(c.var.markets.all, c.var.country ?? null, back, lang) : '';
   if (!prefix && !head && !switcher && !country) return;
+  // The picker can lead to another market's address, or back to the shop's.
+  const csp = res.headers.get('content-security-policy'), away = c.var.markets ? [...new Set([SHOP_URL, ...c.var.markets.all.map(baseOf)])].filter((x) => x !== base) : [];
+  if (country && csp && away.length) res.headers.set('content-security-policy', withFormTargets(csp, away));
   c.res = localizeHtml(res, { prefix, origin: base, head, switcher: country + switcher });
 });
 
 // Every visitor sees the public shop: products for companies only are not there (core/catalogView.ts). That includes
 // the feed, the agent catalog and the sitemap. The admin, its API and payment notices work with all products.
-const BACK_ROOM = /^\/(?:admin|api\/admin|api\/cms\/btcpay|api\/cms\/email)(?:\/|$)/;
 app.use('*', (c, next) => (BACK_ROOM.test(c.req.path) ? next() : withCatalog(null, () => next())));
-
-// The market of this visitor: the country they picked, else the one they connect from. Only what a cached page's key
-// needs; its own prices are read further down, for pages that are rendered. Not for the feed or the agent catalog.
-const NO_MARKET = /^\/(?:ucp|\.well-known|health|media|css|email|download|product-feed\.xml|speculationrules\.json)(?:\/|$)/;
-app.use('*', async (c, next) => {
-  if (c.var.settings.markets_on && !previewOf(c.req.raw) && !BACK_ROOM.test(c.req.path) && !NO_MARKET.test(c.req.path)) {
-    const live = await liveMarkets(c.env.DB);
-    c.set('markets', live);
-    c.set('market', choose(live, chosenCountry(c) ?? visitorCountry(c)));
-  }
-  await next();
-});
 
 // Storefront HTML caching, off by default (lib/htmlCache.ts, docs/html-caching.md). After the settings, before the
 // theme and every page's own reads, so a cached page costs only the configuration and settings reads above. It wraps

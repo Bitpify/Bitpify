@@ -1340,6 +1340,29 @@ function safeUrl(u) {
   // The theme editor swaps the page's body: a drawer that was open does not survive it.
   window.addEventListener('bitpify:rerender', function () { document.documentElement.classList.remove('cd-lock'); });
 
+  // ── Another address of this shop (src/routes/market.ts) ───────────────
+  // The browser keeps a cart per address. The country picker sends it along, and the page it leads to takes it over,
+  // when it has none yet. The server checks and prices every line again, as always.
+  document.addEventListener('submit', function (e) {
+    if (!e.target.matches || !e.target.matches('.market-switch')) return;
+    var lines = readLines(), field = document.createElement('input');
+    if (!lines.length) return;
+    field.type = 'hidden'; field.name = 'cart';
+    field.value = btoa(String.fromCharCode.apply(null, Array.from(new TextEncoder().encode(JSON.stringify(lines.slice(0, 20)))))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    if (field.value.length <= 6000) e.target.appendChild(field);
+  });
+  if (location.hash.indexOf('#cart=') === 0) {
+    try {
+      var brought = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(location.hash.slice(6).replace(/-/g, '+').replace(/_/g, '/')), function (ch) { return ch.charCodeAt(0); })));
+      if (!readLines().length && Array.isArray(brought)) {
+        writeLines(brought.slice(0, 20).filter(function (l) {
+          return l && /^[a-z0-9][a-z0-9-]*(:[A-Za-z0-9_-]+)?$/.test(l.slug) && Number.isInteger(l.quantity) && l.quantity > 0;
+        }));
+      }
+    } catch (e) { /* not a cart */ }
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+
   // ── Cart recovery link ────────────────────────────────────────────────
   // /shop/recover/<token> (emailed by the shop): puts the saved cart back, adopts the checkout, opens checkout.
   var recover = document.querySelector('[data-recover]');

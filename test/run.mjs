@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import { execSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import http from 'node:http';
 
 const W = 'http://127.0.0.1:8787';
 // No keep-alive to wrangler dev: undici can reuse a pooled socket at the
@@ -1646,6 +1647,71 @@ console.log('Markets');
   await admin.post(`${mine}/delete`, {});
   ok(one("SELECT value FROM cms_settings WHERE key = 'markets_on'").value === '0' && !(await us.get(page, from('US'))).text.includes('market-switch'), 'markets: deleted, the shop is as before');
   ok((await visitor.get(guest)).text.includes(usd(read(pv.grandTotalCents))), 'markets: and its orders still read the same');
+}
+
+console.log('A market with its own address');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const BASE = '/admin/settings/markets', HOST = 'host.docker.internal', JAR = 'domain-jar';
+  await admin.post('/admin/products/new', { ...newProduct, name: 'Domain Jar', slug: JAR, price: '20.00', status: 'active' });
+  sql(`UPDATE stock SET qty = 9 WHERE slug = '${JAR}'`);
+  const keep = one("SELECT value v FROM cms_settings WHERE key = 'languages'")?.v ?? null;
+  sql("INSERT INTO cms_settings (key, value) VALUES ('languages', 'fr') ON CONFLICT(key) DO UPDATE SET value = 'fr'");
+  // Another host on the same Worker: fetch can't set Host, so this goes through node:http.
+  const at = (path, { method = 'GET', form, headers = {} } = {}) => new Promise((ok, bad) => {
+    const q = http.request({ host: '127.0.0.1', port: 8787, path, method, headers: { host: `${HOST}:8787`, connection: 'close', ...(form ? { 'content-type': 'application/x-www-form-urlencoded', origin: `http://${HOST}:8787` } : {}), ...headers } }, (res) => {
+      let text = ''; res.on('data', (d) => (text += d)); res.on('end', () => ok({ status: res.statusCode, headers: res.headers, text }));
+    });
+    q.on('error', bad); q.end(form ? new URLSearchParams(form).toString() : undefined);
+  });
+  const fr = { name: 'France', active: '1', scope: 'list', countries: ['FR', 'MC'], currency: 'USD', own_rate: '2', percent: '', rounding: '', lang: 'fr' };
+  for (const [bad, why] of [[{ domain: 'not a host' }, 'host name'], [{ domain: 'localhost.x_y' }, 'host name'], [{ domain: HOST, scope: 'rest' }, 'can’t have an address of its own']]) {
+    r = await admin.post(`${BASE}/new`, { ...fr, ...bad });
+    ok(r.status === 200 && r.text.includes(why), `addresses: refused, ${why}`);
+  }
+  const mine = (await admin.post(`${BASE}/new`, { ...fr, domain: `https://${HOST}/` })).loc, id = mine.split('/').pop();
+  ok(one(`SELECT domain d, lang l FROM markets WHERE id = ${id}`).d === HOST, 'addresses: saved as a host name');
+  ok((await admin.post(`${BASE}/new`, { ...fr, name: 'Two', countries: ['BE'], domain: HOST })).text.includes('Another market has that address'), 'addresses: one market per address');
+
+  r = await at(`/shop/${JAR}`, { headers: { 'cf-ipcountry': 'DE' } });
+  ok(r.status === 200 && /40,00\s*\$US/.test(r.text) && r.text.includes('<html lang="fr"'), 'addresses: everyone there sees that market, in its language, without a prefix', (r.text.match(/data-price-main[^<]*<?[^<]{0,40}/) || [])[0]);
+  ok(r.text.includes(`<link rel="canonical" href="https://${HOST}/shop/${JAR}"`) && r.text.includes(`hreflang="fr-FR" href="https://${HOST}/shop/${JAR}"`) && r.text.includes(`hreflang="en-MC" href="https://${HOST}/en/shop/${JAR}"`) && r.text.includes('hreflang="x-default" href="http'), 'addresses: canonical and hreflang links say which is which', (r.text.match(/hreflang="[^"]*" href="[^"]*"/g) || []).slice(0, 8).join(' '));
+  const main = await visitor.get(`/shop/${JAR}`, { headers: { 'cf-ipcountry': 'DE' } });
+  ok(main.text.includes(`hreflang="fr-FR" href="https://${HOST}/shop/${JAR}"`) && main.text.includes('€20.00') && !main.text.includes(`canonical" href="https://${HOST}`), 'addresses: the shop’s own pages point there and keep their prices');
+  ok((await at(`/en/shop/${JAR}`)).text.includes('<html lang="en"') && (await at(`/fr/shop/${JAR}`)).status === 301, 'addresses: the other languages have a prefix there');
+  for (const p of ['/admin/login', '/admin', '/api/admin/v1', '/ucp/v1', '/.well-known/ucp']) ok((await at(p)).status === 404, `addresses: no ${p} there`);
+  ok((await at('/robots.txt')).text.includes(`Sitemap: https://${HOST}/sitemap.xml`) && (await at('/sitemap.xml')).text.includes(`<loc>https://${HOST}/shop/${JAR}</loc>`), 'addresses: its own sitemap');
+
+  // The country picker leads from one to the other, with the page, the language and the cart.
+  ok(/form-action 'self' https:\/\/host\.docker\.internal/.test(main.headers.get('content-security-policy')), 'addresses: the page may send its form there');
+  const pick = new Browser(), cart = Buffer.from(JSON.stringify([{ slug: JAR, quantity: 2 }])).toString('base64url');
+  r = await pick.post('/market', { country: 'FR', back: `/fr/shop/${JAR}?variant=1`, cart });
+  ok(r.status === 303 && r.loc === `https://${HOST}/shop/${JAR}?variant=1#cart=${cart}`, 'addresses: to the market’s', r.loc);
+  ok((await pick.post('/market', { country: 'FR', back: '//evil.example', cart: '"><x' })).loc === `https://${HOST}/en/`, 'addresses: never elsewhere, and only a cart');
+  r = await at('/market', { method: 'POST', form: { country: 'DE', back: '/shop' } });
+  ok(r.status === 303 && r.headers.location.endsWith('/fr/shop') && !r.headers.location.includes(HOST), 'addresses: and back to the shop’s', r.headers.location);
+  r = await pick.get(`/api/cms/cart-lines?keys=${JAR}&country=France`);
+  ok(JSON.parse(r.text).market.currency === 'USD', 'addresses: at checkout on the shop’s own address, the country is enough');
+
+  // Its product feed, and links that show its prices.
+  const feedOn = one("SELECT value v FROM cms_settings WHERE key = 'product_feed'")?.v ?? null;
+  sql("INSERT INTO cms_settings (key, value) VALUES ('product_feed', '1') ON CONFLICT(key) DO UPDATE SET value = '1'");
+  sql(`UPDATE products SET images = '["/img/one.webp"]' WHERE slug = '${JAR}'`);
+  const item = (xml) => (xml.match(new RegExp(`<item>(?:(?!</item>)[\\s\\S])*${JAR}[\\s\\S]*?</item>`)) || [''])[0];
+  const [own, plain] = [item((await visitor.get(`/product-feed.xml?market=${id}`)).text), item((await visitor.get('/product-feed.xml')).text)];
+  ok(own.includes('<g:price>40.00 USD</g:price>') && own.includes(`<link>https://${HOST}/shop/${JAR}</link>`), 'feeds: a market’s has its currency and address', own.slice(0, 400));
+  ok(plain.includes('<g:price>20.00 EUR</g:price>') && plain.includes(`/shop/${JAR}?country=*</link>`), 'feeds: the shop’s keeps the store currency, and so do its links', plain.slice(0, 400));
+  ok(item((await at('/product-feed.xml')).text) === own, 'feeds: the same at its own address');
+  ok((await visitor.get('/product-feed.xml?market=99999')).status === 404, 'feeds: no such market');
+  await admin.post(mine, { ...fr, domain: '', lang: '' });
+  const link = item((await visitor.get(`/product-feed.xml?market=${id}`)).text).match(/<link>([^<]*)<\/link>/)?.[1] ?? '';
+  ok(link.endsWith(`/shop/${JAR}?country=FR`), 'feeds: without an address, the link names a country', link);
+  ok((await visitor.get(`/shop/${JAR}?country=FR`)).text.includes('$40.00') && (await visitor.get(`/shop/${JAR}?country=*`, { headers: { 'cf-ipcountry': 'FR' } })).text.includes('€20.00'), 'feeds: and the page shows the feed’s price, whoever opens it');
+  ok((await at('/admin/login')).status !== 404, 'addresses: taken off, the host is the shop’s again');
+
+  await admin.post(`${mine}/delete`, {});
+  for (const [k, v] of [['languages', keep], ['product_feed', feedOn]]) sql(v === null ? `DELETE FROM cms_settings WHERE key = '${k}'` : `UPDATE cms_settings SET value = '${v}' WHERE key = '${k}'`);
+  sql(`UPDATE products SET status = 'archived' WHERE slug = '${JAR}'`);
 }
 
 console.log('Import duties');
