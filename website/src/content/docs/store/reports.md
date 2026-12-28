@@ -59,6 +59,6 @@ It goes to the owner accounts, with sales, orders, refunds and the top products.
 - Refunds are shown apart and are not taken off.
 - A gift card counts when it is spent, not when it is sold.
 - Product figures are price times quantity, before discounts. They don't add up to the sales total.
-- Profit uses what each item cost on the day of the sale. Sales from before version 1.11, and items that had no cost then, use today's cost.
+- Profit uses what each item cost on the day of the sale. Sales made before your shop had this feature, and items that had no cost then, use today's cost.
 
 For visitors and conversion, see [Marketing](/store/marketing/#see-how-the-shop-is-doing). For VAT, use the [tax report](/orders/taxes/#read-the-tax-report).

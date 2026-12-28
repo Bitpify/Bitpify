@@ -35,3 +35,16 @@ BEGIN
       (SELECT p.cost_cents FROM products p WHERE p.slug = substr(NEW.slug, 1, instr(NEW.slug || ':', ':') - 1)))
    WHERE order_id = NEW.order_id AND slug = NEW.slug;
 END;
+-- And when it is a bundle: its items are written after its line, so the last of them makes the sum complete.
+CREATE TRIGGER order_lines_cost_added_bundle
+AFTER INSERT ON order_line_components
+WHEN EXISTS (SELECT 1 FROM orders WHERE id = NEW.order_id AND status IN ('paid', 'shipped'))
+  AND (SELECT cost_cents FROM products WHERE slug = NEW.line_slug) IS NULL
+BEGIN
+  UPDATE order_lines SET cost_cents = (SELECT SUM(c.quantity * COALESCE(v.cost_cents, p.cost_cents)) FROM order_line_components c
+         LEFT JOIN products p ON p.slug = substr(c.slug, 1, instr(c.slug || ':', ':') - 1)
+         LEFT JOIN product_variants v ON v.product_slug = p.slug AND v.id = substr(c.slug, instr(c.slug || ':', ':') + 1)
+        WHERE c.order_id = NEW.order_id AND c.line_slug = NEW.line_slug
+        GROUP BY c.order_id HAVING COUNT(*) = COUNT(COALESCE(v.cost_cents, p.cost_cents)))
+   WHERE order_id = NEW.order_id AND slug = NEW.line_slug;
+END;

@@ -259,6 +259,7 @@ Checked and found sound: Access JWT verification; session and cookie handling; s
 - **Newsletter unsubscribe tokens are stored in the clear.** A database copy lets someone unsubscribe people, nothing else.
 - **PBKDF2 at 100k iterations** (the Workers cap) is below OWASP's 600k; the pepper means a database copy alone can't be brute-forced.
 - **D1 Time Travel** keeps prior states for up to 30 days, so erased data stays recoverable there until the window passes.
+- **Supplier contacts are stored in the clear** (a name, email, phone and address, typed by staff): they are business contacts, printed on orders and needed in the admin. Staff can empty the fields at any time, also for an archived supplier; buyers never see them.
 - **IP-based limits** are coarse: shared IPs (CGNAT, offices) share the cap, and a botnet spreads across it. Turnstile and the per-email cap remain the main controls.
 
 ## Operator assumptions

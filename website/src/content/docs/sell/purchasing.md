@@ -17,7 +17,7 @@ You need the permissions **Products and stock** and **Cost per item**.
 ## Write a purchase order
 
 1. In **Purchase orders**, choose **Create purchase order** and pick the supplier.
-2. Under **Add items**, choose **Browse products**, tick what you want and choose **Add items**. Or add everything that is low on stock with one button.
+2. Under **Add items**, pick what you want and choose **Add items**. Or add everything that is low on stock with one button.
 3. Enter the **Quantity** and the **Price** of each item, and save the items. If you don't know a price, leave it empty.
 4. Under **Details**, enter what else you know: the expected date, the freight, the address the goods go to. Save the details.
 5. Choose **Mark as ordered**. Tick **Email it** to send it to the supplier. You can also print it or download it as a file.

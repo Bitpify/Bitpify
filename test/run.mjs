@@ -5842,6 +5842,8 @@ console.log('Admin API');
 
   const price = one(`SELECT price_cents p FROM products WHERE slug = '${WHITE}'`).p;
   await visitor.get(`/shop/${WHITE}`);
+  r = await api('GET', '/products/secret-tee', token);
+  ok(r.json?.variants?.length === 2 && !/7391[34]/.test(r.text) && !/7391[34]/.test((await api('GET', '/products', token)).text), 'what a product or a variant costs the shop is not in the API', r.text.slice(0, 300));
   r = await api('PATCH', `/products/${WHITE}`, token, { price_cents: price + 100 });
   ok(r.status === 200 && r.json.product.price_cents === price + 100, 'a price change through the API', r.text);
   r = await visitor.get(`/shop/${WHITE}`);
