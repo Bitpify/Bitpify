@@ -336,7 +336,7 @@ export const ReturnsCard = ({ o, rows, lines, requests = [] }: { o: OrderView; r
             <span class="badge">{x.refund_cents ? `${x.exchange_order_id ? 'Difference to refund' : 'Refund'} ${money(x.refund_cents)}` : 'No refund'}</span>
             {x.author ? <span class="subtle">by {x.author}</span> : null}
           </div>
-          {x.exchange_order_id && x.received_at == null && !x.void ? (
+          {x.exchange_order_id && x.received_at == null && !x.void && x.counter_restock == null ? (
             <form method="post" action={`/admin/orders/${o.id}/exchange/${x.id}/receive`} class="hstack mt-8">
               <label class="check"><input type="checkbox" name="restock" value="1" checked /> Put them back in stock</label>
               <button class="btn" type="submit">Items received</button>

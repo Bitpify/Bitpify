@@ -117,6 +117,8 @@ On a shipped order (a pickup order once collected), *Returns → Exchange* swaps
 - **Dearer:** the buyer gets a Bitcoin invoice for the difference. The replacement cannot ship until it is paid. If it expires unpaid, the order closes, its stock goes back and the exchange counts as never made.
 - **Returned items:** mark them *Items received* and choose whether they go back in stock. To undo an exchange, cancel the replacement order before it ships.
 
+At the counter, an exchange is one sale at the till: see [Point of sale](point-of-sale.md#exchange-items).
+
 Not covered: digital items, an order that is itself a replacement, orders not fully shipped, and orders whose buyer details were already erased (30 days after delivery).
 
 ## Changing a paid order

@@ -25,7 +25,9 @@ import { priceTip, tipSettings } from '../core/pwyw';
 import { createOrderId, isOrderId, reserveOrder, StockError } from '../core/stock';
 import { DEFAULT_COUNTRY } from '../core/store';
 import { formatRate, taxMode } from '../core/vat';
-import { orderTax, taxTermsFor, vatOnTop, type OrderTax, type TaxTerms } from '../core/orderTax';
+import { orderTax, taxTermsFor, vatOnTop, type TaxLine, type TaxTerms } from '../core/orderTax';
+import { t as t9n } from '../i18n/index.ts';
+import { notifyOwner } from '../core/notify';
 import type { Env, OrderView, Settings } from '../types';
 import { btcpayReady, ensureInvoice, issueStaffInvoice } from './autoInvoice';
 import { getInvoice, getInvoicePaymentMethods, markInvoiceInvalid } from './btcpay';
@@ -34,7 +36,9 @@ import { storeSuspended } from './managed';
 import { addEvent, applyInvoice, bitcoinDue, canSendInvoice, closeOrder, fromOtherConnection, getLines, getOrder, issuedInvoice, ORDER_SELECT, refreshFromBtcpay } from './orders';
 import { eidx, orderSealKeys } from './pii';
 import { addonLines, lineTotal } from './addons';
-import { checkReplaced, lateOnClosedSale, SALE_WINDOW_MS } from './posPaid';
+import { counterCredit, returnOfSale, returnStatements, type Credit } from './posExchange';
+import { checkReplaced, emailReceipt, handOver, lateOnClosedSale, SALE_WINDOW_MS } from './posPaid';
+import { orderLang } from './mail';
 import { qrSvg } from './qr';
 import { fromTzInput, money, toTzInput } from './util';
 import { emitWebhook } from './webhooks';
@@ -45,7 +49,7 @@ export type Refused = { ok: false; status: 400 | 404 | 409 | 502 | 503; code: st
 const refuse = (status: Refused['status'], code: string, error: string, slug?: string): Refused => ({ ok: false, status, code, error, slug });
 
 /** Who is selling: the signed-in staff member, and their name for the order's timeline. */
-export type Seller = { id: string; name: string };
+export type Seller = { id: string; name: string; /** May open Orders: no time limit on exchanges. */ orders?: boolean };
 
 // ── Where the sale happens ───────────────────────────────────────────────
 
@@ -58,10 +62,10 @@ export const counterCountry = (s: Pick<Settings, 'pos_country'>, at: StockLocati
 type Picked = Awaited<ReturnType<typeof pickDiscounts>>;
 
 /** The one place a counter sale's VAT is worked out: each product's rate in the counter's country. The order keeps these terms. */
-async function counterVat(db: D1Database, s: Settings, country: string, picked: Picked, discountCents: number): Promise<{ terms: TaxTerms; vat: OrderTax }> {
+async function counterVat(db: D1Database, s: Settings, country: string, picked: Picked): Promise<{ terms: TaxTerms; taxLines: TaxLine[] }> {
   const terms = await taxTermsFor(db, { mode: taxMode(s), country, slugs: picked.lineSlugs });
   const lines = picked.lineCents.map((cents, i) => ({ slug: picked.lineSlugs[i], cents, breakCents: picked.lineBreaks[picked.lineSlugs[i]] ?? 0, extraCents: picked.lineExtras[picked.lineSlugs[i]] ?? 0 }));
-  return { terms, vat: orderTax(terms, lines, discountCents, 0) };
+  return { terms, taxLines: lines };
 }
 
 export const sellingLocations = async (db: D1Database) => (await loadLocations(db)).filter((l) => l.active);
@@ -82,12 +86,14 @@ export type Quote = {
   vatAdded: boolean;
   /** What the customer pays. */
   dueCents: number;
+  /** An exchange: what comes back, what of it pays for this sale, and what is left for the customer. */
+  exchange: { items: { name: string; quantity: number }[]; creditCents: number; refundCents: number } | null;
 };
 
-type Priced = { ok: true; quote: Quote; at: StockLocation | null; country: string; terms: TaxTerms; picked: Picked; tip: { cents: number; maxPct: number } | null; totalCents: number };
+type Priced = { ok: true; quote: Quote; at: StockLocation | null; country: string; terms: TaxTerms; picked: Picked; tip: { cents: number; maxPct: number } | null; totalCents: number; credit: Credit | null };
 
 /** Prices a sale from the shop's own data. Writes nothing. */
-export async function quoteSale(env: Env, s: Settings, sale: Sale): Promise<Priced | Refused> {
+export async function quoteSale(env: Env, s: Settings, sale: Sale, by?: Pick<Seller, 'orders'>): Promise<Priced | Refused> {
   const db = env.DB;
   const locations = await sellingLocations(db);
   const at = locations.find((l) => l.id === sale.locationId) ?? null;
@@ -130,18 +136,23 @@ export async function quoteSale(env: Env, s: Settings, sale: Sale): Promise<Pric
   const tips = tipSettings(s);
   const tip = priceTip(tips, picked.subtotalCents - discountCents, sale.tip);
   if (!tip.ok) return refuse(400, 'tip', tip.error);
-  const { terms, vat } = await counterVat(db, s, country, picked, discountCents);
+  const { terms, taxLines } = await counterVat(db, s, country, picked);
+  const back = sale.exchange ? await counterCredit(db, s, sale.exchange, !!by?.orders, { terms, lines: taxLines, discountCents }) : null;
+  if (back && !back.ok) return refuse(409, 'exchange', back.error);
+  const credit = back?.credit ?? null;
+  const vat = orderTax(terms, taxLines, discountCents + (credit?.discountCents ?? 0), 0);
   const added = terms.mode === 'exclusive';
-  const totalCents = picked.subtotalCents - discountCents + tip.cents;
+  const totalCents = picked.subtotalCents - discountCents - (credit?.discountCents ?? 0) + tip.cents;
   const dueCents = totalCents + vatOnTop(terms, vat);
   return {
-    ok: true, at, country, terms, picked, totalCents,
+    ok: true, at, country, terms, picked, totalCents, credit,
     tip: tip.cents > 0 ? { cents: tip.cents, maxPct: tips.maxPercent } : null,
     quote: {
       lines, subtotalCents: picked.subtotalCents, codeErrors, tipCents: tip.cents, dueCents,
       discounts: [...picked.breaks.map((b) => ({ title: b.title, cents: b.amountCents })), ...picked.applied.map((a) => ({ title: a.discount.title, cents: a.amountCents }))].filter((d) => d.cents > 0),
       vat: vat.bands.filter((b) => b.rate > 0).map((b) => ({ label: added ? `VAT ${formatRate(b.rate)}` : `Includes ${formatRate(b.rate)} VAT`, cents: b.vat })),
       vatAdded: added && vat.vatCents > 0,
+      exchange: credit && { items: credit.returned.map((l) => ({ name: l.name, quantity: l.quantity })), creditCents: credit.discountCents, refundCents: credit.refundCents },
     },
   };
 }
@@ -151,6 +162,7 @@ export async function quoteSale(env: Env, s: Settings, sale: Sale): Promise<Pric
 const cartHash = async (sale: Sale) => sha256Hex(JSON.stringify([
   [...sale.lines].sort((a, b) => (a.slug < b.slug ? -1 : 1)).map((l) => [l.slug, l.quantity]), sale.codes, sale.tip, sale.locationId, sale.expectCents, !!sale.email, !!sale.note,
   // Typed add-ons are the customer's words: only a keyed fingerprint of them is kept.
+  ...(sale.exchange ? [[sale.exchange.orderId, sale.exchange.lines.map((l) => [l.slug, l.quantity]), sale.exchange.reason, sale.exchange.restock]] : []),
   ...(sale.sent.some((l) => Object.keys(l.picks).length) ? [await eidx(JSON.stringify(sale.sent.map((l) => [l.slug, l.quantity, l.picks])))] : []),
 ]));
 
@@ -169,6 +181,8 @@ async function replay(env: Env, s: Settings, row: SaleRow, sale: Sale, by: Selle
 /** The invoice, made at once: the customer is standing there, so the shop's approve-by-hand setting does not apply. */
 async function invoiceNow(env: Env, s: Settings, id: string, by: Seller, fetchImpl?: typeof fetch): Promise<Charged> {
   const o = (await getOrder(env.DB, id))!;
+  // An exchange with nothing to pay whose handover was interrupted.
+  if (o.status === 'paid') return { ok: true, order: await handOver(env, o), problem: null };
   if (o.status !== 'reserved') return { ok: true, order: o, problem: null };
   const r = await ensureInvoice(env, s, o, { shippingCents: 0, email: false, author: by.name, fetchImpl });
   const order = (await getOrder(env.DB, id))!;
@@ -180,40 +194,49 @@ async function invoiceNow(env: Env, s: Settings, id: string, by: Seller, fetchIm
 export async function chargeSale(env: Env, s: Settings, sale: Sale, by: Seller, fetchImpl?: typeof fetch): Promise<Charged | Refused> {
   const db = env.DB;
   if (storeSuspended(env)) return refuse(503, 'suspended', 'This store is suspended, so it can’t sell right now.');
-  if (!btcpayReady(env)) return refuse(503, 'payments_not_connected', 'No payment app is connected. The owner connects one in Settings → Payments.');
+  const noApp = () => refuse(503, 'payments_not_connected', 'No payment app is connected. The owner connects one in Settings → Payments.');
+  if (!sale.exchange && !btcpayReady(env)) return noApp();
   const before = await saleByKey(db, sale.key!);
   if (before) return replay(env, s, before, sale, by, fetchImpl);
 
-  const priced = await quoteSale(env, s, sale);
+  const priced = await quoteSale(env, s, sale, by);
   if (!priced.ok) return priced;
-  const { quote, picked } = priced;
+  const { quote, picked, credit } = priced;
   if (quote.codeErrors.length) return refuse(409, 'code', `${quote.codeErrors[0]!.code}: ${quote.codeErrors[0]!.message}`);
   if (quote.dueCents !== sale.expectCents) return refuse(409, 'price_changed', 'The total changed. Check the new one with the customer, then charge again.');
-  if (quote.dueCents < 1) return refuse(409, 'nothing_due', 'There is nothing to pay, and an invoice of 0 can’t be paid in Bitcoin.');
+  const free = !!credit && quote.dueCents === 0;
+  if (!free && !btcpayReady(env)) return noApp();
+  if (quote.dueCents < 1 && !free) return refuse(409, 'nothing_due', 'There is nothing to pay, and an invoice of 0 can’t be paid in Bitcoin.');
 
   const id = createOrderId();
   const t = Date.now();
+  // An exchange belongs to the customer of the old order, who is known when they gave an email then.
+  const known = credit?.order.buyer_email.includes('@') ? credit.order.buyer_email : null;
   try {
     await reserveOrder(db, {
       id, channel: 'pos', locationId: priced.at?.id ?? null, status: 'reserved', seal: orderSealKeys(),
       lines: sale.lines,
       // Nothing may be sold that is not there: an empty list refuses any line that would go on backorder.
       seenBackorders: {},
-      buyerName: '', buyerEmail: sale.email ?? '', buyerCountry: countryName(priced.country), buyerNote: sale.note,
+      buyerName: '', buyerEmail: sale.email ?? known ?? '', buyerCountry: countryName(priced.country), buyerNote: sale.note,
       shipping: { name: 'Counter sale', quoteCents: 0 },
       discounts: picked.applied.map((a) => ({
         id: a.discount.id, amountCents: a.amountCents, freeShipping: false, title: a.discount.title, code: a.discount.code,
         usageLimit: a.discount.usageLimit, oncePerCustomer: a.discount.oncePerCustomer,
       })),
-      extraDiscounts: picked.breaks, lineBreaks: picked.lineBreaks,
+      extraDiscounts: [...picked.breaks, ...(credit ? [{ title: t9n('Exchange credit', undefined, orderLang(s, credit.order)), amountCents: credit.discountCents }] : [])],
+      // The credit is money, not a sale: it pays for add-ons too.
+      discountAddons: !!credit, lineBreaks: picked.lineBreaks,
       taxTerms: priced.terms,
       tip: priced.tip,
       also: [
         // The order is priced again inside reserveOrder. If a price moved in between, none of it happens.
         db.prepare('INSERT INTO exchange_guard (sentinel) SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM orders WHERE id = ?1 AND total_cents = ?2)').bind(id, priced.totalCents),
-        db.prepare("INSERT INTO cms_order_meta (order_id, source, updated_at) VALUES (?1, 'admin', ?2)").bind(id, t),
+        db.prepare("INSERT INTO cms_order_meta (order_id, source, paid_at, customer_id, updated_at) VALUES (?1, 'admin', ?3, ?4, ?2)").bind(id, t, free ? t : null, credit?.order.customer_id ?? null),
         db.prepare('INSERT INTO pos_sales (order_id, client_key, cart_sha256, admin_id, location_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)')
           .bind(id, sale.key, await cartHash(sale), by.id, priced.at?.id ?? null, t),
+        ...(credit ? returnStatements(db, credit, id, by.name, t) : []),
+        ...(free ? [db.prepare("UPDATE orders SET status = 'paid' WHERE id = ?1").bind(id)] : []),
       ],
     });
   } catch (e) {
@@ -229,7 +252,18 @@ export async function chargeSale(env: Env, s: Settings, sale: Sale, by: Seller, 
     return refuse(409, 'refused', e.message);
   }
   await addEvent(db, id, 'system', `Counter sale by ${by.name}${priced.at ? ` at ${priced.at.name}` : ''} — stock reserved`, by.name);
+  if (credit) {
+    const list = (l: { name: string; quantity: number }[]) => l.map((x) => `${x.quantity}× ${x.name}`).join(', ');
+    await addEvent(db, credit.order.id, 'return', `Exchange at the counter by ${by.name}: ${list(credit.returned)} for ${list(quote.lines)}. New sale ${id}.${credit.refundCents ? ` ${money(credit.refundCents)} left to refund for the price difference.` : ''}`, by.name);
+    await addEvent(db, id, 'system', `Exchange for items of order ${credit.order.id}. Exchange credit ${money(credit.discountCents)}, to pay ${money(quote.dueCents)}.`, by.name);
+  }
   await emitWebhook(env, 'order.created', id);
+  if (free) {
+    const o = (await getOrder(db, id))!;
+    await emailReceipt(env, s, o, await getLines(db, id));
+    await notifyOwner(env, { title: `🔁 ${id} exchanged`, body: `At the counter, for items of order ${credit.order.id}. Nothing to pay.${credit.refundCents ? ` ${money(credit.refundCents)} left to refund.` : ''}` });
+    await emitWebhook(env, 'order.paid', id);
+  }
   return invoiceNow(env, s, id, by, fetchImpl);
 }
 
@@ -283,6 +317,8 @@ export type SaleView = SaleBrief & {
   canCancel: boolean;
   canRetry: boolean;
   receipt: boolean;
+  /** An exchange: what the customer brought back, and what to do with it now. */
+  back: { order: string; items: string[]; text: string; left: string | null } | null;
 };
 
 const PAYABLE: readonly SaleState[] = ['waiting', 'part_paid'];
@@ -293,7 +329,7 @@ export async function saleView(env: Env, o: OrderView): Promise<SaleView> {
     ? await env.DB.prepare('SELECT 1 FROM cms_order_meta WHERE order_id = ?1 AND invoice_claim IS NOT NULL AND invoice_claim_at > ?2').bind(o.id, Date.now() - 30_000).first() : null;
   const state = saleState(o, !!claim);
   const x = stateText(state, { confirmations: paymentPolicy.confirmationsBeforeShipment, status: o.status });
-  const payable = PAYABLE.includes(state);
+  const payable = PAYABLE.includes(state), back = await returnOfSale(env.DB, o.id);
   return {
     ...brief(o), state, title: x.title, tone: x.tone, text: x.text,
     lines: (await getLines(env.DB, o.id)).map((l) => ({ name: l.name, quantity: l.quantity, total: money(lineTotal(l)), extras: addonLines(l) })),
@@ -303,6 +339,11 @@ export async function saleView(env: Env, o: OrderView): Promise<SaleView> {
     canCancel: ['no_invoice', 'held', 'waiting', 'expired'].includes(state) && o.status !== 'expired',
     canRetry: (state === 'no_invoice' || state === 'expired') && canSendInvoice(o),
     receipt: state === 'paid',
+    back: back && {
+      order: back.orderId, items: back.items.map((l) => `${l.quantity} × ${l.name}`),
+      text: state === 'paid' ? 'Keep the returned items.' : state === 'cancelled' || o.status === 'expired' ? 'No exchange: give the returned items back.' : 'Keep the returned items aside until this is paid.',
+      left: back.refundCents && state !== 'cancelled' && o.status !== 'expired' ? money(back.refundCents) : null,
+    },
   };
 }
 

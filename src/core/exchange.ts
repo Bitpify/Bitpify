@@ -100,8 +100,10 @@ export function priceMixedExchange(input: {
   replacement: TaxLine[];
   refundableCents: number;
   waive?: boolean;
+  /** What discounts already take off the replacement (at the counter, where they apply as in any sale). */
+  baseDiscountCents?: number;
 }): ExchangeMoney {
-  const { terms, replacement } = input;
+  const { terms, replacement } = input, base = input.baseDiscountCents ?? 0;
   const returnedCents = input.returned.reduce((n, r) => {
     const l = input.paidLines.find((x) => x.slug === r.slug);
     return l && r.quantity > 0 ? n + Math.floor((l.paidCents * Math.min(r.quantity, l.quantity)) / l.quantity) : n;
@@ -112,10 +114,10 @@ export function priceMixedExchange(input: {
     const tax = orderTax(terms, replacement, discount, 0);
     return { due: goodsCents - discount - tax.reliefCents + vatOnTop(terms, tax), vatAdded: vatOnTop(terms, tax) };
   };
-  const full = pay(0).due;
+  const full = pay(base).due;
   const target = Math.max(0, full - available);
   // pay(hi) <= target always holds, so a rounding step can only ever favour the buyer.
-  let lo = 0, hi = goodsCents;
+  let lo = base, hi = goodsCents;
   if (!input.waive) {
     while (lo < hi) {
       const mid = Math.floor((lo + hi) / 2);
@@ -124,5 +126,5 @@ export function priceMixedExchange(input: {
   }
   const { due: dueCents, vatAdded } = pay(hi);
   const creditCents = Math.min(available, full - dueCents);
-  return { returnedCents, goodsCents, discountCents: hi, vatAddedCents: vatAdded, dueCents, creditCents, refundCents: available - creditCents };
+  return { returnedCents, goodsCents, discountCents: hi - base, vatAddedCents: vatAdded, dueCents, creditCents, refundCents: available - creditCents };
 }

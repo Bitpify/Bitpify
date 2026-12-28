@@ -18,6 +18,7 @@ import { getInvoice, getInvoicePaymentMethods, markInvoiceInvalid, type Invoice 
 import { posReceiptEmail, sendMail } from './mail';
 // The cycle (orders imports this file) is safe: only called inside a request.
 import { addEvent, applyInvoice, fromOtherConnection, getOrder, issuedInvoice, ORDER_SELECT, orderLink, raiseIssue, updateMeta } from './orders';
+import { receiveStatements, returnOfSale } from './posExchange';
 import { emitWebhook } from './webhooks';
 
 /** Never throws: the order is paid either way. */
@@ -33,9 +34,12 @@ export async function handOver(env: Env, o: OrderView): Promise<OrderView> {
   const [moved] = await env.DB.batch([
     env.DB.prepare("UPDATE orders SET status = 'shipped', updated_at = ?2 WHERE id = ?1 AND status = 'paid' AND channel = 'pos'").bind(o.id, new Date(t).toISOString()),
     env.DB.prepare('UPDATE cms_order_meta SET shipped_at = ?2, delivered_at = ?2, updated_at = ?2 WHERE changes() = 1 AND order_id = ?1').bind(o.id, t),
+    ...receiveStatements(env.DB, o.id, t),
   ]);
   if (moved!.meta.changes === 1) {
     await addEvent(env.DB, o.id, 'fulfillment', 'Paid at the counter: handed over');
+    const back = await returnOfSale(env.DB, o.id);
+    if (back) await addEvent(env.DB, back.orderId, 'return', `Exchanged items received at the counter with sale ${o.id}`);
     await emitWebhook(env, 'order.shipped', o.id);
   }
   return (await getOrder(env.DB, o.id))!;

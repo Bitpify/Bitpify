@@ -44,12 +44,15 @@ body.pos{background:var(--surface-2);font-size:16px;min-height:100vh;display:fle
 .pos-qty .btn{width:48px;padding:0;font-size:22px}
 .pos-qty output{min-width:34px;text-align:center;font-weight:650;font-size:18px}
 .pos-extra{margin:10px 0}.pos-extra summary{padding:13px 0;cursor:pointer;font-weight:600}
+.pos-back-box{padding:12px;margin:0 0 12px;border-radius:12px;background:var(--info-soft)}.pos-acts-row{display:flex;flex-wrap:wrap;gap:8px}
+.pos-note.is-back{background:var(--info-soft);color:var(--text);text-align:left;margin:0 0 14px;font-weight:500}
 .pos-tips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
 .pos-tips .btn[aria-pressed=true]{background:var(--accent-soft);box-shadow:inset 0 0 0 2px var(--accent)}
 .pos-tips input{flex:1 1 120px;width:auto}
 .pos-sum{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;margin:0 0 12px}
 .pos-sum dt{color:var(--text-2)}.pos-sum dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 .pos-sum .grand{font-size:24px;font-weight:700;color:var(--text)}
+.pos-sum .pos-sum-note{grid-column:1/-1;font-size:14px}
 .pos-bar{position:sticky;bottom:0;z-index:4;padding:8px 10px;background:var(--surface);border-top:1px solid var(--border-2)}
 .pos-pay{max-width:560px;width:100%;margin:0 auto;padding:14px;text-align:center}
 .pos-state{border-radius:16px;padding:16px;margin:0 0 14px;background:var(--surface-3)}
