@@ -162,6 +162,8 @@ test("an order is priced by its delivery country, whatever the page showed, and 
   // Changed later: an item added to it costs what that market charges, at the order's own rate.
   await db.prepare("UPDATE fx_rates SET per_eur = 2 WHERE currency = 'USD'").run();
   assert.equal((await inOrderMarket(db, o!, () => getProducts(db, [BAR]))).get(BAR)!.priceCents, unit);
+  await deleteMarket(db, id);
+  assert.equal((await inOrderMarket(db, o!, () => getProducts(db, [BAR]))).get(BAR)!.priceCents, Math.round(Math.round(normal * 1.0695) / 1.0695), "a market deleted since: the shop's price, at the order's rate");
 });
 
 test("an order from a country without a market is as it always was", async () => {

@@ -28,7 +28,7 @@ Keys, the email sender and the payment connection also ask for your password.
 | Store details | Store name, contact email, search description, time zone, low-stock alert | Settings |
 | Order limits | Items per order, unpaid orders per email, orders per IP per hour | Settings |
 | Shipping and delivery | [Zones, rates and carriers](/orders/shipping/), and [labels](/orders/labels-and-live-prices/) | Shipping |
-| Markets | [Prices and currency by country](/sell/markets/) | Settings |
+| Markets | [Prices and currency by country](/sell/markets/) | Owner |
 | Locations | [Where you keep stock](/sell/locations/), which places sell online and where they ship | Settings |
 | Taxes and duties | [VAT, reduced rates, business buyers and the tax report](/orders/taxes/) | Settings |
 | Point of sale | [The till for a counter or market stall](/sell/point-of-sale/) | Settings |
