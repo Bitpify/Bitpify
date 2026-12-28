@@ -260,6 +260,16 @@ test("paid after it shipped: a sale once, on the day the money came, whatever ar
   assert.equal(refunds[0].invoice, inv.invoice_id, "refunded from the invoice that paid it");
 });
 
+test("a payment the payment app never told us about is found, also after the order shipped", async () => {
+  const co = await company(), id = await accepted(co);
+  await ship(id);
+  const inv = await open(id);
+  invoices.get(inv.invoice_id)!.status = "Settled";
+  const r = await runBalances(env(), S, Date.now() + 10 * 60_000, app);
+  assert.ok(r.checked >= 1);
+  assert.deepEqual([(await order(id)).balance_open, (await order(id)).status], [0, "shipped"]);
+});
+
 test("nothing is refunded, exchanged or changed on an order that is not paid", async () => {
   const co = await company(), id = await accepted(co);
   await ship(id);
@@ -438,6 +448,17 @@ test("checkout: accepted at once, or waiting for a shop that approves by hand; n
   assert.equal((await checkout(co, { poNumber: "<x>" })).body.field, "poNumber");
   const now = await checkout(co, { poNumber: "PO 10" });
   assert.deepEqual([(await order(now.body.orderId)).status, (await order(now.body.orderId)).po_number, (await order(now.body.orderId)).terms_days], ["awaiting_payment", "PO 10", null]);
+});
+
+test("checkout: when it can't be accepted by itself, it waits for the shop and the buyer is told it arrived", async () => {
+  const co = await company();
+  await db.prepare("CREATE TRIGGER boom BEFORE INSERT ON order_balances BEGIN SELECT RAISE(ABORT, 'boom'); END").run();
+  const r = await checkout(co, { payLater: 30 });
+  await db.prepare("DROP TRIGGER boom").run();
+  const o = await order(r.body.orderId);
+  assert.deepEqual([r.status, r.body.checkoutUrl, o.status, o.terms_days], [201, undefined, "reserved", 30]);
+  assert.ok((await events(o.id)).some((m) => /received/i.test(m)), (await events(o.id)).join(" | "));
+  assert.ok((await acceptOnTerms(env(), S, o, { days: 30 })).ok, "staff can still accept it");
 });
 
 test("checkout: above the limit it is refused, and nothing is reserved", async () => {
