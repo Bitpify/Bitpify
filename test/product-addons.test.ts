@@ -40,7 +40,8 @@ const ADDONS: Addon[] = [
   { id: BOX, kind: "choice", name: "Box", help: "", required: false, price: 0, max: 0, choices: [{ id: OAK, label: "Oak", price: 0 }, { id: NUT, label: "Walnut", price: 1500 }] },
   { id: CERT, kind: "check", name: "Certificate", help: "", required: false, price: 250, max: 0, choices: [] },
 ];
-const anna: Picks = { [TEXT]: "ANNA" }, bob: Picks = { [TEXT]: "BOB", [BOX]: NUT };
+// With a space, which encrypted text never holds: a random "BOB" in it would look like a leak.
+const anna: Picks = { [TEXT]: "ANNA K" }, bob: Picks = { [TEXT]: "BOB M", [BOX]: NUT };
 
 const PAIR = (await webcrypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"])) as { publicKey: webcrypto.CryptoKey; privateKey: webcrypto.CryptoKey };
 const JWK = await webcrypto.subtle.exportKey("jwk", PAIR.privateKey);
@@ -139,7 +140,7 @@ test("prices come from the product; what is missing, too long or gone is refused
   assert.ok(r.ok);
   assert.equal(r.unitCents, 2500);
   assert.deepEqual(r.items.map((i) => [i.name, i.choice ?? null, i.cents, i.text ?? 0]), [["Engraving", null, 1000, 1], ["Box", "Walnut", 1500, 0]]);
-  assert.deepEqual(r.texts, { [TEXT]: "BOB" });
+  assert.deepEqual(r.texts, { [TEXT]: "BOB M" });
   const no = (picks: Picks, list = ADDONS) => { const x = resolvePicks({ ...p, addonsRaw: JSON.stringify(list) }, picks); return x.ok ? "ok" : `${x.addon} ${x.error}`; };
   assert.match(no({ [TEXT]: "ELEVEN CHAR" }), /aaaa1111 Engraving: at most 10/);
   assert.equal(no({ [TEXT]: "😀".repeat(10) }), "ok");
@@ -183,10 +184,10 @@ test("an order records each set, charges for it, and keeps what was typed sealed
   const id = await reserve(3, [{ units: 1, picks: anna }, { units: 1, picks: bob }]);
   const l = await line(id), o = await order(id);
   assert.deepEqual([l.line_cents, l.addon_cents, lineTotal(l), o.subtotal_cents, o.total_cents], [17700, 3500, 21200, 21200, 21200]);
-  assert.deepEqual(await sets(id), [[1, 1000, "ANNA"], [1, 2500, "BOB"]]);
-  assert.deepEqual(addonLines(l), ["1 × Engraving: ANNA (+€10.00)", "1 × Engraving: BOB (+€10.00), Box: Walnut (+€15.00)"]);
-  for (const t of ["orders", "order_lines", "order_line_addons", "cms_order_events"]) assert.doesNotMatch(await everything(t), /ANNA|BOB/, t);
-  assert.doesNotMatch(JSON.stringify(addonsJson(l.addons!)), /ANNA|BOB/);
+  assert.deepEqual(await sets(id), [[1, 1000, "ANNA K"], [1, 2500, "BOB M"]]);
+  assert.deepEqual(addonLines(l), ["1 × Engraving: ANNA K (+€10.00)", "1 × Engraving: BOB M (+€10.00), Box: Walnut (+€15.00)"]);
+  for (const t of ["orders", "order_lines", "order_line_addons", "cms_order_events"]) assert.doesNotMatch(await everything(t), /ANNA K|BOB M/, t);
+  assert.doesNotMatch(JSON.stringify(addonsJson(l.addons!)), /ANNA K|BOB M/);
   assert.equal(addonsJson(l.addons!)[0].items[0].has_text, true);
   // The same again: the pieces without extras too.
   assert.deepEqual(againAddons(l), [{ units: 1, picks: {} }, { units: 1, picks: anna }, { units: 1, picks: bob }]);
@@ -194,7 +195,7 @@ test("an order records each set, charges for it, and keeps what was typed sealed
 
 test("without the key to seal it, a typed text is refused, never stored in the open", async () => {
   await assert.rejects(reserve(1, [{ units: 1, picks: anna }], { seal: null as never }));
-  assert.doesNotMatch(await everything("order_line_addons"), /ANNA/);
+  assert.doesNotMatch(await everything("order_line_addons"), /ANNA K/);
 });
 
 test("a required add-on can't be left out, and an old price or a removed one is not accepted", async () => {
@@ -263,7 +264,7 @@ test("erasing the buyer erases what was typed, on the order and in a change that
   const id = await reserve(1, [{ units: 1, picks: anna }]);
   await pay(id);
   assert.ok((await change(id, { add: [{ slug: BAR, quantity: 1, picks: bob }] })).ok);
-  assert.doesNotMatch(await everything("order_edits"), /BOB|ANNA/);
+  assert.doesNotMatch(await everything("order_edits"), /BOB M|ANNA K/);
   assert.match(JSON.stringify((await db.prepare("SELECT lines FROM order_edits WHERE order_id = ?1").bind(id).first()).lines), /pii\\":\\"/);
   await erasePii(db, id, "owner");
   assert.equal((await db.prepare("SELECT COUNT(*) n FROM order_line_addons WHERE order_id = ?1 AND pii IS NOT NULL").bind(id).first()).n, 0);
@@ -282,14 +283,14 @@ test("editing a request: sets stay at their price, more can be added, and none i
   await offer(with_({ price: 2000 }));
   const keys = orderSealKeys();
   await editReservedOrder(db, id, [{ slug: BAR, quantity: 4 }], keys);
-  assert.deepEqual([await sets(id), (await order(id)).subtotal_cents], [[[1, 1000, "ANNA"], [1, 2500, "BOB"]], 4 * 5900 + 3500]);
+  assert.deepEqual([await sets(id), (await order(id)).subtotal_cents], [[[1, 1000, "ANNA K"], [1, 2500, "BOB M"]], 4 * 5900 + 3500]);
   // Fewer pieces than sets: staff have to say which stay.
   await assert.rejects(editReservedOrder(db, id, [{ slug: BAR, quantity: 1 }], keys), /how many/);
   await editReservedOrder(db, id, [{ slug: BAR, quantity: 1, keep: [{ n: 1, units: 0 }, { n: 2, units: 1 }] }], keys);
-  assert.deepEqual([await sets(id), (await order(id)).subtotal_cents], [[[1, 2500, "BOB"]], 5900 + 2500]);
+  assert.deepEqual([await sets(id), (await order(id)).subtotal_cents], [[[1, 2500, "BOB M"]], 5900 + 2500]);
   // One more with a text of its own, at today's price.
   await editReservedOrder(db, id, [{ slug: BAR, quantity: 2, addons: [{ units: 1, picks: anna }] }], keys);
-  assert.deepEqual([await sets(id), (await order(id)).subtotal_cents], [[[1, 2500, "BOB"], [1, 2000, "ANNA"]], 2 * 5900 + 4500]);
+  assert.deepEqual([await sets(id), (await order(id)).subtotal_cents], [[[1, 2500, "BOB M"], [1, 2000, "ANNA K"]], 2 * 5900 + 4500]);
   await offer(with_({ required: true }));
   await assert.rejects(editReservedOrder(db, id, [{ slug: BAR, quantity: 3 }], keys), /filled in/);
 });
@@ -302,17 +303,17 @@ test("a paid order: another engraving waits for its price, then is on the order;
   assert.ok(r.ok, JSON.stringify(r));
   assert.equal(r.dueCents, 5900 + 2500);
   assert.match((await changeView(db, id))!.items[0].name, /\(Engraving, Box: Walnut\)/);
-  assert.doesNotMatch(await everything("cms_order_events"), /ANNA|BOB/);
-  assert.deepEqual(await sets(id), [[1, 1000, "ANNA"]]);
+  assert.doesNotMatch(await everything("cms_order_events"), /ANNA K|BOB M/);
+  assert.deepEqual(await sets(id), [[1, 1000, "ANNA K"]]);
   const inv = [...invoices.values()].at(-1)!;
   await applyInvoice(env(), S, await order(id), Object.assign(inv, { status: "Settled" }));
-  assert.deepEqual(await sets(id), [[1, 1000, "ANNA"], [1, 2500, "BOB"]]);
+  assert.deepEqual(await sets(id), [[1, 1000, "ANNA K"], [1, 2500, "BOB M"]]);
   let o = await order(id);
   assert.deepEqual([(await line(id)).quantity, (await line(id)).addon_cents, orderValue(o), invoiceTotal(o)], [2, 3500, 2 * 5900 + 3500 + 500, 2 * 5900 + 3500 + 500]);
   // Same number of pieces, one without its box and text: only money moves.
   const less = await change(id, { quantities: [{ slug: BAR, quantity: 2, keep: [{ n: 1, units: 1 }, { n: 2, units: 0 }] }] });
   assert.ok(less.ok, JSON.stringify(less));
-  assert.deepEqual([less.dueCents, less.owedCents, await sets(id)], [0, 2500, [[1, 1000, "ANNA"]]]);
+  assert.deepEqual([less.dueCents, less.owedCents, await sets(id)], [0, 2500, [[1, 1000, "ANNA K"]]]);
   o = await order(id);
   assert.equal(orderValue(o), 2 * 5900 + 1000 + 500);
   const same = await change(id, {});
@@ -328,7 +329,7 @@ test("a paid order: a product new to it can come with add-ons, and its required 
   const yes = await change(id, { add: [{ slug: CHIP, quantity: 1, picks: anna }] });
   assert.ok(yes.ok);
   await applyInvoice(env(), S, await order(id), Object.assign([...invoices.values()].at(-1)!, { status: "Settled" }));
-  assert.equal((await line(id, CHIP)).addons![0].texts![TEXT], "ANNA");
+  assert.equal((await line(id, CHIP)).addons![0].texts![TEXT], "ANNA K");
 });
 
 test("an exchange: the credit is the product's price, and pays for the replacement's extras too", async () => {
@@ -342,7 +343,7 @@ test("an exchange: the credit is the product's price, and pays for the replaceme
   const r = await createExchange(env(), S, await order(id), { ...req, reason: "other", note: "", author: "Staff", owner: true, expect: q.quote, fetchImpl: app });
   assert.ok(r.ok, JSON.stringify(r));
   const o = await order(r.orderId);
-  assert.deepEqual([o.subtotal_cents, o.discount_cents, o.total_cents, await sets(o.id)], [8400, 5900, 2500, [[1, 2500, "BOB"]]]);
+  assert.deepEqual([o.subtotal_cents, o.discount_cents, o.total_cents, await sets(o.id)], [8400, 5900, 2500, [[1, 2500, "BOB M"]]]);
   // A cheaper swap: the credit covers the extras as well.
   const q2 = await quoteExchange(db, S, await order(id), { ...req, waive: true });
   assert.ok(!q2.ok || q2.quote.dueCents === 0);
@@ -357,7 +358,7 @@ test("webhooks and customs count the add-ons; no program is told what was typed"
   const l = body.data.order?.lines?.[0] ?? body.data.lines?.[0] ?? body.data.items?.[0] ?? body.data.order?.items?.[0];
   assert.equal(l.addon_cents, 2500);
   assert.deepEqual(l.addons[0].items.map((i: any) => i.name), ["Engraving", "Box"]);
-  assert.doesNotMatch(JSON.stringify(body), /BOB/);
+  assert.doesNotMatch(JSON.stringify(body), /BOB M/);
   assert.equal(customsValues(await order(id), await getLines(db, id))[BAR], Math.floor((2 * 5900 + 2500) / 2));
 });
 
@@ -365,7 +366,7 @@ test("a saved cart keeps the choices in the open and the text sealed, and comes 
   const lines = [{ slug: BAR, quantity: 1, addons: bob }, { slug: BAR, quantity: 1, addons: anna }];
   assert.equal(await saveCheckout(env(), { token: "t".repeat(40), email: "cart@example.com", name: "C", country: "PT", lines, discountCode: "", customerId: null, at: Date.now() }), "saved");
   const row = (await db.prepare("SELECT * FROM checkouts ORDER BY updated_at DESC LIMIT 1").first()) as CheckoutRow;
-  assert.doesNotMatch(JSON.stringify(row), /BOB|ANNA/);
+  assert.doesNotMatch(JSON.stringify(row), /BOB M|ANNA K/);
   assert.match(row.lines, new RegExp(NUT));
   assert.equal(row.subtotal_cents, 2 * 5900 + 3500);
   assert.deepEqual(savedLines(row, await openCheckoutPii(row)), lines);
@@ -388,8 +389,8 @@ test("the till: priced with extras, one order per tap, and another text is anoth
   assert.ok(again.ok && again.order.id === r.order.id);
   const other = await chargeSale(env(), S, make([{ ...sent[0], picks: { [TEXT]: "EVE" } }, sent[1]]), by, app);
   assert.ok(!other.ok && other.code === "already_charged");
-  assert.doesNotMatch(await everything("pos_sales"), /ANNA/);
-  assert.deepEqual((await saleView(env(), r.order)).lines[0].extras, ["1 × Engraving: ANNA (+€10.00)"]);
+  assert.doesNotMatch(await everything("pos_sales"), /ANNA K/);
+  assert.deepEqual((await saleView(env(), r.order)).lines[0].extras, ["1 × Engraving: ANNA K (+€10.00)"]);
   await offer(with_({ required: true }));
   const bare = await quoteSale(env(), S, make([sent[1]]));
   assert.ok(!bare.ok && bare.code === "addons");
@@ -411,12 +412,12 @@ test("a subscription renews with its add-ons at today's price, and pauses when o
   await db.prepare("UPDATE orders SET status = 'paid' WHERE id = ?1").bind(origin).run();
   await offer(with_({ price: 1200 }));
   const sub = await make();
-  assert.deepEqual((await withItems(env(), [sub]))[0].extras, ["Engraving: ANNA (+€12.00)"]);
+  assert.deepEqual((await withItems(env(), [sub]))[0].extras, ["Engraving: ANNA K (+€12.00)"]);
   await runSubscriptions(env(), S);
   const now = await db.prepare("SELECT status, pause_reason, last_order_id FROM subscriptions WHERE id = ?1").bind(sub.id).first();
   assert.notEqual(now.last_order_id, origin, JSON.stringify(now));
   const o = await order(now.last_order_id);
-  assert.deepEqual([o.subtotal_cents, o.discount_cents, await sets(o.id)], [7100, 590, [[1, 1200, "ANNA"]]]);
+  assert.deepEqual([o.subtotal_cents, o.discount_cents, await sets(o.id)], [7100, 590, [[1, 1200, "ANNA K"]]]);
 
   await offer([ADDONS[1]]);
   const gone = await make();

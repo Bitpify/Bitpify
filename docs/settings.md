@@ -33,6 +33,7 @@ The rule: the owner edits business settings in the admin; platform and security 
 | VAT mode and rates | Settings → Taxes | In the admin |
 | Tax classes: reduced or zero rates per country, and the class of a product (none by default; see [Taxes](#taxes)) | Settings → Taxes (owner), and the product's page | In the admin |
 | Business buyers: company and VAT number at checkout, the shop's own VAT number, reverse charge (off by default; see [Taxes](#taxes)) | Settings → Taxes (owner) | In the admin |
+| Payment terms of a company: days to pay, the most it may owe, pause while overdue (none by default; see [business buyers](business.md#payment-terms)) | Customers → Companies → a company (owner) | In the admin |
 | Tax report and its CSV | Settings → Taxes → Report (staff: Store settings and Orders; the CSV also needs Export) | In the admin |
 | Policies, pages, blog | Settings → Policies, Pages, Blog | In the admin |
 | Email wording, and the email look (logo in the top bar, light or dark) | Settings → Email templates | In the admin |

@@ -244,8 +244,9 @@ r.post('/:id/addresses/:address/delete', act('Deleted company address', async (c
 r.post('/:id/delete', async (c) => {
   const co = await load(c);
   if (!co) return c.notFound();
-  // Who owes it would be lost with the company.
-  if ((await owedBy(c.env.DB, co.id)).orders) { flash(c, 'err', 'This company still owes money for orders on payment terms. Settle those first.'); return c.redirect(`${BASE}/${co.id}`, 303); }
+  // Who owes it would be lost with the company, and an order waiting to be accepted couldn't be any more.
+  const owed = await owedBy(c.env.DB, co.id);
+  if (owed.orders || owed.waitingCents) { flash(c, 'err', owed.orders ? 'This company still owes money for orders on payment terms. Settle those first.' : 'An order of this company waits to be accepted on payment terms. Accept, invoice or decline it first.'); return c.redirect(`${BASE}/${co.id}`, 303); }
   await deleteCompany(c.env.DB, co.id);
   await logAccess(c, 'Deleted company', co.id);
   flash(c, 'ok', `${co.name} deleted.`);

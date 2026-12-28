@@ -864,7 +864,8 @@ export async function placeOrder(input: {
   // Staff approve each order by hand (payment.autoInvoice off): tell the buyer right away that the request
   // arrived and nothing is charged yet. A failure here never fails the order; it shows on the order's timeline.
   // The every-minute job skips an order that already has this email (received_email_at).
-  if (byHand) {
+  // The same when an order to be paid later could not be accepted by itself.
+  if (byHand || (payLater !== null && !checkoutUrl)) {
     const task = (async () => {
       try {
         const order = await getOrder(db, reserved.id);
