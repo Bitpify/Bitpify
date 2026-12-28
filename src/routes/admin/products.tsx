@@ -69,7 +69,7 @@ const BtcPriceRange = ({ p }: { p: Product }) => {
 
 const specsToText = (p: Pick<Product, 'specs'>) => p.specs.map((s) => `${s.label}: ${s.value}`).join('\n');
 
-type Form = { publishAt?: string; pwyw?: boolean; pwywSuggested?: string; pwywMax?: string; kind?: string; downloadDays?: string; downloadLimit?: string; licenseKeys?: boolean; termsSent?: boolean; name: string; slug: string; price: string; unit?: string; status: string; sort: string; mintage: string; weight: string; description: string; specs: string; tags: string; ptype: string; seoTitle?: string; seoDescription?: string; preorder?: string; vendor?: string; compareAt?: string; cost?: string; barcode?: string; collections?: string[]; collectionsSent?: boolean; custom?: Record<string, unknown> };
+type Form = { publishAt?: string; publishWas?: string; pwyw?: boolean; pwywSuggested?: string; pwywMax?: string; kind?: string; downloadDays?: string; downloadLimit?: string; licenseKeys?: boolean; termsSent?: boolean; name: string; slug: string; price: string; unit?: string; status: string; sort: string; mintage: string; weight: string; description: string; specs: string; tags: string; ptype: string; seoTitle?: string; seoDescription?: string; preorder?: string; vendor?: string; compareAt?: string; cost?: string; barcode?: string; collections?: string[]; collectionsSent?: boolean; custom?: Record<string, unknown> };
 
 export { parseTags };
 
@@ -145,7 +145,7 @@ const readForm = async (c: Context<AppEnv>): Promise<Form & { photos: File[]; cu
   const f = await c.req.parseBody({ all: true });
   const one = (v: unknown) => (Array.isArray(v) ? v[v.length - 1] : v);
   return {
-    name: str(one(f.name), 200), slug: str(one(f.slug), 100), price: str(one(f.price), 20), unit: str(one(f.price_unit), 10), status: str(one(f.status), 20), publishAt: str(one(f.publish_at), 30),
+    name: str(one(f.name), 200), slug: str(one(f.slug), 100), price: str(one(f.price), 20), unit: str(one(f.price_unit), 10), status: str(one(f.status), 20), publishAt: str(one(f.publish_at), 30), publishWas: str(one(f.publish_was), 30),
     sort: str(one(f.sort), 10), mintage: str(one(f.mintage), 12), weight: str(one(f.weight), 12), description: String(one(f.description) ?? '').slice(0, 6000), specs: String(one(f.specs) ?? '').slice(0, 4000),
     tags: String(one(f.tags) ?? '').slice(0, 1500), ptype: str(one(f.ptype), 80), vendor: str(one(f.vendor), 80), compareAt: str(one(f.compare_at), 20), cost: str(one(f.cost), 20), barcode: str(one(f.barcode), 60),
     pwyw: one(f.pwyw) === '1', pwywSuggested: str(one(f.pwyw_suggested), 20), pwywMax: str(one(f.pwyw_max), 20),
@@ -340,6 +340,7 @@ const StatusCard = ({ p }: { p: Partial<Form> }) => (
     <div class="field" data-when="p-status" data-when-value="scheduled">
       <label for="p-publish">Goes live on</label>
       <input id="p-publish" form={FORM} type="datetime-local" name="publish_at" value={p.publishAt ?? ''} />
+      {p.publishAt ? <input form={FORM} type="hidden" name="publish_was" value={p.publishAt} /> : null}
       <span class="hint">In the shop’s time zone ({SHOP_TZ}), for the Scheduled status. The product stays hidden until then, and goes on sale by itself.</span>
     </div>
     <div class="field"><label for="p-sort">Position</label><input id="p-sort" form={FORM} type="number" name="sort" value={p.sort ?? '0'} /><span class="hint">Lower numbers show first in the shop.</span></div>
@@ -799,6 +800,9 @@ r.post('/:slug', async (c) => {
     if (was && was.suggested !== null && (f.pwywSuggested ?? '').trim() === oldIn(was.suggested, was.suggested)) f.pwywSuggested = conv(was.suggested);
     if (was && was.max < PWYW_HARD_MAX[was.unit] && (f.pwywMax ?? '').trim() === oldIn(was.max, was.max)) f.pwywMax = conv(was.max);
   }
+  // The product went live while this form was open: an untouched date means it stays on sale, not that a new one is missing.
+  const untouched = f.status === 'scheduled' && !!f.publishWas && f.publishAt === f.publishWas;
+  if (untouched && p.status === 'active' && (fromTzInput(f.publishAt) ?? Infinity) <= Date.now()) f.status = 'active';
   const res = validate(f, false);
   if (!res.ok) { flash(c, 'err', res.error); return c.redirect(`/admin/products/${p.slug}`, 303); }
   const custom = parseFieldForm(await loadFieldDefs(c.env.DB, 'product'), f.custom);
@@ -829,6 +833,8 @@ r.post('/:slug', async (c) => {
     flash(c, 'err', `This product is part of ${bundleNames(within)}, so it can’t be digital, a gift card, pay what you want or a pre-order. Take it out of the bundle first.`);
     return c.redirect(`/admin/products/${p.slug}`, 303);
   }
+  // The field has no seconds; a date set through the API keeps its own when it isn't changed.
+  if (untouched && p.publishAt && res.v.publishAt && toTzInput(p.publishAt) === f.publishAt) res.v.publishAt = p.publishAt;
   // Without the Cost permission the saved cost stays as it is.
   const v = can(c.var.admin!, 'cost') ? res.v : { ...res.v, costCents: p.costCents };
   if (factor !== null) {
@@ -836,11 +842,11 @@ r.post('/:slug', async (c) => {
   }
   // The download terms are only on the page of a digital product: without them the stored terms stay.
   const terms = f.termsSent ? v : { ...v, downloadDays: p.downloadDays, downloadLimit: p.downloadLimit, licenseKeys: v.kind === 'digital' && p.licenseKeys };
-  await c.env.DB.prepare('UPDATE products SET kind = ?1, download_days = ?2, download_limit = ?3, license_keys = ?4, pwyw = ?6, pwyw_suggested = ?7, pwyw_max = ?8, gift_card = ?9, publish_at = ?10 WHERE slug = ?5')
-    .bind(v.kind, terms.downloadDays, terms.downloadLimit, terms.licenseKeys && !v.giftCard ? 1 : 0, p.slug, v.pwyw ? 1 : 0, v.pwyw?.suggested ?? null, pwywMaxColumn(v.pwyw), v.giftCard ? 1 : 0, v.publishAt).run();
+  await c.env.DB.prepare('UPDATE products SET kind = ?1, download_days = ?2, download_limit = ?3, license_keys = ?4, pwyw = ?6, pwyw_suggested = ?7, pwyw_max = ?8, gift_card = ?9 WHERE slug = ?5')
+    .bind(v.kind, terms.downloadDays, terms.downloadLimit, terms.licenseKeys && !v.giftCard ? 1 : 0, p.slug, v.pwyw ? 1 : 0, v.pwyw?.suggested ?? null, pwywMaxColumn(v.pwyw), v.giftCard ? 1 : 0).run();
   await c.env.DB.prepare(
-    `UPDATE products SET price_unit = ?20, vendor = ?16, compare_at_cents = ?17, cost_cents = ?18, barcode = ?19, name = ?1, price_cents = ?2, description = ?3, status = ?4, sort_key = ?5, mintage = ?6, weight_g = ?12, specs = ?7, updated_at = ?8, tags = ?10, product_type = ?11, seo_title = ?13, seo_description = ?14, preorder_note = ?15 WHERE slug = ?9`,
-  ).bind(v.name, v.priceCents, v.description, v.status, v.sortKey, v.mintage, JSON.stringify(v.specs), Date.now(), p.slug, JSON.stringify(v.tags), v.productType, v.weightG, v.seoTitle, v.seoDescription, v.preorderNote, v.vendor, v.compareAtCents, v.costCents, v.barcode, v.priceUnit).run();
+    `UPDATE products SET price_unit = ?20, vendor = ?16, compare_at_cents = ?17, cost_cents = ?18, barcode = ?19, name = ?1, price_cents = ?2, description = ?3, status = ?4, publish_at = ?21, sort_key = ?5, mintage = ?6, weight_g = ?12, specs = ?7, updated_at = ?8, tags = ?10, product_type = ?11, seo_title = ?13, seo_description = ?14, preorder_note = ?15 WHERE slug = ?9`,
+  ).bind(v.name, v.priceCents, v.description, v.status, v.sortKey, v.mintage, JSON.stringify(v.specs), Date.now(), p.slug, JSON.stringify(v.tags), v.productType, v.weightG, v.seoTitle, v.seoDescription, v.preorderNote, v.vendor, v.compareAtCents, v.costCents, v.barcode, v.priceUnit, v.publishAt).run();
   const customStmts = fieldStatements(c.env.DB, 'product', p.slug, custom.values);
   if (customStmts.length) await c.env.DB.batch(customStmts);
   if (f.collectionsSent) await syncCollections(c.env.DB, p.slug, f.collections ?? []);
