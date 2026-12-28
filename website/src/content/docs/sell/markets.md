@@ -11,6 +11,14 @@ Your own books don't change. Orders, invoices, VAT, refunds and reports stay in 
 
 ## Add a market
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/market-add-still.webp" />
+<img src="/media/market-add.webp" alt="A market for the United States is added with US dollars, 5 percent on top and prices ending in .99, and a table lists what buyers there see." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Adding a market. The pictures use example data.</figcaption>
+</figure>
+
 1. Go to **Settings**, then **Markets**, and choose **Add market**.
 2. Enter a **Name**. Only you see it.
 3. Pick the **Countries**. A country can be in one market only. **Every other country** covers all countries that no market names.
@@ -33,6 +41,14 @@ A market does not decide where you ship. Set that under [Shipping](/orders/shipp
 The percentage and the rounding apply to product prices. Shipping, extras, tips and discounts of a fixed amount are only converted.
 
 ## What buyers see
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/market-buyer-still.webp" />
+<img src="/media/market-buyer.webp" alt="A buyer picks the United States at the foot of the shop, the price changes from euros to dollars, and checkout shows the total in dollars and what is billed in euros." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Changing the delivery country, from the buyer’s side. The pictures use example data.</figcaption>
+</figure>
 
 - Visitors get the prices of the country they connect from.
 - **Delivery country** at the foot of every page lets them pick another.
