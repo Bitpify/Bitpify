@@ -310,7 +310,7 @@ const Details = ({ p, open, locations, here, base }: { p: Purchase; open: boolea
     <h2 class="mb-12">Details</h2>
     <LocationField locations={locations} value={p.location_id} />
     <div class="field"><label for="d-expected">Expected on</label><input id="d-expected" type="date" name="expected" value={p.expected_on ?? ''} /></div>
-    {p.currency !== CURRENCY ? <div class="field"><label for="d-rate">Exchange rate</label><input id="d-rate" type="text" inputmode="decimal" name="rate" value={p.rate === null ? '' : String(p.rate)} required placeholder="0.92" /><span class="hint">{CURRENCY} for 1 {p.currency}. Use what your payment really cost.</span></div> : null}
+    {p.currency !== CURRENCY ? <div class="field"><label for="d-rate">Exchange rate</label><input id="d-rate" type="text" inputmode="decimal" name="rate" value={p.rate === null ? '' : String(p.rate)} required={p.status !== 'draft'} placeholder="0.92" /><span class="hint">{CURRENCY} for 1 {p.currency}. Use what your payment really cost.</span></div> : null}
     <div class="field"><label for="d-freight">Freight and fees ({p.currency})</label><input id="d-freight" type="text" inputmode="decimal" name="freight" value={p.freight_cents ? centsToInput(p.freight_cents) : ''} placeholder="0.00" /><span class="hint">On the supplier’s invoice.</span></div>
     <div class="field"><label for="d-other">Customs and other costs ({CURRENCY})</label><input id="d-other" type="text" inputmode="decimal" name="other" value={p.other_cents ? centsToInput(p.other_cents) : ''} placeholder="0.00" /><span class="hint">Leave out VAT that you get back. Enter both costs before you receive the goods: they are shared out over the items by value.</span></div>
     <div class="field"><label for="d-ref">Supplier’s reference</label><input id="d-ref" type="text" name="reference" value={p.reference} maxlength={80} /></div>
@@ -335,9 +335,9 @@ r.post('/:id{[0-9]+}', async (c) => {
   if (!p) return c.notFound();
   const b = await c.req.parseBody(), to = `${BASE}/${p.id}`, fail = (m: string) => back(c, to, 'err', m);
   const amount = (k: string) => { const s = str(b[k], 20); return s === '' ? 0 : parseMoney(s); };
-  const freight = amount('freight'), other = amount('other'), rate = p.currency === CURRENCY ? 1 : Number(str(b.rate, 20).replace(',', '.')), expected = str(b.expected, 10);
+  const freight = amount('freight'), other = amount('other'), typedRate = str(b.rate, 20).replace(',', '.'), rate = p.currency === CURRENCY ? 1 : typedRate === '' && p.status === 'draft' ? null : Number(typedRate), expected = str(b.expected, 10);
   if (freight === null || other === null || freight > 1e10 || other > 1e10) return fail('Enter costs like 25.00, or leave them empty.');
-  if (!(rate > 0) || !(rate < 1e6)) return fail(`Enter how many ${CURRENCY} 1 ${p.currency} costs, such as 0.92.`);
+  if (rate !== null && (!(rate > 0) || !(rate < 1e6))) return fail(`Enter how many ${CURRENCY} 1 ${p.currency} costs, such as 0.92.`);
   if (expected && !isShipDate(expected)) return fail('Pick a date from the calendar.');
   const d: PurchaseDetails = { location_id: pickLocation(await loadLocations(c.env.DB), b.location), rate, reference: str(b.reference, 80), deliver_to: text(b.deliver_to, 500), message: text(b.message, 2000), note: text(b.note, 2000), tracking: str(b.tracking, 200), expected_on: expected || null, freight_cents: freight, other_cents: other };
   if (!(await savePurchase(c.env.DB, p.id, d))) return fail('This order is closed. Open it again to change it.');
