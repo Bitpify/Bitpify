@@ -112,7 +112,7 @@ const Fields = ({ f, others, fx, langs }: { f: Form; others: Market[]; fx: FxRow
       <div class="card">
         <h2 class="mb-12">Address and language</h2>
         <div class="row">
-          <div class="field"><label for="m-domain">Address of its own</label><input id="m-domain" type="text" name="domain" value={f.domain} maxlength={300} placeholder="shop.example.fr" autocomplete="off" spellcheck={false} /><span class="hint">Optional. First add it to the shop’s Worker in Cloudflare, under <b>Domains &amp; Routes</b>, or it leads nowhere. Everyone there sees this market. The admin stays at {new URL(SHOP_URL).host}.</span></div>
+          <div class="field"><label for="m-domain">Address of its own</label><input id="m-domain" type="text" name="domain" value={f.domain} maxlength={300} placeholder="shop.example.fr" autocomplete="off" spellcheck={false} /><span class="hint">Optional. In Cloudflare, first add it to the shop’s Worker (<b>Domains &amp; Routes</b>) and to your Turnstile widget, or nobody can order there. Everyone there sees this market. The admin stays at {new URL(SHOP_URL).host}.</span></div>
           <div class="field"><label for="m-lang">Language</label><select id="m-lang" name="lang"><option value="">{LANGUAGES[langs.def].native}</option>{langs.others.map((l) => <option value={l} selected={l === f.lang}>{LANGUAGES[l].native}</option>)}</select><span class="hint">Pages at its own address open in it, and its product feed is written in it.{langs.others.length ? '' : ' More languages: Online store, Preferences.'}</span></div>
         </div>
       </div>
