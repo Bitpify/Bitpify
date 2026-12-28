@@ -1,6 +1,6 @@
 ---
 title: Business customers
-description: How to add a company, invite the people who buy for it, and let them share delivery addresses and orders.
+description: How to add a company, invite the people who buy for it, share addresses and orders, and give it its own products and prices.
 ---
 
 A company account is for a business customer with more than one buyer. Each person signs in with their own email and password. Their orders are made out to the company, and its managers see all of them.
@@ -29,6 +29,24 @@ The invited person gets an email. They sign in, or create an account with that s
 
 While they are signed in, all their orders are for the company. The checkout says so. To buy something for themselves, they sign out.
 
+## Give a company its own products and prices
+
+A **catalog** decides what the buyers of a company see and pay. Several companies can use the same one.
+
+1. Go to **Discounts**, then **Catalogs**, and choose **Create catalog**.
+2. Enter a **Title**. Only you see it.
+3. Choose the **Products**: all, specific collections or specific products. Its buyers see only these.
+4. Enter a **Percentage off the normal prices**, or leave it empty.
+5. Optionally enter a **Minimum order**. Checkout refuses smaller ones.
+6. Save. A table of all its items opens below. There you can give an item its own price, and a product its own minimum, case size and maximum. Save the table with **Save prices and quantities**.
+7. Open the company and pick the catalog under **Catalog**. Save.
+
+Discount codes and other discounts do not lower a catalog's prices, unless you tick the box that allows them. For a lower price from a larger quantity, make a [price rule](/sell/bundles-and-price-breaks/#price-rules) and choose the catalog under **Who gets it**.
+
+### Products only for companies
+
+On a product, set **Who can see it** to **Only companies with it in their catalog**. Everyone else gets "page not found", and it is left out of search, the sitemap and the product feed.
+
 ## Create an order for a company
 
 Open the company and choose **Create order**. The order is made out to the company, with its default address filled in. Enter the email of the person who asked for it, so that they find it in their account.
@@ -44,6 +62,8 @@ Choose **Remove** next to a person. They keep their account and the orders they 
 - A person can belong to one company at a time.
 - A change of name or VAT number applies to new orders only.
 - Managers see who placed an order and where it goes. The invitation tells people this before they accept.
-- Staff need the **Customers** permission to see companies.
+- Staff need the **Customers** permission to see companies, and **Discounts** to change catalogs or pick one for a company.
+- Buyers with a catalog can't start a subscription.
+- If you change a product's price from your currency to BTC, or back, its own price in a catalog no longer counts. The catalog page shows which ones.
 
 Next, see [minimums and case sizes](/sell/products/#minimums-and-case-sizes) and [price rules](/sell/bundles-and-price-breaks/#price-rules) for wholesale prices.

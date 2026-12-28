@@ -548,6 +548,8 @@ r.post('/delete', async (c) => {
     // Their product reviews (core/reviews.ts: erased with the account).
     c.env.DB.prepare('DELETE FROM product_reviews WHERE email_idx = (SELECT email FROM cms_customers WHERE id = ?1)').bind(cu.id),
     c.env.DB.prepare("DELETE FROM cms_sessions WHERE kind = 'customer' AND subject_id = ?").bind(cu.id),
+    // Invitations to a company hold their email; membership goes with the account.
+    c.env.DB.prepare('DELETE FROM company_invites WHERE email_idx = (SELECT email FROM cms_customers WHERE id = ?)').bind(cu.id),
     c.env.DB.prepare('DELETE FROM cms_customers WHERE id = ?').bind(cu.id),
     c.env.DB.prepare('UPDATE cms_order_meta SET customer_id = NULL WHERE customer_id = ?').bind(cu.id),
   ]);

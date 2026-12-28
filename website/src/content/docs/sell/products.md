@@ -113,6 +113,7 @@ The deposit is counted after discounts, with add-ons and VAT. It is not offered 
 - **Edition size** shows the buyer "Limited to N".
 - **Search engine listing** sets the page title and meta description. Leave them empty to use the product's own title and description.
 - **Product type**, **Vendor**, **Collections** and **Tags** help you organise products and feed search.
+- **Who can see it** can hide a product from everyone but [companies with it in their catalog](/sell/business-customers/#products-only-for-companies).
 - **Tax class** gives the product another VAT rate. See [VAT and taxes](/orders/taxes/#reduced-and-zero-rates).
 - **HS code** and **country of origin** are for customs papers. They show once a worldwide carrier is set up. See [Labels and live prices](/orders/labels-and-live-prices/).
 
@@ -153,7 +154,7 @@ Only a product that was never ordered can be deleted. Archive any other product 
 <figcaption>Changing many products with a file. The pictures use example data.</figcaption>
 </figure>
 
-Use **Import** to add or update products from a CSV file. You see a preview before anything is saved. The file must be UTF-8 and up to 1 MB. The `publish_at` column schedules a draft, as a time like `2027-03-31T09:00` in your shop's time zone. `deposit_percent` sets the deposit of a pre-order. `min_quantity`, `case_size` and `max_quantity` set how many a buyer can order. Use **Export** to get your products in the same format. For a file from another shop, see [Move from another shop](/start/move-from-another-shop/).
+Use **Import** to add or update products from a CSV file. You see a preview before anything is saved. The file must be UTF-8 and up to 1 MB. The `publish_at` column schedules a draft, as a time like `2027-03-31T09:00` in your shop's time zone. `deposit_percent` sets the deposit of a pre-order. `min_quantity`, `case_size` and `max_quantity` set how many a buyer can order. `company_only` (`yes` or empty) hides a product from everyone but companies. Use **Export** to get your products in the same format. For a file from another shop, see [Move from another shop](/start/move-from-another-shop/).
 
 ## Watch out for
 

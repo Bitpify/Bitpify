@@ -17,6 +17,8 @@ import {
 } from "../src/lib/companies.ts";
 import { getOrder } from "../src/lib/orders.ts";
 import { eidx, initPii, sealCustomer } from "../src/lib/pii.ts";
+import { DEFAULT_SETTINGS } from "../src/lib/settings.ts";
+import { runSubscriptions } from "../src/lib/subscriptions.ts";
 import { applyMigrations } from "./sql.ts";
 
 const SLUG = "silver-bar-1oz";
@@ -151,13 +153,13 @@ test("addresses: the first is the default, another can take over, and only its o
   assert.deepEqual((await addressesOf(db, id)).map((a) => [a.city, a.is_default]), [["Berlin", 1], ["Hamburg", 0]]);
 });
 
-async function order(company: { id: string; name: string; vatId: string } | null, verified = true, business: object | null = null) {
+async function order(company: { id: string; name: string; vatId: string } | null, verified = true, business: object | null = null, plan?: number) {
   const cu = await person("ann");
   const res = await placeOrder({
     request: new Request("http://shop.test/api/orders", {
       method: "POST", headers: { Origin: "http://shop.test", "Content-Type": "application/json" },
       body: JSON.stringify({
-        lines: [{ slug: SLUG, qty: 1 }], acks: { payInvoicedAmount: true, readPayPage: true }, turnstileToken: "", website: "", ...(business ? { business } : {}),
+        lines: [{ slug: SLUG, qty: 1, ...(plan ? { plan } : {}) }], acks: { payInvoicedAmount: true, readPayPage: true }, turnstileToken: "", website: "", ...(business ? { business } : {}),
         buyer: { name: "Ann", email: `typed${Math.random().toString(36).slice(2)}@example.com`, country: "Portugal", address: "1 Example Street", city: "Lisbon", postalCode: "1100-001", phone: "+351000000" },
       }),
     }),
@@ -188,4 +190,33 @@ test("deleting a company keeps its orders and its people's accounts", async () =
   assert.equal(await membershipOf(db, ann.id), null);
   assert.ok(await db.prepare("SELECT 1 FROM cms_customers WHERE id = ?1").bind(ann.id).first());
   for (const t of ["company_members", "company_invites", "company_addresses"]) assert.equal((await db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).first()).n, 0, t);
+});
+
+test("a renewal is for the company as it is now, and only while the subscriber belongs to it", async () => {
+  const id = await saveCompany(db, null, ACME), ann = await join(id, "ann");
+  await db.prepare("DELETE FROM subscriptions").run();
+  const plan = (await db.prepare("INSERT INTO subscription_plans (product_slug, interval, interval_count, discount_pct, created_at) VALUES (?1, 'month', 1, 0, 0) RETURNING id").bind(SLUG).first()).id;
+  const first = await order({ id, name: ACME.name, vatId: ACME.vatId }, true, null, plan);
+  const sub = await db.prepare("SELECT id FROM subscriptions WHERE origin_order_id = ?1").bind(first.id).first();
+  const renew = async () => {
+    const last = (await db.prepare("SELECT last_order_id AS id FROM subscriptions WHERE id = ?1").bind(sub.id).first()).id;
+    await db.prepare("UPDATE orders SET status = 'paid' WHERE id = ?1").bind(last).run();
+    await db.prepare("UPDATE subscriptions SET status = 'active', next_at = 1 WHERE id = ?1").bind(sub.id).run();
+    await runSubscriptions({ DB: db, ...SEAL, PUBLIC_URL: "https://shop.example.com", ORDER_LINK_SECRET: "test_order_link_secret_0123456789abcdef" } as never, DEFAULT_SETTINGS);
+    const row = await db.prepare("SELECT last_order_id AS id, pause_reason FROM subscriptions WHERE id = ?1").bind(sub.id).first();
+    assert.notEqual(row.id, last, row.pause_reason);
+    return (await getOrder(db, row.id))!;
+  };
+  await saveCompany(db, id, { ...ACME, name: "Acme Renamed GmbH", vatId: "DE999999999" });
+  const now = await renew();
+  assert.deepEqual([now.company_id, now.buyer_company, now.buyer_vat_id, now.customer_id], [id, "Acme Renamed GmbH", "DE999999999", ann.id]);
+  await removeMember(db, id, ann.id);
+  const later = await renew();
+  assert.deepEqual([later.company_id, later.buyer_company, later.buyer_vat_id], [null, null, null]);
+});
+
+test("deleting an account ends its membership", async () => {
+  const id = await saveCompany(db, null, ACME), zoe = await join(id, "zoe");
+  await db.prepare("DELETE FROM cms_customers WHERE id = ?1").bind(zoe.id).run();
+  assert.equal((await membersOf(db, id)).length, 0);
 });

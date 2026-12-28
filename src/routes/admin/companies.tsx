@@ -103,13 +103,13 @@ const load = async (c: Context<AppEnv>): Promise<Company | null> => getCompany(c
 r.get('/:id', async (c) => {
   const co = await load(c), db = c.env.DB;
   if (!co) return c.notFound();
-  const seeOrders = can(c.var.admin!, 'orders');
+  const seeOrders = can(c.var.admin!, 'orders'), manage = can(c.var.admin!, 'customers');
   const [people, invites, addresses, orders] = await Promise.all([membersOf(db, co.id), invitesOf(db, co.id), addressesOf(db, co.id), seeOrders ? companyOrders(db, co.id, 50).then(openOrders) : []]);
   await logAccess(c, 'Viewed company', co.id);
   const base = `${BASE}/${co.id}`;
   return render(c, co.name, 'companies', (
     <div class="page">
-      <PageHeader title={co.name} back={BASE} sub={co.vatId || undefined}>{seeOrders ? <a class="btn btn-primary" href={`/admin/orders/new?company=${co.id}`}><Icon name="plus" />Create order</a> : null}</PageHeader>
+      <PageHeader title={co.name} back={BASE} sub={co.vatId || undefined}>{seeOrders && manage ? <a class="btn btn-primary" href={`/admin/orders/new?company=${co.id}`}><Icon name="plus" />Create order</a> : null}</PageHeader>
       <div class="cols">
         <div>
           <div class="card">
