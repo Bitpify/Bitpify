@@ -53,7 +53,7 @@ The body has the same shape for every event:
 { "id": "evt_…", "type": "order.paid", "created": 1786531200, "data": { … } }
 ```
 
-For order events, `data.order` holds `id`, `status`, `currency`, `total_cents`, `subtotal_cents`, `discount_cents`, `tip_cents`, `country`, `created_at` and `items`. Each item has `sku` (the stock key), `quantity` and `unit_price_cents`. A bundle item lists its `components`. A backorder item has `backorder_quantity` and `backorder_date`. `tender_cents` appears only when store credit or a gift card paid part of the order. `vat_relief_cents` appears only under reverse charge in a shop whose prices include VAT: `total_cents` is after it came off.
+For order events, `data.order` holds `id`, `status`, `currency`, `total_cents`, `subtotal_cents`, `discount_cents`, `tip_cents`, `country`, `created_at` and `items`. Each item has `sku` (the stock key), `quantity` and `unit_price_cents`. A bundle item lists its `components`. An item with add-ons has `addon_cents`, on top of its unit price, and `addons` with the names, choices and prices. The text a buyer typed is never sent: `has_text` only says that there is one. A backorder item has `backorder_quantity` and `backorder_date`. `tender_cents` appears only when store credit or a gift card paid part of the order. `vat_relief_cents` appears only under reverse charge in a shop whose prices include VAT: `total_cents` is after it came off.
 
 Other events carry ids and counts only. A refund adds `data.refund` with `amount_cents` and `currency`. A subscription event adds `data.subscription`. A review adds `data.review` with its id, product, rating and whether the buyer was verified.
 

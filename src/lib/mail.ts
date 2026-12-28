@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 import type { Env, OrderLine, OrderView, Settings } from '../types';
+import { addonLines, lineTotal } from './addons';
 import { paymentPolicy } from './site';
 import { devMailAllowed } from './devmode';
 import { chosenAmountText, money } from './util';
@@ -166,10 +167,13 @@ function businessBlock(o: OrderView): string {
   return parts.length ? `<p style="margin:12px 0 0;font-size:14px;color:#71717a">${parts.map((x) => esc(x)).join('<br>')}</p>` : '';
 }
 
+/** A line's add-ons under its name, in an email. */
+const addonHtml = (l: Pick<OrderLine, 'quantity' | 'addons'>) => addonLines(l).map((x) => `<br><span style="color:#71717a">${esc(x)}</span>`).join('');
+
 function itemsTable(o: OrderView, lines: OrderLine[]) {
   const row = (label: string, value: string) => `<tr><td style="padding-top:10px;color:#71717a">${label}</td><td align="right" style="padding-top:10px">${value}</td></tr>`;
   const rows = lines
-    .map((l) => `<tr><td style="padding:6px 0">${esc(l.name)} × ${l.quantity}${l.backorder_qty && l.backorder_date && o.status !== 'shipped' ? `<br><span style="color:#71717a">${th('On backorder: {n}, ships by {date}', { n: String(l.backorder_qty), date: esc(formatShipDate(l.backorder_date, dateLocale())) })}</span>` : ''}${l.chosen_amount != null ? `<br><span style="color:#71717a">${th('Your price: {price} each', { price: esc(chosenAmountText(l) ?? '') })}</span>` : ''}</td><td align="right">${money(l.line_cents)}</td></tr>`)
+    .map((l) => `<tr><td style="padding:6px 0">${esc(l.name)} × ${l.quantity}${addonHtml(l)}${l.backorder_qty && l.backorder_date && o.status !== 'shipped' ? `<br><span style="color:#71717a">${th('On backorder: {n}, ships by {date}', { n: String(l.backorder_qty), date: esc(formatShipDate(l.backorder_date, dateLocale())) })}</span>` : ''}${l.chosen_amount != null ? `<br><span style="color:#71717a">${th('Your price: {price} each', { price: esc(chosenAmountText(l) ?? '') })}</span>` : ''}</td><td align="right">${money(lineTotal(l))}</td></tr>`)
     .join('');
   const disc = orderDiscounts(o).map((d) => row(`${esc(t('Discount'))}${d.title ? ` (${esc(d.title)})` : ''}`, d.freeShipping ? esc(t('Free shipping')) : `−${money(d.amountCents)}`)).join('');
   const tip = o.tip_cents ? row(esc(t('Tip')), money(o.tip_cents)) : '';
@@ -297,8 +301,8 @@ export const exchangeEmail = inOrderLang(function exchangeEmail(s: Settings, o: 
 
 type ChangedLine = { name: string; quantity: number };
 const changedList = (lines: ChangedLine[]) => ({
-  html: `<p><b>${esc(t('Your order after the change:'))}</b></p><ul>${lines.map((l) => `<li>${esc(l.name)} × ${l.quantity}</li>`).join('')}</ul>`,
-  text: `${t('Your order after the change:')}\n${lines.map((l) => `- ${l.name} × ${l.quantity}`).join('\n')}`,
+  html: `<p><b>${esc(t('Your order after the change:'))}</b></p><ul>${lines.map((l) => `<li>${esc(l.name)} × ${l.quantity}${addonHtml(l)}</li>`).join('')}</ul>`,
+  text: `${t('Your order after the change:')}\n${lines.map((l) => `- ${l.name} × ${l.quantity}${addonLines(l).map((x) => `\n  ${x}`).join('')}`).join('\n')}`,
 });
 
 /** The shop changed a paid order and the new items cost more: the invoice for the difference (lib/orderEdits.ts). */
@@ -341,10 +345,10 @@ export const orderDeclinedEmail = inOrderLang(function orderDeclinedEmail(s: Set
   };
 });
 
-type CartLine = { name: string; variant: string | null; quantity: number; lineCents: number };
+type CartLine = { name: string; variant: string | null; quantity: number; lineCents: number; extras?: string };
 /** The saved cart and its link, as both recovery emails show them. */
 function cartBlock(lines: CartLine[], href: string): { html: string; text: string } {
-  const rows = lines.map((l) => `<tr><td style="padding:6px 0">${esc(l.name)}${l.variant ? ` — ${esc(l.variant)}` : ''} × ${l.quantity}</td><td align="right">${money(l.lineCents)}</td></tr>`).join('');
+  const rows = lines.map((l) => `<tr><td style="padding:6px 0">${esc(l.name)}${l.variant ? ` — ${esc(l.variant)}` : ''} × ${l.quantity}${l.extras ? `<br><span style="color:#71717a">${esc(l.extras)}</span>` : ''}</td><td align="right">${money(l.lineCents)}</td></tr>`).join('');
   return {
     html: `<table width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;margin:12px 0">${rows}</table>${btn(href, t('Return to your cart'))}<p style="color:#71717a;font-size:13px">${esc(t('Prices and availability are checked again at checkout. The link works for 30 days.'))}</p>`,
     text: `${lines.map((l) => `${l.name}${l.variant ? ` — ${l.variant}` : ''} × ${l.quantity}`).join('\n')}\n\n${t('Return to your cart: {link}', { link: href })}`,
@@ -525,7 +529,7 @@ export const posReceiptEmail = inOrderLang(function posReceiptEmail(s: Settings,
   return {
     subject: t('Your receipt from {store}', { store: s.store_name }),
     html: shell(s, t('Thank you'), `<p>${esc(intro)}</p>${itemsTable(o, lines)}${btn(href, t('View order'))}`),
-    text: `${intro}\n${lines.map((l) => `${l.name} × ${l.quantity}: ${money(l.line_cents)}`).join('\n')}\n${t('Total')}: ${money(o.invoice_total_cents ?? o.total_cents)}\n${t('Order: {link}', { link: href })}`,
+    text: `${intro}\n${lines.map((l) => `${l.name} × ${l.quantity}: ${money(lineTotal(l))}${addonLines(l).map((x) => `\n  ${x}`).join('')}`).join('\n')}\n${t('Total')}: ${money(o.invoice_total_cents ?? o.total_cents)}\n${t('Order: {link}', { link: href })}`,
   };
 });
 

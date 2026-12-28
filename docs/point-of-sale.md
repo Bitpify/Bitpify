@@ -11,7 +11,7 @@ Sell at a counter, market stall or fair from a phone or tablet. The customer pay
 
 ## Make a sale
 
-- Tap products, search, or scan. A scanner that works as a keyboard needs no setup: it types the SKU or barcode and presses Enter. For a product with variants, a variant's own SKU or barcode adds it straight away; otherwise you pick the variant.
+- Tap products, search, or scan. A scanner that works as a keyboard needs no setup: it types the SKU or barcode and presses Enter. For a product with variants, a variant's own SKU or barcode adds it straight away; otherwise you pick the variant. A product with [add-ons](selling.md#add-ons) asks for them before it goes into the sale.
 - If the shop has stock locations, pick yours at the top. The device remembers it, and stock is taken from there only.
 - Optional: a discount code, a tip (only when tips are on in *Settings → Checkout text*), an email for the receipt, and a note.
 - **Charge** reserves the items and shows the code, the BTC amount, the amount in your currency and the time left. It does so at once, even when you approve online orders by hand.

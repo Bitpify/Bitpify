@@ -6,6 +6,7 @@
  * and when a failed delivery is retried. Payloads carry no buyer name, phone or address. An endpoint the owner
  * ticked "include the buyer's email" for also gets the email, added when the event is sent (lib/webhooks.ts).
  */
+import { addonsJson, type OrderAddons } from './addons.ts';
 export const WEBHOOK_EVENTS = {
   'order.created': 'A new order request was placed',
   'order.paid': 'An order was paid',
@@ -62,7 +63,7 @@ export const retryDelay = (attempts: number): number | null => (attempts >= 1 &&
 
 export type OrderRow = { id: string; status: string; currency: string; total_cents: number; subtotal_cents: number | null; discount_cents: number | null; tip_cents?: number | null; tender_cents?: number | null; vat_relief_cents?: number | null; buyer_country: string | null; created_at: string };
 /** chosen_*: pay what you want (core/pwyw.ts), what the buyer chose for one item in chosen_unit's minor units. */
-export type LineRow = { slug: string; quantity: number; unit_price_cents: number; chosen_amount?: number | null; chosen_unit?: string | null; backorder_qty?: number; backorder_date?: string | null; components?: { slug: string; quantity: number }[] };
+export type LineRow = { slug: string; quantity: number; unit_price_cents: number; chosen_amount?: number | null; chosen_unit?: string | null; backorder_qty?: number; backorder_date?: string | null; components?: { slug: string; quantity: number }[]; addon_cents?: number; addons?: OrderAddons[] };
 
 /** The stored body of an event that is not about one order (subscription, review): ids and counts only, never a name, email or text. */
 export function eventBody(id: string, event: string, tSeconds: number, data: Record<string, unknown>) {
@@ -88,6 +89,8 @@ export function webhookBody(id: string, event: string, tSeconds: number, order: 
           sku: l.slug, quantity: l.quantity, unit_price_cents: l.unit_price_cents,
           // A bundle line: what one unit held when it was ordered.
           ...(l.components?.length ? { components: l.components.map((x) => ({ sku: x.slug, quantity: x.quantity })) } : {}),
+          // What was added to it (core/addons.ts), on top of the unit price. Never the text a buyer typed: only that there is one.
+          ...(l.addons?.length ? { addon_cents: l.addon_cents ?? 0, addons: addonsJson(l.addons) } : {}),
           ...(l.chosen_amount != null ? { chosen_amount: l.chosen_amount, chosen_unit: l.chosen_unit === 'btc' ? 'sats' : 'minor' } : {}),
           ...(l.backorder_qty ? { backorder_quantity: l.backorder_qty, backorder_date: l.backorder_date } : {}),
         })),

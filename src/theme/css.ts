@@ -156,7 +156,7 @@ body.shop .card,body.shop .cart-empty,body.shop .buy-box,body.shop .specs,body.s
 .cd-msg{margin:0;padding:10px 18px;background:var(--accent-soft);font-size:14px}
 .cd-body{flex:1;overflow:auto;padding:6px 18px}
 .cd-empty{display:grid;gap:10px;justify-items:start;padding:28px 0}.cd-empty p{margin:0}
-.cd-line{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:12px;padding:14px 0;border-bottom:1px solid var(--border)}
+.cd-line.no-img{grid-template-columns:minmax(0,1fr) auto!important}.cd-line{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:12px;padding:14px 0;border-bottom:1px solid var(--border)}
 .cd-img{width:64px;height:64px;object-fit:cover;border-radius:10px;background:var(--surface-2)}
 .cd-main h3{margin:0 0 4px;font-size:15px;line-height:1.3}.cd-variant{margin:0 0 8px;font-size:13px;color:var(--text-2)}
 .cd-side{display:grid;gap:6px;justify-items:end;align-content:start;font-size:15px}

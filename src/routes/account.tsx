@@ -44,6 +44,9 @@ import { act, cancelForCustomer, openSubPii, payRenewal, schedule, withItems, ty
 import { SubBadge } from '../views/subscriptions';
 import { t, tj } from '../i18n/index.ts';
 import { orderDiscounts } from '../core/discounts';
+import { resolvePicks, type Picks } from '../core/addons';
+import { againAddons } from '../lib/addons';
+import { splitKey } from '../core/catalog';
 
 const acc = new Hono<AppEnv>();
 
@@ -525,13 +528,22 @@ acc.post('/account/reset/:token', async (c) => {
 async function buyAgainLines(db: D1Database, orderId: string) {
   const [lines, products, stock, backorder] = await Promise.all([getLines(db, orderId), loadProducts(db, { status: 'active' }), readAllStock(db), readBackorderDates(db)]);
   const live = new Set(products.flatMap((p) => (p.variants.length ? p.variants.map((v) => v.key) : [p.slug])));
-  const add: { key: string; qty: number }[] = [];
+  const add: { slug: string; quantity: number; addons?: Picks }[] = [];
   let skipped = 0;
   for (const l of lines) {
     const onBackorder = backorder[l.slug] >= today();
     const left = stock[l.slug];
     if (!live.has(l.slug) || (left === 0 && !onBackorder)) { skipped++; continue; }
-    add.push({ key: l.slug, qty: Math.min(l.quantity, LIMITS.maxPerPiece, onBackorder ? LIMITS.maxPerPiece : left ?? LIMITS.maxPerPiece) });
+    // The same add-ons again, each set as its own cart line. Left out when one is gone, or what was typed was erased.
+    const p = products.find((x) => x.slug === splitKey(l.slug).slug)!;
+    let room = Math.min(l.quantity, LIMITS.maxPerPiece, onBackorder ? LIMITS.maxPerPiece : left ?? LIMITS.maxPerPiece);
+    const sets = againAddons(l);
+    if (!sets || sets.some((x) => !resolvePicks(p, x.picks).ok)) { skipped++; continue; }
+    for (const x of sets) {
+      const quantity = Math.min(x.units, room);
+      if (quantity > 0) add.push({ slug: l.slug, quantity, ...(Object.keys(x.picks).length ? { addons: x.picks } : {}) });
+      room -= quantity;
+    }
   }
   return { add, skipped };
 }
@@ -615,7 +627,7 @@ acc.get('/account/orders/:id', requireCustomer, async (c) => {
       <a href="/account" class="muted">{t('← All orders')}</a>
       {again.add.length ? (
         <div style="margin-top:10px">
-          <button class="btn" type="button" data-buy-again={again.add.map((l) => `${l.key}~${l.qty}`).join(',')} data-max={String(LIMITS.maxPerPiece)}>{t('Buy again')}</button>
+          <button class="btn" type="button" data-buy-again={JSON.stringify(again.add)} data-max={String(LIMITS.maxPerPiece)}>{t('Buy again')}</button>
           {again.skipped ? <span class="muted" style="margin-left:10px">{again.skipped === 1 ? t('1 item is no longer available and will be left out.') : t('{n} items are no longer available and will be left out.', { n: again.skipped })}</span> : null}
         </div>
       ) : null}
@@ -1124,7 +1136,7 @@ acc.post('/account/data', requireCustomer, async (c) => {
       ...(o.buyer_company || o.buyer_vat_id ? { company: o.buyer_company, vat_number: o.buyer_vat_id } : {}),
       note: o.pii_erased_at ? null : o.buyer_note,
       tracking: o.tracking_number ? { carrier: o.tracking_carrier, number: o.tracking_number } : null,
-      items: (await getLines(c.env.DB, o.id)).map((l) => ({ product: l.slug, quantity: l.quantity, unit_price_cents: l.unit_price_cents, ...(l.backorder_qty ? { backorder_quantity: l.backorder_qty, backorder_date: l.backorder_date } : {}), ...(l.chosen_amount != null ? { chosen_amount: l.chosen_amount, chosen_unit: l.chosen_unit === 'btc' ? 'sats' : 'minor' } : {}) })),
+      items: (await getLines(c.env.DB, o.id)).map((l) => ({ product: l.slug, quantity: l.quantity, unit_price_cents: l.unit_price_cents, ...(l.backorder_qty ? { backorder_quantity: l.backorder_qty, backorder_date: l.backorder_date } : {}), ...(l.chosen_amount != null ? { chosen_amount: l.chosen_amount, chosen_unit: l.chosen_unit === 'btc' ? 'sats' : 'minor' } : {}), ...(l.addons ? { addon_cents: l.addon_cents, addons: l.addons.map((a) => ({ quantity: a.units, items: a.items.map((i) => ({ name: i.name, choice: i.choice ?? null, text: i.text ? a.texts?.[i.id] ?? null : null, unit_cents: i.cents })) })) } : {}) })),
       personal_data_erased: !!o.pii_erased_at,
     }))),
   };
@@ -1190,6 +1202,7 @@ acc.get('/account/subscriptions', requireCustomer, async (c) => {
                 <div class="spread" style="align-items:flex-start;gap:12px">
                   <div>
                     <div class="strong">{x.quantity} × {x.item_name}</div>
+                    {x.extras.map((e) => <div class="muted">{e}</div>)}
                     <div class="muted">{schedule(x)}{x.discount_pct ? `, ${x.discount_pct}% off each delivery` : ''}</div>
                   </div>
                   <SubBadge status={x.status} reason={x.pause_reason} />

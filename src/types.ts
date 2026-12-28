@@ -273,6 +273,9 @@ export interface OrderLine {
   components?: import('./core/bundles.ts').Component[];
   /** What a price rule took off this line (core/priceRules.ts). */
   break_cents?: number;
+  /** Its add-ons (core/addons.ts), and what they cost in all on top of line_cents. Texts are opened, or null once erased. */
+  addon_cents?: number;
+  addons?: import('./core/addons.ts').OrderAddons[];
   /** The line's VAT rate and VAT (core/orderTax.ts); NULL on older orders. */
   vat_rate_bps?: number | null;
   vat_cents?: number | null;

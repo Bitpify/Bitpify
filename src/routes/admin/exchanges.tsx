@@ -2,6 +2,8 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { AddonDefs, AddonFields, readPicks } from '../../views/addonForm';
+import { addonLines } from '../../lib/addons';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { AppEnv, OrderView } from '../../types';
@@ -48,21 +50,26 @@ async function formPage(c: Context<AppEnv>, o: OrderView, values: Body, preview?
             const left = Math.max(0, l.quantity - (gone.get(l.slug) ?? 0));
             return (
               <div class="line">
-                <div class="flex-1"><div class="fw-6">{l.name}</div><div class="muted">{money(l.unit_price_cents)} each · bought {l.quantity}</div></div>
+                <div class="flex-1"><div class="fw-6">{l.name}</div>{addonLines(l).map((x) => <div class="subtle">{x}</div>)}<div class="muted">{money(l.unit_price_cents)} each · bought {l.quantity}</div></div>
                 <input type="number" name={`ret_${l.slug}`} value={v(`ret_${l.slug}`) || '0'} min={0} max={left} disabled={!left} style="width:80px" aria-label={`Returned quantity of ${l.name}`} />
                 <span class="muted">of {left}</span>
               </div>
             );
           })}
         </div>
+        {lines.some((l) => l.addon_cents) ? <p class="hint">The credit is for the products. What the buyer paid for extras is not part of it: give it back with Refunds on the order if you want to.</p> : null}
         <div class="card-section">
           <h3 class="mb-8">Send instead</h3>
+          <AddonDefs products={products} />
           {Array.from({ length: NEW_ROWS }, (_, i) => (
+            <>
             <div class="row">
               <div class="field" style="flex:3"><label for={`x-key-${i}`}>Replacement {i + 1}</label>
                 <select id={`x-key-${i}`} name={`key_${i}`}><option value="">—</option>{choices.map((x) => <option value={x.key} selected={v(`key_${i}`) === x.key} disabled={!x.stock && !x.backorder}>{x.label} · {money(x.price)} · {x.stock ? `${x.stock} in stock` : x.backorder ? `backorder, ships by ${formatShipDate(x.backorder, 'en-GB')}` : 'sold out'}{x.draft ? ' · draft' : ''}</option>)}</select></div>
               <div class="field flex-1"><label for={`x-qty-${i}`}>Quantity</label><input id={`x-qty-${i}`} type="number" name={`qty_${i}`} value={v(`qty_${i}`) || '1'} min={1} max={100} /></div>
             </div>
+            <AddonFields prefix={`ad_${i}`} item={`x-key-${i}`} values={values} />
+            </>
           ))}
         </div>
         <div class="card-section row">
@@ -116,7 +123,7 @@ r.post('/:id/exchange', async (c) => {
   const waive = !!b.waive && isOwner(c.var.admin);
   const input: ExchangeRequest = {
     returned: (await getLines(c.env.DB, o.id)).map((l) => ({ slug: l.slug, quantity: Number(b[`ret_${l.slug}`] ?? 0) || 0 })),
-    replacement: Array.from({ length: NEW_ROWS }, (_, i) => ({ slug: str(b[`key_${i}`], 100), quantity: Math.floor(Number(b[`qty_${i}`]) || 0) })).filter((l) => l.slug),
+    replacement: Array.from({ length: NEW_ROWS }, (_, i) => ({ slug: str(b[`key_${i}`], 100), quantity: Math.floor(Number(b[`qty_${i}`]) || 0), picks: readPicks(b, `ad_${i}`) })).filter((l) => l.slug),
     waive,
   };
   const values = { ...b, waive: waive ? '1' : '' };

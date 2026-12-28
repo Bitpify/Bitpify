@@ -30,6 +30,7 @@ import { fillStatement } from '../core/backorders';
 import { forOrder, orderDone } from '../core/locations';
 import { restockOrder } from '../core/stock';
 import { orderComponents } from '../core/bundles';
+import { addonsOfOrder } from './addons';
 import { appOfShop } from './paymentApp';
 import { orderTax, stampedTerms, taxLinesOf, taxTermsFor } from '../core/orderTax';
 import { IMAGE_REF_RE, keySlugSql, splitKey } from '../core/catalog';
@@ -64,14 +65,14 @@ export async function getOrder(db: D1Database, id: string): Promise<OrderView | 
 
 export async function getLines(db: D1Database, id: string): Promise<OrderLine[]> {
   const { results } = await db
-    .prepare(`SELECT l.slug, l.quantity, l.unit_price_cents, l.line_cents, l.variant_title, l.chosen_amount, l.chosen_unit, l.chosen_min, l.chosen_max, l.gift_card, l.break_cents, l.vat_rate_bps, l.vat_cents, l.backorder_qty, l.backorder_owed, l.backorder_date, p.name AS pname, p.images AS pimages, p.weight_g AS pweight, p.kind AS pkind, v.image AS vimage, v.sku AS vsku
+    .prepare(`SELECT l.slug, l.quantity, l.unit_price_cents, l.line_cents, l.variant_title, l.chosen_amount, l.chosen_unit, l.chosen_min, l.chosen_max, l.gift_card, l.break_cents, l.addon_cents, l.vat_rate_bps, l.vat_cents, l.backorder_qty, l.backorder_owed, l.backorder_date, p.name AS pname, p.images AS pimages, p.weight_g AS pweight, p.kind AS pkind, v.image AS vimage, v.sku AS vsku
               FROM order_lines l
               LEFT JOIN products p ON p.slug = ${keySlugSql('l.slug')}
               LEFT JOIN product_variants v ON instr(l.slug, ':') > 0 AND v.product_slug = p.slug AND v.id = substr(l.slug, instr(l.slug, ':') + 1)
               WHERE l.order_id = ? ORDER BY l.slug`)
     .bind(id)
     .all<Omit<OrderLine, 'name' | 'image' | 'weightG' | 'digital' | 'giftCard'> & { gift_card: number; pname: string | null; pimages: string | null; pweight: number | null; pkind: string | null; vimage: string | null; vsku: string | null }>();
-  const components = await orderComponents(db, id);
+  const [components, addons] = await Promise.all([orderComponents(db, id), addonsOfOrder(db, id)]);
   // A bundle without a weight of its own weighs what its items weigh.
   const itemWeights = new Map(components.size
     ? (await db.prepare(
@@ -84,8 +85,8 @@ export async function getLines(db: D1Database, id: string): Promise<OrderLine[]>
     if (!image) try { const first = JSON.parse(pimages ?? '[]')[0]; image = typeof first === 'string' && IMAGE_REF_RE.test(first) ? first : null; } catch { /* none */ }
     const base = pname ?? splitKey(l.slug).slug;
     const digital = pkind === 'digital';
-    const contents = components.get(l.slug);
-    return { ...l, ...(contents ? { components: contents } : {}), weightG: digital ? null : pweight ?? itemWeights.get(l.slug) ?? null, digital, giftCard: gift_card === 1, sku: vsku ?? '', name: l.variant_title ? `${base} — ${l.variant_title}` : base, image };
+    const contents = components.get(l.slug), extras = addons.get(l.slug);
+    return { ...l, ...(contents ? { components: contents } : {}), ...(extras ? { addons: extras } : {}), weightG: digital ? null : pweight ?? itemWeights.get(l.slug) ?? null, digital, giftCard: gift_card === 1, sku: vsku ?? '', name: l.variant_title ? `${base} — ${l.variant_title}` : base, image };
   });
 }
 
@@ -628,7 +629,7 @@ export async function erasePii(db: D1Database, orderId: string, author: string, 
     );
   }
   if (email) stmts.push(db.prepare("UPDATE cms_order_events SET message = replace(message, ?1, '[erased]') WHERE order_id = ?2").bind(email, orderId));
-  stmts.push(db.prepare("UPDATE return_requests SET note = '' WHERE order_id = ?1").bind(orderId), dropFilesOfOrder(db, orderId));
+  stmts.push(db.prepare("UPDATE return_requests SET note = '' WHERE order_id = ?1").bind(orderId), dropFilesOfOrder(db, orderId), ...(await eraseAddonTexts(db, orderId)));
   stmts.push(
     db.prepare(
       `UPDATE orders SET buyer_name = '[erased]', buyer_email = '[erased]', buyer_address = NULL, buyer_city = NULL,
@@ -648,6 +649,16 @@ export async function erasePii(db: D1Database, orderId: string, author: string, 
   await db.batch(stmts);
   await updateMeta(db, orderId, { pii_erased_at: t, payment_txids: '' });
   await addEvent(db, orderId, 'system', `Shipping details and email erased${reason ? ` (${reason})` : ''} by ${author}`, author);
+}
+
+/** What the buyer typed in add-ons goes with their details: on the order's lines, and in the changes made to them. */
+async function eraseAddonTexts(db: D1Database, orderId: string): Promise<D1PreparedStatement[]> {
+  const { results } = await db.prepare("SELECT id, lines FROM order_edits WHERE order_id = ?1 AND lines LIKE '%\"pii\":\"%'").bind(orderId).all<{ id: string; lines: string }>();
+  return [
+    db.prepare('UPDATE order_line_addons SET pii = NULL WHERE order_id = ?1 AND pii IS NOT NULL').bind(orderId),
+    ...(results ?? []).map((e) => db.prepare('UPDATE order_edits SET lines = ?2 WHERE id = ?1')
+      .bind(e.id, JSON.stringify(JSON.parse(e.lines), (k, v) => (k === 'pii' ? null : v)))),
+  ];
 }
 
 /**
@@ -677,7 +688,7 @@ export async function eraseShippingDetails(db: D1Database, orderId: string, auth
          buyer_note = NULL, pickup_code_idx = NULL, updated_at = ?1 WHERE id = ?2`,
     ).bind(new Date(t).toISOString(), orderId));
   }
-  stmts.push(db.prepare("UPDATE return_requests SET note = '' WHERE order_id = ?1").bind(orderId), dropFilesOfOrder(db, orderId));
+  stmts.push(db.prepare("UPDATE return_requests SET note = '' WHERE order_id = ?1").bind(orderId), dropFilesOfOrder(db, orderId), ...(await eraseAddonTexts(db, orderId)));
   await db.batch(stmts);
   await updateMeta(db, orderId, { shipping_erased_at: t });
   const kept = keepDays > 0 ? `; name and email kept ${keepDays} days so you can contact the buyer` : '';

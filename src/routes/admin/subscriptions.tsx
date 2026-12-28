@@ -108,7 +108,7 @@ r.get('/:id', async (c) => {
           <section class="card" aria-labelledby="sub-plan">
             <h2 id="sub-plan" class="mb-12">Plan</h2>
             <dl class="kv">
-              <dt>Item</dt><dd>{x.quantity} × {x.item_name}</dd>
+              <dt>Item</dt><dd>{x.quantity} × {x.item_name}{x.extras.map((e) => <div class="subtle">{e}</div>)}</dd>
               <dt>Schedule</dt><dd>{schedule(x)}</dd>
               <dt>Discount</dt><dd>{x.discount_pct ? `${x.discount_pct}% off each delivery` : 'None'}</dd>
               <dt>Next renewal</dt><dd>{x.status === 'active' && x.next_at ? `${fmtDate(x.next_at, false)}${x.skip_next ? ' (shopper skipped it; the one after goes ahead)' : ''}` : '—'}</dd>

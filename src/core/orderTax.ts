@@ -32,7 +32,9 @@ export type TaxTerms = {
 };
 
 /** `cents` before discounts, 0 for a gift card (it carries no VAT). `breakCents`: what a price rule took off it. */
-export type TaxLine = { slug: string; cents: number; breakCents?: number };
+/** `extraCents`: the line's add-ons (core/addons.ts). Taxed at the line's rate, never discounted. */
+export type TaxLine = { slug: string; cents: number; breakCents?: number; extraCents?: number };
+const valueOf = (l: TaxLine) => Math.max(0, l.cents) + Math.max(0, l.extraCents ?? 0);
 
 /** Net and VAT at one rate, goods and shipping together. */
 export type VatBand = { rate: number; net: number; vat: number };
@@ -71,30 +73,34 @@ export function apportion(total: number, weights: number[]): number[] {
 
 /** The distinct rates of the lines that carry VAT, highest first; the standard rate when none does. */
 function ratesOf(t: TaxTerms, lines: TaxLine[]): number[] {
-  const set = [...new Set(lines.filter((l) => l.cents > 0).map((l) => rateOf(t, l.slug)))].sort((a, b) => b - a);
+  const set = [...new Set(lines.filter((l) => valueOf(l) > 0).map((l) => rateOf(t, l.slug)))].sort((a, b) => b - a);
   return set.length ? set : [t.mode === 'off' ? 0 : t.stdBps];
 }
 
 /** One rate and no reverse charge: the arithmetic from before tax classes applies as it is. */
 export const singleRate = (t: TaxTerms, lines: TaxLine[]): boolean => !t.reverse && ratesOf(t, lines).length === 1;
 
-/** Each line after its share of the discount. */
+/** Each line after its share of the discount, add-ons included. */
 function bases(t: TaxTerms, lines: TaxLine[], discountCents: number): number[] {
   const cents = lines.map((l) => Math.max(0, l.cents));
+  const full = lines.map((l) => Math.max(0, l.extraCents ?? 0));
+  // Only an exchange's credit can be worth more than the products; the rest of it then pays for the add-ons.
+  const over = allocateDiscount(full, Math.max(0, discountCents - sum(cents)));
+  const extra = full.map((c, i) => c - over[i]);
   const own = lines.map((l, i) => Math.min(cents[i], Math.max(0, l.breakCents ?? 0)));
   if (ratesOf(t, lines).length > 1 && sum(own) > 0 && sum(own) <= discountCents) {
     const rest = cents.map((c, i) => c - own[i]);
     const share = allocateDiscount(rest, discountCents - sum(own));
-    return rest.map((c, i) => c - share[i]);
+    return rest.map((c, i) => c - share[i] + extra[i]);
   }
   const share = allocateDiscount(cents, discountCents);
-  return cents.map((c, i) => c - share[i]);
+  return cents.map((c, i) => c - share[i] + extra[i]);
 }
 
 /** Shipping per rate, in the order of `rates`. Goods that cost nothing: all of it at the highest rate. */
 function shippingShares(t: TaxTerms, lines: TaxLine[], base: number[], rates: number[], shippingCents: number): number[] {
   const ship = Math.max(0, shippingCents);
-  const goods = rates.map((r) => sum(base.filter((_, i) => lines[i].cents > 0 && rateOf(t, lines[i].slug) === r)));
+  const goods = rates.map((r) => sum(base.filter((_, i) => valueOf(lines[i]) > 0 && rateOf(t, lines[i].slug) === r)));
   return sum(goods) > 0 ? apportion(ship, goods) : rates.map((_, i) => (i === 0 ? ship : 0));
 }
 
@@ -125,7 +131,7 @@ export function orderTax(t: TaxTerms, lines: TaxLine[], discountCents: number, s
     return { rateBps: 0, vatCents: 0, netCents, reliefCents, bands: [{ rate: 0, net: netCents, vat: 0 }], lines: out };
   }
   const bands = rates.map((rate, k) => {
-    const mine = lines.map((l, i) => ({ l, i })).filter(({ l }) => l.cents > 0 && rateOf(t, l.slug) === rate);
+    const mine = lines.map((l, i) => ({ l, i })).filter(({ l }) => valueOf(l) > 0 && rateOf(t, l.slug) === rate);
     const vat = sum(mine.map(({ i }) => lineVat[i])) + vatAt(t.mode, shares[k], rate);
     const taken = sum(mine.map(({ i }) => base[i])) + shares[k];
     return { rate, net: added ? taken : taken - vat, vat };
@@ -182,10 +188,10 @@ export async function taxTermsFor(
 type StampedOrder = {
   vat_country?: string | null; vat_std_bps?: number | null; vat_mode?: string | null; vat_reverse?: number | null; vat_relief_cents?: number | null;
 };
-type StampedLine = { slug: string; line_cents: number; break_cents?: number | null; giftCard?: boolean; vat_rate_bps?: number | null };
+type StampedLine = { slug: string; line_cents: number; addon_cents?: number; break_cents?: number | null; giftCard?: boolean; vat_rate_bps?: number | null };
 
 export const taxLinesOf = (lines: readonly StampedLine[]): TaxLine[] =>
-  lines.map((l) => ({ slug: l.slug, cents: l.giftCard ? 0 : l.line_cents, breakCents: l.break_cents ?? 0 }));
+  lines.map((l) => ({ slug: l.slug, cents: l.giftCard ? 0 : l.line_cents, breakCents: l.break_cents ?? 0, extraCents: l.addon_cents ?? 0 }));
 
 /** The terms an order was sold with, or null for one from before they were stored (or sold without VAT). */
 export function stampedTerms(o: StampedOrder, lines: readonly StampedLine[]): TaxTerms | null {

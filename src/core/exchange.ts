@@ -107,7 +107,7 @@ export function priceMixedExchange(input: {
     return l && r.quantity > 0 ? n + Math.floor((l.paidCents * Math.min(r.quantity, l.quantity)) / l.quantity) : n;
   }, 0);
   const available = Math.max(0, Math.min(returnedCents, input.refundableCents));
-  const goodsCents = replacement.reduce((n, l) => n + l.cents, 0);
+  const goodsCents = replacement.reduce((n, l) => n + l.cents + (l.extraCents ?? 0), 0);
   const pay = (discount: number) => {
     const tax = orderTax(terms, replacement, discount, 0);
     return { due: goodsCents - discount - tax.reliefCents + vatOnTop(terms, tax), vatAdded: vatOnTop(terms, tax) };

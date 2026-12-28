@@ -666,7 +666,8 @@ console.log('Shopper: email change, Buy again, order filters');
   r = await ec.get(`/account/orders/${A}`);
   ok(r.text.includes('data-buy-again='), 'an order of in-stock products offers Buy again');
   const pairs = (r.text.match(/data-buy-again="([^"]+)"/) || [])[1] || '';
-  ok(pairs.split(',').every((x) => /^[a-z0-9:-]+~[1-9]\d*$/.test(x)), 'its lines are slug~quantity pairs', pairs);
+  const againLines = JSON.parse(pairs.replace(/&quot;/g, '"'));
+  ok(againLines.length > 0 && againLines.every((x) => /^[a-z0-9:-]+$/.test(x.slug) && x.quantity >= 1), 'its lines are items and quantities', pairs);
   ok((await ec.get('/account?show=open')).text.includes(A) && !(await ec.get('/account?show=done')).text.includes(A), 'a shipped, undelivered order is In progress');
   sql(`UPDATE cms_order_meta SET delivered_at = 1 WHERE order_id = '${A}'`);
   ok((await ec.get('/account?show=done')).text.includes(A) && !(await ec.get('/account?show=open')).text.includes(A), 'once delivered it moves to Delivered & closed');
@@ -1224,6 +1225,66 @@ console.log('Scheduled products');
   r = await admin.post('/admin/products/new-drop', { ...drop, status: 'draft', publish_at: at(Date.now() + 86400_000) });
   ok(one("SELECT publish_at FROM products WHERE slug = 'new-drop'").publish_at === null, 'scheduled: any other status drops the date');
   await admin.post('/admin/products/new-drop/delete', {});
+}
+
+console.log('Product add-ons');
+{
+  const RING = 'engraved-ring', page = `/admin/products/${RING}`;
+  await admin.post('/admin/products/new', { ...newProduct, name: 'Engraved Ring', slug: RING, price: '50.00', status: 'active' });
+  sql(`UPDATE stock SET qty = 9 WHERE slug = '${RING}'`);
+  const was = () => one(`SELECT addons FROM products WHERE slug = '${RING}'`).addons;
+  const form = (over = {}) => ({ was: was(), name_0: 'Engraving', kind_0: 'text', price_0: '7.50', max_0: '8', required_0: '1', help_0: 'Inside the band', name_1: 'Box', kind_1: 'choice', choices_1: 'Paper\nOak = 12.00', name_2: 'Gift wrap', kind_2: 'check', price_2: '2.00', ...over });
+  ok((await admin.get(page)).text.includes('Offer an engraving'), 'add-ons: the product page offers to add one');
+  r = await admin.post(`${page}/addons`, form({ price_0: 'seven' }));
+  ok(was() === '[]' && (await admin.get(page)).text.includes('enter a price like 5.00'), 'add-ons: a bad price is refused with the add-on named');
+  await admin.post(`${page}/addons`, form());
+  const [eng, box, wrap] = JSON.parse(was()), oak = box.choices[1];
+  ok(eng.price === 750 && oak.price === 1200 && wrap.kind === 'check', 'add-ons: saved with their prices');
+  await admin.post(`${page}/addons`, { was: '[]', name_0: 'Other', kind_0: 'text', max_0: '5' });
+  ok(JSON.parse(was()).length === 3, 'add-ons: a form from before someone else saved changes nothing');
+  r = await visitor.get(`/shop/${RING}`);
+  ok(r.text.includes(`data-addon="${eng.id}"`) && r.text.includes('Inside the band') && r.text.includes('Up to 8 characters.') && r.text.includes('Oak (+'), 'add-ons: fields on the product page');
+  ok(JSON.parse((await visitor.get(`/api/cms/cart-lines?keys=${RING}`)).text).addons[RING].length === 3, 'add-ons: the cart drawer gets them too');
+
+  const L = (text, qty = 1, more = {}) => ({ slug: RING, qty, addons: { ...(text ? { [eng.id]: text } : {}), ...more } });
+  const ask = async (lines, over = {}) => JSON.parse((await visitor.req('POST', '/api/cms/discounts/preview', { json: { lines, ...over }, origin: W })).text);
+  let pv = await ask([L('ANNA'), L('BEN', 2, { [box.id]: oak.id })]);
+  ok(pv.subtotalCents === 3 * 5000 + 750 + 2 * (750 + 1200) && !pv.lineErrors.length, 'add-ons: the cart is priced by the server', JSON.stringify(pv));
+  pv = await ask([L('')]);
+  ok(pv.lineErrors[0]?.addon === eng.id && /Engraving/.test(pv.lineErrors[0].message), 'add-ons: a missing required one is named');
+  const place = (lines, email) => checkout(shopOrder({ lines, buyer: { ...shopOrder().buyer, email } }));
+  r = await place([L('')], 'ring0@example.com');
+  ok(r.status === 400 && JSON.parse(r.text).field === 'lines.addons', 'add-ons: checkout refuses a missing required one');
+  r = await place([L('MUCH TOO LONG')], 'ring0@example.com');
+  ok(r.status === 400 && JSON.parse(r.text).message.includes('at most 8'), 'add-ons: checkout refuses a text that is too long');
+  r = await place([{ ...L('ANNA'), addons: { [eng.id]: 'ANNA', ffffffff: true } }], 'ring0@example.com');
+  ok(r.status === 400, 'add-ons: checkout refuses one the product does not offer');
+  r = await place([L('ANNA'), L('ANNA')], 'ring0@example.com');
+  ok(r.status === 400 && JSON.parse(r.text).field === 'lines.slug', 'add-ons: the same line twice is refused');
+  r = await place([L('ANNA <b>'), L('BEN', 2, { [box.id]: oak.id })], 'ring@example.com');
+  const rid = JSON.parse(r.text).orderId;
+  ok(r.status === 201 && one(`SELECT subtotal_cents n FROM orders WHERE id = '${rid}'`).n === 19650 && one(`SELECT quantity n FROM order_lines WHERE order_id = '${rid}'`).n === 3, 'add-ons: one order line, charged with its extras', r.text);
+  ok(one(`SELECT qty n FROM stock WHERE slug = '${RING}'`).n === 6, 'add-ons: stock counts the pieces once');
+  ok(!JSON.stringify(sql('SELECT * FROM order_line_addons')).includes('ANNA'), 'add-ons: the text is sealed in the database');
+  r = await admin.get(`/admin/orders/${rid}`);
+  ok(r.text.includes('1 × Engraving: ANNA &lt;b&gt; (+') && r.text.includes('2 × Engraving: BEN'), 'add-ons: on the order page, escaped');
+  r = await admin.get(`/admin/orders/print?ids=${rid}&doc=slip`);
+  ok(r.status === 200 && r.text.includes('Packing slip') && r.text.includes('2 × Engraving: BEN'), 'add-ons: on the packing slip');
+  // Created by staff, twice the same ring with other texts.
+  r = await admin.post('/admin/orders/new', { [`qty_${RING}`]: '1', [`ad_${RING}.${eng.id}`]: 'DORA', [`qty_${RING}~1`]: '1', [`ad_${RING}~1.${eng.id}`]: 'EMIL', name: 'T', email: 'staffring@example.com', country: 'Germany', next: 'request' });
+  ok(/\/admin\/orders\/[A-Z]+-/.test(r.loc || '') && /DORA[\s\S]*EMIL/.test((await admin.get(r.loc)).text), 'add-ons: staff create an order with two texts', r.loc);
+  const sid = r.loc.split('/').pop();
+  ok((await admin.get(`/admin/orders/${sid}/edit`)).text.includes(`name="set_${RING}~1"`), 'add-ons: the edit form counts each set by itself');
+  await admin.post(`/admin/orders/${sid}/edit`, { [`qty_${RING}`]: '0', [`set_${RING}~1`]: '1', [`set_${RING}~2`]: '0', add_key: RING, add_qty: '1', [`ad.${eng.id}`]: 'CARA', [`ad.${wrap.id}!`]: '1' });
+  r = await admin.get(`/admin/orders/${sid}`);
+  ok(one(`SELECT subtotal_cents n FROM orders WHERE id = '${sid}'`).n === 2 * 5000 + 750 + 750 + 200 && /DORA[\s\S]*CARA/.test(r.text) && r.text.includes('Gift wrap') && !r.text.includes('EMIL'), 'add-ons: staff drop one set and add another');
+  ok(!JSON.stringify(sql('SELECT message FROM cms_order_events')).match(/ANNA|BEN|CARA|DORA|EMIL/), 'add-ons: the timeline never repeats the text');
+  await admin.post(`/admin/orders/${sid}/cancel`, {});
+  await admin.post(`/admin/orders/${rid}/cancel`, {});
+  await admin.post(`${page}/addons`, { was: was(), name_0: 'Engraving', id_0: eng.id, remove_0: '1' });
+  ok(was() === '[]' && !(await visitor.get(`/shop/${RING}`)).text.includes('data-addons'), 'add-ons: removed from the page');
+  pv = await ask([L('ANNA')]);
+  ok(pv.lineErrors[0]?.message.includes('no longer offered'), 'add-ons: a cart from before says one is gone');
 }
 
 console.log('Variants');

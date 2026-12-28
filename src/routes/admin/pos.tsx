@@ -18,8 +18,11 @@ import { orderDiscounts } from '../../core/discounts';
 import { renderMarkdown } from '../../core/markdown';
 import { paymentPolicy } from '../../core/paymentPolicy';
 import { counterBlock, parseSale } from '../../core/pos';
+import { MAX_CART_BYTES } from '../../core/addons';
 import { tipSettings } from '../../core/pwyw';
 import { t, withLang } from '../../i18n/index.ts';
+import { addonLines, lineTotal } from '../../lib/addons';
+import { addonDefs } from '../../views/addonForm';
 import { flash } from '../../lib/auth';
 import { btcpayReady } from '../../lib/autoInvoice';
 import { orderLang } from '../../lib/mail';
@@ -144,6 +147,7 @@ r.get('/', async (c) => {
         </main>
 
         <dialog class="modal" data-variants aria-labelledby="pos-v-title"><div class="modal-card"><h2 id="pos-v-title" data-v-title></h2><div class="pos-variants" data-v-list></div><button type="button" class="btn btn-block" data-close>Close</button></div></dialog>
+        <dialog class="modal" data-extras aria-labelledby="pos-x-title"><form class="modal-card" data-x-form><h2 id="pos-x-title" data-x-title></h2><div class="pos-extras" data-x-list></div><div class="pos-acts"><button type="submit" class="btn btn-primary">Add to the sale</button><button type="button" class="btn" data-close>Close</button></div></form></dialog>
         <dialog class="modal" data-ask aria-labelledby="pos-a-title"><div class="modal-card"><h2 id="pos-a-title">Cancel this sale?</h2><p class="mt-8">The items go back in stock and the code stops working. Tell the customer not to pay it.</p><div class="pos-acts"><button type="button" class="btn btn-danger" data-yes>Cancel sale</button><button type="button" class="btn" data-close>Keep it open</button></div></div></dialog>
         <script src="/js/pos.js" defer></script>
       </body>
@@ -168,7 +172,7 @@ r.get('/catalog.json', async (c) => {
         : [{ key: p.slug, title: '', price: money(p.priceCents), codes: [p.barcode].filter(Boolean), left: Math.max(0, here[p.slug] ?? 0) }];
       return {
         name: p.name, image: productImageUrl(p.image), collections: member.get(p.slug) ?? [], codes: p.variants.length && p.barcode ? [p.barcode] : [],
-        price: `${p.minPriceCents !== p.maxPriceCents ? 'From ' : ''}${money(p.minPriceCents)}`, units: why ? units.map((u) => ({ ...u, price: '' })) : units, why,
+        price: `${p.minPriceCents !== p.maxPriceCents ? 'From ' : ''}${money(p.minPriceCents)}`, units: why ? units.map((u) => ({ ...u, price: '' })) : units, why, addons: why ? [] : addonDefs(p),
       };
     }),
   });
@@ -189,7 +193,7 @@ const quoteJson = (q: Quote) => ({
 const body = async (c: Context<AppEnv>, charge: boolean) => {
   const text = await c.req.text();
   let v: unknown = null;
-  try { if (text.length <= 16_000) v = JSON.parse(text); } catch { /* refused below */ }
+  try { if (text.length <= MAX_CART_BYTES) v = JSON.parse(text); } catch { /* refused below */ }
   return parseSale(v, charge);
 };
 
@@ -249,7 +253,7 @@ export const Receipt = ({ o, lines, store, url, seller: from }: { o: OrderView; 
     <div class="c">{from ? raw(from) : null}<p>{url}</p></div>
     <p class="c">{t('Order {id}', { id: o.id })}<br />{fmtDate(o.paid_at)}</p>
     <table><tbody>
-      {lines.map((l) => <tr><td>{l.quantity} × {l.name}</td><td class="n">{money(l.line_cents)}</td></tr>)}
+      {lines.map((l) => <tr><td>{l.quantity} × {l.name}{addonLines(l).map((x) => <div class="s">{x}</div>)}</td><td class="n">{money(lineTotal(l))}</td></tr>)}
       {orderDiscounts(o).map((d) => <tr><td>{t('Discount')}{d.title ? ` (${d.title})` : ''}</td><td class="n">−{money(d.amountCents)}</td></tr>)}
       {o.tip_cents ? <tr><td>{t('Tip')}</td><td class="n">{money(o.tip_cents)}</td></tr> : null}
       {o.vat_mode === 'exclusive' ? vatRows(o).map((v) => <tr><td>{v.label}</td><td class="n">{money(v.cents)}</td></tr>) : null}

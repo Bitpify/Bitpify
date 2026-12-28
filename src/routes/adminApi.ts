@@ -9,6 +9,7 @@
  * so a web page on another site cannot call it. There are no routes for settings, staff, secrets, customers, refunds,
  * store credit or gift cards, and order answers select no column that holds buyer data.
  */
+import { addonsJson, orderAddons, parseAddons } from '../core/addons';
 import { publishAtFor, scheduleError } from '../core/schedule';
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../types';
@@ -166,6 +167,8 @@ function productJson(p: Product, custom: Record<string, string>, defs: readonly 
     ...(p.bundle ? { bundle_items: p.bundle.items.map((i) => ({ key: i.key, quantity: i.quantity })) } : {}),
     pay_what_you_want: !!p.pwyw, barcode: p.barcode, vendor: p.vendor, product_type: p.productType, tags: p.tags,
     options: p.options.map((o) => o.name),
+    // Read only here; set up in the admin. Prices are in the product's own price unit.
+    addons: parseAddons(p.addonsRaw).map(({ id, kind, name, required, price, max, choices }) => ({ id, kind, name, required, ...(kind === 'choice' ? { choices } : { price }), ...(kind === 'text' ? { max_length: max } : {}) })),
     variants: p.variants.map((v) => ({ id: v.id, key: v.key, title: v.title, sku: v.sku, barcode: v.barcode, ...prices(v.priceCents, v.priceSats, v.compareAtCents, v.compareAtSats) })),
     custom_fields: Object.fromEntries(defs.filter((d) => custom[d.key] !== undefined).map((d) => [d.key, d.type === 'yes_no' ? custom[d.key] === '1' : custom[d.key]])),
     updated_at: new Date(p.updatedAt).toISOString(),
@@ -450,12 +453,12 @@ type OrderRow = {
   vat_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; vat_reverse: number; vat_relief_cents: number; vat_bands: string | null; shipping_kind: string; buyer_country: string | null; created_at: string; updated_at: string;
   shipping_cents: number | null; invoice_total_cents: number | null;
 };
-type LineRow = { order_id: string; slug: string; quantity: number; unit_price_cents: number; line_cents: number; variant_title: string | null; sku: string | null; backorder_qty: number; backorder_date: string | null };
+type LineRow = { order_id: string; slug: string; quantity: number; unit_price_cents: number; line_cents: number; addon_cents: number; variant_title: string | null; sku: string | null; backorder_qty: number; backorder_date: string | null };
 
 async function orderJson(db: D1Database, rows: OrderRow[]) {
   if (!rows.length) return [];
   const { results } = await db.prepare(
-    `SELECT l.order_id, l.slug, l.quantity, l.unit_price_cents, l.line_cents, l.variant_title, l.backorder_qty, l.backorder_date, v.sku
+    `SELECT l.order_id, l.slug, l.quantity, l.unit_price_cents, l.line_cents, l.addon_cents, l.variant_title, l.backorder_qty, l.backorder_date, v.sku
        FROM order_lines l
        LEFT JOIN product_variants v ON instr(l.slug, ':') > 0 AND v.product_slug = substr(l.slug, 1, instr(l.slug, ':') - 1) AND v.id = substr(l.slug, instr(l.slug, ':') + 1)
       WHERE l.order_id IN (SELECT value FROM json_each(?1)) ORDER BY l.order_id, l.slug`,
@@ -468,6 +471,7 @@ async function orderJson(db: D1Database, rows: OrderRow[]) {
     const list = parts.filter((x) => x.order_id === orderId && x.line_slug === line).map((x) => ({ key: x.slug, quantity: x.quantity }));
     return list.length ? { components: list } : {};
   };
+  const addons = await orderAddons(db, rows.map((r) => r.id));
   return rows.map((o) => ({
     id: o.id, status: o.status, currency: o.currency,
     subtotal_cents: o.subtotal_cents ?? o.total_cents, discount_cents: o.discount_cents ?? 0, tip_cents: o.tip_cents,
@@ -487,6 +491,8 @@ async function orderJson(db: D1Database, rows: OrderRow[]) {
       ...(l.backorder_qty ? { backorder_quantity: l.backorder_qty, backorder_date: l.backorder_date } : {}),
       // A bundle line: what one unit held when it was ordered.
       ...components(o.id, l.slug),
+      // What was added to the line, on top of line_cents. Never what the buyer typed.
+      ...(l.addon_cents || addons.get(o.id)?.some((a) => a.line_slug === l.slug) ? { addon_cents: l.addon_cents, addons: addonsJson(addons.get(o.id)!.filter((a) => a.line_slug === l.slug)) } : {}),
     })),
   }));
 }

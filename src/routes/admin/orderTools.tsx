@@ -2,6 +2,9 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { AddonDefs, AddonFields, LineQuantity, readPicks, readQuantity } from '../../views/addonForm';
+import { addonLines, addonNames, lineTotal } from '../../lib/addons';
+import { orderSealKeys } from '../../lib/pii';
 import { BITPIFY_FAVICON } from '../../views/brand';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
@@ -17,7 +20,7 @@ import { reverseNote, vatRows } from '../../lib/taxView';
 import { formatShipDate, readBackorderDates, today } from '../../core/backorders';
 import { readStockFor } from '../../core/bundles';
 import { leftText, lineStockText, orderStockAt, type OrderStockAt } from '../../core/locations';
-import { editReservedOrder, readAllStock, recordReturn, RETURN_REASONS, StockError, type ReturnReason } from '../../core/stock';
+import { editReservedOrder, readAllStock, recordReturn, RETURN_REASONS, StockError, type ReserveLineInput, type ReturnReason } from '../../core/stock';
 import { addOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags';
 import { MAX_TAGS_PER_ORDER, parseOrderTags } from '../../core/orderTags';
 import { appOfShop, noRefundMessage } from '../../lib/paymentApp';
@@ -59,8 +62,8 @@ r.get('/:id/edit', async (c) => {
     // A product priced in BTC can't be added while there is no BTC rate.
     const item = resolveKey(p, key);
     if (!item) return [];
-    return [{ key, label: `${p.name}${item.title ? ` — ${item.title}` : ''}`, price: item.priceCents, stock: left(key), far: far(key), draft: p.status === 'draft', backorder: p.kind === 'physical' && backorder[key] >= today() ? backorder[key] : null }];
-  })).filter((x) => !inOrder.has(x.key));
+    return [{ key, label: `${p.name}${item.title ? ` — ${item.title}` : ''}`, price: item.priceCents, stock: left(key), far: far(key), draft: p.status === 'draft', addons: !!p.addons?.length, backorder: p.kind === 'physical' && backorder[key] >= today() ? backorder[key] : null }];
+  })).filter((x) => !inOrder.has(x.key) || x.addons);
   const elsewhere = lines.some((l) => far(l.slug)) || addable.some((x) => x.far);
   return render(c, `Edit ${o.id}`, 'orders', (
     <form class="page-narrow" method="post" action={`/admin/orders/${o.id}/edit`}>
@@ -73,7 +76,7 @@ r.get('/:id/edit', async (c) => {
             <div class="line">
               <div class="flex-1"><div class="fw-6">{l.name}</div><div class="muted mono">{l.slug}</div></div>
               <div class="muted">{money(l.unit_price_cents)} ×</div>
-              <input type="number" name={`qty_${l.slug}`} value={String(l.quantity)} min={0} max={100} style="width:80px" aria-label={`Quantity of ${l.name}`} />
+              <LineQuantity l={l} max={100} />
               <span class="subtle" style="min-width:110px;text-align:right">{leftText(stock[l.slug] ?? 0, near ? left(l.slug) : null)}{backorder[l.slug] >= today() ? ', then backorder' : ''}</span>
             </div>
           ))}
@@ -87,6 +90,8 @@ r.get('/:id/edit', async (c) => {
                 <select id="e-add" name="add_key"><option value="">—</option>{addable.map((x) => <option value={x.key} disabled={!x.stock && !x.backorder}>{x.label} · {money(x.price)} · {x.stock ? `${x.stock} in stock` : x.backorder ? `backorder, ships by ${formatShipDate(x.backorder, 'en-GB')}` : x.far ? 'none for this buyer' : 'sold out'}{x.draft ? ' · draft' : ''}</option>)}</select></div>
               <div class="field flex-1"><label for="e-qty">Quantity</label><input id="e-qty" type="number" name="add_qty" value="1" min={1} max={100} /></div>
             </div>
+            <AddonFields prefix="ad" item="e-add" />
+            <AddonDefs products={products} />
           </div>
         ) : null}
         <div class="card-section">
@@ -104,18 +109,24 @@ r.post('/:id/edit', async (c) => {
   if (!o) return c.notFound();
   const b = await c.req.parseBody();
   const lines = await getLines(c.env.DB, o.id);
-  const next = lines.map((l) => ({ slug: l.slug, quantity: Math.max(0, Math.floor(Number(b[`qty_${l.slug}`] ?? l.quantity)) || 0) })).filter((l) => l.quantity > 0);
+  const next: ReserveLineInput[] = lines.map((l) => readQuantity(b, l)).map((l) => ({ ...l, quantity: Math.max(0, Math.floor(l.quantity) || 0) })).filter((l) => l.quantity > 0);
   const add = str(b.add_key, 100);
   if (add) {
     const q = Math.floor(Number(b.add_qty) || 0);
     if (q < 1) { flash(c, 'err', 'Enter a quantity for the product you add.'); return c.redirect(`/admin/orders/${o.id}/edit`, 303); }
-    next.push({ slug: add, quantity: q });
+    const addons = [{ units: q, picks: readPicks(b, 'ad') }];
+    // A line that stays gets more pieces, with extras of their own; a line set to 0 in the same edit does not come back at its old price.
+    const has = next.findIndex((l) => l.slug === add);
+    if (has >= 0) next[has] = { ...next[has], quantity: next[has].quantity + q, addons };
+    else if (lines.some((l) => l.slug === add)) { flash(c, 'err', 'That item is already on the order: change its quantity instead.'); return c.redirect(`/admin/orders/${o.id}/edit`, 303); }
+    else next.push({ slug: add, quantity: q, addons });
   }
   if (!next.length) { flash(c, 'err', 'An order needs at least one item. To drop it, cancel the order instead.'); return c.redirect(`/admin/orders/${o.id}/edit`, 303); }
-  const before = lines.map((l) => `${l.quantity}× ${l.name}`).join(', ');
+  const words = (list: OrderLine[]) => list.map((l) => `${l.quantity}× ${l.name}${addonNames(l.addons)}`).join(', ');
+  const before = words(lines);
   try {
-    const res = await editReservedOrder(c.env.DB, o.id, next);
-    const after = (await getLines(c.env.DB, o.id)).map((l) => `${l.quantity}× ${l.name}`).join(', ');
+    const res = await editReservedOrder(c.env.DB, o.id, next, orderSealKeys());
+    const after = words(await getLines(c.env.DB, o.id));
     await addEvent(c.env.DB, o.id, 'edit', `Order edited by ${who(c)}: ${before} → ${after}. New total ${money(res.totalCents)}${b.notify_note ? ' (buyer agreed)' : ''}.`, who(c));
     flash(c, 'ok', 'Order updated; stock moved.');
     return back(c, o.id);
@@ -395,7 +406,7 @@ h1{font-size:22px;margin:0}.head{display:flex;justify-content:space-between;gap:
 h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#666;margin:0 0 6px}
 table{width:100%;border-collapse:collapse;margin-bottom:16px}th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#666;border-bottom:1px solid #ccc;padding:6px 4px}
 td{padding:8px 4px;border-bottom:1px solid #eee;vertical-align:top}.num{text-align:right;white-space:nowrap}.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
-.tick{width:16px;height:16px;border:1.5px solid #333;border-radius:3px;display:inline-block}
+.addon{font-weight:600}.tick{width:16px;height:16px;border:1.5px solid #333;border-radius:3px;display:inline-block}
 .totals{margin-left:auto;width:300px}.totals td{border:0;padding:3px 4px}.totals .grand td{border-top:2px solid #111;font-weight:700;font-size:15px;padding-top:8px}
 .note{background:#f6f6f6;padding:10px 12px;border-radius:6px;white-space:pre-wrap}.foot{margin-top:28px;color:#666;font-size:12px;border-top:1px solid #eee;padding-top:12px}
 .seller p{margin:0}.bar{max-width:780px;margin:16px auto 0;display:flex;gap:8px;justify-content:flex-end}
@@ -439,8 +450,10 @@ const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller, stockAt,
           <tr>{doc === 'slip' ? <td><span class="tick" /></td> : null}<td>{l.name}{doc === 'invoice' && chosenAmountText(l) ? <div class="muted">Buyer's price: {chosenAmountText(l)} each</div> : null}{lineTax(i, l)}{l.backorder_qty && l.backorder_date ? <div class="muted">Backorder: {l.backorder_qty}, ships by {formatShipDate(l.backorder_date, 'en-GB')}</div> : null}
             {/* A bundle: what to pick for this line, as ordered. */}
             {l.components?.map((x) => <div class="muted">{x.quantity * l.quantity} × {x.name}</div>)}
+            {/* What to engrave, wrap or add: on the packing slip as clearly as the item. */}
+            {addonLines(l).map((x) => <div class={doc === 'slip' ? 'addon' : 'muted'}>{x}</div>)}
             {doc === 'slip' && lineStockText(l, stockAt) ? <div class="muted">From {lineStockText(l, stockAt)}</div> : null}</td><td class="mono">{l.sku || '—'}</td><td class="num">{l.quantity}</td>
-            {doc === 'invoice' ? <><td class="num">{money(l.unit_price_cents)}</td><td class="num">{money(l.line_cents)}</td></> : null}</tr>
+            {doc === 'invoice' ? <><td class="num">{money(l.unit_price_cents)}</td><td class="num">{money(lineTotal(l))}</td></> : null}</tr>
         ))}</tbody>
       </table>
       {doc === 'invoice' ? (

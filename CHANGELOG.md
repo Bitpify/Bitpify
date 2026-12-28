@@ -6,9 +6,13 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 - **Schedule a product to go live.** A product has a new status, *Scheduled*, with a date and time in the shop's time zone. Until then it is hidden everywhere and can't be ordered; then it goes on sale by itself. *Products* has a Scheduled tab, the product CSV a new last column (`publish_at`), and the Admin API a `publish_at` field. Nothing changes for products without a date. *Migration 0080, additive: run `wrangler d1 migrations apply` before deploying.*
 
+- **Add-ons: engraving, a gift box and other extras.** A product can offer up to 10 things to add, each free or paid and required or not: a text the buyer types, a choice from a list, or a yes or no box. Each piece has its own answers. They show in the cart, on the order, the packing slip, the invoice and the emails, and staff can fill them in on orders, exchanges and at the till. Discounts never lower them. What a buyer types is stored encrypted, erased with their address, and never sent to a webhook or the API. See [docs/selling.md](docs/selling.md#add-ons). *Migration 0081, additive: run `wrangler d1 migrations apply` before deploying.*
+- Webhook and Admin API order items have `addon_cents` and `addons` when something was added. `line_cents` is still the product alone; `subtotal_cents` includes both.
+
 - **Docs: help pages for what 1.7.0 added.** Point of sale, stock in several locations, VAT and taxes, reports, shipping labels and live prices, and moving from another shop. Most how-to sections now show an animated walkthrough with numbered steps, which can be paused or enlarged. Menu names and limits that had changed since the pages were written are corrected.
 
 - **Fixed: editing an order said "Not enough stock" while the page showed units left.** With several locations, *Edit order* and *Change items* now show what can ship to that buyer and what is only elsewhere. Editing or reopening an order says when the stock is at locations that don't ship to the buyer's country, as checkout already did. What an order can take has not changed.
+- **Fixed: error messages on light shop themes were too pale to read**, and a cart line without a photo squeezed its text into the space of the photo.
 - **Fixed: the Products page scrolled sideways on phones**, because of its row of buttons.
 - **Fixed: BTC totals on Home ran into the next box** in windows up to about 1,100 px wide and on phones. On phones, the Analytics page no longer scrolls sideways.
 

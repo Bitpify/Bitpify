@@ -62,6 +62,24 @@ If you pick another status, the date is dropped. An active product can be schedu
 
 A product can have up to three options, such as Finish or Size, each with up to 100 values, and up to 500 variants. Each variant has its own price, SKU, barcode, photo and stock. The variants table on the product page shows 50 at a time, filters by option value or SKU, and can change the price, compare-at price, SKU or stock of every matching variant at once. Stock is also set on the [Inventory](/sell/inventory/) page.
 
+## Add-ons: engraving, a gift box and other extras
+
+An add-on is something the buyer adds to a product, with or without an extra price. In the shop it shows under **Extras**, above the quantity.
+
+1. Open the product and find the **Add-ons** card. Open **Offer an engraving, a gift box or another extra**.
+2. Enter a **Name**, such as Engraving.
+3. Choose **What the buyer fills in**: a text they type, a choice from a list, or a yes or no box.
+4. Enter the price, or leave it empty when it is free. For a list, write one choice per line, and add `= 12.00` to a choice that costs extra.
+5. For a text, set the **longest text** you can make.
+6. Tick **The buyer has to fill it in** if you can't make the product without it.
+7. Choose **Save add-ons**. An empty form appears for the next one, up to 10.
+
+Buyers fill it in for each piece. Two rings with two names are two lines in the cart. The order, the packing slip and the emails show which text goes with which piece.
+
+Discounts lower the price of the product, never of an add-on. An add-on has no stock count: use a variant when you need to count it. Gift cards can't have add-ons. What a buyer types is stored encrypted and is erased with their address.
+
+If you change or remove an add-on, orders already placed keep theirs. A buyer who has it in the cart is asked to add the product again.
+
 ## Other fields
 
 - **Barcode**: spaces and dashes are removed. A valid GTIN of 8, 12, 13 or 14 digits is also written into the product's structured data.

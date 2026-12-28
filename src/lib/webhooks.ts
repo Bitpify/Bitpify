@@ -7,6 +7,7 @@ import { newId } from './crypto';
 import { openSecret, sealSecret } from './secrets';
 import { openOrder } from './pii';
 import type { OrderView } from '../types';
+import { orderAddons } from '../core/addons';
 import { orderComponents } from '../core/bundles';
 
 type Db = Env['DB'];
@@ -131,9 +132,10 @@ export async function emitWebhook(env: Needs, event: string, orderId: string, op
   await queueEvent(env, event, async (id, t) => {
     const order = await env.DB.prepare('SELECT id, status, currency, total_cents, subtotal_cents, discount_cents, tip_cents, tender_cents, vat_relief_cents, buyer_country, created_at FROM orders WHERE id = ?1').bind(orderId).first<OrderRow>();
     if (!order) return null;
-    const lines = (await env.DB.prepare('SELECT slug, quantity, unit_price_cents, chosen_amount, chosen_unit, backorder_qty, backorder_date FROM order_lines WHERE order_id = ?1 ORDER BY slug').bind(orderId).all<LineRow>()).results;
+    const lines = (await env.DB.prepare('SELECT slug, quantity, unit_price_cents, chosen_amount, chosen_unit, backorder_qty, backorder_date, addon_cents FROM order_lines WHERE order_id = ?1 ORDER BY slug').bind(orderId).all<LineRow>()).results;
     const parts = await orderComponents(env.DB, orderId);
-    return webhookBody(id, event, t, order, lines.map((l) => ({ ...l, components: parts.get(l.slug) })), opts.extra);
+    const addons = (await orderAddons(env.DB, [orderId])).get(orderId) ?? [];
+    return webhookBody(id, event, t, order, lines.map((l) => ({ ...l, components: parts.get(l.slug), addons: addons.filter((a) => a.line_slug === l.slug) })), opts.extra);
   }, opts.ctx, opts.fetchImpl);
 }
 

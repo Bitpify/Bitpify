@@ -45,6 +45,7 @@ import reviewsAdmin from './reviews';
 import issuesAdmin, { countOpenIssues } from './issues';
 import stock from './stock';
 import products from './products';
+import productAddons from './productAddons';
 import theme from './theme';
 import collections from './collections';
 import discounts from './discounts';
@@ -755,6 +756,7 @@ admin.route('/settings/pos', posSettings);
 admin.route('/pos', pos);
 admin.route('/settings/policies', translateRoutes('policy'));
 admin.route('/products/reviews', reviewsAdmin);
+admin.route('/products', productAddons);
 admin.route('/products', products);
 // Before the theme routes, so /theme/translate is not read as a theme page. Owner only (routes/admin/translations.tsx).
 admin.route('/theme/translate', bulkTranslateRoutes());

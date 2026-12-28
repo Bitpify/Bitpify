@@ -17,6 +17,7 @@ import { checkoutOpen } from '../lib/autoInvoice';
 import { cleanLines, completeCheckout, isCheckoutToken, saveCheckout } from '../lib/checkouts';
 import { clientIp, isEmail, now, str } from '../lib/util';
 import { INDEX_CHECK, PHONE_POLICY, type PhonePolicy } from '../core/store';
+import { cleanPicks, MAX_CART_BYTES, mergeLines, resolveLine, type Picks } from '../core/addons';
 import { parseCodes, pickDiscounts, claimIpSlot, placeOrder, subscriptionSavings } from '../core/placeOrder';
 import { chosenPrice, getProducts, splitKey, STOCK_KEY_RE } from '../core/catalog';
 import { parseTipChoice, priceTip, tipSettings } from '../core/pwyw';
@@ -111,7 +112,7 @@ api.post('/orders', async (c) => {
  */
 api.post('/checkouts', async (c) => {
   if (!c.var.settings.abandoned_checkouts) return c.body(null, 204);
-  if (!(c.req.header('content-type') || '').includes('application/json') || Number(c.req.header('content-length')) > 8000) return c.body(null, 204);
+  if (!(c.req.header('content-type') || '').includes('application/json') || Number(c.req.header('content-length')) > MAX_CART_BYTES) return c.body(null, 204);
   if ((await claimIpSlot(c.env.DB, `ck:${clientIp(c)}`, 120, Date.now())) == null) return c.body(null, 204);
   const b: any = await c.req.json().catch(() => null);
   if (!b || !isCheckoutToken(b.token)) return c.body(null, 204);
@@ -157,20 +158,24 @@ api.post('/v', async (c) => {
  */
 api.post('/discounts/preview', async (c) => {
   c.header('cache-control', 'no-store');
-  if (Number(c.req.header('content-length')) > 8000) return c.json({ error: 'invalid' }, 400);
+  if (Number(c.req.header('content-length')) > MAX_CART_BYTES) return c.json({ error: 'invalid' }, 400);
   if (!(await claimIpSlot(c.env.DB, await ipKey(c, 'preview'), PREVIEW_PER_MIN, Date.now(), 60_000))) {
     return c.json({ error: 'rate_limited', codeError: 'Too many tries. Wait a few minutes.' }, 429);
   }
   let body: any;
   try { body = await c.req.json(); } catch { return c.json({ error: 'invalid' }, 400); }
-  const lines: { slug: string; quantity: number; plan?: number; amount?: number }[] = Array.isArray(body?.lines) ? body.lines.slice(0, 20).flatMap((l: any) => {
+  type Sent = { slug: string; quantity: number; plan?: number; amount?: number; picks: Picks };
+  const sent: Sent[] = Array.isArray(body?.lines) ? body.lines.slice(0, 20).flatMap((l: any) => {
     if (!(typeof l?.slug === 'string' && STOCK_KEY_RE.test(l.slug) && Number.isInteger(l?.qty) && l.qty > 0 && l.qty <= 200)) return [];
-    const out: { slug: string; quantity: number; plan?: number; amount?: number } = { slug: l.slug, quantity: l.qty };
+    const out: Sent = { slug: l.slug, quantity: l.qty, picks: cleanPicks(l.addons) ?? {} };
     if (Number.isInteger(l?.plan) && l.plan > 0) out.plan = l.plan;
     // Pay what you want: the amount is checked against the product below, exactly as at checkout.
     if (l?.amount != null) out.amount = Number.isSafeInteger(l.amount) ? l.amount : -1;
     return [out];
   }) : [];
+  // The same item with other add-ons is its own line in the cart and one line of an order, as at checkout.
+  const merged = mergeLines(sent, () => true);
+  const lines = 'clash' in merged ? [] : merged;
   const tipChoice = parseTipChoice(body?.tip);
   const codes = parseCodes(body?.codes, body?.code);
   if (!codes) return c.json({ error: 'invalid', codeError: 'This code isn’t valid.' }, 400);
@@ -192,7 +197,10 @@ api.post('/discounts/preview', async (c) => {
   // A pay-what-you-want line with no amount, or one outside the product's terms, is left out of the totals and named.
   const lineErrors = lines.flatMap((l) => {
     const p = kindOf(l.slug);
-    if (!p || (!p.pwyw && l.amount === undefined)) return [];
+    if (!p) return [];
+    const extras = resolveLine(p, l.quantity, l.addons);
+    if (!extras.ok) return [{ slug: l.slug, addon: extras.addon, message: extras.error }];
+    if (!p.pwyw && l.amount === undefined) return [];
     if (p.pwyw && l.amount === undefined) return [{ slug: l.slug, message: 'Enter the amount you want to pay.' }];
     const priced = chosenPrice(p, l.slug, l.amount);
     return priced.ok ? [] : [{ slug: l.slug, message: priced.error }];
@@ -216,7 +224,7 @@ api.post('/discounts/preview', async (c) => {
     c.var.customer?.email_verified_at ? c.var.customer.id : null);
   const invalid = new Set(picked.codeErrors.filter((e) => e.message === 'This code isn’t valid.').map((e) => e.code));
   for (const [code, id] of tries) if (!invalid.has(code)) await c.env.DB.prepare('DELETE FROM cms_login_attempts WHERE rowid = ?1 AND key = ?2').bind(id, ipKeyD).run();
-  const r = { ...picked, discountCents: Math.min(picked.subtotalCents, picked.breakCents + picked.discountCents + subs.cents) };
+  const r = { ...picked, discountCents: Math.min(picked.goodsCents, picked.breakCents + picked.discountCents + subs.cents) };
   // Tip on the goods after discounts, priced as checkout prices it.
   const tips = tipSettings(c.var.settings);
   const tipped = tipChoice === 'invalid' ? { ok: false as const, error: 'That tip is not offered.' } : priceTip(tips, r.subtotalCents - r.discountCents, tipChoice);
@@ -250,7 +258,7 @@ api.post('/discounts/preview', async (c) => {
   // contain it (grand total unchanged); exclusive prices have it added on top. A confirmed business in another EU
   // country pays neither (lib/taxQuote.ts).
   const quoted = await quoteTax(c.env.DB, eidx, c.var.settings, {
-    country, ip: requestIp(c.req.raw), vatId: body?.business?.vatId, lineCents: r.lineCents, lineSlugs: r.lineSlugs, lineBreaks: r.lineBreaks, discountCents: r.discountCents,
+    country, ip: requestIp(c.req.raw), vatId: body?.business?.vatId, lineCents: r.lineCents, lineSlugs: r.lineSlugs, lineBreaks: r.lineBreaks, lineExtras: r.lineExtras, discountCents: r.discountCents,
     rates: shipping?.rates ?? [], selected: shipping?.selected ?? null,
   });
   if (shipping) shipping = { ...shipping, rates: quoted.rates };

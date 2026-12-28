@@ -110,7 +110,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 
 | | |
 |---|---|
-| **Catalog** | Up to 3 options per product, up to 500 variants, each with its own price, stock, SKU and photo. Digital downloads and licence keys. Collections by hand or by rule. [Custom fields](docs/selling.md#custom-fields). CSV import and export, and an [importer](docs/importing.md) for products, images, customers and redirects from another shop. [Schedule a product](docs/selling.md#scheduled-products) to go on sale by itself. |
+| **Catalog** | Up to 3 options per product, up to 500 variants, each with its own price, stock, SKU and photo. Digital downloads and licence keys. Collections by hand or by rule. [Add-ons](docs/selling.md#add-ons) such as engraving text, a gift box or another paid extra. [Custom fields](docs/selling.md#custom-fields). CSV import and export, and an [importer](docs/importing.md) for products, images, customers and redirects from another shop. [Schedule a product](docs/selling.md#scheduled-products) to go on sale by itself. |
 | **Stock** | Held while an invoice is open and never below zero. [Bundles](docs/selling.md#bundles) share their items' stock. [Backorders](docs/selling.md#backorders) with a ship date, and pre-order notes. [Several locations](docs/selling.md#stock-in-several-locations), each with its own count and the countries it ships to. |
 | **Prices** | BTC first with your currency underneath, or fixed BTC prices. Pay what you want, compare-at price, cost per item. [Price breaks and wholesale](docs/selling.md#price-rules) for everyone or a customer segment. |
 | **Discounts and balances** | Codes and automatic discounts: amount off, buy X get Y, free shipping, and [combinations you allow](docs/selling.md#combining-discounts). [Store credit and gift cards](docs/selling.md#store-credit-and-gift-cards). Subscribe and save, one Bitcoin invoice per renewal. |
@@ -431,7 +431,7 @@ Route only `/admin*`, `/account*` and `/api/cms/*` to the Worker. Your checkout 
 | Response | Meaning |
 |---|---|
 | `201 {orderId, receiptToken}` | Stock reserved. `GET /api/cms/orders/<id>/summary?t=<receiptToken>` returns the lines and total for the thank-you page, with no buyer data |
-| `400 invalid` + `field` | A field failed validation. `lines.slug` means the product isn't for sale |
+| `400 invalid` + `field` | A field failed validation. `lines.slug` means the product isn't for sale; `lines.addons` (with `slug` and a `message`) means an [add-on](docs/selling.md#add-ons) is missing, too long or no longer offered |
 | `403 turnstile_failed` | The bot check failed |
 | `409 out_of_stock` + `slug` | Not enough stock; nothing was reserved |
 | `409 backorder_changed` + `slug`, `stock`, `backorder` | Part of the order would be [backordered](docs/selling.md#backorders) and `lines[].backorder` did not carry that date; show `backorder` to the buyer and send it again. Nothing was reserved |
@@ -501,7 +501,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0080_scheduled_products)
+migrations/          D1 schema (0001_shop … 0081_product_addons)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules
@@ -517,7 +517,7 @@ docs/                threat model, settings map, managed hosting, admin design r
 
 - [ ] Labels and live prices with more carriers
 - [ ] Translated product options, variant names and theme text, then native-speaker reviews of the six beta languages
-- [ ] Product modifiers and pre-order deposits
+- [ ] Pre-order deposits
 - [ ] Cart, checkout and orders in the Universal Commerce Protocol (only the read-only catalog exists)
 - [ ] **Bitpify.com managed hosting**. Self-hosting stays free and AGPL.
 

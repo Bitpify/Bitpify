@@ -33,7 +33,7 @@ export async function quoteTax(
   db: D1Database, indexer: Indexer, s: Settings,
   input: {
     country: string; ip: string | null; vatId: unknown;
-    lineCents: number[]; lineSlugs: string[]; lineBreaks: Record<string, number>; discountCents: number;
+    lineCents: number[]; lineSlugs: string[]; lineBreaks: Record<string, number>; lineExtras?: Record<string, number>; discountCents: number;
     rates: QuoteRate[]; selected: number | null;
   },
   fetchImpl?: typeof fetch,
@@ -53,7 +53,7 @@ export async function quoteTax(
     }
   }
   const terms = country ? await taxTermsFor(db, { mode, country, slugs: input.lineSlugs, reverse: decision?.reverse }) : NO_TAX;
-  const lines = input.lineCents.map((cents, i) => ({ slug: input.lineSlugs[i], cents, breakCents: input.lineBreaks[input.lineSlugs[i]] ?? 0 }));
+  const lines = input.lineCents.map((cents, i) => ({ slug: input.lineSlugs[i], cents, breakCents: input.lineBreaks[input.lineSlugs[i]] ?? 0, extraCents: input.lineExtras?.[input.lineSlugs[i]] ?? 0 }));
   const net = (cents: number) => netShipping(terms, lines, input.discountCents, cents);
   const shippingCents = picked ? net(picked.priceCents) : null;
   const vat = orderTax(terms, lines, input.discountCents, shippingCents ?? 0);
