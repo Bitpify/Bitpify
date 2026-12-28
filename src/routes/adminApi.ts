@@ -464,14 +464,14 @@ api.patch('/inventory/:key', need('inventory:write'), async (c) => {
 // Named columns only. Buyer name, email, address, phone, note, tracking and receipt data are never selected.
 const ORDER_SQL = `SELECT o.id, o.status, o.company_id, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, COALESCE(o.tip_cents, 0) AS tip_cents, o.tender_cents,
     o.vat_cents, o.vat_rate_bps, o.vat_mode, o.vat_reverse, o.vat_relief_cents, o.vat_bands, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.buyer_country, o.created_at, o.updated_at,
-    m.shipping_cents, m.invoice_total_cents, o.deposit_cents, o.balance_open, o.shipping_quote_cents
-  FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id`;
+    m.shipping_cents, m.invoice_total_cents, o.deposit_cents, o.balance_open, o.shipping_quote_cents, o.terms_days, o.owed_less_cents, o.po_number, b.due_at
+  FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id LEFT JOIN order_balances b ON b.order_id = o.id`;
 const ORDER_STATUSES = ['reserved', 'awaiting_payment', 'paid', 'shipped', 'cancelled', 'expired'];
 
 type OrderRow = {
   id: string; status: string; company_id: string | null; currency: string; total_cents: number; subtotal_cents: number | null; discount_cents: number | null; tip_cents: number; tender_cents: number | null;
   vat_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; vat_reverse: number; vat_relief_cents: number; vat_bands: string | null; shipping_kind: string; buyer_country: string | null; created_at: string; updated_at: string;
-  shipping_cents: number | null; invoice_total_cents: number | null; deposit_cents: number | null; balance_open: number; shipping_quote_cents: number | null;
+  shipping_cents: number | null; invoice_total_cents: number | null; deposit_cents: number | null; balance_open: number; shipping_quote_cents: number | null; terms_days: number | null; owed_less_cents: number; po_number: string | null; due_at: number | null;
 };
 type LineRow = { order_id: string; slug: string; quantity: number; unit_price_cents: number; line_cents: number; addon_cents: number; variant_title: string | null; sku: string | null; backorder_qty: number; backorder_date: string | null };
 
@@ -504,9 +504,12 @@ async function orderJson(db: D1Database, rows: OrderRow[]) {
     vat_rates: parseBands(o.vat_bands)?.map((b) => ({ rate_bps: b.rate, net_cents: b.net, vat_cents: b.vat })) ?? null,
     // What the buyer pays in all (as lib/orders.ts invoiceTotal), and the part of it paid from a balance.
     // On an order paid in two, all of it; what is still to pay is below.
-    amount_total_cents: o.deposit_cents != null && o.balance_open ? fullValue(o) : o.invoice_total_cents != null ? o.invoice_total_cents + (o.tender_cents ?? 0) : o.total_cents + (o.shipping_cents ?? 0),
+    amount_total_cents: (o.deposit_cents != null || o.terms_days != null) && o.balance_open ? fullValue(o) : o.invoice_total_cents != null ? o.invoice_total_cents + (o.tender_cents ?? 0) : o.total_cents + (o.shipping_cents ?? 0),
     tender_cents: o.tender_cents ?? 0,
     ...(o.deposit_cents != null ? { deposit_cents: o.deposit_cents, balance_due_cents: balanceCents(o) } : {}),
+    // On payment terms: it ships before it is paid. balance_due_cents is 0 once it is.
+    ...(o.terms_days != null ? { terms_days: o.terms_days, balance_due_cents: balanceCents(o), due_at: o.due_at ? new Date(o.due_at).toISOString() : null, taken_off_cents: o.owed_less_cents } : {}),
+    ...(o.po_number ? { po_number: o.po_number } : {}),
     company_id: o.company_id, country: o.buyer_country, created_at: o.created_at, updated_at: o.updated_at,
     items: results.filter((l) => l.order_id === o.id).map((l) => ({
       key: l.slug, sku: l.sku, title: l.variant_title, quantity: l.quantity, unit_price_cents: l.unit_price_cents, line_cents: l.line_cents,

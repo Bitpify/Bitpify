@@ -34,6 +34,7 @@ import { buyableStock, MAX_ORDER_QTY, mostOf, type QuantitySetting } from "./qua
 import { type Indexer, rowAad, type Sealer, seal } from "./seal.ts";
 import { orderVat, orderVatAdded } from "./vat.ts";
 import { depositCents, depositPcts, type DepositPcts } from "./deposits.ts";
+import { termsGuard } from "./terms.ts";
 import { extendTerms, NO_TAX, orderTax, stampedTerms, taxStatements, type TaxTerms } from "./orderTax.ts";
 import { capDiscounts, parseOrderDiscounts } from "./discounts.ts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
@@ -177,6 +178,10 @@ export type ReserveOrderInput = {
   company?: string | null;
   /** The company account it is placed for (lib/companies.ts), and the member who placed it. */
   companyId?: string | null;
+  /** The company pays later (core/terms.ts). The order is refused when these are not its terms any more, or it is over its limit. */
+  termsDays?: number | null;
+  /** The buyer's own reference. */
+  poNumber?: string | null;
   companyBuyer?: string | null;
   vatId?: string | null;
   /**
@@ -247,7 +252,7 @@ export type ShopStock = {
  * `amount`: a chosen amount was refused; `price_changed`: a product's pay-what-you-want terms moved under the order;
  * `unreachable`: there is stock, but not at locations that ship to the buyer's country.
  */
-export type StockErrorCode = "invalid" | "unavailable" | "unreachable" | "discount" | "email_limit" | "amount" | "addons" | "price_changed" | "pickup_code" | "exchange" | "balance" | "backorder" | "deposit";
+export type StockErrorCode = "invalid" | "unavailable" | "unreachable" | "discount" | "email_limit" | "amount" | "addons" | "price_changed" | "pickup_code" | "exchange" | "balance" | "backorder" | "deposit" | "terms";
 
 export class StockError extends Error {
   readonly code: StockErrorCode;
@@ -682,6 +687,8 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
     // Listed in the buyer's account by the account itself, whatever email they typed.
     if (input.companyBuyer) statements.push(db.prepare("INSERT INTO cms_order_meta (order_id, customer_id, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(order_id) DO UPDATE SET customer_id = excluded.customer_id").bind(input.id, input.companyBuyer, Date.now()));
   }
+  if (input.poNumber) statements.push(db.prepare("UPDATE orders SET po_number = ?2 WHERE id = ?1").bind(input.id, input.poNumber));
+  if (input.companyId && input.termsDays) statements.push(db.prepare("UPDATE orders SET terms_days = ?2 WHERE id = ?1").bind(input.id, input.termsDays), termsGuard(db, input.companyId, input.termsDays, Date.now()));
   if (input.vatCheck) statements.push(db.prepare("UPDATE orders SET vat_check = ?2 WHERE id = ?1").bind(input.id, JSON.stringify(input.vatCheck)));
   statements.push(...(input.also ?? []));
   // Last, after the guards that read changes(): cached storefront pages show the new stock at once.
@@ -691,6 +698,9 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
     await db.batch(statements);
   } catch (error) {
     const message = String(error instanceof Error ? error.message : error);
+    if (message.includes("terms_refused")) {
+      throw new StockError("terms", "The company's payment terms changed, or this order goes over its limit.");
+    }
     if (message.includes("ledger_insufficient")) {
       throw new StockError("balance", "The balance changed while the order was sent.");
     }

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
-import { awaitsBalance, balanceCents } from '../core/deposits';
+import { awaitsBalance, balanceCents, onTerms } from '../core/deposits';
 import { addonLines, lineTotal } from '../lib/addons';
 import type { FC } from 'hono/jsx';
 import type { OrderLine, OrderView, Settings } from '../types';
@@ -105,7 +105,10 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
   const policy = paymentPolicy;
   const invoiced = o.status !== 'reserved' && !awaitingApproval(o);
   const split = awaitsBalance(o);
-  const paid = (o.status === 'paid' && !split) || o.status === 'shipped';
+  // On payment terms: it ships first and is paid by its due date.
+  const later = onTerms(o), late = later && !!o.balance_due_at && o.balance_due_at < Date.now();
+  const paid = !later && ((o.status === 'paid' && !split) || o.status === 'shipped');
+  const accountable = o.terms_days != null && o.status !== 'reserved';
   const shipped = o.status === 'shipped';
   const delivered = shipped && !!o.delivered_at;
   const closed = o.status === 'cancelled' || o.status === 'expired';
@@ -121,7 +124,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
       <div class="spread">
         <div>
           <h1>{t('Order {id}', { id: o.id })}</h1>
-          <div class="muted">{t('Placed {date}', { date: fmtDate(o.created_ms) })}</div>
+          <div class="muted">{t('Placed {date}', { date: fmtDate(o.created_ms) })}{o.po_number ? ` · ${t('Your reference: {number}', { number: o.po_number })}` : ''}</div>
         </div>
         <div class="hstack"><PayBadge o={o} /> <FulBadge o={o} /></div>
       </div>
@@ -131,17 +134,28 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
       ) : (
         <div class="steps">
           <div class="st done">{t('Requested')}</div>
-          <div class={`st ${invoiced ? 'done' : ''}`}>{t('Invoiced')}</div>
+          <div class={`st ${invoiced ? 'done' : ''}`}>{accountable ? t('Accepted') : t('Invoiced')}</div>
           {o.deposit_cents != null ? <div class={`st ${split || paid ? 'done' : ''}`}>{t('Deposit paid')}</div> : null}
-          <div class={`st ${paid ? 'done' : ''}`}>{t('Paid')}</div>
+          {accountable ? null : <div class={`st ${paid ? 'done' : ''}`}>{t('Paid')}</div>}
           {digitalOnly || atCounter ? null : <div class={`st ${shipped ? 'done' : ''}`}>{isPickup ? t('Ready for pickup') : t('Shipped')}</div>}
           <div class={`st ${delivered ? 'done' : ''}`}>{atCounter ? t('Handed over') : digitalOnly ? t('Downloads ready') : isPickup ? t('Picked up') : t('Delivered')}</div>
+          {accountable ? <div class={`st ${paid ? 'done' : ''}`}>{t('Paid')}</div> : null}
         </div>
       )}
 
       {exchange?.replaces ? <div class="notice">{t('This order replaces items you returned from order {id}.', { id: exchange.replaces })}</div> : null}
       {exchange?.replacedBy.map((id) => <div class="notice">{t('Items from this order are being exchanged. The replacement is order {id}.', { id })}</div>)}
 
+      {later ? (
+        <div class="card" data-later>
+          <div class="spread">
+            <div><h2>{late ? t('Payment overdue') : t('Payment due {date}', { date: fmtDate(o.balance_due_at ?? 0, false) })}</h2><div class="muted">{late
+              ? t('{amount} was due on {date}. Pay it now, in on-chain Bitcoin.', { amount: money(balanceCents(o)), date: fmtDate(o.balance_due_at ?? 0, false) })
+              : t('There is {amount} to pay, in on-chain Bitcoin. The BTC amount is worked out when you pay.', { amount: money(balanceCents(o)) })}</div></div>
+            {payRest ? <form method="post" action={payRest}><button class="btn btn-lg btn-primary" type="submit">{t('Pay now')}</button></form> : null}
+          </div>
+        </div>
+      ) : null}
       {split ? (
         <div class="card" data-rest>
           <div class="spread">
@@ -163,7 +177,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
       ) : null}
       {owed && !closed ? <div class="notice">{t('The items of this order were changed: {amount} is owed to you and the shop refunds it separately.', { amount: money(owed) })}</div> : null}
       {o.status === 'reserved' ? (
-        <div class="card"><h2>{t('Order request received')}</h2><p class="muted" style="margin:4px 0 0">{t('Your items are reserved. We\'ll email an on-chain Bitcoin invoice with the shipping cost included.')}</p></div>
+        <div class="card"><h2>{t('Order request received')}</h2><p class="muted" style="margin:4px 0 0">{o.terms_days ? t('Your items are reserved. We’ll email you when the order is accepted. Your company then has {days} days to pay.', { days: o.terms_days }) : t('Your items are reserved. We\'ll email an on-chain Bitcoin invoice with the shipping cost included.')}</p></div>
       ) : null}
       {isPickup && pickup ? <PickupCard o={o} p={pickup} contact={s.contact_email} /> : null}
       {o.status === 'awaiting_payment' && awaitingApproval(o) && o.flag !== 'invoice_expired' && o.flag !== 'needs_attention' ? (
@@ -265,6 +279,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
             {vatRows(o).map((v) => <><span class="muted">{v.label}</span><span>{v.minus ? '−' : ''}{money(v.cents)}</span></>)}
             <span class="grand">{t('Total')}</span><span class="grand">{money(orderValue(o))}</span>
             {o.deposit_cents != null && o.balance_open ? <><span class="muted">{t('Deposit')}</span><span>{money(o.deposit_cents)}</span><span class="muted">{t('To pay later')}</span><span>{money(balanceCents(o))}</span></> : orderValue(o) !== invoiceTotal(o) ? <><span class="muted">{t('Paid')}</span><span>{money(invoiceTotal(o))}</span></> : null}
+            {later && o.owed_less_cents ? <><span class="muted">{t('Taken off')}</span><span>−{money(o.owed_less_cents)}</span><span class="muted">{t('To pay')}</span><span>{money(balanceCents(o))}</span></> : null}
             {o.tender_cents ? <><span class="muted">{t('Balance applied')}</span><span>−{money(o.tender_cents)}</span><span class="muted">{t('To pay in Bitcoin')}</span><span>{money(bitcoinDue(o))}</span></> : null}
           </div>
           {o.vat_reverse ? <p class="muted mb-0" data-reverse>{reverseNote(o)}{s.tax_vat_number ? <> {t('Seller’s VAT number: {number}', { number: s.tax_vat_number })}</> : null}</p> : null}

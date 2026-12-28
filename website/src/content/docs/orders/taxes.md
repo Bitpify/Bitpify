@@ -97,6 +97,7 @@ The report needs access to both **Store settings** and **Orders**. The export al
 
 ## Watch out for
 
+- Orders on [payment terms](/sell/business-customers/#let-a-company-pay-later) that were not paid in the period are listed apart, with their VAT. Ask your accountant when that VAT is due.
 - Refunds and returns are not taken off in the report. Work out the correction with your accountant.
 - Company names and VAT numbers are erased with the buyer's other details. Export each period before then. See [Privacy and data](/admin/privacy-and-data/).
 - Northern Ireland VAT numbers (XI) and US-style sales tax by state are not supported.

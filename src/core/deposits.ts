@@ -41,16 +41,24 @@ export function depositCents(lines: readonly { slug: string; paidCents: number }
 export type BalanceOrder = {
   status: string; total_cents: number; shipping_cents?: number | null; shipping_quote_cents?: number | null; vat_mode?: string | null; vat_cents?: number | null;
   deposit_cents?: number | null; balance_open?: number | null;
+  /** On payment terms (core/terms.ts), and what staff took off the amount owed. */
+  terms_days?: number | null; owed_less_cents?: number | null;
 };
 
 /** All of an order: the goods and tip, shipping, and VAT when it is added on top. */
 export const fullValue = (o: BalanceOrder): number =>
   o.total_cents + (o.shipping_cents ?? o.shipping_quote_cents ?? 0) + (o.vat_mode === 'exclusive' ? o.vat_cents ?? 0 : 0);
 
-/** What is left after the deposit; 0 once it is paid, and on an order paid at once. */
-export const balanceCents = (o: BalanceOrder): number => (o.deposit_cents != null && o.balance_open ? Math.max(0, fullValue(o) - o.deposit_cents) : 0);
+/** What is left after the deposit, or owed on an order on payment terms; 0 once it is paid, and on an order paid at once. */
+export const balanceCents = (o: BalanceOrder): number => (!o.balance_open ? 0
+  : o.deposit_cents != null ? Math.max(0, fullValue(o) - o.deposit_cents)
+  : onTerms(o) ? Math.max(0, fullValue(o) - (o.owed_less_cents ?? 0)) : 0);
 
+/** Accepted on payment terms (core/terms.ts) and not paid: it ships like a paid order. */
+export const onTerms = (o: BalanceOrder): boolean => o.terms_days != null && !!o.balance_open && (o.status === 'paid' || o.status === 'shipped');
 /** The deposit is paid and the rest is not: nothing ships yet. */
-export const awaitsBalance = (o: BalanceOrder): boolean => o.status === 'paid' && !!o.balance_open;
+export const awaitsBalance = (o: BalanceOrder): boolean => o.status === 'paid' && !!o.balance_open && o.terms_days == null;
+/** Something is left to pay with an invoice of lib/balances.ts. */
+export const owes = (o: BalanceOrder): boolean => awaitsBalance(o) || onTerms(o);
 
 export const BALANCE_FIRST = 'The rest of this order is not paid yet, so nothing of it can ship.';

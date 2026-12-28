@@ -144,7 +144,7 @@ async function place(view: CatalogView | null, lines: object[], extra: object = 
   }));
   return { status: res.status, body: (await res.json()) as any };
 }
-const companyWith = async (catalog: number) => { const id = await saveCompany(db, null, { name: "Acme Example", vatId: "", phone: "", note: "" }); await setCompanyCatalog(db, id, catalog); return id; };
+const companyWith = async (catalog: number) => { const id = await saveCompany(db, null, { name: "Acme Example", vatId: "", phone: "", note: "", billingEmail: "" }); await setCompanyCatalog(db, id, catalog); return id; };
 
 test("the order is made at the catalog's prices, and staff change it at those too", async () => {
   const { view } = await make({ targets: { kind: "products", ids: [BAR] } }, { [BAR]: { price: 4000, unit: "fiat" }, [ROUND]: { price: 2500, unit: "fiat" } });

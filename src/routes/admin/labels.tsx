@@ -19,6 +19,7 @@ import { buyLabel, cancelLabel, dropLabel, isStale, labelFile, labelOf, labelRef
 import { inParcelRange, PARCEL_RANGES, parseCarrierSettings } from '../../lib/parcels/settings';
 import type { CarrierApi, CarrierCtx, CarrierService, ExportReason, LockerSize } from '../../lib/parcels/types';
 import { getLines, getOrder } from '../../lib/orders';
+import { awaitsBalance } from '../../core/deposits';
 import { centsToInput, fmtDate, parseMoney, str } from '../../lib/util';
 import { Banner, PageHeader } from '../../views/ui';
 import { logAccess, render, who } from './common';
@@ -32,7 +33,7 @@ const waiter = (c: Context<AppEnv>) => { try { return c.executionCtx; } catch { 
 
 /** Carriers that are set up and deliver in the buyer's country. */
 const carriersFor = (c: Context<AppEnv>, o: OrderView): CarrierApi[] =>
-  o.status !== 'paid' || o.balance_open || o.shipping_kind === 'pickup' || o.pii_erased_at ? []
+  o.status !== 'paid' || awaitsBalance(o) || o.shipping_kind === 'pickup' || o.pii_erased_at ? []
     : readyCarriers(c.env, parseCarrierSettings(c.var.settings.carrier_settings)).filter((x) => x.createLabel && (x.country ? x.country === countryCode(o.buyer_country ?? '') : countryCode(o.buyer_country ?? '')));
 
 const BADGE: Record<LabelStatus, [string, string]> = {

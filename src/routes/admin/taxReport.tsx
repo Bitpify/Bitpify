@@ -82,6 +82,16 @@ r.get('/report', async (c) => {
           <p class="hint" style="padding:0 16px 14px">Not included above: these orders count on the day the rest is paid. In many countries, the EU among them, VAT on a payment in advance is usually due when it arrives. Ask your accountant how to report it.</p>
         </div>
       ) : null}
+      {rep.onTerms.length ? (
+        <div class="card card-flush">
+          <div class="card-h" style="padding-bottom:12px"><h2>Sold on payment terms in this period, not paid in it</h2></div>
+          <table class="tbl">
+            <thead><tr><th>Country</th><th class="num">Orders</th><th class="num">VAT in it</th><th class="num">Amount</th></tr></thead>
+            <tbody>{rep.onTerms.map((l) => <tr><td>{reportCountry(l.country)}</td><td class="num">{l.orders}</td><td class="num">{money(l.vatCents, l.currency)}</td><td class="num">{money(l.cents, l.currency)}</td></tr>)}</tbody>
+          </table>
+          <p class="hint" style="padding:0 16px 14px">Not included above: these orders count on the day they are paid. Unless you account for VAT when you are paid, it is usually due when the goods are delivered or invoiced. Ask your accountant how to report it.</p>
+        </div>
+      ) : null}
       {rep.refunds.length ? (
         <div class="card card-flush">
           <div class="card-h" style="padding-bottom:12px"><h2>Refunds sent in this period</h2></div>

@@ -27,6 +27,7 @@ import { t } from '../i18n/index.ts';
 import type { Env, OrderLine, OrderView, Settings } from '../types';
 import { btcpayReady, ensureInvoice } from './autoInvoice';
 import { exchangeEmail, orderLang, sendMail } from './mail';
+import { onTerms } from '../core/deposits';
 import { addEvent, getLines, getOrder, orderLink } from './orders';
 import { owedCents } from './orderEdits';
 import { orderSealKeys } from './pii';
@@ -73,6 +74,7 @@ export async function exchangeLinks(db: D1Database, orderId: string): Promise<{ 
 export async function exchangeBlocked(db: D1Database, o: OrderView): Promise<string | null> {
   if (o.channel === 'pos') return 'This was sold at the counter. Record the return here, then sell the replacement at the till.';
   if (o.status !== 'shipped') return 'Exchanges start once the whole order has shipped. Before that, record a return or cancel.';
+  if (onTerms(o)) return 'This order is on payment terms and not paid yet. Record a return and take it off what is owed, then create a new order.';
   if (o.shipping_kind === 'pickup' && !o.delivered_at) return 'This order has not been picked up yet.';
   if (o.pii_erased_at) return 'The buyer’s details were erased, so nothing can be sent. Create a new order with the address they give you.';
   if (o.flag === 'needs_attention') return 'This order’s payment needs attention first.';

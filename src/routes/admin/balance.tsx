@@ -3,7 +3,7 @@
 
 /** The rest of a pre-order paid with a deposit (lib/balances.ts), on the order page. Mounted at /admin/orders. */
 import { Hono } from 'hono';
-import { awaitsBalance, BALANCE_DAYS, balanceCents } from '../../core/deposits';
+import { awaitsBalance, BALANCE_DAYS, balanceCents, onTerms } from '../../core/deposits';
 import { flash } from '../../lib/auth';
 import { askForBalance, balanceInvoices, markBalancePaid, refreshBalance, type BalanceInvoice } from '../../lib/balances';
 import { getOrder } from '../../lib/orders';
@@ -15,7 +15,7 @@ import { logActivity, who } from './common';
 const r = new Hono<AppEnv>();
 export default r;
 
-export const loadBalance = (db: D1Database, o: OrderView) => (o.deposit_cents != null ? balanceInvoices(db, o.id) : Promise.resolve([]));
+export const loadBalance = (db: D1Database, o: OrderView) => (o.deposit_cents != null || o.terms_days != null ? balanceInvoices(db, o.id) : Promise.resolve([]));
 
 /** Inside the Payment card. `link`: the order page the buyer pays from. */
 export const BalanceSection = ({ o, invoices, owner, ready, link }: { o: OrderView; invoices: BalanceInvoice[]; owner: boolean; ready: boolean; link: string }) => {
@@ -70,7 +70,7 @@ r.post('/:id/balance/recheck', async (c) => {
   if (!o) return c.notFound();
   await refreshBalance(c.env, c.var.settings, o.id, 0);
   const after = (await getOrder(c.env.DB, o.id))!;
-  flash(c, 'ok', after.balance_open ? 'The rest is not paid yet.' : 'The rest is paid.');
+  flash(c, 'ok', after.balance_open ? (onTerms(after) ? 'It is not paid yet.' : 'The rest is not paid yet.') : onTerms(o) ? 'It is paid.' : 'The rest is paid.');
   return c.redirect(`/admin/orders/${o.id}`, 303);
 });
 
@@ -79,8 +79,8 @@ r.post('/:id/balance/mark-paid', async (c) => {
   const o = await load(c);
   if (!o) return c.notFound();
   const res = await markBalancePaid(c.env, c.var.settings, o, who(c));
-  if (res.ok) await logActivity(c, `rest of ${o.id} marked as paid`);
-  flash(c, res.ok ? 'ok' : 'err', res.ok ? 'Marked as paid in full. The order can ship.' : res.error);
+  if (res.ok) await logActivity(c, `${onTerms(o) ? '' : 'rest of '}${o.id} marked as paid`);
+  flash(c, res.ok ? 'ok' : 'err', res.ok ? `Marked as paid in full.${o.status === 'paid' ? ' The order can ship.' : ''}` : res.error);
   return c.redirect(`/admin/orders/${o.id}`, 303);
 });
 

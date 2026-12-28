@@ -2,7 +2,9 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
-import { awaitsBalance, balanceCents } from '../../core/deposits';
+import { awaitsBalance, balanceCents, onTerms } from '../../core/deposits';
+import { isOwner } from '../../lib/permissions';
+import { takeOff } from '../../lib/terms';
 import { MAX_ORDER_QTY } from '../../core/quantityRules';
 import { AddonDefs, AddonFields, LineQuantity, readPicks, readQuantity } from '../../views/addonForm';
 import { addonLines, addonNames, lineTotal } from '../../lib/addons';
@@ -196,6 +198,7 @@ export const RefundsCard = ({ o, rows, owner, app, credit = false, gift, exchang
   const { total: left, bitcoin, credit: asCredit, card } = refundLeft(o, rows, gift, exchanged);
   const toCard = !!gift?.card && !gift.card.voided && canRefundToBalance(o) && card > 0;
   if (!rows.length && !canRefund(o) && !toCredit && !toCard) return null;
+  if (onTerms(o)) return null; // nothing was paid: what is owed is lowered under Payment
   if (awaitsBalance(o)) return (
     <div class="card"><h2 class="mb-8">Refunds</h2><p class="muted m-0">Only the deposit of {money(invoiceTotal(o))} is paid. To give it back, cancel the order first; the refund form then shows here.</p></div>
   );
@@ -207,7 +210,7 @@ export const RefundsCard = ({ o, rows, owner, app, credit = false, gift, exchang
       {rows.map((x) => (
         <div class="card-section mt-0">
           <div class="spread"><b>{money(x.amount_cents)}</b><span class="muted">{fmtDate(x.created_at)}</span></div>
-          <div class="muted">{x.note || 'Refund'}{x.method === 'credit' ? ' · to store credit' : x.method === 'gift' ? ' · to gift card' : ''}{x.created_by ? ` · by ${x.created_by}` : ''}</div>
+          <div class="muted">{x.note || 'Refund'}{x.method === 'credit' ? ' · to store credit' : x.method === 'gift' ? ' · to gift card' : x.method === 'owed' ? ', before it was paid' : ''}{x.created_by ? ` · by ${x.created_by}` : ''}</div>
           {x.view_link ? <div class="subtle">Claim link: <a href={x.view_link} rel="noopener noreferrer" target="_blank">open in BTCPay</a>. Approve the payout there once the buyer enters an address.</div> : null}
           {isInterruptedRefund(x) ? (
             <div class="subtle" data-refund-interrupted>
@@ -306,15 +309,15 @@ export const ReturnsCard = ({ o, rows, lines, requests = [] }: { o: OrderView; r
   return (
     <div class="card">
       <div class="card-h"><h2>Returns</h2><div class="hstack">
-        {o.status === 'shipped' && o.channel !== 'pos' ? <a class="btn" href={`/admin/orders/${o.id}/exchange`}>Exchange</a> : null}
-        {(o.status === 'paid' && !o.balance_open) || o.status === 'shipped' ? <a class="btn" href={`/admin/orders/${o.id}/return`}>Record a return</a> : null}
+        {o.status === 'shipped' && o.channel !== 'pos' && !onTerms(o) ? <a class="btn" href={`/admin/orders/${o.id}/exchange`}>Exchange</a> : null}
+        {(o.status === 'paid' && !awaitsBalance(o)) || o.status === 'shipped' ? <a class="btn" href={`/admin/orders/${o.id}/return`}>Record a return</a> : null}
       </div></div>
       {open.map((x) => (
         <Banner tone="info" title={x.want === 'exchange' ? 'Exchange requested by the buyer.' : 'Return requested by the buyer.'}>
           {fmtDate(x.created_at)} · 
           {RETURN_REASONS[x.reason as ReturnReason] ?? x.reason}{x.note ? <> · <q>{x.note}</q></> : null}
           <div class="hstack mt-8">
-            {o.status === 'shipped' ? <a class="btn" href={`/admin/orders/${o.id}/exchange`}>Set up an exchange</a> : null}
+            {o.status === 'shipped' && !onTerms(o) ? <a class="btn" href={`/admin/orders/${o.id}/exchange`}>Set up an exchange</a> : null}
             <form class="inline" method="post" action={`/admin/orders/${o.id}/return-requests/${x.id}/close`}><button class="btn" type="submit">Mark as handled</button></form>
           </div>
         </Banner>
@@ -370,7 +373,7 @@ r.get('/:id/return', async (c) => {
         </div>
         <div class="card-section row">
           <div class="field"><label for="r-reason">Reason</label><select id="r-reason" name="reason">{Object.entries(RETURN_REASONS).map(([k, v]) => <option value={k}>{v}</option>)}</select></div>
-          <div class="field"><label for="r-refund">Refund amount</label><input id="r-refund" type="text" name="refund" inputmode="decimal" value="0.00" /><span class="hint">This only records it. To send the money, use Refunds on the order page. Max {money(invoiceTotal(o))}.</span></div>
+          <div class="field"><label for="r-refund">{onTerms(o) ? 'Take off what is owed' : 'Refund amount'}</label><input id="r-refund" type="text" name="refund" inputmode="decimal" value="0.00" /><span class="hint">{onTerms(o) ? <>Not paid yet: this lowers what the buyer has to pay, at most {money(balanceCents(o))}, and tells them. 0 leaves it as it is.</> : <>This only records it. To send the money, use Refunds on the order page. Max {money(invoiceTotal(o))}.</>}</span></div>
         </div>
         <div class="field"><label for="r-note">Note</label><input id="r-note" type="text" name="note" maxlength={1000} placeholder="Optional" /></div>
         <label class="check"><input type="checkbox" name="restock" value="1" checked /> Put the returned items back in stock</label>
@@ -388,13 +391,20 @@ r.post('/:id/return', async (c) => {
   if (awaitsBalance(o)) { flash(c, 'err', 'Nothing of this order has shipped: only its deposit is paid.'); return back(c, o.id); }
   const lines = await getLines(c.env.DB, o.id);
   const refund = parseMoney(b.refund) ?? -1;
-  if (refund < 0 || refund > invoiceTotal(o)) { flash(c, 'err', `Enter a refund between 0 and ${money(invoiceTotal(o))}.`); return c.redirect(`/admin/orders/${o.id}/return`, 303); }
+  const most = onTerms(o) ? balanceCents(o) : invoiceTotal(o);
+  if (refund < 0 || refund > most) { flash(c, 'err', `Enter an amount between 0 and ${money(most)}.`); return c.redirect(`/admin/orders/${o.id}/return`, 303); }
+  if (refund && onTerms(o) && !isOwner(c.var.admin)) { flash(c, 'err', 'Only the owner can take something off what is owed. Record the return with 0, and ask the owner to lower the amount.'); return c.redirect(`/admin/orders/${o.id}/return`, 303); }
   try {
     const res = await recordReturn(c.env.DB, o.id, {
       lines: lines.map((l) => ({ slug: l.slug, quantity: Math.floor(Number(b[`ret_${l.slug}`] ?? 0)) || 0 })),
       reason: str(b.reason, 30) as ReturnReason, note: str(b.note, 1000), restock: !!b.restock, refundCents: refund, author: who(c),
     });
     await addEvent(c.env.DB, o.id, 'return', `Return recorded: ${res.pieces} item${res.pieces === 1 ? '' : 's'}, ${RETURN_REASONS[str(b.reason, 30) as ReturnReason]}${b.restock ? ', restocked' : ''}${refund ? `, refund ${money(refund)} noted` : ''}.`, who(c));
+    if (refund && onTerms(o)) {
+      const less = await takeOff(c.env, c.var.settings, o, { cents: refund, note: 'Return', author: who(c), email: true });
+      flash(c, less.ok ? 'ok' : 'err', less.ok ? `Return recorded, and ${money(refund)} taken off what is owed.` : `Return recorded, but nothing was taken off: ${less.error}`);
+      return back(c, o.id);
+    }
     flash(c, 'ok', refund ? `Return recorded. Now send the ${money(refund)} with Refunds on the order page.` : 'Return recorded.');
     return back(c, o.id);
   } catch (e) {
@@ -442,8 +452,8 @@ const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller, stockAt,
       <div class="head">
         <div><h1>{store}</h1><div style="color:#444">{url}<br />{contact}{doc === 'invoice' && vatNumber ? <><br />VAT number: {vatNumber}</> : null}</div></div>
         <div class="meta"><div style="font-size:18px;font-weight:700;color:#111">{doc === 'slip' ? 'Packing slip' : 'Invoice'}</div>
-          <div>Order <b class="mono">{o.id}</b></div><div>{fmtDate(o.created_ms, false)}</div>
-          {doc === 'invoice' && o.paid_at ? <div>Paid {fmtDate(o.paid_at, false)}</div> : null}</div>
+          <div>Order <b class="mono">{o.id}</b></div>{o.po_number ? <div>Your reference: <b>{o.po_number}</b></div> : null}<div>{fmtDate(o.created_ms, false)}</div>
+          {doc === 'invoice' && o.paid_at ? <div>Paid {fmtDate(o.paid_at, false)}</div> : null}{doc === 'invoice' && onTerms(o) ? <div>Due <b>{fmtDate(o.balance_due_at ?? 0, false)}</b></div> : null}</div>
       </div>
       <div class="cols">
         <div><h2>{o.shipping_kind === 'pickup' ? (doc === 'slip' ? 'Pickup for' : 'Bill to') : o.channel === 'pos' ? 'Sold to' : doc === 'slip' ? 'Ship to' : 'Bill and ship to'}</h2>{o.channel === 'pos' ? <p>Counter sale</p> : o.pii_erased_at ? <p>Shipping details erased</p> : <AddressBlock a={a} />}
@@ -472,6 +482,7 @@ const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller, stockAt,
           {vatRows(o, (rate) => `VAT (${rate}), added at checkout`).map((v) => <tr><td>{v.label}</td><td class="num">{v.minus ? '−' : ''}{money(v.cents)}</td></tr>)}
           <tr class="grand"><td>Total</td><td class="num">{money(orderValue(o))}</td></tr>
           {split ? <><tr><td>{paid ? 'Deposit, paid' : 'Deposit, to pay first'}</td><td class="num">{money(o.deposit_cents!)}</td></tr><tr><td>To pay before it ships</td><td class="num">{money(balanceCents(o))}</td></tr></> : orderValue(o) !== invoiceTotal(o) ? <tr><td>Paid</td><td class="num">{money(invoiceTotal(o))}</td></tr> : null}
+          {onTerms(o) ? <>{o.owed_less_cents ? <tr><td>Taken off</td><td class="num">−{money(o.owed_less_cents)}</td></tr> : null}<tr class="grand"><td>To pay by {fmtDate(o.balance_due_at ?? 0, false)}</td><td class="num">{money(balanceCents(o))}</td></tr></> : null}
           {tender.giftCents ? <tr><td>Gift card</td><td class="num">−{money(tender.giftCents)}</td></tr> : null}
           {tender.creditCents ? <tr><td>Store credit</td><td class="num">−{money(tender.creditCents)}</td></tr> : null}
           {used ? <tr class="grand"><td>{paid ? 'Paid in bitcoin' : 'To pay in bitcoin'}{split ? ' (deposit)' : ''}</td><td class="num">{money(inBitcoin)}</td></tr> : null}
@@ -479,8 +490,10 @@ const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller, stockAt,
       ) : <p><b>{pieces}</b> item{pieces === 1 ? '' : 's'} in this parcel.</p>}
       {o.vat_reverse ? <p><b>{reverseNote(o)}</b></p> : null}
       {doc === 'slip' && o.buyer_note ? <><h2>Buyer note</h2><div class="note">{o.buyer_note}</div></> : null}
-      <div class="foot">{doc === 'invoice'
-        ? <>{used && !inBitcoin ? `Paid${split ? '' : ' in full'} by ${used}` : <>Paid {used ? `by ${used} and ` : ''}in bitcoin, on-chain{o.btcpay_invoice_id ? <> · Invoice <span class="mono">{o.btcpay_invoice_id}</span></> : null}</>}. {paid ? (split ? 'Only the deposit is paid so far. ' : '') : 'Not paid yet. '}Questions: {contact}</>
+      <div class="foot">{doc === 'invoice' && onTerms(o)
+        ? <>Payment terms: {o.terms_days} days. Not paid yet: pay it in bitcoin, on-chain, from the order page. Questions: {contact}</>
+        : doc === 'invoice'
+        ? <>{used && !inBitcoin ? `Paid${split ? '' : ' in full'} by ${used}` : <>Paid {used ? `by ${used} and ` : ''}in bitcoin, on-chain{o.btcpay_invoice_id ? <> · Invoice <span class="mono">{o.btcpay_invoice_id}</span></> : o.balance_invoice_id ? <> · Invoice <span class="mono">{o.balance_invoice_id}</span></> : null}</>}. {paid ? (split ? 'Only the deposit is paid so far. ' : '') : 'Not paid yet. '}Questions: {contact}</>
         : <>Thank you for your order. Questions: {contact}</>}</div>
     </section>
   );

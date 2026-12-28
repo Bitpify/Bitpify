@@ -7,24 +7,26 @@ import type { AppEnv } from '../../types';
 import { flash } from '../../lib/auth';
 import {
   addressesOf, cancelInvite, companyOrders, deleteCompany, deleteCompanyAddress, getCompany, inviteToCompany, invitesOf, isRole, listCompanies, membersOf,
-  removeMember, saveCompany, saveCompanyAddress, setRole, type Company, type CompanyAddress, type CompanyPii,
+  removeMember, saveCompany, saveCompanyAddress, saveCompanyTerms, setRole, type Company, type CompanyAddress, type CompanyPii,
 } from '../../lib/companies';
 import { listCatalogs, setCompanyCatalog } from '../../lib/catalogs';
 import { companyInviteEmail, sendMail } from '../../lib/mail';
 import { openOrders } from '../../lib/pii';
-import { fmtDate, isEmail, money, publicUrl, str } from '../../lib/util';
+import { centsToInput, fmtDate, isEmail, money, parseMoney, publicUrl, str } from '../../lib/util';
+import { owedBy, owedByAll, TERMS_DAYS, type Owed } from '../../core/terms';
+import { owedText } from './terms';
 import { DEFAULT_COUNTRY, PHONE_POLICY } from '../../core/store';
 import { AddressBlock, Icon, PageHeader } from '../../views/ui';
 import { readCompanyAddress } from '../companyAccount';
-import { can } from '../../lib/permissions';
+import { can, isOwner } from '../../lib/permissions';
 import { logAccess, OrderTable, render } from './common';
 
 /** Customers → Companies (lib/companies.ts). Under the Customers permission; every view and change is in the access log. */
 const r = new Hono<AppEnv>();
 const BASE = '/admin/companies';
-const NONE: CompanyPii = { name: '', vatId: '', phone: '', note: '' };
+const NONE: CompanyPii = { name: '', vatId: '', phone: '', note: '', billingEmail: '' };
 
-const read = (f: Record<string, unknown>): CompanyPii => ({ name: str(f.name, 200), vatId: str(f.vat_id, 40), phone: str(f.phone, 40), note: String(f.note ?? '').slice(0, 2000).trim() });
+const read = (f: Record<string, unknown>): CompanyPii => ({ name: str(f.name, 200), vatId: str(f.vat_id, 40), phone: str(f.phone, 40), billingEmail: str(f.billing_email, 254).toLowerCase(), note: String(f.note ?? '').slice(0, 2000).trim() });
 
 const Details = ({ v, action, submit, catalogs = [], catalog = null, prices }: { v: CompanyPii; action: string; submit: string; catalogs?: { id: number; title: string }[]; catalog?: number | null; /** May change prices (the Discounts permission). */ prices: boolean }) => (
   <form class="card" method="post" action={action}>
@@ -35,15 +37,33 @@ const Details = ({ v, action, submit, catalogs = [], catalog = null, prices }: {
       <div class="field"><label for="co-phone">Phone</label><input id="co-phone" type="tel" name="phone" maxlength={40} value={v.phone} /></div>
     </div>
     <p class="hint" style="margin-top:-6px;margin-bottom:14px">The VAT number goes on every order. With <a href="/admin/settings/taxes">Buying for a business</a> on, it is checked at each order, and VAT is left out where the rules allow it.</p>
+    <div class="field"><label for="co-billing">Email for invoices</label><input id="co-billing" type="email" name="billing_email" maxlength={254} value={v.billingEmail} placeholder="accounts@example.com" /><span class="hint">Optional. Emails about orders on payment terms also go here. They link to the order, with its items and prices.</span></div>
     <div class="field"><label for="co-catalog">Catalog</label><select id="co-catalog" name="catalog" disabled={!prices}><option value="">None: the shop as everyone sees it</option>{catalogs.map((x) => <option value={String(x.id)} selected={x.id === catalog}>{x.title}</option>)}</select><span class="hint">Which products its buyers see, and at which prices. {prices ? <a href="/admin/catalogs">Catalogs</a> : 'Changing it needs the Discounts permission.'}</span></div>
     <div class="field"><label for="co-note">Note</label><textarea id="co-note" name="note" rows={3} maxlength={2000} placeholder="Private: the company never sees this">{v.note}</textarea></div>
     <button class="btn btn-primary" type="submit">{submit}</button>
   </form>
 );
 
+/** Only the owner lends money: staff see it. */
+const Terms = ({ co, owed, owner, base }: { co: Company; owed: Owed; owner: boolean; base: string }) => (
+  <form class="card" method="post" action={`${base}/terms`} id="terms">
+    <h2 class="mb-8">Payment terms</h2>
+    <p class="muted mb-12">{co.termsDays === null && !owed.orders ? 'This company pays at checkout, like everyone.' : <>{owedText(co, owed)} {owed.orders ? <a href={`/admin/orders?tab=${owed.lateOrders ? 'overdue' : 'terms'}`}>See orders</a> : null}</>}</p>
+    <fieldset disabled={!owner} style="border:0;margin:0;padding:0;min-width:0">
+      <div class="row">
+        <div class="field"><label for="tm-days">Days to pay</label><input id="tm-days" type="number" name="days" min={TERMS_DAYS.min} max={TERMS_DAYS.max} value={co.termsDays === null ? '' : String(co.termsDays)} placeholder="Pays at checkout" /></div>
+        <div class="field"><label for="tm-limit">May owe at most</label><input id="tm-limit" type="text" name="limit" inputmode="decimal" value={co.creditLimitCents === null ? '' : centsToInput(co.creditLimitCents)} placeholder="No limit" /></div>
+      </div>
+      <p class="hint" style="margin-top:-6px;margin-bottom:12px">With a number of days, its buyers can choose at checkout to pay later. The order ships like a paid one, and they pay it in Bitcoin by the due date. An order above the limit is paid at checkout.</p>
+      <label class="check mb-12"><input type="checkbox" name="pause" value="1" checked={co.termsPause} /> While an order is overdue, new ones are paid at checkout</label>
+      {owner ? <button class="btn btn-primary" type="submit">Save terms</button> : <p class="hint m-0">Only the owner can change these.</p>}
+    </fieldset>
+  </form>
+);
+
 r.get('/', async (c) => {
   const q = str(c.req.query('q'), 100);
-  const all = await listCompanies(c.env.DB);
+  const [all, owed] = await Promise.all([listCompanies(c.env.DB), owedByAll(c.env.DB)]);
   const list = q ? all.filter((x) => [x.name, x.vatId].some((s) => s.toLowerCase().includes(q.toLowerCase()))) : all;
   await logAccess(c, 'Viewed companies', '');
   return render(c, 'Companies', 'companies', (
@@ -54,11 +74,11 @@ r.get('/', async (c) => {
           <form class="toolbar" method="get" style="padding:12px 16px"><label class="sr-only" for="co-q">Search companies</label><input id="co-q" type="search" name="q" value={q} placeholder="Name or VAT number" style="max-width:320px" /></form>
           {list.length ? (
             <table class="tbl">
-              <thead><tr><th>Company</th><th class="num">People</th><th class="num">Orders</th><th class="num">Paid</th></tr></thead>
+              <thead><tr><th>Company</th><th class="num">People</th><th class="num">Orders</th><th class="num">Paid</th><th class="num">Owes</th></tr></thead>
               <tbody>{list.map((x) => (
                 <tr class="click" data-href={`${BASE}/${x.id}`}>
                   <td><a class="strong" href={`${BASE}/${x.id}`}>{x.name}</a>{x.vatId ? <div class="subtle fs-12">{x.vatId}</div> : null}</td>
-                  <td class="num">{x.people}</td><td class="num">{x.orders}</td><td class="num">{money(x.paidCents)}</td>
+                  <td class="num">{x.people}</td><td class="num">{x.orders}</td><td class="num">{money(x.paidCents)}</td><td class="num">{owed.get(x.id) ? <>{money(owed.get(x.id)!.cents)}{owed.get(x.id)!.lateCents ? <div><span class="badge b-bad">Overdue</span></div> : null}</> : <span class="subtle">—</span>}</td>
                 </tr>
               ))}</tbody>
             </table>
@@ -75,7 +95,7 @@ r.get('/new', async (c) => render(c, 'Add company', 'companies', (
 
 r.post('/new', async (c) => {
   const f = await c.req.parseBody(), v = read(f);
-  if (!v.name) { flash(c, 'err', 'Enter the company name.'); return c.redirect(`${BASE}/new`, 303); }
+  if (!v.name || (v.billingEmail && !isEmail(v.billingEmail))) { flash(c, 'err', v.name ? 'The email for invoices is not an email address.' : 'Enter the company name.'); return c.redirect(`${BASE}/new`, 303); }
   const id = await saveCompany(c.env.DB, null, v);
   if (can(c.var.admin!, 'discounts')) await setCompanyCatalog(c.env.DB, id, Number(f.catalog) || null);
   await logAccess(c, 'Added company', id);
@@ -147,6 +167,7 @@ r.get('/:id', async (c) => {
         </div>
         <div>
           <Details v={co} action={base} submit="Save" catalogs={await listCatalogs(db)} catalog={co.catalogId} prices={can(c.var.admin!, 'discounts')} />
+          <Terms co={co} owed={await owedBy(db, co.id)} owner={isOwner(c.var.admin)} base={base} />
           <div class="card">
             <h2 class="mb-8">Delivery addresses</h2>
             <p class="muted mb-12">Its buyers pick one of these at checkout.</p>
@@ -173,6 +194,7 @@ r.post('/:id', async (c) => {
   if (!co) return c.notFound();
   const f = await c.req.parseBody(), v = read(f);
   if (!v.name) flash(c, 'err', 'Enter the company name.');
+  else if (v.billingEmail && !isEmail(v.billingEmail)) flash(c, 'err', 'The email for invoices is not an email address.');
   else { await saveCompany(c.env.DB, co.id, v); if (can(c.var.admin!, 'discounts')) await setCompanyCatalog(c.env.DB, co.id, Number(f.catalog) || null); await logAccess(c, 'Edited company', co.id); flash(c, 'ok', 'Saved. Orders already placed keep the name they were made out to.'); }
   return c.redirect(`${BASE}/${co.id}`, 303);
 });
@@ -187,6 +209,14 @@ const act = (what: string, run: (c: Context<AppEnv>, co: Company, f: Record<stri
   return c.redirect(`${BASE}/${co.id}`, 303);
 };
 
+r.post('/:id/terms', act('Changed payment terms of company', async (c, co, f) => {
+  if (!isOwner(c.var.admin)) return ['err', 'Only the owner can change payment terms.'];
+  const typed = str(f.days, 10), days = typed === '' ? null : Number(typed), max = str(f.limit, 20), limit = max === '' ? null : parseMoney(max);
+  if (days !== null && (!Number.isInteger(days) || days < TERMS_DAYS.min || days > TERMS_DAYS.max)) return ['err', `Enter from ${TERMS_DAYS.min} to ${TERMS_DAYS.max} days, or nothing.`];
+  if (max !== '' && !limit) return ['err', 'Enter the most it may owe, like 5000, or nothing for no limit.'];
+  await saveCompanyTerms(c.env.DB, co.id, { termsDays: days, creditLimitCents: limit, termsPause: !!f.pause });
+  return ['ok', days === null ? 'Saved. New orders are paid at checkout; orders already accepted keep their date.' : `Saved. Its buyers can pay within ${days} days.`];
+}));
 r.post('/:id/invite', act('Invited to company', async (c, co, f) => {
   const email = str(f.email, 254).toLowerCase();
   if (!isEmail(email)) return ['err', 'Enter a valid email address.'];
@@ -214,6 +244,8 @@ r.post('/:id/addresses/:address/delete', act('Deleted company address', async (c
 r.post('/:id/delete', async (c) => {
   const co = await load(c);
   if (!co) return c.notFound();
+  // Who owes it would be lost with the company.
+  if ((await owedBy(c.env.DB, co.id)).orders) { flash(c, 'err', 'This company still owes money for orders on payment terms. Settle those first.'); return c.redirect(`${BASE}/${co.id}`, 303); }
   await deleteCompany(c.env.DB, co.id);
   await logAccess(c, 'Deleted company', co.id);
   flash(c, 'ok', `${co.name} deleted.`);

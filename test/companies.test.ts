@@ -30,7 +30,7 @@ const SEAL = {
 };
 let mf: Miniflare;
 let db: any;
-const ACME = { name: "Acme Example GmbH", vatId: "DE123456789", phone: "", note: "good payer" };
+const ACME = { name: "Acme Example GmbH", vatId: "DE123456789", phone: "", note: "good payer", billingEmail: "" };
 const PLACE = { label: "Warehouse", name: "Dock 4", phone: "+4930000000", country: "Germany", city: "Berlin", address: "1 Example Street", postal_code: "10115" };
 
 const person = async (id: string) => {
@@ -69,7 +69,7 @@ test("what names someone is stored sealed", async () => {
     ...(await db.prepare("SELECT * FROM companies").all()).results, ...(await db.prepare("SELECT * FROM company_invites").all()).results, ...(await db.prepare("SELECT * FROM company_addresses").all()).results,
   ]);
   for (const s of ["Acme", "DE123456789", "good payer", "new.person", "Berlin", "Dock", "Warehouse"]) assert.ok(!raw.includes(s), s);
-  assert.deepEqual({ ...(await getCompany(db, id))!, id: 0, created_at: 0, updated_at: 0 }, { ...ACME, id: 0, catalogId: null, created_at: 0, updated_at: 0 });
+  assert.deepEqual({ ...(await getCompany(db, id))!, id: 0, created_at: 0, updated_at: 0 }, { ...ACME, id: 0, catalogId: null, termsDays: null, creditLimitCents: null, termsPause: true, created_at: 0, updated_at: 0 });
 });
 
 test("someone joins only by accepting their own open invitation", async () => {

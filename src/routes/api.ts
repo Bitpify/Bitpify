@@ -19,6 +19,7 @@ import { cleanLines, completeCheckout, isCheckoutToken, saveCheckout } from '../
 import { clientIp, isEmail, now, str } from '../lib/util';
 import { INDEX_CHECK, PHONE_POLICY, type PhonePolicy } from '../core/store';
 import { depositCents, depositPcts } from '../core/deposits';
+import { owedBy, termsItems, termsOffer } from '../core/terms';
 import { fitsRule, MAX_ORDER_QTY, quantityError, quantityRule } from '../core/quantityRules';
 import { cleanPicks, MAX_CART_BYTES, mergeLines, resolveLine, type Picks } from '../core/addons';
 import { belowMinimum, NO_PLANS, parseCodes, pickDiscounts, claimIpSlot, placeOrder, subscriptionSavings } from '../core/placeOrder';
@@ -102,7 +103,7 @@ api.post('/orders', async (c) => {
     // Tests only: wrangler.test.toml raises the per-IP cap (one IP places every test order).
     ipLimitPerHour: localDevOrderIpLimit(c.env, c.req.url, c.req.header('host')),
     customer: c.var.customer ? { id: c.var.customer.id, verified: !!c.var.customer.email_verified_at } : null,
-    company: c.var.company ? { id: c.var.company.company.id, name: c.var.company.company.name, vatId: c.var.company.company.vatId } : null,
+    company: c.var.company?.company ?? null,
   });
   // The checkout this browser saved (Abandoned checkouts) is now an order.
   const token = c.req.header('x-bp-checkout');
@@ -296,8 +297,11 @@ api.post('/discounts/preview', async (c) => {
   const parts = planTender(balances, deposit !== null && body?.payDeposit === true ? deposit : grandTotalCents);
   const giftCents = parts.find((p) => p.account !== 'credit')?.cents ?? 0;
   const creditCents = parts.find((p) => p.account === 'credit')?.cents ?? 0;
+  // A company with payment terms: may this order be paid later? Checked again when it is placed.
+  const co = c.var.company?.company;
+  const terms = co && co.termsDays !== null ? termsOffer(co, await owedBy(c.env.DB, co.id), grandTotalCents, !lineErrors.length && termsItems(products, lines)) : null;
   return c.json({
-    shipping, shippingCents, digitalOnly,
+    shipping, shippingCents, digitalOnly, ...(terms ? { terms } : {}),
     ...(buysGiftCard && (body?.useCredit === true || (typeof body?.giftCard === 'string' && body.giftCard.trim())) ? { balanceError: true } : {}),
     grandTotalCents,
     ...(giftCents + creditCents > 0 ? { giftCents, creditCents, dueCents: (deposit !== null && body?.payDeposit === true ? deposit : grandTotalCents) - giftCents - creditCents } : {}),

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 import { checkRefund, refundable, refundAmountString } from '../core/refunds';
-import { awaitsBalance } from '../core/deposits';
+import { onTerms, owes } from '../core/deposits';
 import { exchangedSql } from '../core/exchange';
 import { CURRENCY } from '../core/catalog';
 import type { Env, OrderView, Settings } from '../types';
@@ -53,11 +53,14 @@ export async function exchangedCents(db: D1Database, orderId: string): Promise<n
 /** An order that was paid through a BTCPay invoice this shop knows can be refunded from here. */
 /** The deposit of a pre-order is given back after the order is cancelled, so the rest can't be paid on a refunded order. */
 const cancelledDeposit = (o: Pick<OrderView, 'status' | 'deposit_paid_at'>) => o.status === 'cancelled' && !!o.deposit_paid_at;
-export const canRefund = (o: Pick<OrderView, 'status' | 'btcpay_invoice_id' | 'deposit_paid_at'>) => !!o.btcpay_invoice_id && (o.status === 'paid' || o.status === 'shipped' || cancelledDeposit(o));
+/** An order on payment terms has no invoice of its own: it was paid with one of lib/balances.ts. */
+const refundInvoice = (o: Pick<OrderView, 'btcpay_invoice_id' | 'balance_invoice_id'>) => o.btcpay_invoice_id || o.balance_invoice_id;
+export const canRefund = (o: Pick<OrderView, 'status' | 'btcpay_invoice_id' | 'balance_invoice_id' | 'deposit_paid_at'>) => !!refundInvoice(o) && (o.status === 'paid' || o.status === 'shipped' || cancelledDeposit(o));
 
 /** A refund to a balance needs no payment app: any paid order, also one cancelled after it was paid. */
 export const canRefundToBalance = (o: Pick<OrderView, 'status' | 'paid_at' | 'deposit_paid_at'>) => o.status === 'paid' || o.status === 'shipped' || (o.status === 'cancelled' && !!o.paid_at) || cancelledDeposit(o);
 
+const NOT_PAID = 'This order is on payment terms and not paid yet, so there is nothing to refund. Take the amount off what is owed instead.';
 const CANCEL_FIRST = 'Only the deposit of this order is paid. To give it back, cancel the order first, then refund it here.';
 
 /**
@@ -105,7 +108,7 @@ export async function issueCardRefund(
 ): Promise<{ ok: true; cents: number; emailed: boolean } | { ok: false; error: string }> {
   if (!canRefundToBalance(o)) return { ok: false, error: 'Only an order that was paid can be refunded.' };
   if (await pendingChange(env.DB, o.id)) return { ok: false, error: CHANGE_WAITS };
-  if (awaitsBalance(o)) return { ok: false, error: CANCEL_FIRST };
+  if (owes(o)) return { ok: false, error: onTerms(o) ? NOT_PAID : CANCEL_FIRST };
   const g = await giftContext(env.DB, o.id);
   if (!g.card) return { ok: false, error: 'No gift card paid towards this order.' };
   if (g.card.voided) return { ok: false, error: 'That gift card was voided, so nothing can go back onto it.' };
@@ -164,7 +167,7 @@ export async function issueCreditRefund(
   if (!creditOn(s) && !o.tender_cents) return { ok: false, error: 'Store credit is off (Settings → Store credit).' };
   if (!canRefundToBalance(o)) return { ok: false, error: 'Only an order that was paid can be refunded.' };
   if (await pendingChange(env.DB, o.id)) return { ok: false, error: CHANGE_WAITS };
-  if (awaitsBalance(o)) return { ok: false, error: CANCEL_FIRST };
+  if (owes(o)) return { ok: false, error: onTerms(o) ? NOT_PAID : CANCEL_FIRST };
   const customerId = await creditAccountForOrder(env.DB, o.id);
   if (!customerId) return { ok: false, error: 'This buyer has no account with a verified email, so there is nowhere to put the credit.' };
   const total = invoiceTotal(o);
@@ -209,7 +212,7 @@ export async function issueRefund(
   if (!app.refunds) return { ok: false, error: noRefundMessage(app) };
   if (!canRefund(o)) return { ok: false, error: 'Only a paid order with a BTCPay invoice can be refunded here.' };
   if (await pendingChange(env.DB, o.id)) return { ok: false, error: CHANGE_WAITS };
-  if (awaitsBalance(o)) return { ok: false, error: CANCEL_FIRST };
+  if (owes(o)) return { ok: false, error: onTerms(o) ? NOT_PAID : CANCEL_FIRST };
   const total = invoiceTotal(o);
   const paidInBitcoin = bitcoinDue(o);
   const g = await giftContext(env.DB, o.id);
@@ -229,7 +232,7 @@ export async function issueRefund(
   if (!claim) return { ok: false, error: 'That is more than is left to refund: another refund was recorded meanwhile. Reload the order and check what is left.' };
   let pp: { id: string; viewLink: string };
   try {
-    pp = await createRefund(env, o.btcpay_invoice_id!, {
+    pp = await createRefund(env, refundInvoice(o)!, {
       amount: refundAmountString(check.cents), currency: CURRENCY, name: `Refund ${o.id}`, description: opts.note || `Refund for order ${o.id}`,
     }, opts.fetchImpl);
   } catch (e) {

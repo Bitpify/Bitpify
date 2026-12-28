@@ -471,7 +471,7 @@ export const orderPaidEmail = inOrderLang(function orderPaidEmail(s: Settings, o
   const tp = tpl(s, 'paid', vOrder(s, o));
   const d = digital?.items.length ? digitalParts(digital) : null;
   const pk = pickup?.revealed ? pickupParts(pickup) : null;
-  const next = lines.length && lines.every((l) => l.giftCard) ? t('Your gift card code comes in a separate email.') : digitalOnly ? t('Your downloads are ready.') : pk ? t('Collect it with your pickup code once we tell you it is ready.') : d ? t('Your downloads are ready. We’ll email tracking when the rest ships.') : t('We’ll email tracking when it ships.');
+  const next = o.terms_days != null && o.status === 'shipped' ? t('Nothing is left to pay.') : lines.length && lines.every((l) => l.giftCard) ? t('Your gift card code comes in a separate email.') : digitalOnly ? t('Your downloads are ready.') : pk ? t('Collect it with your pickup code once we tell you it is ready.') : d ? t('Your downloads are ready. We’ll email tracking when the rest ships.') : t('We’ll email tracking when it ships.');
   // Only with an explorer link set by the owner (Settings → Payments); without one the email says nothing about the transaction.
   const tx = txidList(o.payment_txids).map((id) => ({ id, url: explorerUrl(s.txid_explorer, id) })).filter((x) => x.url);
   const txLabel = tx.length > 1 ? t('Transactions') : t('Transaction');
@@ -508,6 +508,30 @@ export const balanceDueEmail = inOrderLang(function balanceDueEmail(s: Settings,
     subject: kind === 'reminder' ? t('Reminder: the rest of order {order}', { order: o.id }) : t('Time to pay the rest of order {order}', { order: o.id }),
     html: shell(s, t('The rest of your order'), `<p>${esc(said)} ${esc(until)}</p><p>${esc(how)}</p>${btn(href, t('Pay the rest'))}${itemsTable(o, lines)}<p style="color:#71717a;font-size:13px">${esc(after)}</p>`),
     text: `${said}${until ? ` ${until}` : ''}\n${how}\n\n${href}\n\n${after}`,
+  };
+});
+
+export type TermsMail = 'accepted' | 'reminder' | 'late' | 'less' | 'moved' | 'approved' | 'settled';
+/** An order on payment terms (lib/terms.ts), from accepted to overdue. They lead to the order page; `approved` to the invoice itself. */
+export const termsEmail = inOrderLang(function termsEmail(s: Settings, o: OrderView, lines: OrderLine[], href: string, kind: TermsMail): Omit<Mail, 'to'> {
+  const v = { order: o.id, amount: money(balanceCents(o)), date: fmtDate(o.balance_due_at ?? 0, false) };
+  const [subject, title, said] = {
+    accepted: [t('Order {order}: payment due {date}', v), t('Your order is accepted'), t('We are preparing order {order}. Please pay {amount} by {date}.', v)],
+    reminder: [t('Reminder: order {order} is due {date}', v), t('A payment is due soon'), t('A reminder: {amount} for order {order} is due on {date}.', v)],
+    late: [t('Overdue: order {order}', v), t('A payment is overdue'), t('{amount} for order {order} was due on {date} and has not arrived.', v)],
+    less: [t('Order {order}: a new amount to pay', v), t('The amount to pay has changed'), t('For order {order}, {amount} is left to pay by {date}.', v)],
+    moved: [t('Order {order}: payment due {date}', v), t('A new date to pay'), t('Please pay {amount} for order {order} by {date}.', v)],
+    settled: [t('Order {order}: nothing left to pay', v), t('Nothing is left to pay'), t('Order {order} is settled.', v)],
+    approved: [t('Invoice for order {order}', v), t('Your invoice is ready'), t('Your invoice for order {order} is ready: {amount}.', v)],
+  }[kind];
+  const how = kind === 'settled' ? '' : kind === 'approved' ? rateHoldSentence() : t('Open the order and choose Pay now. The Bitcoin amount is worked out then.');
+  const po = o.po_number ? t('Your reference: {number}', { number: o.po_number }) : '';
+  const less = o.owed_less_cents ? t('{amount} was taken off this order.', { amount: money(o.owed_less_cents) }) : '';
+  const ask = t('Already paid, or a question? Write to {email}.', { email: s.contact_email });
+  return {
+    subject,
+    html: shell(s, title, `<p>${esc(said)}${less ? ` ${esc(less)}` : ''}</p>${po ? `<p>${esc(po)}</p>` : ''}${how ? `<p>${esc(how)}</p>` : ''}${btn(href, kind === 'approved' ? t('Pay with Bitcoin') : t('Open the order'))}${itemsTable(o, lines)}<p style="color:#71717a;font-size:13px">${esc(ask)}</p>`),
+    text: `${said}${less ? ` ${less}` : ''}${po ? `\n${po}` : ''}${how ? `\n${how}` : ''}\n\n${href}\n\n${ask}`,
   };
 });
 
