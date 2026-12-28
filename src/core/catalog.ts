@@ -6,6 +6,7 @@
  * edited in Admin → Products. store.config.ts `catalog` only seeds the table
  * the first time it is empty. Stock lives in the `stock` table.
  */
+import { inCatalog } from './catalogView.ts';
 import config from 'bitpify-store-config';
 import type { ProductSpec } from './config.ts';
 import type { ProductKind } from './digital.ts';
@@ -101,6 +102,8 @@ export type Product = {
   minQty: number;
   qtyStep: number;
   maxQty: number | null;
+  /** Only for companies whose catalog has it (core/catalogView.ts). */
+  companyOnly: boolean;
   /** 'digital': sold as downloads (and license keys), with no shipping and no weight (core/digital.ts). */
   kind: ProductKind;
   /** A gift card (lib/giftcards.ts): digital, and its price is what the card is worth. */
@@ -220,6 +223,7 @@ type ProductRow = {
   min_qty?: number;
   qty_step?: number;
   max_qty?: number | null;
+  company_only?: number;
   price_unit?: string;
   kind?: string;
   gift_card?: number;
@@ -284,6 +288,7 @@ export function rowToProduct(row: ProductRow, now = Date.now()): Product {
     minQty: row.min_qty ?? 1,
     qtyStep: row.qty_step ?? 1,
     maxQty: row.max_qty ?? null,
+    companyOnly: row.company_only === 1,
     kind: row.kind === 'digital' ? 'digital' : 'physical',
     giftCard: row.kind === 'digital' && row.gift_card === 1,
     downloadDays: row.download_days ?? 30,
@@ -423,13 +428,13 @@ export async function loadProducts(db: D1Database, opts: { status?: ProductStatu
   const { results } = await stmt.all<ProductRow>();
   const now = Date.now();
   const rows = (results ?? []).map((x) => rowToProduct(x, now)).filter((p) => !opts.status || p.status === opts.status);
-  return inPageLanguage(db, await withBtcPrices(await withBundles(db, await withVariants(db, rows.sort(byDisplayOrder)), true)));
+  return inPageLanguage(db, await withBtcPrices(inCatalog(await withBundles(db, await withVariants(db, rows.sort(byDisplayOrder)), true))));
 }
 
 export async function getProduct(db: D1Database, slug: string): Promise<Product | null> {
   if (!SLUG_RE.test(slug)) return null;
   const row = await db.prepare('SELECT * FROM products WHERE slug = ?1').bind(slug).first<ProductRow>();
-  return row ? (await inPageLanguage(db, await withBtcPrices(await withBundles(db, await withVariants(db, [rowToProduct(row)])))))[0] : null;
+  return row ? (await inPageLanguage(db, await withBtcPrices(inCatalog(await withBundles(db, await withVariants(db, [rowToProduct(row)]))))))[0] ?? null : null;
 }
 
 /** Products by slug, for the given slugs only. */
@@ -440,7 +445,7 @@ export async function getProducts(db: D1Database, slugs: readonly string[]): Pro
     .prepare('SELECT * FROM products WHERE slug IN (SELECT value FROM json_each(?1))')
     .bind(JSON.stringify(wanted))
     .all<ProductRow>();
-  const list = await inPageLanguage(db, await withBtcPrices(await withBundles(db, await withVariants(db, (results ?? []).map((x) => rowToProduct(x))))));
+  const list = await inPageLanguage(db, await withBtcPrices(inCatalog(await withBundles(db, await withVariants(db, (results ?? []).map((x) => rowToProduct(x)))))));
   return new Map(list.map((p) => [p.slug, p]));
 }
 

@@ -11,6 +11,7 @@
  * the buyer sees what the order gets.
  */
 import { PERSON } from "../lib/people.ts";
+import { currentCatalog } from "./catalogView.ts";
 import { parseStored, segmentWhere } from "./segments.ts";
 import type { CartLine, Target } from "./discounts.ts";
 
@@ -20,6 +21,8 @@ export type PriceRule = {
   id: number;
   title: string;
   segmentId: string | null;
+  /** Only for buyers of this catalog (core/catalogView.ts), in place of a segment. */
+  catalogId: number | null;
   targets: Target;
   /** percent: `value` is the percent off. fixed: `value` is the unit price in cents. */
   valueKind: "percent" | "fixed";
@@ -35,7 +38,7 @@ export const MAX_TIERS = 10;
 export const MAX_RULE_SEGMENTS = 5;
 
 export type PriceRuleRow = {
-  id: number; title: string; segment_id: string | null; targets: string; value_kind: string; tiers: string;
+  id: number; title: string; segment_id: string | null; catalog_id?: number | null; targets: string; value_kind: string; tiers: string;
   min_order_cents: number; allow_discounts: number; active: number;
 };
 
@@ -50,6 +53,7 @@ export function rowToRule(r: PriceRuleRow): PriceRule {
     id: r.id,
     title: r.title,
     segmentId: r.segment_id,
+    catalogId: r.catalog_id ?? null,
     // Unreadable targets match nothing, never everything.
     targets: t && (t.kind === "all" || t.kind === "products" || t.kind === "collections")
       ? { kind: t.kind, ids: Array.isArray(t.ids) ? t.ids.map(String) : [] }
@@ -137,9 +141,14 @@ export function productOffers(product: { slug: string; collections: string[] }, 
     }));
 }
 
+/**
+ * The rules this visitor can get, by who they are for. A catalog's own rules are for its buyers alone; rules for everyone
+ * or for a segment reach them only when their catalog lets discounts in.
+ */
 export async function loadPriceRules(db: D1Database): Promise<PriceRule[]> {
   const { results } = await db.prepare("SELECT * FROM price_rules WHERE active = 1 ORDER BY id").all<PriceRuleRow>();
-  return (results ?? []).map(rowToRule);
+  const catalog = currentCatalog();
+  return (results ?? []).map(rowToRule).filter((r) => (r.catalogId !== null ? r.catalogId === catalog?.id : !catalog || catalog.allowDiscounts));
 }
 
 /**

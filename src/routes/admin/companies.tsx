@@ -9,6 +9,7 @@ import {
   addressesOf, cancelInvite, companyOrders, deleteCompany, deleteCompanyAddress, getCompany, inviteToCompany, invitesOf, isRole, listCompanies, membersOf,
   removeMember, saveCompany, saveCompanyAddress, setRole, type Company, type CompanyAddress, type CompanyPii,
 } from '../../lib/companies';
+import { listCatalogs, setCompanyCatalog } from '../../lib/catalogs';
 import { companyInviteEmail, sendMail } from '../../lib/mail';
 import { openOrders } from '../../lib/pii';
 import { fmtDate, isEmail, money, publicUrl, str } from '../../lib/util';
@@ -25,7 +26,7 @@ const NONE: CompanyPii = { name: '', vatId: '', phone: '', note: '' };
 
 const read = (f: Record<string, unknown>): CompanyPii => ({ name: str(f.name, 200), vatId: str(f.vat_id, 40), phone: str(f.phone, 40), note: String(f.note ?? '').slice(0, 2000).trim() });
 
-const Details = ({ v, action, submit }: { v: CompanyPii; action: string; submit: string }) => (
+const Details = ({ v, action, submit, catalogs = [], catalog = null, prices }: { v: CompanyPii; action: string; submit: string; catalogs?: { id: number; title: string }[]; catalog?: number | null; /** May change prices (the Discounts permission). */ prices: boolean }) => (
   <form class="card" method="post" action={action}>
     <h2 class="mb-12">Company</h2>
     <div class="field"><label for="co-name">Name</label><input id="co-name" type="text" name="name" required maxlength={200} value={v.name} /><span class="hint">On its orders, invoices and emails.</span></div>
@@ -34,6 +35,7 @@ const Details = ({ v, action, submit }: { v: CompanyPii; action: string; submit:
       <div class="field"><label for="co-phone">Phone</label><input id="co-phone" type="tel" name="phone" maxlength={40} value={v.phone} /></div>
     </div>
     <p class="hint" style="margin-top:-6px;margin-bottom:14px">The VAT number goes on every order. With <a href="/admin/settings/taxes">Buying for a business</a> on, it is checked at each order, and VAT is left out where the rules allow it.</p>
+    <div class="field"><label for="co-catalog">Catalog</label><select id="co-catalog" name="catalog" disabled={!prices}><option value="">None: the shop as everyone sees it</option>{catalogs.map((x) => <option value={String(x.id)} selected={x.id === catalog}>{x.title}</option>)}</select><span class="hint">Which products its buyers see, and at which prices. {prices ? <a href="/admin/catalogs">Catalogs</a> : 'Changing it needs the Discounts permission.'}</span></div>
     <div class="field"><label for="co-note">Note</label><textarea id="co-note" name="note" rows={3} maxlength={2000} placeholder="Private: the company never sees this">{v.note}</textarea></div>
     <button class="btn btn-primary" type="submit">{submit}</button>
   </form>
@@ -67,14 +69,15 @@ r.get('/', async (c) => {
   ));
 });
 
-r.get('/new', (c) => render(c, 'Add company', 'companies', (
-  <div class="page"><PageHeader title="Add company" back={BASE} sub="Next, you invite its people." /><div style="max-width:720px"><Details v={NONE} action={`${BASE}/new`} submit="Add company" /></div></div>
+r.get('/new', async (c) => render(c, 'Add company', 'companies', (
+  <div class="page"><PageHeader title="Add company" back={BASE} sub="Next, you invite its people." /><div style="max-width:720px"><Details v={NONE} action={`${BASE}/new`} submit="Add company" catalogs={await listCatalogs(c.env.DB)} prices={can(c.var.admin!, 'discounts')} /></div></div>
 )));
 
 r.post('/new', async (c) => {
-  const v = read(await c.req.parseBody());
+  const f = await c.req.parseBody(), v = read(f);
   if (!v.name) { flash(c, 'err', 'Enter the company name.'); return c.redirect(`${BASE}/new`, 303); }
   const id = await saveCompany(c.env.DB, null, v);
+  if (can(c.var.admin!, 'discounts')) await setCompanyCatalog(c.env.DB, id, Number(f.catalog) || null);
   await logAccess(c, 'Added company', id);
   flash(c, 'ok', 'Company added. Invite the people who buy for it.');
   return c.redirect(`${BASE}/${id}`, 303);
@@ -143,7 +146,7 @@ r.get('/:id', async (c) => {
           {seeOrders ? <div class="card card-flush"><div class="card-h" style="padding-bottom:12px"><h2>Orders</h2>{orders.length === 50 ? <span class="muted">The latest 50</span> : null}</div><OrderTable compact orders={orders} /></div> : null}
         </div>
         <div>
-          <Details v={co} action={base} submit="Save" />
+          <Details v={co} action={base} submit="Save" catalogs={await listCatalogs(db)} catalog={co.catalogId} prices={can(c.var.admin!, 'discounts')} />
           <div class="card">
             <h2 class="mb-8">Delivery addresses</h2>
             <p class="muted mb-12">Its buyers pick one of these at checkout.</p>
@@ -168,9 +171,9 @@ r.get('/:id', async (c) => {
 r.post('/:id', async (c) => {
   const co = await load(c);
   if (!co) return c.notFound();
-  const v = read(await c.req.parseBody());
+  const f = await c.req.parseBody(), v = read(f);
   if (!v.name) flash(c, 'err', 'Enter the company name.');
-  else { await saveCompany(c.env.DB, co.id, v); await logAccess(c, 'Edited company', co.id); flash(c, 'ok', 'Saved. Orders already placed keep the name they were made out to.'); }
+  else { await saveCompany(c.env.DB, co.id, v); if (can(c.var.admin!, 'discounts')) await setCompanyCatalog(c.env.DB, co.id, Number(f.catalog) || null); await logAccess(c, 'Edited company', co.id); flash(c, 'ok', 'Saved. Orders already placed keep the name they were made out to.'); }
   return c.redirect(`${BASE}/${co.id}`, 303);
 });
 

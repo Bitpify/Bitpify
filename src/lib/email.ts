@@ -10,6 +10,8 @@
  * pixel. Automation sends are remembered by the email's blind index only so
  * that nobody gets the same automation twice.
  */
+import { withCatalog } from '../core/catalogView';
+import { asCustomer } from './catalogs';
 import type { Env, Settings } from '../types';
 import { formatMoney, loadProducts, productImageUrl } from '../core/catalog';
 import {
@@ -33,7 +35,8 @@ const base = (env: Env) => env.PUBLIC_URL.replace(/\/$/, '');
 
 /** Active products, priced and linked as the email shows them. */
 export async function productLookup(env: Env): Promise<(slug: string) => RenderProduct | null> {
-  const products = new Map((await loadProducts(env.DB, { status: 'active' })).map((p) => [p.slug, p]));
+  // As everyone sees the shop: nothing that is for companies only.
+  const products = new Map((await withCatalog(null, () => loadProducts(env.DB, { status: 'active' }))).map((p) => [p.slug, p]));
   return (slug) => {
     const p = products.get(slug);
     if (!p) return null;
@@ -197,7 +200,7 @@ async function runAbandoned(env: Env, s: Settings, a: Automation, t: number): Pr
     const claim = await env.DB.prepare('INSERT OR IGNORE INTO cms_automation_sends (key, email, sent_at) VALUES (?, ?, ?)').bind('abandoned', c.id, t).run();
     if (claim.meta.changes !== 1) continue;
     const pii = await openCheckoutPii(c);
-    const lines = (await priceLines(env.DB, savedLines(c, pii))).lines.filter((l) => l.available);
+    const lines = (await asCustomer(env.DB, c.customer_id, () => priceLines(env.DB, savedLines(c, pii)))).lines.filter((l) => l.available);
     if (!pii || !lines.length) continue;
     const token = await newRecoveryToken(env.DB, c.id, t);
     const unsub = c.sub_status === 'subscribed' && c.unsub_token ? `${base(env)}/account/newsletter/unsubscribe?u=${encodeURIComponent(c.unsub_token)}` : null;

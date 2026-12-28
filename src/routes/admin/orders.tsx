@@ -3,6 +3,8 @@
 
 /** @jsxImportSource hono/jsx */
 import { getProducts } from '../../core/catalog';
+import { asStaffFor } from '../../lib/catalogs';
+import type { ReserveOrderInput } from '../../core/stock';
 import { addressesOf, getCompany, membersOf } from '../../lib/companies';
 import { mostOf } from '../../core/quantityRules';
 import { awaitsBalance, BALANCE_FIRST, balanceCents, depositPcts } from '../../core/deposits';
@@ -226,7 +228,7 @@ r.get('/drafts', async (c) => {
 r.get('/new', async (c) => {
   const stock = await readAllStock(c.env.DB).catch(() => ({} as Record<string, number>));
   const backorder = await readBackorderDates(c.env.DB);
-  const products = (await loadProducts(c.env.DB)).filter((p) => p.status !== 'archived');
+  const products = (await asStaffFor(c.env.DB, c.req.query('company'), () => loadProducts(c.env.DB))).filter((p) => p.status !== 'archived');
   const email = c.req.query('email') ?? '';
   // Started from a company's page (Customers → Companies): made out to it, with one of its addresses filled in.
   const company = c.req.query('company') ? await getCompany(c.env.DB, c.req.query('company')!) : null;
@@ -328,19 +330,20 @@ r.post('/new', async (c) => {
   if (vatId && !company) { flash(c, 'err', 'Enter the company name with the VAT number.'); return c.redirect(again, 303); }
   if (!co && vatId && isEuCountry(countryCode(country)) && !parseBuyerVat(vatId, country)) { flash(c, 'err', 'The VAT number does not have the format of an EU VAT number. Check it, or leave it empty.'); return c.redirect(again, 303); }
   let decision: VatDecision | null = null;
-  const ordered = await getProducts(c.env.DB, lines.map((l) => l.slug));
+  const ordered = await asStaffFor(c.env.DB, co?.id, () => getProducts(c.env.DB, lines.map((l) => l.slug)));
   const pcts = f.deposit ? depositPcts(ordered, lines) : null;
   if (f.deposit && !pcts) { flash(c, 'err', 'None of these items takes a deposit, or one of them is delivered on payment. Untick the deposit to go on.'); return c.redirect(again, 303); }
   const preorder = [...new Set([...ordered.values()].map((p) => p.preorderNote).filter(Boolean))].join('; ').slice(0, 300);
   try {
     decision = vatId && c.var.settings.tax_business ? await decideVat(c.env.DB, eidx, c.var.settings, { vatId, country }) : null;
-    await reserveOrder(c.env.DB, {
+    const input: ReserveOrderInput = {
       id, lines, buyerName: str(f.name, 200), buyerEmail: email, buyerCountry: country,
       buyerAddress: str(f.address, 300) || null, buyerCity: str(f.city, 80) || null, buyerPostalCode: str(f.postal, 20) || null,
       buyerPhone: str(f.phone, 40) || null, buyerNote: str(f.note, 1000) || null, status: 'reserved',
       seal: orderSealKeys(), deposit: pcts ? { pcts } : null, company: company || null, vatId: decision?.vatId ?? (co ? vatId || null : null), companyId: co?.id ?? null, companyBuyer: member?.id ?? null, vatCheck: decision?.check ?? null,
       taxTerms: await taxTermsFor(c.env.DB, { mode: taxMode(c.var.settings), country, slugs: lines.map((l) => l.slug), reverse: decision?.reverse }),
-    });
+    };
+    await asStaffFor(c.env.DB, co?.id, () => reserveOrder(c.env.DB, input));
   } catch (e) {
     flash(c, 'err', e instanceof StockError ? (e.code === 'unavailable' ? `Not enough stock${e.slug ? ` for ${e.slug}` : ''}.` : e.message) : 'Could not create the order.');
     return c.redirect(again, 303);

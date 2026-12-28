@@ -67,7 +67,7 @@ test("what names someone is stored sealed", async () => {
     ...(await db.prepare("SELECT * FROM companies").all()).results, ...(await db.prepare("SELECT * FROM company_invites").all()).results, ...(await db.prepare("SELECT * FROM company_addresses").all()).results,
   ]);
   for (const s of ["Acme", "DE123456789", "good payer", "new.person", "Berlin", "Dock", "Warehouse"]) assert.ok(!raw.includes(s), s);
-  assert.deepEqual({ ...(await getCompany(db, id))!, id: 0, created_at: 0, updated_at: 0 }, { ...ACME, id: 0, created_at: 0, updated_at: 0 });
+  assert.deepEqual({ ...(await getCompany(db, id))!, id: 0, created_at: 0, updated_at: 0 }, { ...ACME, id: 0, catalogId: null, created_at: 0, updated_at: 0 });
 });
 
 test("someone joins only by accepting their own open invitation", async () => {

@@ -21,7 +21,7 @@ import { INDEX_CHECK, PHONE_POLICY, type PhonePolicy } from '../core/store';
 import { depositCents, depositPcts } from '../core/deposits';
 import { fitsRule, MAX_ORDER_QTY, quantityError, quantityRule } from '../core/quantityRules';
 import { cleanPicks, MAX_CART_BYTES, mergeLines, resolveLine, type Picks } from '../core/addons';
-import { parseCodes, pickDiscounts, claimIpSlot, placeOrder, subscriptionSavings } from '../core/placeOrder';
+import { belowMinimum, NO_PLANS, parseCodes, pickDiscounts, claimIpSlot, placeOrder, subscriptionSavings } from '../core/placeOrder';
 import { chosenPrice, getProducts, splitKey, STOCK_KEY_RE } from '../core/catalog';
 import { parseTipChoice, priceTip, tipSettings } from '../core/pwyw';
 import { capDiscounts } from '../core/discounts';
@@ -34,6 +34,7 @@ import { shippingZones } from '../lib/shipping';
 import { withLiveRates } from '../lib/parcels/rates';
 import { storeSearch } from './shop';
 import { addressesOf } from '../lib/companies';
+import { currentCatalog } from '../core/catalogView';
 import { readShopStock } from '../core/stock';
 import { getBtcRate } from '../lib/btcRate';
 import { shopData } from '../views/shop';
@@ -208,6 +209,7 @@ api.post('/discounts/preview', async (c) => {
     const extras = resolveLine(p, l.quantity, l.addons);
     if (!extras.ok) return [{ slug: l.slug, addon: extras.addon, message: extras.error }];
     // Checkout refuses it too (core/placeOrder.ts); shop.js words it from the rule, in the buyer's language.
+    if (l.plan != null && currentCatalog()) return [{ slug: l.slug, message: NO_PLANS }];
     const rule = quantityRule(p);
     if (!fitsRule(rule, l.quantity)) return [{ slug: l.slug, rule, message: quantityError(rule, l.quantity) }];
     if (!p.pwyw && l.amount === undefined) return [];
@@ -246,6 +248,7 @@ api.post('/discounts/preview', async (c) => {
     ...(subs.cents > 0 ? [{ id: null, title: '', code: null, amountCents: subs.cents, freeShipping: false }] : []),
     ...amounts.map((a) => ({ id: a.discount.id, title: a.discount.title, code: a.discount.code, amountCents: a.amountCents, freeShipping: false })),
   ], r.discountCents);
+  const minOrderCents = belowMinimum(picked.goodsCents);
   // Codes the cart keeps: those applied, and a free-shipping code waiting for the shipping price.
   const kept = codes.filter((code) => r.waiting.includes(code) || r.applied.some((a) => a.discount.code === code));
   const codeError = r.codeErrors[0]?.message ?? null;
@@ -301,6 +304,7 @@ api.post('/discounts/preview', async (c) => {
     ...(deposit !== null ? { deposit: { nowCents: deposit, laterCents: grandTotalCents - deposit } } : {}),
     ...(giftError ? { giftError } : {}),
     subtotalCents: r.subtotalCents, discountCents: r.discountCents, totalCents: goodsTotalCents,
+    ...(minOrderCents ? { minOrderCents } : {}),
     tipCents, tipError: tipped.ok ? null : tipped.error, lineErrors,
     tax: quoted.tax, ...(quoted.business ? { business: quoted.business } : {}),
     subscriptionCents: subs.cents, subscriptionError: subs.bad ? 'A subscription option in your cart isn’t available any more.' : null,

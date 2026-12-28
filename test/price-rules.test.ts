@@ -7,7 +7,7 @@ import { applyPriceRules, productOffers, rowToRule, tierPrice, type PriceRule } 
 import type { CartLine } from "../src/core/discounts.ts";
 
 const rule = (over: Partial<PriceRule> = {}): PriceRule => ({
-  id: 1, title: "Bulk", segmentId: null, targets: { kind: "all", ids: [] }, valueKind: "percent",
+  id: 1, title: "Bulk", segmentId: null, catalogId: null, targets: { kind: "all", ids: [] }, valueKind: "percent",
   tiers: [{ qty: 5, value: 10 }, { qty: 10, value: 20 }], minOrderCents: 0, allowDiscounts: true, active: true, ...over,
 });
 const line = (slug: string, unitCents: number, quantity: number, key = slug, collections: string[] = []): CartLine => ({ key, slug, unitCents, quantity, collections });

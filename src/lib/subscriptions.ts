@@ -14,6 +14,7 @@
  *
  * The delivery address is sealed in `pii` (lib/pii.ts) and emptied on cancel.
  */
+import { outsideCatalog } from '../core/catalogView';
 import type { Env, OrderView, Settings } from '../types';
 import { getProducts, resolveKey, splitKey } from '../core/catalog';
 import { addonText, resolveLine, type LineAddons } from '../core/addons';
@@ -76,7 +77,8 @@ const manageLink = (env: Env) => `${env.PUBLIC_URL.replace(/\/$/, '')}/account/s
 
 /** Item names for a set of subscriptions ("Blue mug — Large"). */
 export async function withItems(env: Env, subs: Subscription[]): Promise<SubView[]> {
-  const products = await getProducts(env.DB, subs.map((s) => s.item_key));
+  // What someone already subscribed to keeps its name, whatever the shop shows them now.
+  const products = await outsideCatalog(() => getProducts(env.DB, subs.map((s) => s.item_key)));
   const last = subs.map((s) => s.last_order_id).filter((x): x is string => !!x);
   const status = new Map<string, string>();
   if (last.length) {

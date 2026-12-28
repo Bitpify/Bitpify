@@ -50,6 +50,8 @@ import productAddons from './productAddons';
 import theme from './theme';
 import collections from './collections';
 import discounts from './discounts';
+import catalogs from './catalogs';
+import { asStaffFor } from '../../lib/catalogs';
 import companies from './companies';
 import priceRules from './priceRules';
 import giftCards from './giftCards';
@@ -746,6 +748,12 @@ admin.get('/search', async (c) => {
   ));
 });
 
+// An order of a company is changed, exchanged and added to at the company's prices (lib/catalogs.ts).
+admin.use('/orders/*', async (c, next) => {
+  const id = /^\/admin\/orders\/([A-Z]{2,8}-\d{8}-[a-f0-9]{8})(?:\/|$)/.exec(c.req.path)?.[1];
+  const order = id ? await c.env.DB.prepare('SELECT company_id FROM orders WHERE id = ?1').bind(id).first<{ company_id: string | null }>() : null;
+  return asStaffFor(c.env.DB, order?.company_id, () => next());
+});
 admin.route('/orders/abandoned', checkoutsAdmin);
 admin.route('/orders/issues', issuesAdmin);
 admin.route('/orders', labelsAdmin);
@@ -777,6 +785,7 @@ admin.route('/theme', theme);
 admin.route('/collections', collections);
 // Before the discounts, so /discounts/price-rules is not read as a discount id.
 admin.route('/discounts/price-rules', priceRules);
+admin.route('/catalogs', catalogs);
 admin.route('/discounts', discounts);
 admin.route('/gift-cards', giftCards);
 admin.route('/pages', pagesAdmin);
