@@ -151,6 +151,19 @@ test("an email that fails is tried three times and the rule says so; tags are no
   assert.equal((await getRule(db, r))!.lastError, "");
 });
 
+test("one of two people gets no email: the timeline says who was emailed once, when it is through", async () => {
+  const r = await rule({ then: { owner: true, staff: ["a1"], orderTags: ["x"] } }), id = await paid(), t = Date.now();
+  let down = true;
+  const half = async (_e: unknown, m: { to: string }) => (down && m.to === "ann@example.com" ? { ok: false, error: "resend 500" } : { ok: true });
+  const go = (at: number) => runRules(env(), DEFAULT_SETTINGS, at, half as never);
+  const said = async () => (await events(id)).filter((m: string) => m.startsWith("Rule"));
+  await go(t);
+  assert.deepEqual(await said(), ["Rule “Rule”: order tagged x"]);
+  down = false; await go(t + 400_000);
+  assert.deepEqual((await said()).sort(), ["Rule “Rule”: emailed 2 people", "Rule “Rule”: order tagged x"]);
+  assert.equal((await getRule(db, r))!.lastError, "");
+});
+
 test("off, deleted or damaged: nothing happens; an order never fails because of a rule", async () => {
   const r = await rule({ then: { orderTags: ["x"] } }), a = await paid();
   await setRuleOn(db, r, false); await run();

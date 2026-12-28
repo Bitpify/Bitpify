@@ -152,7 +152,8 @@ export async function runRules(env: Env, s: Settings, t = Date.now(), send: type
         for (const a of to) { const res = await send(env, { to: a, ...mail, idempotencyKey: `rule/${id}/${events[0].id}/${events.length}/${a}`.slice(0, 250) }); if (res.ok || /^resend 409/.test(res.error ?? '')) ok++; else error = res.error ?? 'not sent'; }
         if (!to.length) error = NOBODY;
         out.emails += ok;
-        if (ok) for (const [oid, l] of did) did.set(oid, [...l, `emailed ${ok === 1 ? 'one person' : `${ok} people`}`]);
+        // Said once: a repeat after an email that failed says it when it is through.
+        if (ok && !(error && events.some((e) => e.attempts < MAX_ATTEMPTS))) for (const [oid, l] of did) did.set(oid, [...l, `emailed ${ok === 1 ? 'one person' : `${ok} people`}`]);
       }
       const again = error && error !== NOBODY ? events.filter((e) => e.attempts < MAX_ATTEMPTS) : [];
       for (const [oid, l] of did) if (l.length) await addEvent(db, oid, 'system', `Rule “${r.name}”: ${l.join('; ')}`);

@@ -45,5 +45,6 @@ It then averages the new units with those you still have. If you have 10 that co
 - For an order in another currency, check the **Exchange rate**. It starts at the daily rate of the European Central Bank. Enter what your payment really cost.
 - Leave out VAT that you get back.
 - A variant can have a cost of its own. You see it in the variants table of the product.
+- The product file (CSV) holds the costs too. If you import a file you exported before goods arrived, its older costs come back. Export a new file first, or delete the cost columns.
 
 Each sale keeps the cost of the day it was paid. So the profit of earlier sales does not change when you buy at another price.

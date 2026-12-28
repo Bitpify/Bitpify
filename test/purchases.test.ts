@@ -221,6 +221,8 @@ test("the product file: variant_cost is a variant's own cost, and absent it leav
   const load = async (text: string) => { const plan = planImport(text, new Map((await loadProducts(db)).map((p) => [p.slug, p])), () => true); assert.deepEqual(plan.errors, []); await applyPlan(db, plan, new Map((await loadProducts(db)).map((p) => [p.slug, p])), await readAllStock(db)); };
   await load(file.replaceAll("9.50", "11.25"));
   assert.deepEqual([await costOf(TEE), await costOf(LONG)], [null, 1125]);
+  await load(await csv(false));
+  assert.equal(await costOf(LONG), 1125, "a file exported without costs doesn't clear them");
   await load("handle,option1_name,option1_value,price\ntee,Size,S,50\ntee,Size,XL,50\n");
   assert.equal(await costOf(LONG), 1125);
   assert.match(planImport(file.replaceAll("9.50", "cheap"), new Map((await loadProducts(db)).map((p) => [p.slug, p])), () => true).errors[0].message, /not a cost/);
