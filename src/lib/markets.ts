@@ -86,7 +86,8 @@ export async function inCountry<T>(db: D1Database, country: string | null | unde
 }
 /** Runs `fn` with the prices of the market an order was placed in, at the rate it was placed at. */
 export async function inOrderMarket<T>(db: D1Database, o: { market_id?: number | null; buyer_currency?: string | null; buyer_rate?: number | null }, fn: () => T | Promise<T>): Promise<T> {
-  const market = o.market_id ? await getMarket(db, o.market_id) : null;
+  // A market deleted since: the shop's own prices, in the order's currency and at its rate.
+  const market = !o.market_id ? null : await getMarket(db, o.market_id) ?? { id: o.market_id, name: '', countries: [], currency: o.buyer_currency ?? CURRENCY, ownRate: null, percent: 0, rounding: '' as const, active: false };
   return market ? withMarket(await viewOf(db, { market, currency: o.buyer_currency ?? CURRENCY, rate: o.buyer_rate ?? 1 }), fn) : fn();
 }
 

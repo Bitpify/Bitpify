@@ -5,6 +5,8 @@ description: How to show buyers their own currency, set prices per country, use 
 
 A market is a group of countries with its own prices and its own currency. Buyers there read prices, their cart, the order page and emails in that currency.
 
+Only the owner can add or change a market.
+
 Your own books don't change. Orders, invoices, VAT, refunds and reports stay in your store currency, and buyers still pay in Bitcoin.
 
 ## Add a market

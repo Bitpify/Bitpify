@@ -2,7 +2,7 @@
 
 How markets behave, and what they refuse. The help page for shop owners is [Sell in other countries](https://docs.bitpify.com/sell/markets/).
 
-*Settings → Markets* shows buyers of some countries their own currency, at prices you decide. A shop without markets works as before; there is nothing to turn on. Code: `src/core/market.ts` (what a market does to prices), `src/lib/markets.ts` (the database), `src/lib/fx.ts` (rates), `src/routes/market.ts` (the country picker). Migration `0088`.
+*Settings → Markets* shows buyers of some countries their own currency, at prices you decide. A shop without markets works as before; there is nothing to turn on. Only the owner can open it. Code: `src/core/market.ts` (what a market does to prices), `src/lib/markets.ts` (the database), `src/lib/fx.ts` (rates), `src/routes/market.ts` (the country picker). Migration `0088`.
 
 ## One rule: the shop's books stay in one currency
 

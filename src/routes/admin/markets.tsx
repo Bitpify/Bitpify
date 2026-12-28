@@ -121,6 +121,7 @@ const Fields = ({ f, others, fx, langs }: { f: Form; others: Market[]; fx: FxRow
 };
 
 r.get('/', async (c) => {
+  // At most every few hours (lib/fx.ts): the first market needs a rate before the cron has fetched one.
   await refreshFx(c.env.DB).catch(() => false);
   const [all, fx] = await Promise.all([listMarkets(c.env.DB), rows(c)]);
   const stale = all.filter((m) => m.active && !rateOf(m, fx));

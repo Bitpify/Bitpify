@@ -99,3 +99,10 @@ test("price rules fall under the Discounts permission", () => {
   assert.deepEqual(required("/discounts/price-rules/1/delete"), ["discounts"]);
   assert.equal(allowed(staff("products"), "/discounts/price-rules"), false);
 });
+
+test("markets are the owner's: they change what every buyer of a country pays", () => {
+  for (const p of ["/settings/markets", "/settings/markets/new", "/settings/markets/3/items", "/settings/markets/3/delete"]) {
+    assert.equal(allowed(staff("settings,products,discounts,shipping"), p), false, p);
+    assert.equal(allowed(owner, p), true, p);
+  }
+});
