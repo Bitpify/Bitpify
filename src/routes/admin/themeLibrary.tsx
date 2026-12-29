@@ -32,7 +32,7 @@ const HOME = '/admin/theme/library';
 
 export const pagesNote = (made: number, replaced: number): string =>
   [made ? `${made} page${made === 1 ? ' was' : 's were'} created` : '', replaced ? `${replaced} page${replaced === 1 ? ' was' : 's were'} replaced` : ''].filter(Boolean).join(' and ');
-/** Pages go live at once, so making them takes the Content permission, as it does under Content. */
+/** Pages go live at once, so making them takes the permission for pages, as it does under Content. */
 export const mayAddPages = (c: Context<AppEnv>) => can(c.var.admin!, 'content');
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
@@ -187,7 +187,7 @@ r.get('/:id{[0-9]+}', async (c) => {
       <form class="card stack mt-16" method="post" action={`${url}/load`} data-nosavebar data-confirm={`Replace your draft with “${k.name}”? Your live store does not change until you publish.`}>
         <h2>Use it</h2>
         <span class="muted">It replaces your draft. Your live store stays as it is until you publish.</span>
-        {k.pages.length && !mayAddPages(c) ? <span class="hint">Its pages stay out: that takes the <i>Content</i> permission.</span> : k.pages.length ? (
+        {k.pages.length && !mayAddPages(c) ? <span class="hint">Its pages stay out: that takes the <i>Pages, blog and policies</i> permission.</span> : k.pages.length ? (
           <>
             <label class="check"><input type="checkbox" name="pages" value="1" checked /> Also create its pages if they don't exist yet</label>
             <label class="check"><input type="checkbox" name="replace_pages" value="1" /> Replace the text of those pages if they already exist <span class="muted">(changes them on the live store now)</span></label>

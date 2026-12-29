@@ -164,7 +164,7 @@ r.get('/', async (c) => {
  * "pages", also creates the pages its menus link to; existing pages with the
  * same address are left alone unless "replace_pages" is ticked too, which
  * rewrites their title, text, description and template (pages have no draft,
- * so that change is live at once). Both take the Content permission.
+ * so that change is live at once). Both take the permission for pages.
  */
 r.post('/presets/:id', async (c) => {
   const preset = themeLibrary().find((p) => p.id === c.req.param('id'));

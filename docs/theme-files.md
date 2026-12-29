@@ -9,7 +9,7 @@ A theme file holds a whole theme: its settings, colors and sections, the picture
 - **Add:** *Add from a file*. The theme goes into *Your themes*. The draft and the live store stay as they are.
 - **Use:** on the theme's page, *Load into draft*, then publish as usual.
 
-All of it needs the *Online store* permission. Making or replacing pages needs *Content* too.
+All of it needs the *Theme* permission. Making or replacing pages needs *Pages, blog and policies* too.
 
 ## What is in the file
 
