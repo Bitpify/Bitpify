@@ -4885,6 +4885,74 @@ console.log('Theme library and site sections');
   ok((await new Browser().get('/')).text.includes('data-cart-link'), 'restoring the previous version brings the shop back');
 }
 
+console.log('Theme files');
+{
+  const L = '/admin/theme/library', png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
+  const draftBefore = one("SELECT json v FROM theme WHERE slot = 'draft'")?.v ?? null, live = one("SELECT json v FROM theme WHERE slot = 'live'")?.v;
+  const putDraft = (json) => sql(`INSERT INTO theme (slot, json, updated_at, updated_by) VALUES ('draft', '${json.replaceAll("'", "''")}', 1, 'x') ON CONFLICT(slot) DO UPDATE SET json = excluded.json`);
+  const visitor = new Browser();
+  ok((await visitor.get(`${L}/add`)).loc?.startsWith('/admin/login') && (await visitor.get(`${L}/1/download`)).loc?.startsWith('/admin/login'), 'theme files: for staff only');
+  // A draft with a picture, a logo, custom code, a chosen collection and links.
+  let fd = new FormData(); fd.append('kind', 'image'); fd.append('file', new Blob([png], { type: 'image/png' }), 'x.png');
+  const pic = JSON.parse((await admin.multipart('/admin/theme/assets', fd)).text).ref;
+  const ed = JSON.parse((await admin.get('/admin/theme/editor')).text.match(/id="editor-data">([\s\S]*?)<\/script>/)[1]).theme;
+  ed.settings.logo = pic; ed.settings.custom_css = '.from-a-file{color:#123456}'; ed.settings.social_x = 'https://x.com/example';
+  ed.groups.home = [
+    { id: 'tfpic', type: 'image-with-text', settings: { image: pic }, blocks: [{ id: 'tfh', type: 'heading', settings: { text: 'Carried in a file' } }] },
+    { id: 'tfcode', type: 'html', settings: { code: '<p>Custom part</p>' } },
+    { id: 'tfcol', type: 'featured-products', settings: { collection: 'hats' } },
+  ];
+  ed.groups.header.find((n) => n.type === 'header').settings.menu = [{ label: 'Files', url: '/pages/theme-files' }, { label: 'Out', url: 'https://www.example.org/x' }];
+  await admin.req('POST', '/admin/theme/draft', { json: ed });
+  sql(`INSERT INTO pages (handle, title, body, status, created_at, updated_at) VALUES ('theme-files', 'Theme files', 'Ask hello@example.com ![x](/media/${pic.slice(6)})', 'published', 1, 1)`);
+  let r = await admin.get(`${L}/save`);
+  ok(/value="theme-files" checked/.test(r.text) && r.text.includes('name="code"') && !/name="code"[^>]*checked/.test(r.text), 'theme files: linked pages are ticked, custom code is not');
+  r = await admin.post(`${L}/save`, { name: ' ' });
+  ok(r.loc === `${L}/save` && one('SELECT COUNT(*) n FROM theme_library').n === 0, 'theme files: a theme needs a name');
+  r = await admin.post(`${L}/save`, { name: 'Calm & quiet', about: 'For small shops', author: 'Someone', share: '1', code: '1', pages: ['theme-files', 'no-such-page'] });
+  const one1 = r.loc; r = await admin.follow(r);
+  ok(new RegExp(`^${L}/\\d+$`).test(one1) && r.text.includes('hello@example.com') && /<dt>Links to other sites<\/dt><dd>example\.org<\/dd>/.test(r.text) && r.text.includes('.from-a-file'), 'theme files: saved; its page shows what is inside', one1);
+  r = await admin.get(`${one1}/download`);
+  const file = JSON.parse(r.text);
+  ok(r.headers.get('content-disposition').includes('calm-quiet.bitpify-theme.json') && file.format === 'bitpify-theme' && file.assets[pic.slice(6)] && file.pages[0].handle === 'theme-files', 'theme files: the file has its pictures and pages');
+  ok(file.theme.settings.logo === '' && file.theme.settings.social_x === '' && file.theme.groups.home.find((n) => n.id === 'tfcol').settings.collection === '', 'theme files: without the logo, the social links and the chosen collection');
+  // Back in, as another shop would.
+  sql("DELETE FROM pages WHERE handle = 'theme-files'"); sql("DELETE FROM theme WHERE slot = 'draft'");
+  const add = (b, text) => { const f = new FormData(); f.append('file', new Blob([text], { type: 'application/json' }), 'calm.json'); return b.multipart(`${L}/add`, f); };
+  for (const [bad, why] of [['{}', 'not a theme file'], [JSON.stringify({ ...file, version: 9 }), 'newer Bitpify'], [JSON.stringify({ ...file, assets: { [pic.slice(6)]: Buffer.from('<svg onload=alert(1)>........').toString('base64') } }), 'not a PNG']])
+    ok((await admin.follow(await add(admin, bad))).text.includes(why), `theme files: refused, ${why}`);
+  ok(one('SELECT COUNT(*) n FROM theme_library').n === 1, 'theme files: a refused file adds nothing');
+  r = await add(admin, JSON.stringify({ ...file, theme: { ...file.theme, groups: { ...file.theme.groups, home: [...file.theme.groups.home, { id: 'fut', type: 'hologram', settings: {} }] } } }));
+  const two = r.loc; r = await admin.follow(r);
+  ok(/library\/\d+$/.test(two) && r.text.includes('left out: hologram'), 'theme files: added; a section this version does not have is named', r.text.match(/class="toast[\s\S]{0,300}/)?.[0]);
+  ok(!(await axeScan(admin, two)) && !(await axeScan(admin, `${L}/save`)) && !(await axeScan(admin, `${L}/add`)) && !(await axeScan(admin, '/admin/theme')), 'axe: theme files');
+  r = await admin.get(`/admin/theme/frame?kept=${two.split('/').pop()}`);
+  ok(r.status === 200 && r.text.includes('Carried in a file') && !r.text.includes('Custom part') && !r.text.includes(pic.slice(6)) && /\/media\/theme\/[a-f0-9]{16}\.png/.test(r.text), 'theme files: a preview without its code, its picture under a new name');
+  ok((await visitor.get(r.text.match(/\/media\/theme\/[a-f0-9]{16}\.png/)[0])).status === 200, 'theme files: the picture is served');
+  // Staff: loaded without the code, and the owner's custom CSS stays.
+  await admin.post('/admin/settings/staff/add', { email: 'themes@example.com', password: 'themes password 1', name: 'Tea', perm: ['theme'] });
+  sql('DELETE FROM cms_login_attempts');
+  const tea = new Browser(); await tea.post('/admin/login', { email: 'themes@example.com', password: 'themes password 1' }); await tea.post('/admin/settings/staff/password', { current: 'themes password 1', password: 'themes password 2' });
+  const mine = JSON.parse(live ?? 'null') ?? structuredClone(ed); mine.settings.custom_css = '.owner{color:red}'; putDraft(JSON.stringify(mine));
+  ok(!(await tea.get(two)).text.includes('name="code"') && (await tea.post(`${two}/load`, { code: '1', pages: '1', replace_pages: '1' })).status === 303, 'theme files: staff are not offered the code');
+  let d = JSON.parse(one("SELECT json v FROM theme WHERE slot = 'draft'").v);
+  ok(d.settings.custom_css === '.owner{color:red}' && !d.groups.home.some((n) => n.type === 'html') && d.groups.home.some((n) => n.id === 'tfpic'), 'theme files: loaded by staff, the owner\'s CSS stays and the code is left out');
+  ok(!one("SELECT 1 x FROM pages WHERE handle = 'theme-files'"), 'theme files: no pages without the Content permission');
+  await admin.post(`${two}/load`, { pages: '1' });
+  d = JSON.parse(one("SELECT json v FROM theme WHERE slot = 'draft'").v);
+  ok(d.settings.custom_css === '' && !d.groups.home.some((n) => n.type === 'html') && one("SELECT title t FROM pages WHERE handle = 'theme-files'")?.t === 'Theme files', 'theme files: loaded by the owner without the code, with its page');
+  await admin.post(`${two}/load`, { code: '1' });
+  d = JSON.parse(one("SELECT json v FROM theme WHERE slot = 'draft'").v);
+  ok(d.settings.custom_css === '.from-a-file{color:#123456}' && d.groups.home.some((n) => n.type === 'html'), 'theme files: the owner can take the code along');
+  ok((one("SELECT json v FROM theme WHERE slot = 'live'")?.v ?? undefined) === live, 'theme files: the live store never changed');
+  await admin.post(two, { name: 'Renamed', about: '', author: '' });
+  ok((await admin.get('/admin/theme')).text.includes('<b>Renamed</b>'), 'theme files: renamed');
+  for (const u of [one1, two]) await admin.post(`${u}/delete`, {});
+  ok(one('SELECT COUNT(*) n FROM theme_library').n === 0 && (await admin.get(two)).status === 404, 'theme files: deleted');
+  sql("DELETE FROM pages WHERE handle = 'theme-files'"); sql("DELETE FROM theme WHERE slot = 'draft'"); if (draftBefore) putDraft(draftBefore);
+  sql("DELETE FROM cms_login_attempts"); sql("DELETE FROM cms_sessions WHERE subject_id IN (SELECT id FROM cms_admins WHERE email = 'themes@example.com')"); sql("DELETE FROM cms_admins WHERE email = 'themes@example.com'");
+}
+
 console.log('Orders menu, drafts and abandoned checkouts');
 {
   sql('DELETE FROM cms_login_attempts');

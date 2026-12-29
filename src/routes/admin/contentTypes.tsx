@@ -11,7 +11,7 @@ import {
   type ContentType, type Entry, type EntryField,
 } from '../../core/contentTypes';
 import { flash } from '../../lib/auth';
-import { MAX_UPLOAD_BYTES, mediaConfigured, storeImage } from '../../lib/media';
+import { deleteMedia, MAX_UPLOAD_BYTES, mediaConfigured, storeImage } from '../../lib/media';
 import { isOwner } from '../../lib/permissions';
 import { fmtDate, slugify, str } from '../../lib/util';
 import type { AppEnv } from '../../types';
@@ -243,6 +243,7 @@ async function submitEntry(c: Context<AppEnv>, t: ContentType, e: Entry | null) 
   else {
     const res = await db.prepare(`INSERT OR IGNORE INTO content_entries (type, handle, title, image, fields, status, position, seo_description, created_at, updated_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9 WHERE (SELECT COUNT(*) FROM content_entries WHERE type = ?1) < ${CONTENT_LIMITS.entries}`)
       .bind(t.handle, handle, title, image, JSON.stringify(values), f.status, position, f.seoDescription, now).run();
+    if (!res.meta.changes && image) await deleteMedia(c.env, image);
     if (!res.meta.changes) return no(`There is an entry with the URL name “${handle}” already, or this type has ${CONTENT_LIMITS.entries}.`);
   }
   await logActivity(c, `content ${e ? 'edited' : 'added'}: ${t.handle}/${handle}`);
