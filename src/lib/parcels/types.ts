@@ -28,19 +28,22 @@ export interface LabelTo { name: string; phone: string; email: string; street: s
 /** One line of the customs papers. `weightG` and `unitCents` are for one item. */
 export interface CustomsLine { description: string; quantity: number; unitCents: number; weightG: number; hsCode: string; origin: string; part: string }
 export type ExportReason = 'sale' | 'gift' | 'sample';
-export interface Customs { currency: string; lines: CustomsLine[]; reason: ExportReason; /** Who pays duties and import taxes: the buyer (DAP) or the shop (DDP). */ dutiesBy: 'buyer' | 'shop' }
+export interface Customs { currency: string; lines: CustomsLine[]; reason: ExportReason; /** Who pays duties and import taxes: the buyer (DAP) or the shop (DDP). */ dutiesBy: 'buyer' | 'shop'; /** What the buyer paid for shipping, in the same currency. */ postageCents: number }
 export interface LabelRequest {
   service: string; parcel: ParcelSize; to: LabelTo; valueCents: number; description: string; labelId: number; reference: string;
   /** Present when the parcel crosses a customs border (customs.ts). */
   customs?: Customs | null;
 }
-export interface LabelDoc { kind: 'label' | 'invoice'; mime: string; bytes: Uint8Array }
+/** `customs`: a declaration such as the CN23. */
+export interface LabelDoc { kind: 'label' | 'invoice' | 'customs'; mime: string; bytes: Uint8Array }
 export interface LabelResult {
   ref: string; /** '' while the carrier hasn't given it yet. */ tracking: string; costCents: number | null;
   /** Of `costCents`, from a carrier without a currency of its own. */
   currency?: string;
   /** Files the carrier gives only now. */
   files?: LabelDoc[];
+  /** Something the carrier remarked about a label it made, for staff. */
+  note?: string;
 }
 /** A price from a carrier that answers in a currency of its choice. */
 export interface Price { cents: number; currency: string }
@@ -73,6 +76,12 @@ export interface CarrierApi {
   findLabel?(ctx: CarrierCtx, q: { reference: string; since: number; number: string }): Promise<LabelResult | null>;
   /** True when `findLabel` needs the number staff read in the carrier's own account. */
   findNeedsNumber?: boolean;
+  /** Works without the recipient's phone number. */
+  phoneOptional?: boolean;
+  /** The buyer has to agree before their email address is passed on, so it isn't filled in. */
+  askEmail?: boolean;
+  /** The shop writes the commercial invoice itself (invoicePdf.ts). */
+  ownInvoice?: boolean;
   /** The label as a PDF, as often as it is asked for. */
   getLabelFile?(ctx: CarrierCtx, ref: string): Promise<Uint8Array>;
   /** True when the carrier gives the file only in the answer that made the label, so the shop keeps it (files.ts). */

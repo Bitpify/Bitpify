@@ -21,7 +21,7 @@ function fakeFetch(handler: (c: Call) => Response | Promise<Response>) {
 const hdr = (c: Call, name: string) => new Headers(c.init?.headers).get(name);
 
 test("only carriers with a provider have live tracking", () => {
-  for (const id of ["nova_poshta", "dhl", "dhl_express", "fedex", "ups", "inpost", "ukrposhta"]) assert.ok(providerFor(id), id);
+  for (const id of ["nova_poshta", "dhl", "dhl_express", "dhl_paket", "fedex", "ups", "inpost", "ukrposhta"]) assert.ok(providerFor(id), id);
   for (const id of ["usps", "dhl_ecommerce", "other", "", null, undefined, "constructor", "__proto__", "toString"]) assert.equal(providerFor(id as string), null, String(id));
 });
 

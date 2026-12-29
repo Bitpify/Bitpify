@@ -53,6 +53,7 @@ The customer brings something back and takes something else, in one sale. Off by
 - **Which orders:** counter sales and online orders that were handed over, shipped or picked up, for the days you set. They count from the handover or delivery. Staff who can open Orders have no limit. Not at the till: orders sold under reverse charge or on open payment terms, an order that is itself an exchange, downloads and gift cards.
 - **What an item is worth:** what the customer paid for it, after discounts and with VAT, but without shipping, tip and [add-ons](selling.md#add-ons), as in every [exchange](selling.md#exchanges). The new items have today's prices and the discounts of any counter sale. An exchange has no tip.
 - **The new items cost less:** the till shows what is left for the customer. It pays nothing out: the owner refunds it on the old order, in *Orders*.
+- **Take only what is in front of you.** Bitpify can't see whether the items really came back. For a parcel that is still on its way, wait until the customer has it.
 - **The returned items** count as received when the new sale is paid. They then go back in stock at the location of the sale, unless you unticked it. If the sale is cancelled or runs out, nothing changed: give the items back.
 - **What a cashier sees:** the items of the order whose number they enter, and nothing about the buyer. The buyer of the old order gets the receipt by email if they gave an address then.
 

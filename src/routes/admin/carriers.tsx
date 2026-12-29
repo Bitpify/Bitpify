@@ -18,7 +18,7 @@ import { isEmail, str } from '../../lib/util';
 import { Banner, PageHeader } from '../../views/ui';
 import { logActivity, render } from './common';
 
-const KEY: Record<string, 'ups' | 'fedex' | 'dhlExpress'> = { ups: 'ups', fedex: 'fedex', dhl_express: 'dhlExpress' };
+const KEY: Record<string, 'ups' | 'fedex' | 'dhlExpress' | 'dhlPaket'> = { ups: 'ups', fedex: 'fedex', dhl_express: 'dhlExpress', dhl_paket: 'dhlPaket' };
 const WORLDWIDE = CARRIER_APIS.filter((x) => !x.country);
 const Text = (p: { id: string; label: string; value: string; max: number; type?: string; hint?: string }) => (
   <div class="field"><label for={p.id}>{p.label}</label><input id={p.id} name={p.id} type={p.type ?? 'text'} maxlength={p.max} value={p.value} />{p.hint ? <span class="hint">{p.hint}</span> : null}</div>
@@ -70,7 +70,7 @@ r.get('/', (c) => {
       </div>
       <div class="card">
         <h2 class="mb-4">Sender for worldwide carriers</h2>
-        <p class="muted mt-0">{WORLDWIDE.map((x) => x.name).join(', ')} collect from this address and print it on every label. Write it in Latin letters.</p>
+        <p class="muted mt-0">{WORLDWIDE.map((x) => x.name).join(', ')} take it as the address you send from and print it on every label. Write it in Latin letters.</p>
         <div class="row">
           <Text id="from_company" label="Company or shop name" value={s.sender.company} max={35} />
           <Text id="from_name" label="Contact person" value={s.sender.name} max={35} />
@@ -90,6 +90,11 @@ r.get('/', (c) => {
       </WorldCard>
       <WorldCard id="ups" name="UPS" about="Parcels from your address to any country UPS serves." s={s.ups} keys={keyLine(!!c.env.UPS_CLIENT_ID && !!c.env.UPS_CLIENT_SECRET, 'The UPS client id and secret')} account="Account number (6 characters)" />
       <WorldCard id="dhl_express" name="DHL Express" about="Express parcels from your address to any country. Labels can't be cancelled here: DHL Express offers no way to." s={s.dhlExpress} keys={keyLine(!!c.env.DHL_EXPRESS_USER && !!c.env.DHL_EXPRESS_PASSWORD, 'The DHL Express user name and password')} account="Account number"><FormatField id="dhl_express" value={s.dhlExpress.format} /></WorldCard>
+      <WorldCard id="dhl_paket" name="DHL Parcel Germany" about="DHL Paket, Kleinpaket and Warenpost International, from an address in Germany to an address, a Packstation or a post office, and abroad. For business customers of DHL Paket. DHL gives no prices here, so your rates keep their own." s={s.dhlPaket} keys={<>{keyLine(!!c.env.DHL_PAKET_KEY && !!c.env.DHL_PAKET_SECRET, 'The DHL Parcel Germany API key and secret')}{s.dhlPaket.test ? <p class="hint">Test mode needs only the API key and secret: DHL's own test account is used.</p> : keyLine(!!c.env.DHL_PAKET_USER && !!c.env.DHL_PAKET_PASSWORD, 'The user name and password of DHL’s business customer portal')}</>} account="Customer number (EKP, 10 digits)">
+        <FormatField id="dhl_paket" value={s.dhlPaket.format} />
+        {([['part', 'DHL Paket', s.dhlPaket.part], ['partAbroad', 'DHL Paket International', s.dhlPaket.partAbroad], ['partSmall', 'DHL Kleinpaket', s.dhlPaket.partSmall], ['partGoods', 'Warenpost International', s.dhlPaket.partGoods]] as const).map(([k, label, v]) => <div class="field"><label for={`dhl_paket_${k}`}>Participation, {label}</label><input id={`dhl_paket_${k}`} type="text" name={`dhl_paket_${k}`} value={v} maxlength={2} /></div>)}
+        <p class="hint">The participation (Teilnahme) is the last two characters of a billing number in DHL's portal, usually 01.</p>
+      </WorldCard>
       <div class="card">
         <h2 class="mb-4">Nova Poshta</h2>
         <p class="muted mt-0">Parcels inside Ukraine, to a branch or to the door. You hand them over at a branch and pay for the delivery.</p>
@@ -125,7 +130,7 @@ r.get('/', (c) => {
           <div class="field"><label for="ip-format">Label</label><select id="ip-format" name="ip_format"><option value="A6" selected={ip.format === 'A6'}>A6</option><option value="normal" selected={ip.format === 'normal'}>A4 (couriers still get A6)</option></select></div>
         </div>
       </div>
-      <p class="hint">To price a delivery live, open a zone under <a href="/admin/settings/shipping">Shipping</a> and pick the carrier on a rate. When you make a label, the buyer's name, phone and address (for InPost also the email) go to that carrier. For a live Nova Poshta price only the city does; for InPost nothing about the buyer does; for {WORLDWIDE.map((x) => x.name).join(', ')} the buyer's country, city and postal code do. Say so in your <a href="/admin/settings/policies">privacy policy</a>.</p>
+      <p class="hint">To price a delivery live, open a zone under <a href="/admin/settings/shipping">Shipping</a> and pick the carrier on a rate. When you make a label, the buyer's name, phone and address (for InPost also the email) go to that carrier. For a live Nova Poshta price only the city does; for InPost nothing about the buyer does; for {WORLDWIDE.filter((x) => x.quote).map((x) => x.name).join(', ')} the buyer's country, city and postal code do. Say so in your <a href="/admin/settings/policies">privacy policy</a>.</p>
       <div class="save-bar">
         <a class="btn" href="/admin/settings/shipping">Cancel</a>
         <button class="btn btn-primary" type="submit">Save carriers</button>
@@ -181,8 +186,10 @@ r.post('/', async (c) => {
   const ups: CarrierSettings['ups'] = world('ups');
   const format = (id: string) => (f[`${id}_format`] === 'a4' ? 'a4' as const : 'label' as const);
   const dhlExpress: CarrierSettings['dhlExpress'] = { ...world('dhl_express'), format: format('dhl_express') };
+  const part = (k: string) => one(`dhl_paket_${k}`, 2).toUpperCase() || '01';
+  const dhlPaket: CarrierSettings['dhlPaket'] = { ...world('dhl_paket'), format: format('dhl_paket'), part: part('part'), partAbroad: part('partAbroad'), partSmall: part('partSmall'), partGoods: part('partGoods') };
   const fedex: CarrierSettings['fedex'] = { ...world('fedex'), handover: f.fedex_handover === 'pickup' ? 'pickup' : 'dropoff', format: format('fedex') };
-  const next: CarrierSettings = { sender, parcel, fedex, ups, dhlExpress, novaPoshta, inpost };
+  const next: CarrierSettings = { sender, parcel, fedex, ups, dhlExpress, dhlPaket, novaPoshta, inpost };
   if (WORLDWIDE.some((x) => next[KEY[x.id]].enabled)) {
     if (sender.email && !isEmail(sender.email)) return no('The sender’s email doesn’t look right.');
     const lack = senderMissing(sender);

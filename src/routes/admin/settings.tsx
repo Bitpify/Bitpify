@@ -764,7 +764,7 @@ r.post('/checkout-text', async (c) => {
 const KEY_CATEGORIES: { title: string; about: string; groups: string[] }[] = [
   { title: 'Email', about: 'Invoices, payment and shipping notices, account emails and the newsletter.', groups: ['email'] },
   { title: 'Order alerts', about: 'Emails to you when an order request arrives, is paid or has a payment problem. They go out once Email (Resend) is connected; ntfy and Telegram are optional extra channels.', groups: ['alerts', 'ntfy', 'telegram'] },
-  { title: 'Parcel tracking', about: 'Bitpify checks the carrier and records delivery. A parcel is tracked when it ships with that carrier id. Tracking InPost needs no key: use the carrier id inpost.', groups: ['tracking', 'dhl', 'ukrposhta', 'inpost', 'ups', 'dhl_express', 'fedex'] },
+  { title: 'Parcel tracking and labels', about: 'Bitpify checks the carrier and records delivery. A parcel is tracked when it ships with that carrier id. Tracking InPost needs no key: use the carrier id inpost.', groups: ['tracking', 'dhl', 'ukrposhta', 'inpost', 'ups', 'dhl_express', 'dhl_paket', 'fedex'] },
   { title: 'Translation', about: 'Drafts of your products, pages and policies in the other languages the shop sells in. Each draft is marked as a machine translation until someone checks it.', groups: ['translate'] },
 ];
 

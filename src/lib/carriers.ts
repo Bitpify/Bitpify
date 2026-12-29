@@ -117,6 +117,10 @@ const dhlExpress: Provider = {
   },
 };
 
+// ── DHL Parcel Germany ──────────────────────────────────────────────────
+// Looked up with the DHL key, like any other DHL parcel, and out of the same 250 calls a day.
+const dhlPaket: Provider = { ...dhl, id: 'dhl_paket', name: 'DHL Parcel Germany', maxPerRun: 2 };
+
 // ── FedEx (Track API) ───────────────────────────────────────────────────
 // POST /track/v1/trackingnumbers with up to 30 numbers. latestStatusDetail.code: DL delivered, RS returned to the shipper.
 const fedex: Provider = {
@@ -219,5 +223,5 @@ const ukrposhta: Provider = {
   },
 };
 
-export const PROVIDERS: Readonly<Record<string, Provider>> = Object.fromEntries([novaPoshta, dhl, dhlExpress, fedex, ups, inpost, ukrposhta].map((p) => [p.id, p]));
+export const PROVIDERS: Readonly<Record<string, Provider>> = Object.fromEntries([novaPoshta, dhl, dhlExpress, dhlPaket, fedex, ups, inpost, ukrposhta].map((p) => [p.id, p]));
 export const providerFor = (carrier: string | null | undefined): Provider | null => (carrier && Object.hasOwn(PROVIDERS, carrier) ? PROVIDERS[carrier] : null);

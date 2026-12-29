@@ -2,9 +2,10 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /**
- * Exchange rates between currencies, for markets (core/market.ts): the European Central Bank's daily reference rates,
- * about 30 currencies, published each working day around 16:00 CET. The cron fetches them (never the browser, and never
- * while a buyer waits) and keeps the last ones in fx_rates. A shop without markets never asks for them.
+ * Exchange rates between currencies, for markets (core/market.ts) and purchase orders: the European Central Bank's daily
+ * reference rates, about 30 currencies, published each working day around 16:00 CET. The cron fetches them for a shop with
+ * markets, and the admin pages of both when staff open them (never the browser, and never while a buyer waits). The last
+ * ones are kept in fx_rates.
  */
 import type { D1Database } from '@cloudflare/workers-types';
 import { CURRENCY } from '../core/catalog.ts';

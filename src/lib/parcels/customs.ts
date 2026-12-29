@@ -84,5 +84,5 @@ export async function buildCustoms(db: D1Database, q: { order: OrderView; lines:
   // The contents can't weigh more than the parcel.
   const total = lines.reduce((a, l) => a + l.weightG * l.quantity, 0);
   if (total > q.parcelWeightG) for (const l of lines) l.weightG = Math.max(1, Math.floor((l.weightG * q.parcelWeightG) / total));
-  return { ok: true, customs: { currency: q.order.currency, lines, reason: q.input.reason, dutiesBy: q.input.dutiesBy } };
+  return { ok: true, customs: { currency: q.order.currency, lines, reason: q.input.reason, dutiesBy: q.input.dutiesBy, postageCents: Math.max(0, q.order.shipping_cents ?? q.order.shipping_quote_cents ?? 0) } };
 }

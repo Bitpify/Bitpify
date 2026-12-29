@@ -13,11 +13,12 @@ import { lineStockText, orderStockAt } from '../../core/locations';
 import { remaining, shippedQuantities } from '../../core/shipments';
 import { carrierApi, readyCarriers, serviceOf } from '../../lib/parcels';
 import { customsValues, needsCustoms, productCustoms, type CustomsInput, type ProductCustoms } from '../../lib/parcels/customs';
+import { splitStation } from '../../lib/parcels/dhlpaket';
 import { fitLines, needsState } from '../../lib/parcels/rest';
 import { keptKinds } from '../../lib/parcels/files';
 import { buyLabel, cancelLabel, dropLabel, isStale, labelFile, labelOf, labelReference, labelsOf, parcelLines, recoverLabel, type LabelRow, type LabelStatus } from '../../lib/parcels/labels';
 import { inParcelRange, PARCEL_RANGES, parseCarrierSettings } from '../../lib/parcels/settings';
-import type { CarrierApi, CarrierCtx, CarrierService, ExportReason, LockerSize } from '../../lib/parcels/types';
+import type { CarrierApi, CarrierCtx, CarrierService, ExportReason, LabelDoc, LockerSize } from '../../lib/parcels/types';
 import { getLines, getOrder } from '../../lib/orders';
 import { awaitsBalance } from '../../core/deposits';
 import { centsToInput, money, fmtDate, parseMoney, str } from '../../lib/util';
@@ -72,17 +73,18 @@ export const LabelSection = ({ o, d, blocked }: { o: OrderView; d: LabelSectionD
         return (
           <div class="parcel-line">
             <div><span class={`badge ${tone}`}>{text}</span> {l.test ? <><span class="badge b-warn">Test, not a real label</span> </> : null}{name}{serviceOf(api, l.service) ? `, ${serviceOf(api, l.service)!.label.toLowerCase()}` : ''} <span class="mono">{l.tracking_number}</span> <span class="subtle fs-12">label {l.id} · {fmtDate(l.created_at)}{l.cost_cents !== null ? ` · ${centsToInput(l.cost_cents)} ${l.currency}` : ''}</span></div>
-            {lost ? <p class="muted mt-8">{name} gave no clear answer, so this label may exist. {api?.findNeedsNumber ? <>Open your {name} account and look for a waybill with the client order number <b>{l.id}</b>. If it is there, enter its number here.</> : <>“Check again” looks for the reference <span class="mono">{labelReference(o.id, l.id)}</span>.</>} If it was never made, close it and make a new one.</p> : null}
+            {lost ? <p class="muted mt-8">{name} gave no clear answer, so this label may exist. {api?.findNeedsNumber ? <>Open your {name} account and look for {l.carrier === 'nova_poshta' ? <>a waybill with the client order number <b>{l.id}</b></> : <>a shipment with the reference <span class="mono">{labelReference(o.id, l.id)}</span></>}. If it is there, enter its number here.</> : <>“Check again” looks for the reference <span class="mono">{labelReference(o.id, l.id)}</span>.</>} If it was never made, close it and make a new one.</p> : null}
             {l.status === 'waiting' && l.tracking_number && noFile ? <p class="muted mt-8">{name} made this label, but its file is lost and {name} gives it only once. {api?.cancelLabel ? 'Cancel' : 'Close'} it and make a new one.</p> : null}
             {made && !api?.cancelLabel && api?.noCancel ? <p class="muted mt-8">{api.noCancel}</p> : null}
             {l.status === 'created' && !l.shipment_id && !l.test ? <p class="muted mt-8">This label is not on the order. Cancel it if you don't need it.</p> : null}
             {l.status === 'creating' && !stale ? <p class="muted mt-8">Waiting for {name}. Reload the page in a moment.</p> : null}
             <div class="hstack mt-8">
               {made && l.tracking_number && !noFile ? <a class="btn" href={url(l, 'file')} download>Download label</a> : null}
+              {made && d.files.has(`${l.id}:customs`) ? <a class="btn" href={url(l, 'customs')} download>Download customs declaration</a> : null}
               {made && d.files.has(`${l.id}:invoice`) ? <a class="btn" href={url(l, 'invoice')} download>Download customs invoice</a> : null}
               {lost || (l.status === 'waiting' && !(l.tracking_number && noFile)) ? (
                 <form class="inline hstack" method="post" action={url(l, 'check')}>
-                  {lost && api?.findNeedsNumber ? <input type="text" name="number" inputmode="numeric" maxlength={20} aria-label="Waybill number" placeholder="Waybill number" required /> : null}
+                  {lost && api?.findNeedsNumber ? <input type="text" name="number" inputmode="numeric" maxlength={30} aria-label={l.carrier === 'nova_poshta' ? 'Waybill number' : 'Shipment number'} placeholder={l.carrier === 'nova_poshta' ? 'Waybill number' : 'Shipment number'} required /> : null}
                   <button class="btn" type="submit">Check again</button>
                 </form>
               ) : null}
@@ -126,8 +128,10 @@ async function worldForm(c: Context<AppEnv>, o: OrderView, api: CarrierApi) {
   const places = new Set(stockAt.map((x) => x.locationId)).size;
   // The service the buyer paid for, when the rate they picked was priced by this carrier.
   const paidFor = o.shipping_rate_id ? await db.prepare('SELECT live_service FROM shipping_rates WHERE id = ?1 AND live_carrier = ?2').bind(o.shipping_rate_id, api.id).first<{ live_service: string }>() : null;
-  const address = (o.buyer_address ?? '').replace(/\s+/g, ' ').trim();
-  const fitted = fitLines([address], 35, 2) ?? [address, ''];
+  // A buyer in Germany may have typed a Packstation, in the field for a locker or as the address.
+  const typed = (o.buyer_locker || o.buyer_address || '').replace(/\s+/g, ' ').trim(), station = api.id === 'dhl_paket' && country === 'DE' ? splitStation(typed) : null;
+  const address = o.buyer_locker && !station ? '' : typed;
+  const fitted = station ? [station.street, station.line2] : fitLines([address], 35, 2) ?? [address, ''];
   const papers = needsCustoms(s.sender, { country, postalCode: o.buyer_postal_code ?? '' });
   const values = papers ? customsValues(o, lines) : {};
   const known = papers ? await productCustoms(db, lines.map((l) => splitKey(l.slug).slug)) : new Map<string, ProductCustoms>();
@@ -144,16 +148,16 @@ async function worldForm(c: Context<AppEnv>, o: OrderView, api: CarrierApi) {
       <input type="hidden" name="form_key" value={crypto.randomUUID()} />
       <div class="card">
         <h2 class="mb-4">Recipient</h2>
-        <p class="muted mt-0">To {countryName(country)}. {address ? <>The buyer typed: {[address, o.buyer_city, o.buyer_postal_code].filter(Boolean).join(', ')}. </> : null}Use Latin letters: the label is read abroad.</p>
+        <p class="muted mt-0">To {countryName(country)}. {typed ? <>The buyer typed: {[typed, o.buyer_city, o.buyer_postal_code].filter(Boolean).join(', ')}. </> : null}Use Latin letters: the label is read abroad.{api.id === 'dhl_paket' && country === 'DE' ? ' For a Packstation, write “Packstation 118” as the address and the post number (Postnummer) in the second line.' : ''}</p>
         <div class="row">
           {field('name', 'Name', o.buyer_name, 35)}
-          {field('phone', 'Phone', o.buyer_phone ?? '', 20, { type: 'tel', hint: 'With the country code.' })}
+          {field('phone', 'Phone', o.buyer_phone ?? '', 20, { type: 'tel', required: !api.phoneOptional, hint: api.phoneOptional ? 'With the country code. Not sent for a parcel inside Germany.' : 'With the country code.' })}
           {field('street', 'Address', fitted[0], 90)}
           {field('line2', 'Address, second line (optional)', fitted[1] ?? '', 90, { required: false })}
-          {field('city', 'City', o.buyer_city ?? '', 35)}
-          {field('postcode', 'Postal code', o.buyer_postal_code ?? '', 10, { required: false, hint: 'Leave empty only where there are none.' })}
+          {field('city', 'City', o.buyer_city || station?.city || '', 35)}
+          {field('postcode', 'Postal code', o.buyer_postal_code || station?.postalCode || '', 10, { required: false, hint: 'Leave empty only where there are none.' })}
           {needsState(country) ? field('region', 'State or province code', '', 2, { hint: 'Two letters, like CA.' }) : null}
-          {field('email', 'Email (optional)', o.buyer_email, 80, { type: 'email', required: false, hint: `Passed on to ${api.name} for the delivery.` })}
+          {field('email', 'Email (optional)', api.askEmail ? '' : o.buyer_email, 80, { type: 'email', required: false, hint: api.askEmail ? `Only if the buyer agreed that ${api.name} gets it. ${api.name} then emails them about the delivery.` : `Passed on to ${api.name} for the delivery.` })}
         </div>
       </div>
       <div class="card">
@@ -181,7 +185,7 @@ async function worldForm(c: Context<AppEnv>, o: OrderView, api: CarrierApi) {
       {papers ? (
         <div class="card">
           <h2 class="mb-4">Customs</h2>
-          <p class="muted mt-0">This parcel crosses a customs border. {api.name} returns a commercial invoice made from this: print it, sign it and hand it over with the parcel. The shop doesn't use {api.name}'s paperless customs service.</p>
+          <p class="muted mt-0">This parcel crosses a customs border. {api.ownInvoice ? <>{api.name} returns the customs declaration, and the shop makes the commercial invoice from this. Print both, sign them and put them on the parcel in a document pouch.</> : <>{api.name} returns a commercial invoice made from this: print it, sign it and hand it over with the parcel. The shop doesn't use {api.name}'s paperless customs service.</>}</p>
           <input type="hidden" name="customs" value="1" />
           {lines.map((l, i) => {
             if (left[l.slug] <= 0) return null;
@@ -348,11 +352,11 @@ r.post('/:id/labels/:label{[0-9]+}/check', act(async (c, orderId, id) => recover
 r.post('/:id/labels/:label{[0-9]+}/cancel', act((c, orderId, id) => cancelLabel(carrierCtx(c), orderId, id, who(c))));
 r.post('/:id/labels/:label{[0-9]+}/close', act((c, orderId, id) => dropLabel(c.env.DB, orderId, id, who(c))));
 
-const download = (kind: 'label' | 'invoice') => async (c: Context<AppEnv>) => {
+const download = (kind: LabelDoc['kind']) => async (c: Context<AppEnv>) => {
   const orderId = c.req.param('id')!;
   const l = await labelOf(c.env.DB, orderId, Number(c.req.param('label')));
   if (!l) return c.notFound();
-  await logAccess(c, kind === 'label' ? 'Downloaded shipping label' : 'Downloaded customs invoice', orderId);
+  await logAccess(c, { label: 'Downloaded shipping label', invoice: 'Downloaded customs invoice', customs: 'Downloaded customs declaration' }[kind], orderId);
   try {
     // It shows the buyer's name and address: never cached, and kept by the shop only sealed (lib/parcels/files.ts).
     const f = await labelFile(carrierCtx(c), l, kind);
@@ -365,5 +369,6 @@ const download = (kind: 'label' | 'invoice') => async (c: Context<AppEnv>) => {
 };
 r.get('/:id/labels/:label{[0-9]+}/file', download('label'));
 r.get('/:id/labels/:label{[0-9]+}/invoice', download('invoice'));
+r.get('/:id/labels/:label{[0-9]+}/customs', download('customs'));
 
 export default r;

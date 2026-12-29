@@ -12,6 +12,8 @@ export interface CarrierSettings {
   fedex: { enabled: boolean; test: boolean; account: string; handover: 'dropoff' | 'pickup'; format: 'label' | 'a4' };
   ups: { enabled: boolean; test: boolean; account: string };
   dhlExpress: { enabled: boolean; test: boolean; account: string; format: 'label' | 'a4' };
+  /** `account`: the customer number (EKP). `part…`: the participation (Teilnahme) per product, usually 01. */
+  dhlPaket: { enabled: boolean; test: boolean; account: string; format: 'label' | 'a4'; part: string; partAbroad: string; partSmall: string; partGoods: string };
   parcel: { itemWeightG: number; lengthCm: number; widthCm: number; heightCm: number; description: string };
   novaPoshta: {
     enabled: boolean; city: string; region: string; branch: string; phone: string; senderName: string; payment: 'Cash' | 'NonCash'; format: 'a4' | '100x100';
@@ -30,6 +32,7 @@ export const CARRIER_DEFAULTS: CarrierSettings = {
   fedex: { enabled: false, test: false, account: '', handover: 'dropoff', format: 'label' },
   ups: { enabled: false, test: false, account: '' },
   dhlExpress: { enabled: false, test: false, account: '', format: 'label' },
+  dhlPaket: { enabled: false, test: false, account: '', format: 'label', part: '01', partAbroad: '01', partSmall: '01', partGoods: '01' },
   parcel: { itemWeightG: 500, lengthCm: 20, widthCm: 15, heightCm: 8, description: '' },
   novaPoshta: { enabled: false, city: '', region: '', branch: '', phone: '', senderName: '', payment: 'Cash', format: '100x100', cityRef: '', branchRef: '', branchText: '', senderRef: '', senderText: '', contactRef: '', contactText: '' },
   inpost: { enabled: false, organization: '', company: '', email: '', phone: '', street: '', building: '', city: '', postalCode: '', quoteLocker: '', sending: '', dropoff: '', format: 'A6' },

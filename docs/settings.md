@@ -24,7 +24,7 @@ The rule: the owner edits business settings in the admin; platform and security 
 | Abandoned checkouts (save carts that get an email but no order) | Settings → Checkout text | In the admin |
 | Shipping zones and rates | Settings → Shipping | In the admin |
 | Carriers you ship with: tick and order them from a built-in international list, or add your own with its https tracking address (`{n}` = the number). Until saved, the `carriers` list in `store.config.ts` is offered | Settings → Shipping → Choose carriers | In the admin |
-| Carriers for labels and live prices: sender details, usual parcel, default product weight, test mode for FedEx, UPS and DHL Express (all off by default, see [carriers.md](carriers.md)) | Settings → Shipping → Carriers | In the admin |
+| Carriers for labels and live prices: sender details, usual parcel, default product weight, test mode for FedEx, UPS, DHL Express and DHL Parcel Germany (all off by default, see [carriers.md](carriers.md)) | Settings → Shipping → Carriers | In the admin |
 | HS code and country of origin for customs papers (shown once a worldwide carrier is set up, see [carriers.md](carriers.md)) | Products → a product → Customs | In the admin |
 | A rate's price from a carrier, with an extra percentage or amount and a price for when the carrier gives none (see [carriers.md](carriers.md)) | Settings → Shipping → a zone's rates | In the admin |
 | A rate's delivery: to an address, pickup (area shown before payment; address and instructions shown once paid) or locker / parcel shop | Settings → Shipping → a zone's rates | In the admin |
