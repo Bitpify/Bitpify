@@ -4,7 +4,7 @@
 
 Please don't open a public issue. Use **GitHub private vulnerability reporting** on this repository: [Report a vulnerability](https://github.com/Bitpify/Bitpify/security/advisories/new) (GitHub → Security → Report a vulnerability). Reports go privately to the maintainers. Include what you found, how to reproduce it and what it lets an attacker do. We aim to reply within 7 days.
 
-Bitpify is pre-release and has not had an external security review yet. The threat model, including the latest internal review and its findings, is in [docs/threat-model.md](docs/threat-model.md).
+Bitpify has not had an external security review yet. The threat model, including the latest internal review and its findings, is in [docs/threat-model.md](docs/threat-model.md).
 
 ## What is protected, and how
 
