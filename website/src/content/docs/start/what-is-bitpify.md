@@ -32,12 +32,16 @@ Some parts handle money or open access, so they start switched off:
 - Store credit.
 - The admin API, for your own programs.
 - The product feed for shopping services.
+- The [Storefront API](/developers/storefront-api/), for a shop front of your own.
+- Orders prepared by [AI assistants](/developers/ai-agents/#preparing-an-order).
+
+[Apps](/admin/apps/) by other developers can do nothing until you let one in.
 
 Backorders also start off for each product until you give it a ship date.
 
 ## Know the status before you decide
 
-The current release is version 1.12.0. The README states that Bitpify has not had an independent security audit. That includes store credit, gift cards, discounts and changes to paid orders. Internal reviews and tests are not a substitute for one. Weigh that before you take real payments.
+The current release is version 2.0.0. The README states that Bitpify has not had an independent security audit. That includes store credit, gift cards, discounts and changes to paid orders. Internal reviews and tests are not a substitute for one. Weigh that before you take real payments.
 
 The test suite uses mock versions of BTCPay Server and the parcel-tracking services. An optional workflow runs the suite against a real BTCPay Server in regtest, on demand. Refunds in particular are tested against BTCPay's documented API and a mock, not yet against a live server.
 

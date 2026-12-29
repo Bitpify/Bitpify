@@ -2,7 +2,7 @@
 
 All notable changes to Bitpify. Versions follow [Semantic Versioning](https://semver.org/): from 1.0, a database migration that needs anything beyond `wrangler d1 migrations apply` only comes with a new major version.
 
-## Unreleased
+## 2.0.0 — 2026-12-30
 
 Bitpify opens up: orders in the admin API, apps by other developers, a shop front of your own on any address, orders prepared by AI assistants, your own questions and rules at checkout, and a free directory of apps and themes. Your shop looks and works the same for buyers until you use one. It is a major version because other programs can now build on it, not because the upgrade needs a manual step.
 

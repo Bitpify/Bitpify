@@ -19,7 +19,7 @@
   <a href="LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-F7931A?style=flat-square"></a>
   <a href="https://github.com/Bitpify/Bitpify/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Bitpify/Bitpify/ci.yml?branch=main&label=CI&style=flat-square"></a>
   <a href="https://github.com/Bitpify/Bitpify/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/Bitpify/Bitpify/codeql.yml?branch=main&label=CodeQL&style=flat-square"></a>
-  <a href="package.json"><img alt="Version 1.12.0" src="https://img.shields.io/badge/version-1.12.0-3f3f46?style=flat-square"></a>
+  <a href="package.json"><img alt="Version 2.0.0" src="https://img.shields.io/badge/version-2.0.0-3f3f46?style=flat-square"></a>
   <a href="#known-limits"><img alt="Status: independent audit pending" src="https://img.shields.io/badge/status-audit_pending-EAB308?style=flat-square"></a>
   <a href="SECURITY.md"><img alt="Security policy" src="https://img.shields.io/badge/security-policy-22C55E?style=flat-square"></a>
   <a href="#how-it-works"><img alt="Runs on Cloudflare Workers" src="https://img.shields.io/badge/runs_on-Cloudflare_Workers-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white"></a>
@@ -533,7 +533,7 @@ docs/                threat model, settings map, managed hosting, admin design r
 
 ## Roadmap
 
-**1.12.0** is the current release: reports you build yourself, content you write once and show on many products, and themes you can save, move and share as a file. What each version added is in [CHANGELOG.md](CHANGELOG.md).
+**2.0.0** is the current release, and opens Bitpify up: orders in the admin API, apps by other developers, a shop front of your own on any address, orders prepared by AI assistants, your own questions and rules at checkout, and a free directory of apps and themes. What each version added is in [CHANGELOG.md](CHANGELOG.md).
 
 **Planned**
 
@@ -553,7 +553,8 @@ docs/                threat model, settings map, managed hosting, admin design r
 
 - **No external security review yet.** Internal reviews, automated scans and a threat model, but no independent human audit. Treat the security as unaudited until then.
 - **Mocked services in tests.** The tests use mock versions of BTCPay, Resend and the parcel-tracking API; the optional `Regtest e2e` workflow runs the same suite against a real BTCPay Server in regtest on demand.
-- **A small theme library.** Two built-in themes (Shop and Launch), plus any a deployment adds; there is no marketplace of third-party themes.
+- **New in 2.0 and not yet used in the wild.** Apps, the Storefront API and orders through AI assistants were tested with the examples in this repository, not yet with another developer's app, a front end on a second real domain or a real assistant. All are off until you use them.
+- **A small theme library.** Two built-in themes (Shop and Launch), and a few free ones in the [directory](docs/directory.md). It has no apps yet.
 - **Fixed account layouts.** Home, product, product grid and page templates are built from sections. The account, blog, search, collections list and “Paying with Bitcoin” pages have a fixed layout; they follow your colour schemes, fonts, buttons, header and footer. The cart and checkout are styled from the theme editor's Checkout group.
 - **Sample products are added once.** `catalog` in `store.config.ts` is copied in on the very first start, and only if the database has no products. Deleting the samples is permanent.
 - **Refunds are pull payments.** With BTCPay, the admin creates the refund there, but the buyer still has to claim it with a wallet, and BTCPay sends the money. With Bitpify Payments, you send it from your own wallet. Overpayments are flagged on the order; returning the difference is manual. The refund path is tested against BTCPay's documented API and a mock, not yet a live server.
