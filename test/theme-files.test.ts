@@ -19,6 +19,7 @@ const IMG = "theme/0123456789abcdef.png", FONT = "fonts/fedcba9876543210.woff2";
 function env() {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync(new URL("../migrations/0100_theme_library.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("../migrations/0104_directory.sql", import.meta.url), "utf8").split("\n").filter((l) => l.includes("theme_library")).join("\n"));
   db.exec("CREATE TABLE pages (handle TEXT PRIMARY KEY, title TEXT, body TEXT, status TEXT, seo_title TEXT, seo_description TEXT, template TEXT, created_at INTEGER, updated_at INTEGER)");
   const prepare = (sql: string) => {
     let args: any[] = [];

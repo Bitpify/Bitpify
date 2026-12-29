@@ -93,6 +93,8 @@ export interface Env {
   DEV_INSECURE_COOKIES?: string;
   /** tests only */
   NP_ENDPOINT?: string;
+  /** The directory of apps and themes the admin shows (lib/directory.ts): another one's address, or "off". Unset = bitpify.com's. */
+  DIRECTORY_URL?: string;
   /** External storefront only: URL of its frame for /account pages. Unset = the built-in storefront layout. */
   SITE_SHELL_URL?: string;
 }

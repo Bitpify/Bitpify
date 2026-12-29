@@ -1,0 +1,49 @@
+name: Add an app to the directory
+description: Ask to have your app listed on bitpify.com and in every shop's admin. It is free.
+title: "Directory: app "
+labels: ["directory"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [what we look at](https://github.com/Bitpify/Bitpify/blob/main/docs/directory.md#what-is-looked-at) first. Everything here is public: put no passwords or tokens in it.
+  - type: input
+    id: address
+    attributes:
+      label: Address of the app
+      description: Its manifest, the address you give to shops.
+      placeholder: https://app.example.com/bitpify-app.json
+    validations:
+      required: true
+  - type: textarea
+    id: does
+    attributes:
+      label: What it does, and why it needs each right
+      description: One line for every scope in the manifest.
+    validations:
+      required: true
+  - type: textarea
+    id: data
+    attributes:
+      label: What it keeps, where, and for how long
+      description: Also what happens when a shop removes it.
+    validations:
+      required: true
+  - type: textarea
+    id: try
+    attributes:
+      label: How to try it
+      description: The steps to see it work with a test shop. Say if it costs something.
+    validations:
+      required: true
+  - type: checkboxes
+    id: sure
+    attributes:
+      label: Before you send
+      options:
+        - label: I made this app, or I may speak for who did.
+          required: true
+        - label: It works with the current release of Bitpify.
+          required: true
+        - label: I tell you here when it asks for more, and when I stop running it.
+          required: true

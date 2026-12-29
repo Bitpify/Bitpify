@@ -593,7 +593,7 @@ test("the till lists open sales and today's counter sales, never an online order
   assert.equal(await loadSale(db, old.id), null);
   assert.equal(await loadSale(db, "x' OR 1=1"), null);
   const v = JSON.stringify(await saleView(env(), (await loadSale(db, open.id))!));
-  assert.doesNotMatch(v, /ada|secret/);
+  assert.doesNotMatch(v, /ada@|"ada|secret/i);
 });
 
 test("a suspended store, or one without a payment app, charges nothing", async () => {

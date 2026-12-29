@@ -34,5 +34,7 @@ BTCPAY_URL = "http://127.0.0.1:9911"
 BTCPAY_STORE_ID = "teststore"
 # The BTC rate is read from the mock (it answers only after a test sets one); see lib/btcRate.ts setLocalRateSource.
 BTC_RATE_URL = "http://127.0.0.1:9911/prices"
+# The directory of apps and themes the tests serve themselves (test/run.mjs).
+DIRECTORY_URL = "http://127.0.0.1:9923/directory/v1/index.json"
 FX_RATE_URL = "http://127.0.0.1:9911/fx.xml"
 MAIL_FROM = "Example Mint <shop@example.com>"

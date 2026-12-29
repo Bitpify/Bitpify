@@ -21,7 +21,7 @@ An app hangs on the owner who let it in. When that account is removed or no long
 
 Apps work whether or not *API access* is on: that switch is for your own programs. An app can never reach settings, staff, secrets, customer accounts, store credit or gift cards, refund, mark an order as paid, or make another token. A shop can have 20 apps.
 
-Bitpify does not check apps. Add ones from developers you trust. If an app reads your buyers' details, name its developer in your privacy policy.
+Apps in the [directory](directory.md) were looked at before they were listed; the page says so. Nobody has checked any other. Add ones from developers you trust. If an app reads your buyers' details, name its developer in your privacy policy.
 
 ## For developers
 
@@ -115,6 +115,10 @@ open
 ```
 
 Refuse a wrong `sig`, and a `t` (seconds) more than 5 minutes old. A good one means that a person in this shop's admin sent it: staff who may see orders or products for a link, an owner for *Open*. It does not say who, and it proves no more than that: someone who came from a product may not be allowed to see orders, so don't show them buyers' details. Start a session of your own, and don't keep the address.
+
+### Being found
+
+Ask to be listed in the [directory](directory.md#getting-your-app-or-theme-listed). It is free. When you ask for more rights later, tell us first: until the new version was looked at, shops read that your app asks for something else than when it was reviewed.
 
 ### A new version
 

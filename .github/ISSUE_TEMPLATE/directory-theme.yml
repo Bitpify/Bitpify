@@ -1,0 +1,55 @@
+name: Add a theme to the directory
+description: Ask to have your theme listed on bitpify.com and in every shop's admin. It is free.
+title: "Directory: theme "
+labels: ["directory"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [what we look at](https://github.com/Bitpify/Bitpify/blob/main/docs/directory.md#what-is-looked-at) first. Save the theme with *Take out what belongs to your shop* ticked, and read its texts before you share it.
+  - type: input
+    id: file
+    attributes:
+      label: The theme file
+      description: A link to it, or attach it below as a .zip (GitHub takes no .json).
+      placeholder: https://example.com/calm.bitpify-theme.json
+    validations:
+      required: true
+  - type: textarea
+    id: about
+    attributes:
+      label: Who it is for
+      description: One or two sentences. They stand under the theme's picture.
+    validations:
+      required: true
+  - type: textarea
+    id: picture
+    attributes:
+      label: Picture
+      description: The home page of a shop that uses it, 1200 × 800 pixels or larger. Drag it in here.
+    validations:
+      required: true
+  - type: input
+    id: license
+    attributes:
+      label: License
+      description: What people may do with it, and with its pictures and fonts. Shops have to be able to use and change it for free.
+      placeholder: CC BY 4.0
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: Custom code
+      description: If it has custom CSS or Custom HTML sections, what each does. A theme without any is listed sooner.
+    validations:
+      required: false
+  - type: checkboxes
+    id: sure
+    attributes:
+      label: Before you send
+      options:
+        - label: I made this theme, and its pictures and fonts are mine or free to pass on.
+          required: true
+        - label: It copies no other shop's or brand's design, name or logo.
+          required: true

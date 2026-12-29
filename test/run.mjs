@@ -6523,6 +6523,62 @@ console.log('Apps');
   sql('DELETE FROM cms_login_attempts');
 }
 
+console.log('Directory of apps and themes');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const H = '/admin/settings/apps', L = '/admin/theme/library', A = 'http://127.0.0.1:9924/bitpify-app.json', D = 'http://127.0.0.1:9923', PW = 'correct horse battery';
+  const { serve } = await import('../examples/app/server.mjs');
+  const appServer = await serve(9924, { store: new Map(), fetchImpl: (url, init) => fetch(url.replace(/^https?:\/\/[^/]+/, W), init) });
+  const kept = JSON.stringify({ format: 'bitpify-theme', version: 1, name: 'Calm', about: 'Quiet.', author: 'Example', theme: { v: 1, settings: { custom_css: '.x{color:red}' }, schemes: [], groups: { home: [{ id: 'rt', type: 'rich-text', settings: {}, blocks: [] }] } }, pages: [], assets: {} });
+  const picture = fs.readFileSync('public/products/silver-bar.png'), manifest = await (await fetch(A)).json();
+  const listing = { format: 'bitpify-directory', version: 1, name: 'Test', site: `${D}/apps`, withdrawn: [], apps: [{ url: A, reviewed: '2027-01-10', manifest }],
+    themes: [{ id: 'calm', name: 'Calm', about: 'A quiet one.', author: 'Example', license: 'CC0', url: `${D}/calm.json`, picture: `${D}/calm.png`, sha256: crypto.createHash('sha256').update(kept).digest('hex'), bytes: kept.length, code: true, reviewed: '2027-01-10' }] };
+  let index = JSON.stringify(listing), file = kept; const asked = [];
+  const directory = http.createServer((q, a) => { asked.push(q); const f = { '/directory/v1/index.json': index, '/calm.json': file, '/calm.png': picture }[q.url]; a.statusCode = f ? 200 : 404; a.end(f ?? ''); });
+  await new Promise((done) => directory.listen(9923, '127.0.0.1', done));
+  ok((await staff.get(`${H}/directory`)).status === 403 && (await visitor.get(`${L}/directory`)).loc?.startsWith('/admin/login'), 'directory: apps for the owner, themes for staff with the theme');
+  r = await admin.get(`${H}/directory`);
+  strictCsp(r, `${H}/directory`);
+  ok(r.text.includes('Order counter') && r.text.includes('Reviewed 10 Jan 2027') && r.text.includes('Look twice: it can mark orders as shipped') && (await admin.get(H)).text.includes(`${H}/directory`) && !(await axeScan(admin, `${H}/directory`)), 'directory: an app, who made it, and what to look at twice', r.text.match(/data-app[\s\S]{0,900}/)?.[0]);
+  ok(asked.every((q) => !q.headers.cookie && !q.headers.referer && !JSON.stringify(q.headers).includes('8787')), 'directory: it is told nothing about the shop');
+  r = await admin.post(`${H}/review`, { url: A });
+  ok(r.text.includes('It is in the Test directory, and asks for nothing else than it did then') && !r.text.includes('Nobody at Bitpify has checked'), 'directory: the page before an app is let in says it was reviewed');
+  index = JSON.stringify({ ...listing, apps: [{ url: A, reviewed: '2027-01-10', manifest: { ...manifest, scopes: ['orders:read'], why: {} } }] });
+  ok((await admin.post(`${H}/review`, { url: A })).text.includes('It asks for something else than when it was reviewed'), 'directory: and when it asks for more than it did');
+  index = JSON.stringify({ ...listing, apps: [] });
+  ok((await admin.post(`${H}/review`, { url: A })).text.includes('Nobody at Bitpify has checked this app'), 'directory: an app that is not in it');
+  // Let in, then taken out of the directory.
+  const hash = (await admin.post(`${H}/review`, { url: A })).text.match(/name="hash" value="([0-9a-f]{64})"/)[1];
+  const at = (await admin.post(`${H}/add`, { url: A, hash, current: PW })).loc;
+  index = JSON.stringify(listing);
+  ok((await admin.get(`${H}/directory`)).text.includes('You have it'), 'directory: an app you have is marked');
+  sql("UPDATE apps SET withdrawn = 'It kept more than it said.'");
+  ok((await admin.get(at)).text.includes('It kept more than it said.') && (await admin.get(H)).text.includes('Taken out of the directory') && one('SELECT status s FROM apps').s === 'on', 'directory: an app that was taken out is marked, and still yours to decide');
+  await admin.post(`${at}/remove`, {});
+  // Themes: from the directory, by link, and never another file than the one that was looked at.
+  r = await admin.get(`${L}/directory`);
+  strictCsp(r, `${L}/directory`);
+  ok(r.text.includes('A quiet one.') && r.text.includes('It has custom code') && !r.text.includes(`src="${D}`) && !(await axeScan(admin, `${L}/directory`)) && (await admin.get('/admin/theme')).text.includes(`${L}/directory`), 'directory: themes, with nothing loaded from elsewhere');
+  r = await admin.get(`${L}/directory/calm/picture`);
+  ok(r.status === 200 && r.headers.get('content-type') === 'image/png' && (await admin.get(`${L}/directory/none/picture`)).status === 404, 'directory: a picture comes through the shop');
+  const had = one('SELECT COUNT(*) n FROM theme_library').n;
+  file = kept.replace('Quiet.', 'Other.');
+  r = await admin.follow(await admin.post(`${L}/directory/calm`, {}));
+  ok(r.text.includes('This is not the file that was reviewed') && one('SELECT COUNT(*) n FROM theme_library').n === had, 'directory: a theme file that changed is refused');
+  file = kept;
+  r = await admin.follow(await admin.post(`${L}/directory/calm`, {}));
+  ok(r.text.includes('The directory, made by Example') && r.text.includes('Take its custom code along') && one('SELECT origin o FROM theme_library ORDER BY id DESC LIMIT 1').o === 'directory', 'directory: a theme goes into your themes, its code left out');
+  r = await admin.follow(await admin.post(`${L}/link`, { url: `${D}/calm.json` }));
+  ok(r.text.includes('A link on 127.0.0.1:9923') && !!one("SELECT 1 x FROM cms_activity WHERE what = 'theme added from a link: Calm'"), 'themes: added by link, and logged');
+  r = await admin.follow(await admin.post(`${L}/link`, { url: 'https://10.0.0.1/x.json' }));
+  ok(r.text.includes('Use a public host name') && r.text.includes('value="https://10.0.0.1/x.json"') && !(await axeScan(admin, `${L}/add`)), 'themes: an internal address is refused, and stays in the field');
+  directory.close(); directory.closeAllConnections();
+  r = await admin.get(`${L}/directory`);
+  ok(r.status === 200 && r.text.includes('can’t be reached right now') && (await admin.post(`${H}/review`, { url: A })).status === 200, 'directory: out of reach, the page says so and the rest works');
+  sql(`DELETE FROM theme_library WHERE origin <> ''`); sql('DELETE FROM cms_login_attempts');
+  appServer.close(); appServer.closeAllConnections?.();
+}
+
 console.log('Bundles');
 {
   sql('DELETE FROM cms_login_attempts');
