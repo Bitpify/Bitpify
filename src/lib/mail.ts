@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
+import { timeText } from '../core/localDelivery';
 import type { Env, OrderLine, OrderView, Settings } from '../types';
 import { balanceCents, fullValue } from '../core/deposits';
 import { addonLines, lineTotal } from './addons';
@@ -201,8 +202,9 @@ function itemsTable(o: OrderView, lines: OrderLine[]) {
   const split = o.deposit_cents != null && !!o.balance_open;
   const whole = split ? fullValue(o) : o.tender_cents ? bitcoinPart(o) + o.tender_cents : o.total_cents + (o.shipping_cents ?? 0) + vatAdded(o);
   const paidFrom = o.tender_cents ? `${row(esc(t('Balance applied')), `−${money(o.tender_cents)}`)}${row(esc(t('To pay in Bitcoin')), money(bitcoinPart(o)))}` : '';
+  const when = timeText(o, dateLocale());
   return `<table width="100%" style="font-size:14px;border-collapse:collapse">${rows}${disc}${tip}${duty}${ship}${vat}
-<tr><td style="font-weight:700;padding-top:6px">${esc(t('Total'))}</td><td align="right" style="font-weight:700;padding-top:6px">${money(whole)}</td></tr>${split ? row(esc(t('Deposit')), money(o.deposit_cents!)) : ''}${paidFrom}${split ? row(esc(t('To pay later')), money(balanceCents(o))) : ''}</table>${billedAs(o, whole) ? `<p style="margin:8px 0 0;font-size:13px;color:#71717a">${esc(billedAs(o, whole))}</p>` : ''}${dutyOnDelivery(o) ? `<p style="margin:8px 0 0;font-size:13px;color:#71717a">${esc(t('Import duties and taxes are not included. You pay them to the carrier on delivery.'))}</p>` : ''}${businessBlock(o)}${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>${esc(t('Pre-order:'))}</b> ${th('{note}. We ship when it is ready.', { note: esc(o.preorder_note) })}</p>` : ''}`;
+<tr><td style="font-weight:700;padding-top:6px">${esc(t('Total'))}</td><td align="right" style="font-weight:700;padding-top:6px">${money(whole)}</td></tr>${split ? row(esc(t('Deposit')), money(o.deposit_cents!)) : ''}${paidFrom}${split ? row(esc(t('To pay later')), money(balanceCents(o))) : ''}</table>${when ? `<p style="margin:12px 0 0"><b>${esc(t('Delivery time'))}:</b> ${esc(when)}</p>` : ''}${billedAs(o, whole) ? `<p style="margin:8px 0 0;font-size:13px;color:#71717a">${esc(billedAs(o, whole))}</p>` : ''}${dutyOnDelivery(o) ? `<p style="margin:8px 0 0;font-size:13px;color:#71717a">${esc(t('Import duties and taxes are not included. You pay them to the carrier on delivery.'))}</p>` : ''}${businessBlock(o)}${o.preorder_note ? `<p style="margin:12px 0 0;font-size:14px"><b>${esc(t('Pre-order:'))}</b> ${th('{note}. We ship when it is ready.', { note: esc(o.preorder_note) })}</p>` : ''}`;
 }
 
 export function verifyEmail(s: Settings, href: string): Omit<Mail, 'to'> {
@@ -642,6 +644,21 @@ export const orderShippedEmail = inOrderLang(function orderShippedEmail(s: Setti
       `${tp.html}${tUrl ? `<p>${link(tUrl, t('Track with {carrier}', { carrier }))}</p>` : ''}${btn(href, t('View order status'))}`),
     text: `${tp.custom ? `${tp.text}\n\n` : ''}${part ? t('Part of order {order} shipped with {carrier}.', { order: o.id, carrier }) : t('Order {order} shipped with {carrier}.', { order: o.id, carrier })} ${t('Tracking: {number}', { number: o.tracking_number ?? '' })}${tUrl ? `\n${tUrl}` : ''}\n${t('Status: {link}', { link: href })}`,
   };
+});
+
+/** The shop brings the order itself and is on its way (staff: Orders → Out for delivery). */
+export const outForDeliveryEmail = inOrderLang(function outForDeliveryEmail(s: Settings, o: OrderView, href: string): Omit<Mail, 'to'> {
+  const when = timeText(o, dateLocale()), text = when ? t('Order {order} is on its way to you. Delivery time: {time}.', { order: o.id, time: when }) : t('Order {order} is on its way to you.', { order: o.id });
+  return {
+    subject: t('Order {order} is out for delivery', { order: o.id }),
+    html: shell(s, t('Your order is on its way'), `<p>${esc(text)}</p>${btn(href, t('View order'))}`),
+    text: `${text}\n\n${t('Order: {link}', { link: href })}`,
+  };
+});
+/** Staff moved the delivery to another time. */
+export const deliveryMovedEmail = inOrderLang(function deliveryMovedEmail(s: Settings, o: OrderView, href: string): Omit<Mail, 'to'> {
+  const text = t('We deliver order {order} at another time: {time}. If that does not suit you, reply to this email.', { order: o.id, time: timeText(o, dateLocale()) });
+  return { subject: t('New delivery time for order {order}', { order: o.id }), html: shell(s, t('New delivery time'), `<p>${esc(text)}</p>${btn(href, t('View order'))}`), text: `${text}\n\n${t('Order: {link}', { link: href })}` };
 });
 
 /** A shopper's message from the contact form, for the merchant. Staff emails stay English. */

@@ -12,6 +12,7 @@
  * all, shipping is quoted by hand as before.
  */
 import { COUNTRIES, countryCode, countryName } from './countries.ts';
+import { ruleOf, type DeliveryTime, type LocalRule } from './localDelivery.ts';
 import type { PhonePolicy } from './store.ts';
 
 type D1Database = import('@cloudflare/workers-types').D1Database;
@@ -34,13 +35,18 @@ export const parseZonePhone = (v: unknown): ZonePhone => (v === 'optional' || v 
  */
 /** A rate priced by a carrier (lib/parcels/rates.ts). `priceCents` is then the price used when the carrier gives none. */
 export type LiveRate = { carrier: string; service: string; markupBps: number; markupCents: number };
-export type Rate = { id: number; zoneId: number; name: string; priceCents: number; minSubtotalCents: number | null; maxSubtotalCents: number | null; minWeightG: number | null; maxWeightG: number | null; position: number; kind: RateKind; area: string; live?: LiveRate };
+/**
+ * `local`: a rate for the shop's own deliveries (core/localDelivery.ts). `localState` is written by lib/localDelivery.ts
+ * withLocalRates for one buyer: the open times ([] when none are asked), or why it can't be offered. Without it a local
+ * rate is never offered.
+ */
+export type Rate = { id: number; zoneId: number; name: string; priceCents: number; minSubtotalCents: number | null; maxSubtotalCents: number | null; minWeightG: number | null; maxWeightG: number | null; position: number; kind: RateKind; area: string; live?: LiveRate ; local?: LocalRule; localState?: DeliveryTime[] | 'ask' | 'far' | 'full' };
 export type Zone = { id: number; name: string; countries: string[]; position: number; phone: ZonePhone; rates: Rate[] };
 /** `live` (only ever present as true): the price comes from a carrier, so checkout must send back the price it showed. */
-export type QuoteRate = { id: number; name: string; priceCents: number; kind: RateKind; area: string; live?: true };
+export type QuoteRate = { id: number; name: string; priceCents: number; kind: RateKind; area: string; live?: true; /** The shop's own delivery: the times to pick from, [] when none are asked. */ local?: DeliveryTime[] };
 export type Quote =
   | { ok: true; code: string | null; zone: Zone | null; rates: QuoteRate[] }
-  | { ok: false; code: string | null; error: string };
+  | { ok: false; code: string | null; error: string; zone?: Zone | null };
 
 const PHONE_RANK: Record<PhonePolicy, number> = { off: 0, optional: 1, required: 2 };
 /**
@@ -52,8 +58,15 @@ export function zonePhonePolicy(store: PhonePolicy, zone: ZonePhone | null | und
   return PHONE_RANK[zone] < PHONE_RANK[store] ? zone : store;
 }
 
-/** The rate an order gets when the buyer picked none: the cheapest one that ships to an address, never a pickup or locker. */
-export const defaultRate = <T extends { kind: RateKind }>(rates: T[]): T | null => rates.find((r) => r.kind === 'ship') ?? null;
+/** The rate an order gets when the buyer picked none: the cheapest one that ships to an address, never a pickup, a locker or the shop's own delivery. */
+export const defaultRate = <T extends { kind: RateKind; local?: unknown }>(rates: T[]): T | null => rates.find((r) => r.kind === 'ship' && !r.local) ?? null;
+
+/** Worded again in the buyer's language by shop.js. */
+export const LOCAL_ASK = 'Enter your postal code to see if we deliver to you.';
+export const LOCAL_FAR = 'We don’t deliver to this postal code.';
+export const LOCAL_FULL = 'No delivery time is free right now. Try again later or email us.';
+/** The buyer's postal code decides what this zone offers. */
+export const asksPostalCode = (zone: Zone | null | undefined) => !!zone?.rates.some((r) => r.local);
 
 const parseList = (t: string) => { try { const v = JSON.parse(t); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; } };
 
@@ -62,11 +75,12 @@ export async function loadZones(db: D1Database): Promise<Zone[]> {
   const [zones, rates] = await Promise.all([
     db.prepare('SELECT id, name, countries, position, phone FROM shipping_zones ORDER BY position, id').all<any>(),
     db.prepare(`SELECT id, zone_id, name, price_cents, min_subtotal_cents, max_subtotal_cents, min_weight_g, max_weight_g, position, kind, pickup_area,
-      live_carrier, live_service, live_markup_bps, live_markup_cents FROM shipping_rates ORDER BY position, id`).all<any>(),
+      live_carrier, live_service, live_markup_bps, live_markup_cents, local_codes, local_windows, local_notice_h, local_days, local_closed FROM shipping_rates ORDER BY position, id`).all<any>(),
   ]);
   const byZone = new Map<number, Rate[]>();
   for (const r of rates.results ?? []) {
     const rate: Rate = { id: r.id, zoneId: r.zone_id, name: r.name, priceCents: r.price_cents, minSubtotalCents: r.min_subtotal_cents, maxSubtotalCents: r.max_subtotal_cents, minWeightG: r.min_weight_g ?? null, maxWeightG: r.max_weight_g ?? null, position: r.position, kind: parseRateKind(r.kind), area: r.kind === 'pickup' ? String(r.pickup_area ?? '') : '',
+      ...(r.local_codes ? { local: ruleOf(r) } : {}),
       ...(r.live_carrier ? { live: { carrier: r.live_carrier, service: r.live_service, markupBps: r.live_markup_bps, markupCents: r.live_markup_cents } } : {}) };
     byZone.set(rate.zoneId, [...(byZone.get(rate.zoneId) ?? []), rate]);
   }
@@ -88,7 +102,7 @@ const fits = (r: Rate, subtotal: number, weightG: number) =>
 
 /** Rates a zone offers for this order value and weight, cheapest first. */
 export const ratesFor = (zone: Zone, subtotalCents: number, weightG = 0): Rate[] =>
-  zone.rates.filter((r) => fits(r, subtotalCents, weightG)).sort((a, b) => a.priceCents - b.priceCents || a.position - b.position || a.id - b.id);
+  zone.rates.filter((r) => fits(r, subtotalCents, weightG) && (!r.local || Array.isArray(r.localState))).sort((a, b) => a.priceCents - b.priceCents || a.position - b.position || a.id - b.id);
 
 /**
  * Shipping options for a country (as typed or picked), an order value after
@@ -102,8 +116,14 @@ export function quoteShipping(zones: Zone[], country: string, subtotalCents: num
   const label = code ? countryName(code) : country.trim() || 'this country';
   if (!zone) return { ok: false, code, error: `We don’t ship to ${label} yet.` };
   const rates = ratesFor(zone, subtotalCents, weightG);
+  // Only the shop's own delivery could reach them: say what is missing.
+  const own = rates.length ? [] : zone.rates.filter((r) => r.local && fits(r, subtotalCents, weightG)).map((r) => r.localState);
+  if (own.includes('ask')) return { ok: false, code, zone, error: LOCAL_ASK };
+  if (own.includes('full')) return { ok: false, code, zone, error: LOCAL_FULL };
+  // With other rates in the zone, it is the order that fits none of them.
+  if (own.includes('far') && zone.rates.every((r) => r.local)) return { ok: false, code, zone, error: LOCAL_FAR };
   if (!rates.length) return { ok: false, code, error: `No shipping option fits this order for ${label}. Email us and we’ll quote it.` };
-  return { ok: true, code, zone, rates: rates.map((r) => ({ id: r.id, name: r.name, priceCents: freeShipping ? 0 : r.priceCents, kind: r.kind, area: r.area, ...(r.live ? { live: true as const } : {}) })) };
+  return { ok: true, code, zone, rates: rates.map((r) => ({ id: r.id, name: r.name, priceCents: freeShipping ? 0 : r.priceCents, kind: r.kind, area: r.area, ...(r.live ? { live: true as const } : {}), ...(Array.isArray(r.localState) ? { local: r.localState } : {}) })) };
 }
 
 /**
@@ -114,7 +134,7 @@ export function quoteShipping(zones: Zone[], country: string, subtotalCents: num
 export function freeShippingValue(zones: Zone[], country: string, goodsCents: number, weightG: number, rateId: number | null, addressOnly: boolean): number {
   const quote = quoteShipping(zones, country, goodsCents, false, weightG);
   if (!quote.ok) return 0;
-  const rates = addressOnly ? quote.rates.filter((r) => r.kind === 'ship') : quote.rates;
+  const rates = addressOnly ? quote.rates.filter((r) => r.kind === 'ship' && !r.local) : quote.rates;
   return (rates.find((r) => r.id === rateId) ?? defaultRate(rates))?.priceCents ?? 0;
 }
 

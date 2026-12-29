@@ -177,6 +177,8 @@ export interface SiteOrder {
   shipping_kind: 'ship' | 'pickup' | 'locker';
   /** The shipping rate it was placed with; NULL on older orders. A pickup order reads its pickup details from it once paid. */
   shipping_rate_id: number | null;
+  /** The shop's own delivery (core/localDelivery.ts): the time picked, '' when none was asked, null when it is not one. */
+  local_delivery?: string | null;
   created_at: string;
   updated_at: string;
   /** 'pos': sold at the counter (lib/pos.ts). NULL: the online store or staff (source tells which). */

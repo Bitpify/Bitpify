@@ -123,7 +123,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 | **Payments** | On-chain to your Bitpify Payments or BTCPay Server. Underpaid, overpaid, paid twice or late each have a one-click fix. Refunds from the order page (BTCPay), or from your own wallet (Bitpify Payments). |
 | **Orders** | Tags, saved views, bulk actions, draft orders, partial shipments, packing slips and invoices. [Change a paid order](docs/selling.md#changing-a-paid-order) before it ships. |
 | **Returns** | Returns with restock and refund, and [exchanges](docs/selling.md#exchanges) that invoice the difference for a dearer item. |
-| **Shipping and taxes** | Zones with flat, free-over and weight-based rates, pickup and parcel lockers. Over 140 carriers with tracking links, or add your own. Live tracking for DHL, FedEx, UPS, InPost, Nova Poshta and Ukrposhta. [Labels and live prices](docs/carriers.md) (beta) with FedEx, UPS, DHL Express, InPost and Nova Poshta, on your own account. VAT per country with reduced rates, EU reverse charge with VIES checks, and a VAT report. |
+| **Shipping and taxes** | Zones with flat, free-over and weight-based rates, pickup and parcel lockers. [Local delivery](docs/local-delivery.md) to the postal codes you choose, at a time the buyer picks. Over 140 carriers with tracking links, or add your own. Live tracking for DHL, FedEx, UPS, InPost, Nova Poshta and Ukrposhta. [Labels and live prices](docs/carriers.md) (beta) with FedEx, UPS, DHL Express, InPost and Nova Poshta, on your own account. VAT per country with reduced rates, EU reverse charge with VIES checks, and a VAT report. |
 | **Point of sale** | [A till](docs/point-of-sale.md) for a phone or tablet at a counter, paid in Bitcoin by QR code, with a cashier-only permission. |
 
 ### Reach buyers
@@ -444,6 +444,7 @@ Route only `/admin*`, `/account*` and `/api/cms/*` to the Worker. Your checkout 
 | `409 backorder_changed` + `slug`, `stock`, `backorder` | Part of the order would be [backordered](docs/selling.md#backorders) and `lines[].backorder` did not carry that date; show `backorder` to the buyer and send it again. Nothing was reserved |
 | `409 not_shippable` + `slug` | The item is in stock, but at no location that ships to this country |
 | `409 shipping_changed` + `shippingRate`, `shippingCents` | The rate's price comes from a carrier and `shippingCents` was missing or is no longer right; show the new price and send again |
+| `409 delivery_changed` + `times` | The [local delivery](docs/local-delivery.md#for-programs) time in `delivery` is not free any more; let the buyer pick one of `times` and send again |
 | `409 vat_changed` + `why` | The page showed the total without VAT, but VAT is due; show the new total and send again |
 | `429 too_many_open_orders` | This email already has the maximum number of unpaid orders |
 | `429 rate_limited` | This IP placed the maximum number of orders in the last hour |
@@ -508,7 +509,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0093_transfers)
+migrations/          D1 schema (0001_shop … 0094_local_delivery)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules

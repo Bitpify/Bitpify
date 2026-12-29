@@ -1764,6 +1764,60 @@ console.log('Transfers between locations');
   for (const table of ['stock_transfer_receipts', 'stock_transfer_lines', 'stock_transfers', 'stock_levels', 'stock_locations']) sql(`DELETE FROM ${table}`);
 }
 
+console.log('Local delivery');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const ZONES = '/admin/settings/shipping', JAR = 'near-jar', LOGLEN = fs.readFileSync(LOG, 'utf8').length, mailed = () => fs.readFileSync(LOG, 'utf8').slice(LOGLEN);
+  await admin.post('/admin/products/new', { ...newProduct, name: 'Near Jar', slug: JAR, price: '49.00', status: 'active' });
+  sql(`UPDATE stock SET qty = 20 WHERE slug = '${JAR}'`);
+  const rate = (over = {}) => ({ name: 'Tallinn', scope: 'list', countries: ['EE'], rate_id_0: '', rate_name_0: 'We bring it', rate_price_0: '5', rate_kind_0: 'local', rate_codes_0: '101*, 10900', rate_times_0: 'daily 9-12 max 1\ndaily 17:00-20:00', rate_notice_0: '0', rate_ahead_0: '3', rate_closed_0: '', ...over });
+  for (const [bad, why] of [[{ rate_codes_0: '' }, 'postal codes you deliver to'], [{ rate_codes_0: '10 to €' }, 'is not a postal code'], [{ rate_times_0: 'Mon 12-9' }, 'Mon 12-9'], [{ rate_ahead_0: '99' }, 'days ahead'], [{ rate_notice_0: 'x' }, 'whole number of hours'], [{ rate_closed_0: '24.12.' }, 'not a date']]) { r = await admin.post(`${ZONES}/new`, rate(bad)); ok(r.status === 200 && r.text.includes(why), `local delivery: refused, ${why}`, r.loc ?? r.text.match(/flash[^>]*>[^<]*/)?.[0]); }
+  r = await admin.post(`${ZONES}/new`, rate());
+  const z = one("SELECT id FROM shipping_zones WHERE name = 'Tallinn'").id, R = () => one(`SELECT * FROM shipping_rates WHERE zone_id = ${z}`);
+  ok(r.loc === ZONES && R().kind === 'ship' && R().local_codes.includes('101*') && JSON.parse(R().local_windows).length === 2 && R().local_notice_h === 0, 'local delivery: a rate with its area and times', JSON.stringify(R()));
+  r = await admin.get(`${ZONES}/${z}`);
+  ok(r.text.includes('Every day 09:00-12:00 max 1') && /<option value="local" selected/.test(r.text), 'local delivery: the form shows them again');
+  const L = [{ slug: JAR, qty: 1 }], ask = async (postalCode) => JSON.parse((await visitor.req('POST', '/api/cms/discounts/preview', { json: { lines: L, country: 'Estonia', ...(postalCode ? { postalCode } : {}) }, origin: W })).text).shipping;
+  const none = await ask(), far = await ask('80100'), near = await ask('10117');
+  ok(none.asksPostal === true && none.error?.includes('postal code') && !none.rates.length && far.error?.includes('deliver to this postal code'), 'local delivery: the checkout asks for the postal code first', JSON.stringify([none, far]));
+  const times = near.rates[0]?.local ?? [], at = times.find((t) => t.from === '09:00' && t !== times[0]);
+  ok(times.length >= 5 && near.rates[0].priceCents === 500 && !!at, 'local delivery: near enough, the free times are offered', JSON.stringify(near));
+  const rid = near.rates[0].id, buy = (over = {}, postalCode = '10117', email = 'near@example.com') => checkout(shopOrder({ lines: L, buyer: { name: 'Near Buyer', email, country: 'Estonia', address: '1 Example Street', city: 'Tallinn', postalCode, phone: '+372 5 000 000' }, shippingRate: rid, ...over }));
+  r = await buy(); ok(r.status === 400 && JSON.parse(r.text).field === 'delivery', 'local delivery: an order needs a time', r.text);
+  r = await buy({ delivery: at }, '80100'); ok(r.status === 400, 'local delivery: not outside the area', r.text);
+  r = await buy({ delivery: at });
+  const id = JSON.parse(r.text).orderId;
+  ok(r.status === 201 && order(id).local_delivery === `${at.on} 09:00-12:00` && order(id).shipping_cents === 500, 'local delivery: ordered for that time', r.text);
+  r = await buy({ delivery: at }, '10117', 'near2@example.com');
+  ok(r.status === 409 && JSON.parse(r.text).error === 'delivery_changed' && !JSON.parse(r.text).times.some((t) => t.on === at.on && t.from === '09:00') && one(`SELECT qty q FROM stock WHERE slug = '${JAR}'`).q === 19, 'local delivery: a time that is full is refused with the ones left', r.text.slice(0, 300));
+
+  ok((await visitor.get('/shop/checkout')).text.includes('delivery-box'), 'local delivery: the checkout has a place for the time');
+  r = await admin.get(`/admin/orders/${id}`);
+  ok(r.text.includes('09:00–12:00') && !r.text.includes('local-out'), 'local delivery: staff see the time; an unpaid order can’t leave');
+  await admin.post(`/admin/orders/${id}/local-out`, {}); ok(order(id).status !== 'shipped', 'local delivery: also not by hand');
+  await admin.post(`/admin/orders/${id}/mark-paid`, {});
+  await admin.post(`/admin/orders/${id}/delivery-time`, { on: at.on, from: '15:00', to: '14:00' });
+  ok(order(id).local_delivery === `${at.on} 09:00-12:00`, 'local delivery: a time ends after it begins');
+  await admin.post(`/admin/orders/${id}/delivery-time`, { on: at.on, from: '14:00', to: '15:00', notify: '1' });
+  ok(order(id).local_delivery === `${at.on} 14:00-15:00` && mailed().includes(`New delivery time for order ${id}`), 'local delivery: moved, and the buyer is told');
+  r = await admin.get('/admin/orders/deliveries');
+  ok(r.text.includes(id) && r.text.includes('14:00–15:00') && r.text.includes('Near Buyer') && (await admin.get('/admin/orders')).text.includes('/admin/orders/deliveries'), 'local delivery: the list by day');
+  r = await admin.get(`/admin/orders/deliveries/print?day=${at.on}`);
+  ok(r.text.includes('1 Example Street') && r.text.includes('Near Jar') && r.headers.get('cache-control') === 'no-store' && (await admin.get('/admin/orders/deliveries/print?day=x')).status === 404, 'local delivery: the route on paper');
+  cspCheck('deliveries on paper');
+  ok((await admin.get(`/admin/orders/print?doc=slip&ids=${id}`)).text.includes('14:00–15:00'), 'local delivery: the packing slip has the time');
+  await admin.post(`/admin/orders/${id}/local-out`, { notify: '1' });
+  ok(order(id).status === 'shipped' && mailed().includes(`Order ${id} is out for delivery`) && (await admin.get(`/admin/orders/${id}`)).text.includes('Out for delivery'), 'local delivery: out for delivery, and the buyer is told');
+  await admin.post(`/admin/orders/${id}/delivery-time`, { on: at.on, from: '16:00', to: '17:00' });
+  ok(order(id).local_delivery.endsWith('14:00-15:00'), 'local delivery: once it left, the time stays');
+  await admin.post(`/admin/orders/${id}/delivered`, {});
+  ok(!(await admin.get('/admin/orders/deliveries')).text.includes(id), 'local delivery: delivered, so off the list');
+  // Turned off again: the zone goes, the order keeps what it was.
+  await admin.post(`${ZONES}/${z}/delete`, {});
+  ok((await admin.get(`/admin/orders/${id}`)).text.includes('14:00–15:00'), 'local delivery: an order keeps its time when the rate is gone');
+  ok((await new Browser().get('/admin/orders/deliveries')).loc?.startsWith('/admin/login'), 'local delivery: for staff only');
+}
+
 console.log('A market with its own address');
 {
   sql('DELETE FROM cms_login_attempts');
@@ -3220,7 +3274,7 @@ ok(r.status === 404 && r.text.includes('Page not found') && r.text.includes('cla
 
 console.log('Pages render');
 for (const p of ['/admin', '/admin/theme', '/admin/theme/editor', '/admin/collections', '/admin/collections/new', '/admin/pages', '/admin/pages/new', '/admin/pages/about-us', '/admin/blog', '/admin/blog/new', '/admin/blog/blogs', '/admin/blog/posts/1', '/admin/settings/policies', '/blogs/news', '/admin/discounts', '/admin/redirects', '/admin/discounts/new?type=products', '/admin/discounts/new?type=bxgy', '/admin/discounts/new?type=shipping', '/admin/collections/staff-picks', '/admin/products', '/admin/products/new', '/admin/products/silver-bar-1oz', '/admin/orders', '/admin/orders?tab=to_ship', '/admin/orders/new', `/admin/orders/${A}`, `/admin/orders/${A}/address`, `/admin/orders/${C}`,
-  '/admin/stock', '/admin/purchases', '/admin/purchases/1', '/admin/purchases/suppliers', '/admin/purchases/suppliers/1', '/admin/transfers', '/admin/subscriptions', '/admin/customers', '/admin/customers/segments', '/admin/customers/segments/new', `/admin/customers/segments/${segKeep}`, '/admin/newsletter', '/admin/newsletter?tab=automations', '/admin/newsletter/campaigns/new', '/admin/newsletter/automations/welcome', '/admin/newsletter/automations/winback', '/admin/newsletter?tab=subscribers', `/admin/newsletter/campaigns/${camp.id}`,
+  '/admin/orders/deliveries', '/admin/stock', '/admin/purchases', '/admin/purchases/1', '/admin/purchases/suppliers', '/admin/purchases/suppliers/1', '/admin/transfers', '/admin/subscriptions', '/admin/customers', '/admin/customers/segments', '/admin/customers/segments/new', `/admin/customers/segments/${segKeep}`, '/admin/newsletter', '/admin/newsletter?tab=automations', '/admin/newsletter/campaigns/new', '/admin/newsletter/automations/welcome', '/admin/newsletter/automations/winback', '/admin/newsletter?tab=subscribers', `/admin/newsletter/campaigns/${camp.id}`,
   '/admin/settings', '/admin/settings/privacy', '/admin/settings/general', '/admin/settings/shipping', '/admin/settings/shipping/new', '/admin/settings/taxes', '/admin/analytics', '/admin/settings/checkout', '/admin/settings/notifications', '/admin/settings/staff',
   '/admin/search?q=Ivan', '/admin/orders/export.csv', '/admin/customers/export.csv']) {
   const x = await admin.get(p);
@@ -3254,7 +3308,7 @@ ok(one(`SELECT permissions p FROM cms_admins WHERE id = '${samId}'`).p === '', '
 const everyone = new Set(['/admin', '/admin/settings', '/admin/settings/staff', '/admin/search?q=Ivan']);
 const adminPages = ['/admin', '/admin/orders/drafts', '/admin/orders/abandoned', '/admin/theme/preferences', '/admin/theme', '/admin/theme/editor', '/admin/collections', '/admin/pages', '/admin/pages/new', '/admin/blog', '/admin/blog/posts/1', '/admin/settings/policies',
   '/admin/discounts', '/admin/redirects', '/admin/products', '/admin/products/import', '/admin/products/silver-bar-1oz', '/admin/orders', '/admin/orders/new', `/admin/orders/${A}`, `/admin/orders/${A}/edit`, `/admin/orders/print?doc=slip&ids=${A}`,
-  '/admin/stock', '/admin/purchases', '/admin/customers', '/admin/customers/segments', '/admin/customers/segments/new', `/admin/customers/segments/${segKeep}`, '/admin/newsletter', '/admin/newsletter?tab=automations', '/admin/newsletter/campaigns/new', '/admin/newsletter/automations/welcome', '/admin/newsletter/automations/winback', `/admin/newsletter/campaigns/${camp.id}`, '/admin/settings', '/admin/settings/privacy', '/admin/settings/taxes', '/admin/settings/general', '/admin/settings/shipping',
+  '/admin/orders/deliveries', '/admin/stock', '/admin/purchases', '/admin/customers', '/admin/customers/segments', '/admin/customers/segments/new', `/admin/customers/segments/${segKeep}`, '/admin/newsletter', '/admin/newsletter?tab=automations', '/admin/newsletter/campaigns/new', '/admin/newsletter/automations/welcome', '/admin/newsletter/automations/winback', `/admin/newsletter/campaigns/${camp.id}`, '/admin/settings', '/admin/settings/privacy', '/admin/settings/taxes', '/admin/settings/general', '/admin/settings/shipping',
   '/admin/analytics', '/admin/settings/checkout', '/admin/settings/notifications', '/admin/settings/staff', `/admin/settings/staff/${samId}`, '/admin/search?q=Ivan',
   '/admin/orders/export.csv', '/admin/customers/export.csv', '/admin/newsletter/export.csv', '/admin/no-such-page'];
 let leaks = [];

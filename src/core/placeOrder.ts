@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
+import { parseTime, sameTime, type DeliveryTime } from './localDelivery.ts';
+import { withLocalRates } from '../lib/localDelivery';
 import { formatMoney, chosenPrice, getProducts, resolveKey, splitKey, STOCK_KEY_RE, type Product } from "./catalog.ts";
 import { depositPcts } from "./deposits.ts";
 import { cleanPo, termsItems, type CompanyTerms } from "./terms.ts";
@@ -126,6 +128,8 @@ export type ParsedOrder = {
   discountCodes: string[];
   /** The shipping rate the buyer picked (core/shipping.ts), or null for the cheapest. */
   shippingRate: number | null;
+  /** The time picked for a local delivery (core/localDelivery.ts). */
+  delivery: DeliveryTime | null;
   /** The delivery price the page showed. Only ever compared with the shop's own, for a rate priced by a carrier. */
   shippingSeenCents: number | null;
   /** The signed-in buyer asked to pay from their store credit (lib/credit.ts). */
@@ -161,6 +165,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
       turnstileToken: "",
       discountCodes: [],
       shippingRate: null,
+      delivery: null,
       shippingSeenCents: null,
       tip: null,
       deposit: null,
@@ -260,6 +265,8 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
     if (!Number.isInteger(record.shippingRate) || (record.shippingRate as number) < 1) return invalid("shippingRate");
     shippingRate = record.shippingRate as number;
   }
+  const delivery = parseTime(record.delivery);
+  if (delivery === "bad") return invalid("delivery");
 
   const turnstileToken = typeof record.turnstileToken === "string" ? record.turnstileToken : "";
   if (turnstileToken && !isTurnstileToken(turnstileToken)) return invalid("turnstileToken");
@@ -283,6 +290,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
     turnstileToken,
     discountCodes,
     shippingRate,
+    delivery,
     shippingSeenCents: Number.isSafeInteger(record.shippingCents) ? (record.shippingCents as number) : null,
     tip,
     deposit: (record.deposit as number | null | undefined) ?? null,
@@ -598,7 +606,7 @@ async function takeOrder(input: PlaceOrderInput, parsed: ParsedOrder, db: import
   const [savedZones, taxSettings] = await Promise.all([loadZones(db), loadSettings(db)]);
   // Rates priced by a carrier get its price here, the same way the checkout preview does (lib/parcels/rates.ts).
   const zones = digitalOnly ? savedZones : await withLiveRates({
-    db, env: input.env as unknown as Env, zones: savedZones, settings: taxSettings.carrier_settings, country: parsed.buyerCountry, city: parsed.buyerCity ?? "", postalCode: parsed.buyerPostalCode ?? "",
+    db, env: input.env as unknown as Env, zones: await withLocalRates(db, savedZones, { country: parsed.buyerCountry, postalCode: parsed.buyerPostalCode ?? "" }), settings: taxSettings.carrier_settings, country: parsed.buyerCountry, city: parsed.buyerCity ?? "", postalCode: parsed.buyerPostalCode ?? "",
     products: products.values(), lines: parsed.lines, fetchImpl: input.fetchImpl,
   });
 
@@ -629,9 +637,14 @@ async function takeOrder(input: PlaceOrderInput, parsed: ParsedOrder, db: import
     const pickedRate = parsed.shippingRate === null ? (quote.rates.length ? defaultRate(quote.rates) ?? undefined : null) : quote.rates.find((r) => r.id === parsed.shippingRate);
     if (pickedRate === undefined) return json(400, { error: "invalid", field: "shippingRate", message: "That shipping option isn’t available for this order. Pick another." });
     rate = pickedRate;
-    if (rate && rate.kind !== "ship" && planLines.length) {
+    if (rate && (rate.kind !== "ship" || rate.local) && planLines.length) {
       return json(400, { error: "invalid", field: "shippingRate", message: "Pickup and parcel locker options can’t be used for a subscription yet. Pick a delivery to your address." });
     }
+    // The shop's own delivery at one of its times. One that is gone meanwhile: the page shows those that are left.
+    if (rate?.local?.length) {
+      if (!parsed.delivery) return json(400, { error: "invalid", field: "delivery", message: "Pick a delivery time." });
+      if (!rate.local.some((t) => sameTime(t, parsed.delivery!))) return json(409, { error: "delivery_changed", times: rate.local });
+    } else parsed.delivery = null;
     // Only what this rate needs is kept. A pickup collects no address; a locker takes its id instead of a street address.
     const kind = rate?.kind ?? "ship";
     if (kind !== "ship") { parsed.buyerAddress = null; parsed.buyerCity = null; parsed.buyerPostalCode = null; }
@@ -760,7 +773,7 @@ async function takeOrder(input: PlaceOrderInput, parsed: ParsedOrder, db: import
     lineBreaks: picked.lineBreaks,
     extraDiscounts: [...picked.breaks, ...(planCents > 0 ? [{ title: "Subscribe and save", amountCents: planCents }] : [])],
     emailIdx,
-    shipping: rate ? { name: rate.name, quoteCents: shippingCents, kind: rate.kind, rateId: rate.id } : null,
+    shipping: rate ? { name: rate.name, quoteCents: shippingCents, kind: rate.kind, rateId: rate.id, ...(rate.local ? { local: { time: parsed.delivery } } : {}) } : null,
     locker: parsed.buyerLocker,
     pickupCode: rate?.kind === "pickup" ? pickupCode() : null,
     vat,
@@ -812,6 +825,12 @@ async function takeOrder(input: PlaceOrderInput, parsed: ParsedOrder, db: import
     // The buyer agreed to an amount they saw: they look again, then send again.
     if (error instanceof StockError && error.code === "deposit") {
       return json(409, { error: "deposit_changed" });
+    }
+    // The last place of that time went to someone else.
+    if (error instanceof StockError && error.code === "delivery_time") {
+      const now = await withLocalRates(db, savedZones, { country: parsed.buyerCountry, postalCode: parsed.buyerPostalCode ?? "" });
+      const state = now.flatMap((z) => z.rates).find((r) => r.id === rate?.id)?.localState;
+      return json(409, { error: "delivery_changed", times: Array.isArray(state) ? state : [] });
     }
     if (error instanceof StockError && error.code === "duty") {
       return json(409, { error: "duty_changed" });

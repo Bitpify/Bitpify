@@ -9,6 +9,8 @@ import type { AppEnv } from '../../types';
 import { flash } from '../../lib/auth';
 import { CURRENCY } from '../../core/catalog';
 import { COUNTRIES, countryName } from '../../core/countries';
+import { LOCAL_LIMITS, parseCodes, parseWindows, windowText, type LocalRule } from '../../core/localDelivery';
+import { isShipDate } from '../../core/backorders';
 import { describeCountries, parseRateKind, type LiveRate, parseZonePhone, REST_OF_WORLD, zonePhonePolicy, zonePickupFields, type RateKind, type Zone, type ZonePhone } from '../../core/shipping';
 import { PHONE_POLICY, type PhonePolicy } from '../../core/store';
 import { shippingZones } from '../../lib/shipping';
@@ -27,7 +29,9 @@ import { render, who, logActivity } from './common';
 const r = new Hono<AppEnv>();
 const MAX_RATES = 10;
 
-const KIND_LABEL: Record<RateKind, string> = { ship: 'Ship to an address', pickup: 'Pickup', locker: 'Locker or parcel shop' };
+/** How the form names a delivery. A local delivery is stored as 'ship' with a rule (core/localDelivery.ts). */
+type FormKind = RateKind | 'local';
+const KIND_LABEL: Record<FormKind, string> = { local: 'Local delivery', ship: 'Ship to an address', pickup: 'Pickup', locker: 'Locker or parcel shop' };
 const PHONE_LABEL: Record<PhonePolicy, string> = { required: 'required', optional: 'optional', off: 'not asked' };
 const zonePhoneText = (z: Pick<Zone, 'phone'>) => `Phone ${PHONE_LABEL[zonePhonePolicy(PHONE_POLICY, z.phone)]}`;
 
@@ -53,7 +57,7 @@ r.get('/', async (c) => {
           {z.rates.length ? (
             <table class="tbl mt-8">
               <thead><tr><th>Rate</th><th>Delivery</th><th>Condition</th><th class="num">Price</th></tr></thead>
-              <tbody>{z.rates.map((x) => <tr><td>{x.name}</td><td class="muted">{KIND_LABEL[x.kind]}{x.kind === 'pickup' && x.area ? ` · ${x.area}` : ''}</td><td class="muted">{rateRule(x.minSubtotalCents, x.maxSubtotalCents)}</td><td class="num">{x.live ? <span title={`${money(x.priceCents)} when the carrier gives no price`}>From {liveName(x.live)}</span> : x.priceCents ? money(x.priceCents) : 'Free'}</td></tr>)}</tbody>
+              <tbody>{z.rates.map((x) => <tr><td>{x.name}</td><td class="muted">{KIND_LABEL[x.local ? 'local' : x.kind]}{x.kind === 'pickup' && x.area ? ` · ${x.area}` : ''}{x.local ? <div class="subtle fs-12">{x.local.codes.slice(0, 4).join(', ')}{x.local.codes.length > 4 ? ` and ${x.local.codes.length - 4} more` : ''}{x.local.windows.length ? <><br />{x.local.windows.map(windowText).join('; ')}</> : null}</div> : null}</td><td class="muted">{rateRule(x.minSubtotalCents, x.maxSubtotalCents)}</td><td class="num">{x.live ? <span title={`${money(x.priceCents)} when the carrier gives no price`}>From {liveName(x.live)}</span> : x.priceCents ? money(x.priceCents) : 'Free'}</td></tr>)}</tbody>
             </table>
           ) : <p class="muted">No rates: buyers in this zone can't check out.</p>}
         </div>
@@ -68,16 +72,17 @@ r.get('/', async (c) => {
   ));
 });
 
-type RateRow = { id: string; name: string; price: string; min: string; max: string; wmin: string; wmax: string; del: boolean; kind: RateKind; area: string; address: string; instructions: string; live: string; mpct: string; mfix: string };
+type RateRow = { id: string; name: string; price: string; min: string; max: string; wmin: string; wmax: string; del: boolean; kind: FormKind; area: string; address: string; instructions: string; live: string; mpct: string; mfix: string; codes: string; times: string; notice: string; ahead: string; closed: string };
 type ZoneForm = { name: string; rest: boolean; countries: string[]; phone: ZonePhone; rates: RateRow[] };
-const EMPTY_ROW: RateRow = { id: '', name: '', price: '', min: '', max: '', wmin: '', wmax: '', del: false, kind: 'ship', area: '', address: '', instructions: '', live: '', mpct: '', mfix: '' };
+const EMPTY_ROW: RateRow = { id: '', name: '', price: '', min: '', max: '', wmin: '', wmax: '', del: false, kind: 'ship', area: '', address: '', instructions: '', live: '', mpct: '', mfix: '', codes: '', times: '', notice: '24', ahead: '14', closed: '' };
 
 const liveName = (l: Pick<LiveRate, 'carrier'>) => carrierApi(l.carrier)?.name ?? l.carrier;
 
 const toForm = (z: Zone, pickup: Map<number, { address: string; instructions: string }>): ZoneForm => ({
   name: z.name, rest: z.countries.includes(REST_OF_WORLD), countries: z.countries.filter((x) => x !== REST_OF_WORLD), phone: z.phone,
   rates: z.rates.map((x) => ({ id: String(x.id), name: x.name, price: centsToInput(x.priceCents), min: centsToInput(x.minSubtotalCents), max: centsToInput(x.maxSubtotalCents), wmin: x.minWeightG === null || x.minWeightG === undefined ? '' : String(x.minWeightG), wmax: x.maxWeightG === null || x.maxWeightG === undefined ? '' : String(x.maxWeightG), del: false,
-    kind: x.kind, area: x.area, address: pickup.get(x.id)?.address ?? '', instructions: pickup.get(x.id)?.instructions ?? '',
+    kind: x.local ? 'local' as const : x.kind, codes: x.local?.codes.join('\n') ?? '', times: x.local?.windows.map(windowText).join('\n') ?? '', notice: String(x.local?.noticeHours ?? 24), ahead: String(x.local?.daysAhead ?? 14), closed: x.local?.closed.join('\n') ?? '',
+    area: x.area, address: pickup.get(x.id)?.address ?? '', instructions: pickup.get(x.id)?.instructions ?? '',
     live: x.live ? `${x.live.carrier}:${x.live.service}` : '', mpct: x.live?.markupBps ? String(x.live.markupBps / 100) : '', mfix: x.live?.markupCents ? centsToInput(x.live.markupCents) : '' })),
 });
 
@@ -85,18 +90,20 @@ async function readForm(c: Context<AppEnv>): Promise<ZoneForm> {
   const b = await c.req.parseBody({ all: true });
   const one = (k: string, n = 100) => str(Array.isArray(b[k]) ? (b[k] as unknown[])[0] : b[k], n);
   const list = (k: string) => (Array.isArray(b[k]) ? b[k] as unknown[] : b[k] === undefined ? [] : [b[k]]).map(String);
+  const lines = (k: string, n: number) => String((Array.isArray(b[k]) ? (b[k] as unknown[])[0] : b[k]) ?? '').replace(/\r\n?/g, '\n').trim().slice(0, n);
   const rates: RateRow[] = [];
   for (let i = 0; i < MAX_RATES + 3; i++) {
     if (b[`rate_name_${i}`] === undefined) continue;
     // Read a little past the limits, so an over-long value is refused with a message instead of being cut short silently.
     rates.push({ id: one(`rate_id_${i}`, 12), name: one(`rate_name_${i}`, 100), price: one(`rate_price_${i}`, 20), min: one(`rate_min_${i}`, 20), max: one(`rate_max_${i}`, 20), wmin: one(`rate_wmin_${i}`, 12), wmax: one(`rate_wmax_${i}`, 12), del: !!b[`rate_del_${i}`],
-      kind: parseRateKind(one(`rate_kind_${i}`, 10)), area: one(`rate_area_${i}`, 100), address: one(`rate_address_${i}`, 320), instructions: one(`rate_instructions_${i}`, 520),
+      kind: one(`rate_kind_${i}`, 10) === 'local' ? 'local' : parseRateKind(one(`rate_kind_${i}`, 10)), codes: lines(`rate_codes_${i}`, 9000), times: lines(`rate_times_${i}`, 4000), notice: one(`rate_notice_${i}`, 5), ahead: one(`rate_ahead_${i}`, 5), closed: lines(`rate_closed_${i}`, 2000),
+      area: one(`rate_area_${i}`, 100), address: one(`rate_address_${i}`, 320), instructions: one(`rate_instructions_${i}`, 520),
       live: one(`rate_live_${i}`, 40), mpct: one(`rate_mpct_${i}`, 10), mfix: one(`rate_mfix_${i}`, 20) });
   }
   return { name: one('name', 100), rest: one('scope', 10) === 'rest', countries: list('countries').slice(0, 300), phone: parseZonePhone(one('phone', 10)), rates };
 }
 
-type Clean = { name: string; countries: string[]; phone: ZonePhone; rates: { id: number | null; name: string; price: number; min: number | null; max: number | null; wmin: number | null; wmax: number | null; kind: RateKind; area: string; address: string; instructions: string; live: LiveRate | null }[]; remove: number[] };
+type Clean = { name: string; countries: string[]; phone: ZonePhone; rates: { id: number | null; name: string; price: number; min: number | null; max: number | null; wmin: number | null; wmax: number | null; kind: RateKind; area: string; address: string; instructions: string; live: LiveRate | null; local: LocalRule | null }[]; remove: number[] };
 
 const oneLine = (v: string) => v.replace(/\s+/g, ' ').trim();
 
@@ -143,6 +150,20 @@ function validate(f: ZoneForm, others: Zone[]): { ok: true; v: Clean } | { ok: f
       if (instructions.length > 500) return { ok: false, error: `“${rname}”: pickup instructions are up to 500 characters.` };
       if (address.toLowerCase() === area.toLowerCase()) return { ok: false, error: `“${rname}”: the area is shown before payment, so it should not be the whole address.` };
     }
+    // The shop's own deliveries: where, and when.
+    let local: LocalRule | null = null;
+    if (row.kind === 'local') {
+      const codes = parseCodes(row.codes), times = parseWindows(row.times), notice = Number(row.notice || 24), ahead = Number(row.ahead || 14), closed = row.closed.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean);
+      if (!codes.ok) return { ok: false, error: `“${rname}”: ${codes.error}` };
+      if (!codes.codes.length) return { ok: false, error: `“${rname}”: enter the postal codes you deliver to, one per line. 101* stands for all that begin with 101.` };
+      if (!times.ok) return { ok: false, error: `“${rname}”: ${times.error}` };
+      if (!Number.isInteger(notice) || notice < 0 || notice > LOCAL_LIMITS.noticeHours) return { ok: false, error: `“${rname}”: the notice is a whole number of hours, up to ${LOCAL_LIMITS.noticeHours}.` };
+      if (!Number.isInteger(ahead) || ahead < 1 || ahead > LOCAL_LIMITS.daysAhead) return { ok: false, error: `“${rname}”: buyers can order from 1 to ${LOCAL_LIMITS.daysAhead} days ahead.` };
+      const wrong = closed.find((x) => !isShipDate(x));
+      if (wrong) return { ok: false, error: `“${rname}”: “${wrong.slice(0, 20)}” is not a date like 2027-12-24.` };
+      if (row.live) return { ok: false, error: `“${rname}”: a carrier’s price is for its own deliveries, not yours. Pick a fixed price.` };
+      local = { codes: codes.codes, windows: times.windows, noticeHours: notice, daysAhead: ahead, closed: [...new Set(closed)].sort().slice(0, 100) };
+    }
     let live: LiveRate | null = null;
     if (row.live) {
       const [cid, sid] = row.live.split(':');
@@ -157,7 +178,7 @@ function validate(f: ZoneForm, others: Zone[]): { ok: true; v: Clean } | { ok: f
       if (fix === null) return { ok: false, error: `“${rname}”: the extra amount is a price like 5.00.` };
       live = { carrier: api.id, service: service.id, markupBps: Math.round(Number(pct || 0) * 100), markupCents: fix };
     }
-    rates.push({ id, name: rname, price, min, max, wmin, wmax, kind: row.kind, area, address, instructions, live });
+    rates.push({ id, name: rname, price, min, max, wmin, wmax, kind: row.kind === 'local' ? 'ship' : row.kind, area, address, instructions, live, local });
   }
   if (!rates.length) return { ok: false, error: 'Add at least one rate.' };
   if (rates.length > MAX_RATES) return { ok: false, error: `Up to ${MAX_RATES} rates per zone.` };
@@ -234,11 +255,18 @@ const ZonePage = (c: Context<AppEnv>, opts: { f: ZoneForm; others: Zone[]; id?: 
               {x.id ? <label class="check" title="Delete this rate"><input type="checkbox" name={`rate_del_${i}`} value="1" checked={x.del} /> Delete</label> : <span />}
               <div class="rate-more" data-rate-more>
                 <select name={`rate_kind_${i}`} aria-label={`Rate ${i + 1} delivery`}>
-                  {(['ship', 'pickup', 'locker'] as const).map((k) => <option value={k} selected={x.kind === k}>{KIND_LABEL[k]}</option>)}
+                  {(['ship', 'local', 'pickup', 'locker'] as const).map((k) => <option value={k} selected={x.kind === k}>{KIND_LABEL[k]}</option>)}
                 </select>
                 <input type="text" name={`rate_area_${i}`} value={x.area} maxlength={80} placeholder="Pickup area, shown before payment" aria-label={`Rate ${i + 1} pickup area, shown before payment`} data-pickup-only hidden={x.kind !== 'pickup'} />
                 <input type="text" name={`rate_address_${i}`} value={x.address} maxlength={300} placeholder="Pickup address, shown only once paid" aria-label={`Rate ${i + 1} pickup address, shown only once the order is paid`} data-pickup-only hidden={x.kind !== 'pickup'} />
                 <input type="text" name={`rate_instructions_${i}`} value={x.instructions} maxlength={500} placeholder="Instructions, shown only once paid (optional)" aria-label={`Rate ${i + 1} pickup instructions, shown only once the order is paid`} data-pickup-only hidden={x.kind !== 'pickup'} />
+                <div class="local-fields" data-local-only hidden={x.kind !== 'local'}>
+                  <div class="field"><label for={`r-codes-${i}`}>Postal codes you deliver to</label><textarea id={`r-codes-${i}`} name={`rate_codes_${i}`} rows={4} maxlength={9000} placeholder={'10115\n101*\n10115 to 10119'}>{x.codes}</textarea></div>
+                  <div class="field"><label for={`r-times-${i}`}>Delivery times (optional)</label><textarea id={`r-times-${i}`} name={`rate_times_${i}`} rows={4} maxlength={4000} placeholder={'Mon-Fri 17:00-20:00\nSat 10:00-14:00 max 5'}>{x.times}</textarea></div>
+                  <div class="field"><label for={`r-notice-${i}`}>Hours of notice</label><input id={`r-notice-${i}`} type="number" name={`rate_notice_${i}`} value={x.notice} min="0" max={String(LOCAL_LIMITS.noticeHours)} /></div>
+                  <div class="field"><label for={`r-ahead-${i}`}>Days ahead</label><input id={`r-ahead-${i}`} type="number" name={`rate_ahead_${i}`} value={x.ahead} min="1" max={String(LOCAL_LIMITS.daysAhead)} /></div>
+                  <div class="field"><label for={`r-closed-${i}`}>Days without delivery (optional)</label><textarea id={`r-closed-${i}`} name={`rate_closed_${i}`} rows={2} maxlength={2000} placeholder="2027-12-24">{x.closed}</textarea></div>
+                </div>
                 {showLive ? <>
                   <select name={`rate_live_${i}`} aria-label={`Rate ${i + 1} price source`}>
                     <option value="">Fixed price</option>
@@ -255,6 +283,7 @@ const ZonePage = (c: Context<AppEnv>, opts: { f: ZoneForm; others: Zone[]; id?: 
         {showLive ? <p class="hint"><b>Price from a carrier</b>: checkout asks the carrier for the price of the buyer's parcel, then adds your extra percentage and amount. The rate's own price is charged whenever the carrier doesn't answer within a few seconds, and for subscription renewals and orders you make here, so set it to what a delivery usually costs.</p> : null}
         {offered.some((x) => !x.country) ? <p class="hint">{offered.filter((x) => !x.country).map((x) => `${x.name}${x.testMode?.(parcels) ? ' (in test mode: its prices are not used)' : ''}`).join(', ')}: the price is used only when the carrier answers in {CURRENCY}, and the buyer's city and postal code are needed for it. Give a zone only services the carrier offers there.</p> : null}
         {ready.length > offered.length ? <p class="hint">{ready.filter((x) => !offered.includes(x)).map((x) => `${x.name} gives prices in ${x.currency}`).join('; ')}, and this shop sells in {CURRENCY}. Without an exchange rate to go by, only labels are available.</p> : null}
+        <p class="hint"><b>Local delivery</b> is for orders you bring yourself. Only buyers at these postal codes see it: one code per line, <code>101*</code> for all that begin with 101, or <code>10115 to 10119</code>. With delivery times, the buyer picks one. <code>max 5</code> closes a time after 5 orders that day. Times are in your shop’s time zone.</p>
         <p class="hint">Delivery: <b>Ship to an address</b> asks for a street address. <b>Pickup</b> asks for none: before payment the buyer sees only the area; the pickup address, your instructions and a pickup code for the order appear on their order page and in the payment email once it is paid. <b>Locker or parcel shop</b> asks for the locker or parcel shop id instead of a street address. Pickup and locker rates are offered only when the buyer picks them, and not for subscriptions.</p>
       </div>
       <div class="save-bar">
@@ -276,15 +305,17 @@ async function saveZone(c: Context<AppEnv>, id: number | null, v: Clean): Promis
     zoneId = (await db.prepare('INSERT INTO shipping_zones (name, countries, position, created_at) VALUES (?1, ?2, ?3, ?4) RETURNING id')
       .bind(v.name, JSON.stringify(v.countries), v.countries.includes(REST_OF_WORLD) ? 1000 : pos, t).first<{ id: number }>())!.id;
   }
-  const live = (x: Clean['rates'][number]) => [x.live?.carrier ?? '', x.live?.service ?? '', x.live?.markupBps ?? 0, x.live?.markupCents ?? 0];
+  const live = (x: Clean['rates'][number]) => [x.live?.carrier ?? '', x.live?.service ?? '', x.live?.markupBps ?? 0, x.live?.markupCents ?? 0,
+    x.local?.codes.join('\n') ?? '', JSON.stringify(x.local?.windows ?? []), x.local?.noticeHours ?? 24, x.local?.daysAhead ?? 14, x.local?.closed.join('\n') ?? ''];
   const stmts = [
     db.prepare('UPDATE shipping_zones SET name = ?1, countries = ?2, phone = ?3 WHERE id = ?4').bind(v.name, JSON.stringify(v.countries), v.phone, zoneId),
     ...v.remove.map((rid) => db.prepare('DELETE FROM shipping_rates WHERE id = ?1 AND zone_id = ?2').bind(rid, zoneId)),
     ...v.rates.map((x, i) => (x.id
       ? db.prepare(`UPDATE shipping_rates SET name = ?1, price_cents = ?2, min_subtotal_cents = ?3, max_subtotal_cents = ?4, min_weight_g = ?5, max_weight_g = ?6, position = ?7,
-          kind = ?10, pickup_area = ?11, pickup_address = ?12, pickup_instructions = ?13, live_carrier = ?14, live_service = ?15, live_markup_bps = ?16, live_markup_cents = ?17 WHERE id = ?8 AND zone_id = ?9`).bind(x.name, x.price, x.min, x.max, x.wmin, x.wmax, i, x.id, zoneId, x.kind, x.area, x.address, x.instructions, ...live(x))
-      : db.prepare(`INSERT INTO shipping_rates (zone_id, name, price_cents, min_subtotal_cents, max_subtotal_cents, min_weight_g, max_weight_g, position, kind, pickup_area, pickup_address, pickup_instructions, live_carrier, live_service, live_markup_bps, live_markup_cents)
-          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)`).bind(zoneId, x.name, x.price, x.min, x.max, x.wmin, x.wmax, i, x.kind, x.area, x.address, x.instructions, ...live(x)))),
+          kind = ?10, pickup_area = ?11, pickup_address = ?12, pickup_instructions = ?13, live_carrier = ?14, live_service = ?15, live_markup_bps = ?16, live_markup_cents = ?17,
+          local_codes = ?18, local_windows = ?19, local_notice_h = ?20, local_days = ?21, local_closed = ?22 WHERE id = ?8 AND zone_id = ?9`).bind(x.name, x.price, x.min, x.max, x.wmin, x.wmax, i, x.id, zoneId, x.kind, x.area, x.address, x.instructions, ...live(x))
+      : db.prepare(`INSERT INTO shipping_rates (zone_id, name, price_cents, min_subtotal_cents, max_subtotal_cents, min_weight_g, max_weight_g, position, kind, pickup_area, pickup_address, pickup_instructions, live_carrier, live_service, live_markup_bps, live_markup_cents, local_codes, local_windows, local_notice_h, local_days, local_closed)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)`).bind(zoneId, x.name, x.price, x.min, x.max, x.wmin, x.wmax, i, x.kind, x.area, x.address, x.instructions, ...live(x)))),
   ];
   await db.batch(stmts);
   return zoneId;

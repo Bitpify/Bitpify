@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { isLocal, timeText } from '../core/localDelivery';
 import { awaitsBalance, balanceCents, onTerms } from '../core/deposits';
 import { addonLines, lineTotal } from '../lib/addons';
 import type { FC } from 'hono/jsx';
@@ -138,7 +139,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
           <div class={`st ${invoiced ? 'done' : ''}`}>{accountable ? t('Accepted') : t('Invoiced')}</div>
           {o.deposit_cents != null ? <div class={`st ${split || paid ? 'done' : ''}`}>{t('Deposit paid')}</div> : null}
           {accountable ? null : <div class={`st ${paid ? 'done' : ''}`}>{t('Paid')}</div>}
-          {digitalOnly || atCounter ? null : <div class={`st ${shipped ? 'done' : ''}`}>{isPickup ? t('Ready for pickup') : t('Shipped')}</div>}
+          {digitalOnly || atCounter ? null : <div class={`st ${shipped ? 'done' : ''}`}>{isPickup ? t('Ready for pickup') : isLocal(o) ? t('Out for delivery') : t('Shipped')}</div>}
           <div class={`st ${delivered ? 'done' : ''}`}>{atCounter ? t('Handed over') : digitalOnly ? t('Downloads ready') : isPickup ? t('Picked up') : t('Delivered')}</div>
           {accountable ? <div class={`st ${paid ? 'done' : ''}`}>{t('Paid')}</div> : null}
         </div>
@@ -290,6 +291,7 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
         </div>
         <div class="card">
           <h2 style="margin-bottom:8px">{digitalOnly || isPickup || isLocker || atCounter ? t('Delivery') : t('Shipping to')}</h2>
+          {isLocal(o) ? <p class="m-0" data-delivery>{timeText(o, dateLocale()) ? <b>{timeText(o, dateLocale())}</b> : t('We deliver it ourselves')}</p> : null}
           {atCounter ? (
             <p class="m-0">{t('Bought in person: nothing ships.')}</p>
           ) : digitalOnly ? (

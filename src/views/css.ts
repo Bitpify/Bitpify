@@ -487,7 +487,9 @@ dialog.picker-dialog{width:min(520px,calc(100vw - 32px))}
 .rate-grid{display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr 1fr auto;gap:8px;align-items:center}
 .rate-grid .lbl{margin:0}
 .rate-grid .rate-more{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr 2fr 2fr;gap:8px;margin:-2px 0 10px;padding-bottom:10px;border-bottom:1px dashed var(--border)}
+.rate-more .local-fields{grid-column:1/-1;display:grid;grid-template-columns:2fr 2fr 1fr 1fr;gap:4px 12px}.rate-more .local-fields[hidden]{display:none}.rate-more .local-fields .field{margin-bottom:6px}
 @media (max-width:700px){.rate-grid .rate-more{grid-template-columns:1fr}}
+@media (max-width:900px){.rate-more .local-fields{grid-template-columns:1fr 1fr}}
 @media (max-width:700px){.rate-grid{grid-template-columns:1fr 1fr}}
 .kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-bottom:12px}
 @media (max-width:1300px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}@media (max-width:600px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}

@@ -27,11 +27,12 @@ import { chosenPrice, getProducts, splitKey, STOCK_KEY_RE } from '../core/catalo
 import { parseTipChoice, priceTip, tipSettings } from '../core/pwyw';
 import { capDiscounts } from '../core/discounts';
 import { readOrderSummary } from '../core/orderSummary';
-import { defaultRate, quoteShipping, zonePhonePolicy, type QuoteRate, freeShippingValue } from '../core/shipping';
+import { asksPostalCode, defaultRate, quoteShipping, zonePhonePolicy, type QuoteRate, freeShippingValue } from '../core/shipping';
 import { allDigital } from '../core/digital';
 import { quoteTax } from '../lib/taxQuote';
 import { cleanHit, recordHit } from '../core/analytics';
 import { shippingZones } from '../lib/shipping';
+import { withLocalRates } from '../lib/localDelivery';
 import { withLiveRates } from '../lib/parcels/rates';
 import { storeSearch } from './shop';
 import { addressesOf } from '../lib/companies';
@@ -241,9 +242,10 @@ async function previewCart(c: Context<AppEnv>, body: any, market: MarketView | n
   // Shipping options, when the checkout knows the country.
   const country = typeof body?.country === 'string' ? body.country.slice(0, 80) : '';
   const want = Number.isInteger(body?.shippingRate) ? body.shippingRate : null;
+  const postalCode = typeof body?.postalCode === 'string' ? body.postalCode.slice(0, 20) : '';
   const zones = country.trim() && !digitalOnly ? await withLiveRates({
-    db: c.env.DB, env: c.env, zones: await shippingZones(c.env.DB, c.var.settings), settings: c.var.settings.carrier_settings, country,
-    city: typeof body?.city === 'string' ? body.city.slice(0, 80) : '', postalCode: typeof body?.postalCode === 'string' ? body.postalCode.slice(0, 20) : '', products, lines,
+    db: c.env.DB, env: c.env, zones: await withLocalRates(c.env.DB, await shippingZones(c.env.DB, c.var.settings), { country, postalCode }), settings: c.var.settings.carrier_settings, country,
+    city: typeof body?.city === 'string' ? body.city.slice(0, 80) : '', postalCode, products, lines,
     mayAsk: async () => (await claimIpSlot(c.env.DB, await ipKey(c, 'carrier'), CARRIER_ASKS_PER_10_MIN, Date.now(), 10 * 60_000)) !== null,
   }) : null;
   const picked = await pickDiscounts(c.env.DB, products, lines, codes, null, (goodsCents) =>
@@ -271,17 +273,18 @@ async function previewCart(c: Context<AppEnv>, body: any, market: MarketView | n
   // Each rate says how it delivers (kind) and, for a pickup, its public area. Never the pickup address:
   // quoteShipping cannot return it (core/shipping.ts), so no checkout response can carry it.
   // `phone` is the phone rule in this country's zone (the store-wide setting, made less strict by the zone).
-  let shipping: { rates: QuoteRate[]; selected: number | null; error: string | null; phone: PhonePolicy } | null = null;
+  let shipping: { rates: QuoteRate[]; selected: number | null; error: string | null; phone: PhonePolicy; /** What is offered depends on the postal code, so the page sends it. */ asksPostal?: true } | null = null;
   if (country.trim() && !digitalOnly) {
     let q = quoteShipping(zones!, country, r.subtotalCents - r.discountCents, r.freeShipping, weightG);
     // A subscription ships to the address each renewal: pickup and locker rates are not offered with one (core/placeOrder.ts refuses them too).
     if (q.ok && lines.some((l: { plan?: number }) => l.plan != null)) {
-      const rates = q.rates.filter((x) => x.kind === 'ship');
+      const rates = q.rates.filter((x) => x.kind === 'ship' && !x.local);
       q = rates.length || !q.rates.length ? { ...q, rates } : { ok: false, code: q.code, error: 'Subscriptions are delivered to an address, and no delivery option fits this order. Email us and we’ll quote it.' };
     }
     shipping = q.ok
       ? { rates: q.rates, selected: q.rates.find((x) => x.id === want)?.id ?? defaultRate(q.rates)?.id ?? q.rates[0]?.id ?? null, error: null, phone: zonePhonePolicy(PHONE_POLICY, q.zone?.phone) }
-      : { rates: [], selected: null, error: q.error, phone: PHONE_POLICY };
+      : { rates: [], selected: null, error: q.error, phone: zonePhonePolicy(PHONE_POLICY, q.zone?.phone) };
+    if (asksPostalCode(q.zone)) shipping.asksPostal = true;
   }
   // VAT of the buyer's country, under the shop's mode. Inclusive prices
   // contain it (grand total unchanged); exclusive prices have it added on top. A confirmed business in another EU

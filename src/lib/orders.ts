@@ -57,7 +57,7 @@ const META_COLS = `m.source, m.shipping_cents, m.invoice_total_cents, m.btcpay_i
   COALESCE(m.tracking_status, '') AS tracking_status, COALESCE(m.tracking_code, '') AS tracking_code, m.tracking_checked_at,
   m.shipped_at, m.delivered_at, m.pii_erased_at, m.shipping_erased_at, (SELECT e.value_cents FROM order_edits e WHERE e.order_id = o.id AND e.status = 'applied' ORDER BY e.rowid DESC LIMIT 1) AS edited_value_cents, m.customer_id, COALESCE(m.preorder_note, '') AS preorder_note, (SELECT COALESCE(SUM(b.backorder_qty), 0) FROM order_lines b WHERE b.order_id = o.id) AS backorder_units, COALESCE(m.delivery, '') AS delivery, COALESCE(m.payment_txids, '') AS payment_txids`;
 
-export const ORDER_SELECT = `SELECT o.id, o.status, o.company_id, o.currency, o.total_cents, o.market_id, o.buyer_currency, o.buyer_rate, o.buyer_shown, o.duty_cents, o.duty_terms, o.subtotal_cents, o.discount_cents, o.discount_title, o.discount_lines, o.free_shipping, o.shipping_rate, o.shipping_quote_cents, o.vat_rate_bps, o.vat_cents, o.vat_mode, o.vat_country, o.vat_std_bps, o.vat_reverse, o.vat_relief_cents, o.vat_bands, o.vat_check, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.shipping_rate_id, COALESCE(o.tip_cents, 0) AS tip_cents, o.tip_max_pct, o.tender_cents, o.deposit_cents, o.balance_open, o.terms_days, o.owed_less_cents, o.po_number, ob.deposit_paid_at, ob.requested_at AS balance_requested_at, ob.due_at AS balance_due_at, ob.paid_at AS balance_paid_at, ob.invoice_id AS balance_invoice_id, o.buyer_name, o.buyer_email, o.buyer_country,
+export const ORDER_SELECT = `SELECT o.id, o.status, o.company_id, o.currency, o.total_cents, o.market_id, o.buyer_currency, o.buyer_rate, o.buyer_shown, o.duty_cents, o.duty_terms, o.subtotal_cents, o.discount_cents, o.discount_title, o.discount_lines, o.free_shipping, o.shipping_rate, o.shipping_quote_cents, o.vat_rate_bps, o.vat_cents, o.vat_mode, o.vat_country, o.vat_std_bps, o.vat_reverse, o.vat_relief_cents, o.vat_bands, o.vat_check, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.shipping_rate_id, o.local_delivery, COALESCE(o.tip_cents, 0) AS tip_cents, o.tip_max_pct, o.tender_cents, o.deposit_cents, o.balance_open, o.terms_days, o.owed_less_cents, o.po_number, ob.deposit_paid_at, ob.requested_at AS balance_requested_at, ob.due_at AS balance_due_at, ob.paid_at AS balance_paid_at, ob.invoice_id AS balance_invoice_id, o.buyer_name, o.buyer_email, o.buyer_country,
   o.buyer_address, o.buyer_city, o.buyer_postal_code, o.buyer_phone, o.buyer_note, o.buyer_pii, o.buyer_email_idx, o.ack_optional, o.invoice_sent_at, o.lang, o.channel,
   o.created_at, o.updated_at, CAST(strftime('%s', o.created_at) AS INTEGER) * 1000 AS created_ms, (SELECT COUNT(*) FROM order_shipments sh WHERE sh.order_id = o.id) AS parcels, (SELECT group_concat(tag, ',') FROM (SELECT tag FROM order_tags WHERE order_id = o.id ORDER BY tag)) AS tag_list, ${META_COLS}
   FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id LEFT JOIN order_balances ob ON ob.order_id = o.id`;
@@ -161,7 +161,7 @@ export function paymentBadge(o: Pick<OrderView, 'status' | 'flag'> & Partial<Pic
  * Pickup orders reuse the fulfilment states: paid = to prepare, shipped without a delivery = ready for pickup,
  * delivered = picked up. No new status, so retention, reports and webhooks treat them like any other order.
  */
-export function fulfillmentBadge(o: Pick<OrderView, 'status' | 'delivered_at'> & { balance_open?: number; terms_days?: number | null; parcels?: number; shipping_kind?: string | null; channel?: string | null }): Badge | null {
+export function fulfillmentBadge(o: Pick<OrderView, 'status' | 'delivered_at'> & { balance_open?: number; terms_days?: number | null; parcels?: number; shipping_kind?: string | null; channel?: string | null; local_delivery?: string | null }): Badge | null {
   if (o.channel === 'pos' && o.status === 'shipped') return ['Handed over', 'b-ok'];
   if (awaitsBalance(o as OrderView)) return ['Balance due', 'b-warn'];
   if (o.shipping_kind === 'pickup') {
@@ -169,6 +169,7 @@ export function fulfillmentBadge(o: Pick<OrderView, 'status' | 'delivered_at'> &
     if (o.status === 'shipped') return o.delivered_at ? ['Picked up', 'b-ok'] : ['Ready for pickup', 'b-info'];
     return null;
   }
+  if (o.local_delivery != null && o.status === 'shipped') return o.delivered_at ? ['Delivered', 'b-ok'] : ['Out for delivery', 'b-info'];
   if (o.status === 'paid') return o.parcels ? ['Partly shipped', 'b-info'] : ['Unfulfilled', 'b-warn'];
   if (o.status === 'shipped') return o.delivered_at ? ['Delivered', 'b-ok'] : ['Shipped', 'b-info'];
   return null;

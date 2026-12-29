@@ -38,6 +38,7 @@ Each zone holds up to 10 rates. For each rate you set:
 - **Ship to an address** asks the buyer for a street address.
 - **Pickup** asks for no address. Before payment the buyer sees only the area. After payment they see the pickup address, your instructions and a pickup code on their order page and in the payment email.
 - **Locker or parcel shop** asks the buyer for a locker or parcel shop id instead of a street address.
+- **Local delivery** is for orders you bring yourself, to the postal codes you choose. See [Local delivery](/orders/local-delivery/).
 
 A pickup needs an area of up to 80 characters, an address of up to 300 characters, and optional instructions of up to 500 characters. The area cannot be the same as the address.
 
