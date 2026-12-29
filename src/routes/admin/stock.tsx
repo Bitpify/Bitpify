@@ -11,6 +11,7 @@ import { canBackorder, fillStatement, isShipDate, readBackorderDates, today, wai
 import { purchaseKeys } from '../../core/catalog';
 import { loadLocations, readLevels } from '../../core/locations';
 import { incoming } from '../../lib/purchases';
+import { moving } from '../../lib/transfers';
 import { levelEdits, MAX_LEVEL, moveStock, setLevel } from '../../lib/locations';
 import { money, str } from '../../lib/util';
 import { PageHeader, ProductBadge } from '../../views/ui';
@@ -48,6 +49,8 @@ r.get('/', async (c) => {
   ]);
   // Ordered from suppliers and not here yet (lib/purchases.ts).
   const coming = await incoming(db);
+  // Between two of the shop's own locations (lib/transfers.ts): at neither of them.
+  const onTheWay = await moving(db);
   const n = (rows: { slug: string; n: number }[], slug: string) => rows.reduce((sum, x) => (x.slug === slug ? sum + x.n : sum), 0);
   const s = c.var.settings;
   const items = products.flatMap((p) => (p.variants.length ? p.variants.map((v) => ({ p, key: v.key, title: v.title as string | null, price: v.priceCents, sku: v.sku, image: v.image ?? p.image })) : [{ p, key: p.slug, title: null as string | null, price: p.priceCents, sku: '', image: p.image }]));
@@ -59,12 +62,12 @@ r.get('/', async (c) => {
   const placesOf = (key: string) => locations.filter((l) => l.active || levels[key]?.[l.id]);
   return render(c, 'Inventory', 'stock', (<>
     <form class="page" method="post" action="/admin/stock">
-      <PageHeader title="Inventory" sub="Available is what buyers can order. Committed is held by unpaid order requests and invoices; it returns to Available if they expire." />
+      <PageHeader title="Inventory" sub="Available is what buyers can order. Committed is held by unpaid order requests and invoices; it returns to Available if they expire.">{locations.length > 1 ? <a class="btn" href="/admin/transfers">Transfers</a> : null}</PageHeader>
       <p class="muted">To keep selling an item once its stock is used up, give it a date under “Backorder: ships by”. Buyers see the date before they order. Available never goes below 0: the units still owed are counted under Waiting, and new stock goes to them first (paid orders, then oldest). Clear the date to stop; orders already placed keep theirs.</p>
       {coming.size ? <p class="muted">Incoming is on its way from suppliers: see <a href="/admin/purchases?tab=open">Purchase orders</a>.</p> : null}
       <div class="card card-flush">
         <table class="tbl">
-          <thead><tr><th></th><th>Product</th><th class="num">Price</th><th class="num">Committed</th><th class="num">Sold</th><th class="num">Waiting</th>{coming.size ? <th class="num">Incoming</th> : null}<th style="width:130px">Available</th><th style="width:170px">Backorder: ships by</th></tr></thead>
+          <thead><tr><th></th><th>Product</th><th class="num">Price</th><th class="num">Committed</th><th class="num">Sold</th><th class="num">Waiting</th>{coming.size ? <th class="num">Incoming</th> : null}{onTheWay.size ? <th class="num">In transfer</th> : null}<th style="width:130px">Available</th><th style="width:170px">Backorder: ships by</th></tr></thead>
           <tbody>
             {items.slice((pg - 1) * PER_PAGE, pg * PER_PAGE).map(({ p, key, title, price, sku, image }) => {
               const qty = stock[key];
@@ -82,6 +85,7 @@ r.get('/', async (c) => {
                   <td class="num">{n(sold.results, key)}</td>
                   <td class="num">{n(waiting.results, key)}</td>
                   {coming.size ? <td class="num">{coming.get(key) ?? 0}</td> : null}
+                  {onTheWay.size ? <td class="num">{onTheWay.get(key) ?? 0}</td> : null}
                   <td>
                     {p.bundle
                       ? <><b>{qty ?? 0}</b><div class="subtle fs-12">Bundle: from its items</div></>
@@ -131,7 +135,7 @@ r.get('/', async (c) => {
       <form class="page" method="post" action="/admin/stock/move" data-nosavebar style="padding-top:0">
         <div class="card">
           <h2 class="mb-4">Move units between locations</h2>
-          <p class="muted mt-0">All of the units move, or none if the first location doesn’t hold that many.</p>
+          <p class="muted mt-0">At once: all of the units move, or none if the first location doesn’t hold that many. For units that travel, <a href="/admin/transfers/new">create a transfer</a>.</p>
           <div class="field"><label for="mv-key">Item</label>
             <select id="mv-key" name="key" required>
               {products.filter((p) => !p.bundle).flatMap((p) => purchaseKeys(p).map((key) => <option value={key}>{p.name}{p.variants.length ? ` — ${p.variants.find((v) => v.key === key)?.title ?? ''}` : ''}</option>))}

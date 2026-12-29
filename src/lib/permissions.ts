@@ -112,7 +112,7 @@ export function required(path: string): null | Permission[] | 'owner' {
   if (under('/customers') || under('/companies')) return ['customers'];
   // Purchase orders say what everything costs.
   if (under('/purchases')) return ['products', 'cost'];
-  if (under('/products') || under('/stock') || under('/collections')) return ['products'];
+  if (under('/products') || under('/stock') || under('/transfers') || under('/collections')) return ['products'];
   if (under('/discounts') || under('/catalogs')) return ['discounts'];
   if (under('/pages') || under('/blog') || under('/content') || under('/redirects') || under('/settings/policies')) return ['content'];
   if (under('/theme')) return ['theme'];
