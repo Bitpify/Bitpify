@@ -117,7 +117,7 @@ export type Row = { slug: string; quantity: number; title: string; priceCents: n
 type Rate = { id: number; name: string; priceCents: number; kind: 'ship' | 'pickup' | 'locker'; area?: string; local?: unknown };
 /** What lib/cartPreview.ts answers, as far as it is used here. */
 export type Priced = {
-  subtotalCents: number; grandTotalCents: number; shippingCents: number | null; digitalOnly: boolean; freeShipping: boolean; shippingTitle: string | null; minOrderCents?: number;
+  subtotalCents: number; grandTotalCents: number; shippingCents: number | null; digitalOnly: boolean; /** Why the shop's own rules stop it, and what checkout asks that has to be answered (core/checkoutParts.ts). */ stops?: string[]; asks?: string[]; freeShipping: boolean; shippingTitle: string | null; minOrderCents?: number;
   discounts: { title: string | null; subscription: boolean; code?: string; amountCents: number }[]; codes: string[]; codeErrors: { code: string; message: string }[];
   shipping: { rates: Rate[]; selected: number | null; error: string | null; phone: 'off' | 'optional' | 'required'; asksPostal?: true } | null;
   tax: { rate: string; vatCents: number; added: boolean } | null; duty?: { mode: string; cents: number };
@@ -199,6 +199,8 @@ export function answer(v: View): Record<string, any> {
   const messages: Message[] = canceled ? [] : [
     ...wrong, ...v.said, ...(v.speaks.discount ? q.codeErrors.map((e) => note('warning', codeProblem(e.message), `${e.code}: ${e.message}`, '$.discounts.codes')) : []),
     ...(q.minOrderCents && v.least ? [error('minimum_order', `The smallest order of this shop is ${v.least}.`)] : []),
+    ...(q.stops ?? []).map((m) => error('order_stopped', m)),
+    ...(v.kind === 'checkout' && q.asks?.length ? [note('info', 'checkout_questions', `The shop’s checkout also asks the buyer: ${q.asks.join('; ')}.`)] : []),
     ...(q.freeShipping && q.shippingTitle ? [note('info', 'free_shipping', q.shippingTitle)] : []),
     ...(v.kind === 'checkout' ? missing(v.person, q, v.wants, v.speaks) : []),
     // A shop without shipping zones works the price out by hand.

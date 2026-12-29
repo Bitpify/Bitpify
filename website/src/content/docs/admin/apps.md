@@ -20,6 +20,10 @@ An app gets all it asks for, or nothing. Every owner is told when an app is adde
 
 Select **Open** next to the app. Some apps also add a button to each order or product, under **Apps**. It opens the app in a new tab.
 
+## When an app adds to your checkout
+
+An app with that right can suggest a text, a question, a tick box or a rule for your checkout. Nothing shows until you say yes: go to **Settings → Checkout questions and rules**, read it, and choose **Use it at checkout** or **No**. See [Checkout questions and rules](/admin/checkout-questions/).
+
 ## Pause or remove an app
 
 Open the app under **Settings → Apps**.

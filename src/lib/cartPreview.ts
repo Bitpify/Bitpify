@@ -5,6 +5,8 @@
  * What a cart comes to: discounts, shipping, VAT, duties, tips, balances and deposits, worked out as checkout does
  * (core/placeOrder.ts). The shop's own cart and checkout ask it (routes/api.ts), and so does the Storefront API.
  */
+import { leftOf, NOTHING_LEFT, outcomeOf, partKey, plainLabel, wayOf, withWay } from '../core/checkoutParts';
+import { asksPostal, factsOf, liveParts, partWords } from './checkoutParts';
 import { planTender } from '../core/ledger';
 import { creditBalance, creditOn } from './credit';
 import { redeemableGiftCard } from './giftcards';
@@ -134,6 +136,23 @@ export async function previewCart(c: Context<AppEnv>, body: any, market: MarketV
       : { rates: [], selected: null, error: q.error, phone: zonePhonePolicy(PHONE_POLICY, q.zone?.phone) };
     if (asksPostalCode(q.zone)) shipping.asksPostal = true;
   }
+  // What the shop adds to its checkout (core/checkoutParts.ts): delivery options it hides, why this order can't be sent, and the blocks it sees.
+  const extra = await liveParts(c.env.DB), added = { blocks: [] as string[], stops: [] as string[], asks: [] as string[] };
+  if (extra.length) {
+    const facts = await factsOf(c.env.DB, extra, {
+      country, postal: digitalOnly ? null : postalCode, goodsCents: r.subtotalCents - r.discountCents, company: !!c.var.company, account: !!c.var.customer?.email_verified_at, lines, products,
+    });
+    if (shipping?.rates.length) {
+      const rates = leftOf(extra, facts, shipping.rates);
+      shipping = rates.length ? { ...shipping, rates, selected: rates.find((x) => x.id === shipping!.selected)?.id ?? defaultRate(rates)?.id ?? rates[0]!.id } : { ...shipping, rates, selected: null, error: NOTHING_LEFT };
+    }
+    if (shipping && asksPostal(extra)) shipping.asksPostal = true;
+    const rate = shipping?.rates.find((x) => x.id === shipping!.selected), way = digitalOnly ? 'digital' : rate ? wayOf(rate) : shipping && !shipping.error ? 'ship' : null;
+    const seen = outcomeOf(extra, withWay(facts, way)), say = await partWords(c.env.DB, extra, { lang: body?.lang, settings: c.var.settings });
+    added.blocks = seen.blocks.map(partKey);
+    added.stops = seen.stops.map(say);
+    added.asks = seen.blocks.filter((p) => p.content.required).map((p) => plainLabel(say(p.content.label ?? '')));
+  }
   // VAT of the buyer's country, under the shop's mode. Inclusive prices
   // contain it (grand total unchanged); exclusive prices have it added on top. A confirmed business in another EU
   // country pays neither (lib/taxQuote.ts).
@@ -176,7 +195,7 @@ export async function previewCart(c: Context<AppEnv>, body: any, market: MarketV
   const co = c.var.company?.company;
   const terms = co && co.termsDays !== null ? termsOffer(co, await owedBy(c.env.DB, co.id), grandTotalCents, !lineErrors.length && termsItems(products, lines)) : null;
   return c.json({
-    shipping, shippingCents, digitalOnly, ...(terms ? { terms } : {}),
+    shipping, shippingCents, digitalOnly, ...added, ...(terms ? { terms } : {}),
     ...(buysGiftCard && (body?.useCredit === true || (typeof body?.giftCard === 'string' && body.giftCard.trim())) ? { balanceError: true } : {}),
     grandTotalCents, ...(reads ? { shown: pairsOf(reads) } : {}),
     ...(giftCents + creditCents > 0 ? { giftCents, creditCents, dueCents: (deposit !== null && body?.payDeposit === true ? deposit : grandTotalCents) - giftCents - creditCents } : {}),

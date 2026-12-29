@@ -7,7 +7,7 @@ Bitpify encrypts buyer details before storing them and erases them on a schedule
 
 ## What is encrypted
 
-Names, email addresses, street addresses, city, postal code, phone numbers and order notes are sealed in the database. So are locker IDs and pickup codes.
+Names, email addresses, street addresses, city, postal code, phone numbers, order notes and answers to your own checkout questions are sealed in the database. So are locker IDs and pickup codes.
 
 Country, amounts, products, dates, statuses and tracking numbers stay readable.
 

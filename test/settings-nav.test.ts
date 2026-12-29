@@ -11,11 +11,11 @@ const titles = (a: any) => visibleSettings(a).map((s) => s[1]);
 
 test("owner sees every section in order; staff only what they can open", () => {
   const all = titles(owner);
-  assert.deepEqual(all.slice(0, 5), ["Store details", "Users and permissions", "Payments", "Checkout", "Order limits"]);
+  assert.deepEqual(all.slice(0, 6), ["Store details", "Users and permissions", "Payments", "Checkout", "Checkout questions and rules", "Order limits"]);
   assert.equal(all.at(-1), "Activity log");
   const s = titles(staff("settings"));
   assert.ok(s.includes("Store details") && s.includes("Users and permissions") && s.includes("Order limits"));
-  assert.ok(!s.includes("Webhooks") && !s.includes("Shipping and delivery") && !s.includes("Activity log"));
+  assert.ok(!s.includes("Webhooks") && !s.includes("Checkout questions and rules") && !s.includes("Shipping and delivery") && !s.includes("Activity log"));
   assert.deepEqual(titles(staff("orders")), ["Users and permissions"]);
 });
 

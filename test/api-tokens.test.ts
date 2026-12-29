@@ -188,6 +188,7 @@ test("every endpoint asks for its own scope", async () => {
     ["GET", "/orders", "orders:read"], ["GET", "/orders/BP-20260101-00000000", "orders:read"], ["GET", "/orders/BP-20260101-00000000/buyer", "buyers:read"],
     ...["parcels", "ready-for-pickup", "out-for-delivery", "delivered", "tags", "notes", "cancel"].map((x): [string, string, string, unknown] => ["POST", `/orders/BP-20260101-00000000/${x}`, "orders:write", {}]),
   ];
+  routes.push(["GET", "/checkout", "checkout:read"], ["PUT", "/checkout", "checkout:write", { parts: [] }]);
   // A route added later must be listed here with its scope.
   const registered = new Set(adminApi.routes.filter((r) => r.method !== "ALL" && r.path !== "/").map((r) => `${r.method} ${r.path}`));
   assert.equal(registered.size, routes.length, [...registered].join());

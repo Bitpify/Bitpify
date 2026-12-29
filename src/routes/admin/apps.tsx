@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { programParts } from '../../lib/checkoutParts';
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../../types';
 import { APP_LIMITS, manifestChanges, SCOPE_WORDS, STRONG, type AppManifest, type AppPlace } from '../../core/apps';
@@ -155,6 +156,7 @@ r.get('/:id', async (c) => {
   const a = await load(c);
   if (!a) return c.notFound();
   const app = a.manifest, url = `${HOME}/${a.id}`, [label, cls] = STATE[a.status];
+  const parts = await programParts(c.env.DB, a.id), waits = parts.filter((p) => p.pending).length;
   const [log, sent] = await Promise.all([
     recentLog(c.env.DB, { app: a.id, limit: 50 }),
     c.env.DB.prepare('SELECT event, status, last_code, last_error, created_at FROM webhook_deliveries WHERE endpoint_id = ?1 ORDER BY created_at DESC LIMIT 20').bind(a.id).all<{ event: string; status: string; last_code: number | null; last_error: string; created_at: number }>(),
@@ -167,6 +169,7 @@ r.get('/:id', async (c) => {
       {!a.ownerThere ? <Banner tone="err" title="It has stopped.">{OWNER_GONE}</Banner> : a.lastError ? <Banner tone={a.status === 'failed' ? 'err' : 'warn'} title={a.status === 'failed' ? 'Not connected.' : 'Its access could not be renewed.'}>{a.lastError}{a.status !== 'failed' && a.tokenEnds ? ` It goes on until ${fmtDate(a.tokenEnds, false)}, and the shop tries again every day.` : ''}</Banner> : null}
       <div class="card"><About app={app} url={a.manifestUrl} />
         <p class="hint mb-0">Let in {fmtDate(a.createdAt, false)}. {a.lastUsedAt ? `Last used ${relTime(a.lastUsedAt)}.` : 'Not used yet.'}</p></div>
+      {parts.length ? <div class="card spread"><span>{parts.length === 1 ? 'It has 1 addition' : `It has ${parts.length} additions`} to your checkout.{waits ? <b> {waits === parts.length ? (waits === 1 ? 'It waits' : 'They wait') : `${waits} of them ${waits === 1 ? 'waits' : 'wait'}`} for your yes.</b> : null}</span><a class="btn" href="/admin/settings/checkout-blocks">{waits ? 'Read and decide' : 'See them'}</a></div> : null}
       <div class="card stack"><h2>What it gets</h2><Rights app={app} /></div>
       <div class="card">
         <h2 class="mb-8">Manage</h2>

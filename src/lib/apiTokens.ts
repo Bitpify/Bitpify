@@ -11,8 +11,8 @@ import { newId, randomToken, sha256Hex } from './crypto.ts';
 export const API_BASE = '/api/admin/v1';
 
 /** Area, label, and whether it can be written. Nothing else exists: a token cannot reach what has no scope here. */
-export const API_AREAS = [['products', 'Products', true], ['inventory', 'Inventory', true], ['orders', 'Orders', true], ['buyers', 'Buyer details', false]] as const;
-export type ApiScope = 'products:read' | 'products:write' | 'inventory:read' | 'inventory:write' | 'orders:read' | 'orders:write' | 'buyers:read';
+export const API_AREAS = [['products', 'Products', true], ['inventory', 'Inventory', true], ['orders', 'Orders', true], ['checkout', 'Checkout questions and rules', true], ['buyers', 'Buyer details', false]] as const;
+export type ApiScope = 'products:read' | 'products:write' | 'inventory:read' | 'inventory:write' | 'orders:read' | 'orders:write' | 'checkout:read' | 'checkout:write' | 'buyers:read';
 export const API_SCOPES: readonly ApiScope[] = API_AREAS.flatMap(([a, , write]) => (write ? [`${a}:read`, `${a}:write`] : [`${a}:read`]) as ApiScope[]);
 
 /** Anything unknown is dropped. */

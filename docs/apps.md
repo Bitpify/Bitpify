@@ -92,6 +92,15 @@ A shop that removed or paused you answers your requests with `401`, `404` or `40
 
 They come to `webhook_url` like any [webhook](https://docs.bitpify.com/developers/webhooks/), signed with your `secret`. The header `Bitpify-Endpoint` is the `installation`. They never hold a buyer's name or email.
 
+### Adding to checkout
+
+With `checkout:write` you can put a text, a question or a tick box on the checkout page, stop an order, or hide a delivery option. You describe it, the shop shows it and checks it; you are not asked while a buyer waits. What buyers read waits for the owner's yes each time it changes, and so does a rule with when it applies, so tell them to look under *Settings → Checkout questions and rules*. See [checkout-blocks.md](checkout-blocks.md#from-an-app-or-your-own-program).
+
+```js
+await fetch(`${api}/checkout`, { method: 'PUT', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+  body: JSON.stringify({ parts: [{ id: 'insure', kind: 'tick', label: 'Insure my parcel', place: 'delivery', when: { min_cents: 10000 } }] }) });
+```
+
 ### When someone opens you
 
 *Open* and your links lead to your address with `shop`, `installation`, `t` and `sig`, and on a link also `place` and `ref` (the order's id or the product's slug). `sig` is the hex HMAC-SHA256, with your `secret`, of these six lines joined with `\n`:

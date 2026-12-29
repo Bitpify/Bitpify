@@ -1159,4 +1159,9 @@ export const fr: Record<string, string> = {
   "Turn on JavaScript in your browser to open this cart.": "Activez JavaScript dans votre navigateur pour ouvrir ce panier.",
   "Some items could not be added. Check your cart before you order.": "Certains articles n’ont pas pu être ajoutés. Vérifiez votre panier avant de commander.",
   "An AI assistant filled this in. Check the items, your email and the address before you send the order.": "Un assistant IA a rempli ces champs. Vérifiez les articles, votre e-mail et l’adresse avant d’envoyer la commande.",
+  "No delivery option is offered for this order. Email us and we’ll look for one.": "Aucune option de livraison n’est proposée pour cette commande. Écrivez-nous et nous en chercherons une.",
+  "Tick this box to go on.": "Cochez cette case pour continuer.",
+  "This order can’t be sent. The reason is above.": "Cette commande ne peut pas être envoyée. La raison est indiquée ci-dessus.",
+  "The shop changed this page while you were on it. Reload it, then send your order again.": "La boutique a modifié cette page pendant que vous y étiez. Rechargez-la, puis envoyez votre commande à nouveau.",
+  "Choose": "Choisir",
 };

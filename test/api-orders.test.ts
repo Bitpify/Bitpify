@@ -169,12 +169,24 @@ test("a change is logged first or not made", async () => {
   assert.equal((await one("SELECT what FROM cms_activity ORDER BY id DESC LIMIT 1")).what, l.change);
 });
 
+test("answers at checkout: your own token reads all, an app only those to its own questions", async () => {
+  const id = createOrderId(), t = await token("buyers:read"), answers = [{ label: "Gift message", value: "For Sam" }, { label: "Insure it", value: "Yes", tick: true as const, app: "app1", ext: "insure" }, { label: "Call me", value: "No", tick: true as const, app: "app2", ext: "insure" }];
+  await reserveOrder(db, { id, lines: [{ slug: BAR, quantity: 1 }], buyerName: "Ann Example", buyerEmail: "ann@example.com", buyerCountry: "Portugal", answers, seal: orderSealKeys() });
+  const read = async () => (await call("GET", `/orders/${id}/buyer`, t)).body.buyer.answers;
+  assert.deepEqual((await read()).map((a: any) => [a.question, a.answer, a.mine]), [["Gift message", "For Sam", false], ["Insure it", true, false], ["Call me", false, false]]);
+  await db.prepare("INSERT INTO apps (id, handle, manifest_url, manifest, secret, status, created_by, created_at, updated_at, renew_at) VALUES ('app1', 'ins', 'https://app.example.com/a.json', '{}', 'x', 'on', 'own', 1, 1, 1)").run();
+  await db.prepare("UPDATE api_tokens SET app_id = 'app1'").run();
+  assert.deepEqual(await read(), [{ id: "insure", mine: true, question: "Insure it", answer: true }]);
+  await db.prepare("DELETE FROM api_tokens").run();
+  await db.prepare("DELETE FROM apps").run();
+});
+
 test("the buyer of an order: its own scope, one at a time, in the access log, with a daily limit", async () => {
   const id = await order(), t = await token("buyers:read");
   assert.equal((await call("GET", `/orders/${id}/buyer`, await token("orders:write"))).status, 403);
   assert.equal((await call("GET", `/orders/${id}`, t)).status, 403, "and it opens nothing else");
   const r = await call("GET", `/orders/${id}/buyer`, t);
-  assert.deepEqual(r.body.buyer, { name: "Ann Example", email: "ann@example.com", phone: "+351 000 000 000", company: null, vat_id: null, note: "Ring twice", address: { street: "1 Example Street", city: "Lisbon", postal_code: "1000-001", country: "Portugal" }, locker: null });
+  assert.deepEqual(r.body.buyer, { name: "Ann Example", email: "ann@example.com", phone: "+351 000 000 000", company: null, vat_id: null, note: "Ring twice", answers: [], address: { street: "1 Example Street", city: "Lisbon", postal_code: "1000-001", country: "Portugal" }, locker: null });
   const log = await one("SELECT admin, action, subject FROM cms_pii_access");
   assert.deepEqual([log.action, log.subject], ["Read a buyer through the API", id]);
   assert.match(log.admin, /^API token “t0/);

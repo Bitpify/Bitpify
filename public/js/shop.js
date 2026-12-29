@@ -1026,6 +1026,7 @@ function safeUrl(u) {
     return m === 'Discount codes can’t be used with your company’s prices.' ? tr('Discount codes can’t be used with your company’s prices.')
       : m === 'Subscriptions aren’t offered with your company’s prices. Buy it once.' ? tr('Subscriptions aren’t offered with your company’s prices. Buy it once.')
       : m === 'Enter your postal code to see if we deliver to you.' ? tr('Enter your postal code to see if we deliver to you.') : m === 'We don’t deliver to this postal code.' ? tr('We don’t deliver to this postal code.')
+      : m === 'No delivery option is offered for this order. Email us and we’ll look for one.' ? tr('No delivery option is offered for this order. Email us and we’ll look for one.')
       : m === 'No delivery time is free right now. Try again later or email us.' ? tr('No delivery time is free right now. Try again later or email us.') : m;
   }
   function minOrderText(cents) { return tr('The smallest order is {amount}.', { amount: fiatText(cents) }); }
@@ -1095,6 +1096,7 @@ function safeUrl(u) {
     var seq = ++previewSeq;
     var body = { lines: lines, codes: codes.length ? codes : undefined };
     body.market = seenMarket();
+    body.lang = document.documentElement.lang || undefined;
     if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; if (extra.city) body.city = extra.city; if (extra.postalCode) body.postalCode = extra.postalCode; if (extra.tip) body.tip = extra.tip; if (extra.useCredit) body.useCredit = true; if (extra.giftCard) body.giftCard = extra.giftCard; if (extra.business) body.business = extra.business; if (extra.payDeposit) body.payDeposit = true; }
     return fetch('/api/cms/discounts/preview', {
       method: 'POST',
@@ -1165,6 +1167,8 @@ function safeUrl(u) {
         if (dRow) { if (on) showDiscounts(dRow, r, 'spread summary-discount', 'muted'); else dRow.hidden = true; }
         if (on && totalEl) totalEl.textContent = fiat(r.totalCents);
         if (r.minOrderCents && message && message.hidden) show(message, minOrderText(r.minOrderCents));
+        // A rule of the shop's own that already stops this cart (src/core/checkoutParts.ts).
+        if (message && (r.stops || []).length && (message.hidden || message.dataset.stop)) { show(message, r.stops.join(' ')); message.dataset.stop = '1'; } else if (message && message.dataset.stop) { delete message.dataset.stop; show(message, ''); }
         showFreeShipping(r);
       });
     };
@@ -1528,6 +1532,18 @@ function safeUrl(u) {
     }
     var idFor = { delivery: 'f-delivery', 'buyer.note': 'f-note', poNumber: 'f-po', 'business.vatId': 'f-vat', 'acks.payInvoicedAmount': 'f-ack-pay', 'acks.readPayPage': 'f-ack-read', turnstileToken: 'turnstile' };
     fields.forEach(function (f) { idFor[f[0]] = f[1]; });
+    // What the shop adds itself: texts, questions and tick boxes, each shown when the server says this order sees it.
+    var parts = [].slice.call(document.querySelectorAll('[data-part]')), stops = [];
+    parts.forEach(function (p) { if (p.dataset.kind !== 'text') idFor['answers.' + p.dataset.part] = 'cb-' + p.dataset.part; });
+    function partLabel(key) { var l = document.querySelector('[data-part="' + key + '"] [data-label]'); return l ? clean(l.textContent) : ''; }
+    function showParts(r) {
+      if (r.blocks) parts.forEach(function (p) {
+        p.hidden = r.blocks.indexOf(p.dataset.part) < 0;
+        if (p.hidden && p.dataset.kind !== 'text') setError('cb-' + p.dataset.part, '');
+      });
+      stops = r.stops || [];
+      show(document.getElementById('order-stops'), stops.join(' '));
+    }
 
     var clean = function (v) { return String(v || '').replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim(); };
     var val = function (id) { var el = document.getElementById(id); return el ? el.value : ''; };
@@ -1628,6 +1644,15 @@ function safeUrl(u) {
         var why = Number.isInteger(n) && n > 0 ? ruleText(ruleFor(l.slug), n) : tr('This field is required.');
         if (why) errors.push({ field: 'lines', slug: l.slug, msg: why });
       });
+      var answers = {};
+      parts.forEach(function (p) {
+        var key = p.dataset.part, id = 'cb-' + key, el = document.getElementById(id);
+        if (p.hidden || p.dataset.kind === 'text' || !el) return;
+        var v = el.type === 'checkbox' ? el.checked : el.tagName === 'TEXTAREA' ? el.value.trim() : clean(el.value);
+        if (!v && p.dataset.required !== undefined) errors.push({ field: 'answers.' + key, msg: el.type === 'checkbox' ? tr('Tick this box to go on.') : tr('This field is required.') });
+        answers[key] = v;
+      });
+      if (!errors.length && stops.length) errors.push({ field: 'stops', msg: tr('This order can’t be sent. The reason is above.') });
       if (errors.length) return { errors: errors };
       var buyer = { name: clean(val('f-name')), email: clean(val('f-email')), country: clean(val('f-country')) };
       if (!digitalOnly) {
@@ -1641,6 +1666,7 @@ function safeUrl(u) {
       var acks = { payInvoicedAmount: true, readPayPage: true };
       if (checked('f-ack-optional')) acks.optional = true;
       var payload = { lines: lines, buyer: buyer, acks: acks, turnstileToken: token(), website: '', lang: document.documentElement.lang || '', market: seenMarket() };
+      if (Object.keys(answers).length) payload.answers = answers;
       var tip = selectedTip();
       if (tip === 'bad') return { errors: [{ field: 'tip', msg: tr('Enter the tip as an amount, like 2.00, or pick another option.') }] };
       if (tip) payload.tip = tip;
@@ -1681,6 +1707,7 @@ function safeUrl(u) {
         setError(id, e.msg);
         var label = fields.find(function (f) { return f[0] === e.field; });
         if (label) missing.push(label[2]);
+        else if (e.field.indexOf('answers.') === 0) missing.push(partLabel(e.field.slice(8)));
         else if (e.field.indexOf('acks.') === 0 && missing.indexOf(tr('the confirmations under “Before you send”')) < 0) missing.push(tr('the confirmations under “Before you send”'));
         if (!focused) { var el = document.getElementById(id); if (el) el.focus(); focused = true; }
       });
@@ -1768,6 +1795,8 @@ function safeUrl(u) {
         if (r.status === 409 && r.body.error === 'duty_changed') { refreshTotals().then(function () { show(formError, tr('Import duties and taxes changed. Check the new total and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'shipping_changed') { show(formError, tr('The delivery price changed. Check the new total and send again.')); refreshTotals(); return; }
         if (r.status === 409 && r.body.error === 'delivery_changed') { refreshTotals().then(function () { setError('f-delivery', tr('This time is taken now. Pick another one.')); var s = document.getElementById('f-delivery'); if (s) s.focus(); }); return; }
+        if (r.status === 409 && r.body.error === 'order_stopped') { refreshTotals(); stops = r.body.messages || []; show(document.getElementById('order-stops'), stops.join(' ')); show(formError, tr('This order can’t be sent. The reason is above.')); return; }
+        if (r.status === 409 && r.body.error === 'checkout_changed') { show(formError, tr('The shop changed this page while you were on it. Reload it, then send your order again.')); return; }
         if (r.status === 409 && r.body.error === 'vat_changed') { sawReverse = false; refreshTotals().then(function () { show(formError, tr('VAT is charged on this order after all. Check the new total and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'price_changed') { show(formError, r.body.message || tr('The price of an item changed. Check your cart and send again.')); refreshTotals(); return; }
         if (r.status === 409 && r.body.error === 'backorder_changed') {
@@ -1782,6 +1811,12 @@ function safeUrl(u) {
         if (r.status === 409) { lineError(r.body.slug || '', tr('That quantity is no longer available.')); return; }
         if (r.status === 400) {
           var f = r.body.field || '';
+          if (f === 'answers') {
+            var asked = document.querySelector('[data-part="' + CSS.escape(r.body.part || '') + '"]');
+            // Asked since this page was opened.
+            if (!asked) { show(formError, tr('The shop changed this page while you were on it. Reload it, then send your order again.')); return; }
+            asked.hidden = false; setError('cb-' + r.body.part, tr('Please check this field.')); document.getElementById('cb-' + r.body.part).focus(); return;
+          }
           if (f === 'lines.amount') { lineError(r.body.slug || '', (r.body.message || tr('Check the price you entered.')) + ' ' + tr('Change it on the product page.')); return; }
           if (f === 'lines.qty' && r.body.rule) { newRule(r.body.slug, r.body.rule); lineError(r.body.slug, changeInCart(ruleText(r.body.rule, qtyOf(r.body.slug)) || r.body.message)); return; }
           if (f === 'lines.total') { show(linesError, minOrderText(r.body.minOrderCents) + ' ' + tr('Add more to your cart.')); linesError.scrollIntoView({ block: 'nearest' }); return; }
@@ -1858,6 +1893,7 @@ function safeUrl(u) {
         if (r.subtotalCents === undefined) return;
         setDigitalOnly(r.digitalOnly);
         renderShipping(r.shipping);
+        showParts(r);
         // The first answer says whether a carrier prices the delivery; only then are the city and postal code needed, and sent.
         if (hasLiveRate() && (liveAddress().city !== sent.city || liveAddress().postalCode !== sent.postalCode)) return refreshTotals(tryCodes, tryGift);
         var on = r.discountCents > 0, ship = r.shippingCents !== null && r.shippingCents !== undefined, tipOn = r.tipCents > 0;
