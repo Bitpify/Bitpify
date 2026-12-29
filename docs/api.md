@@ -1,6 +1,6 @@
 # Admin API
 
-An API for your own programs: a stock sync, a bookkeeping import, a script that reprices products. It covers **products**, **inventory** and **orders**: a program can ship them, tag them and cancel them. The buyer of an order has an access of its own. It is **off** until you turn it on.
+An API for your own programs: a stock sync, a bookkeeping import, a script that reprices products. It covers **products**, **inventory** and **orders**: a program can ship them, tag them and cancel them. It can add [questions and rules](#checkout) to checkout. The buyer of an order has an access of its own. It is **off** until you turn it on.
 
 It is not the storefront: AI shopping agents use [UCP](ucp.md), and your systems can be told about new and changed orders with webhooks (*Settings → Webhooks*).
 
@@ -42,6 +42,7 @@ Answers are JSON. Amounts are whole numbers of the minor unit (`5900` is 59.00);
 | 403 | `app_paused` | The owner paused this app. |
 | 403 | `not_allowed` | This can only be done in the admin (see below). |
 | 404 | `not_found` | No such thing, or the API is off. |
+| 409 | `too_many` | The shop has as many checkout questions and rules as it can. |
 | 409 | `conflict` | It changed meanwhile, or the stock change does not fit. Read again, then decide. |
 | 415 | `unsupported_media_type` | Send `Content-Type: application/json`. |
 | 429 | `rate_limited` | Wait for `Retry-After` seconds. |
@@ -168,6 +169,17 @@ Give `buyers:read` only to a program that ships for you. It is a list of people 
 - 500 orders in 24 hours per token, then 429.
 - Each one is written to the access log (*Settings → Privacy & data*), before the answer leaves.
 - Making such a token tells every owner that it can read buyers.
+
+- `answers` has what the buyer answered to the shop's [own questions at checkout](checkout-blocks.md): `question`, `answer`, and `id` with `mine: true` for one you asked.
+
+## Checkout
+
+| Request | Scope |
+|---|---|
+| `GET /checkout` | `checkout:read` |
+| `PUT /checkout` | `checkout:write` |
+
+Texts, questions, tick boxes and rules your program adds to checkout, all of them in one request. The fields are in [Checkout questions and rules](checkout-blocks.md#from-an-app-or-your-own-program). More than 60 in the shop is a 409 `too_many`.
 
 ## The log
 

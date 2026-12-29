@@ -10,6 +10,7 @@ export const SETTINGS_SECTIONS: readonly (readonly [string, string, string])[] =
   ['staff', 'Users and permissions', 'Staff accounts, what they can open, your sign-in and password'],
   ['checkout', 'Payments', 'Payment terms: confirmations, invoice window, reminders; payment app connection (Bitpify Payments or BTCPay Server)'],
   ['checkout-text', 'Checkout', 'Optional checkbox and the "Why shop with us" points'],
+  ['checkout-blocks', 'Checkout questions and rules', 'Your own texts, questions and tick boxes at checkout, and when an order can’t be sent'],
   ['limits', 'Order limits', 'How much one buyer can hold before paying'],
   ['shipping', 'Shipping and delivery', 'Shipping zones, rates and carriers'],
   ['markets', 'Markets', 'Prices, and the currency they show in, by country'],

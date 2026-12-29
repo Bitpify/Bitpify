@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { shownBlocks } from '../lib/checkoutParts';
 import { CSP_STOREFRONT } from '../lib/csp';
 import { tipSettings } from '../core/pwyw';
 import { Hono } from 'hono';
@@ -266,7 +267,7 @@ shop.get('/shop/checkout', async (c) => {
   // Cards already sold stay spendable after the setting is turned off.
   const giftBox = giftCardsOn(c.var.settings) || await anyCardWithBalance(c.env.DB);
   return page(c, t('Checkout'), <>
-    <CheckoutPage siteKey={siteKey} turnstileSkipped={skipped} paymentsReady={checkoutOpen(c.env)} saveCheckout={!!c.var.settings.abandoned_checkouts} reminder={!!reminder} contact={c.var.settings.contact_email} policies={c.var.policies} countries={zones.length ? shippableCountries(zones) : null} tips={tipSettings(c.var.settings)} credit={credit} giftCard={giftBox} business={!!c.var.settings.tax_business} company={c.var.company?.company ?? null} />
+    <CheckoutPage blocks={await shownBlocks(c.env.DB)} siteKey={siteKey} turnstileSkipped={skipped} paymentsReady={checkoutOpen(c.env)} saveCheckout={!!c.var.settings.abandoned_checkouts} reminder={!!reminder} contact={c.var.settings.contact_email} policies={c.var.policies} countries={zones.length ? shippableCountries(zones) : null} tips={tipSettings(c.var.settings)} credit={credit} giftCard={giftBox} business={!!c.var.settings.tax_business} company={c.var.company?.company ?? null} />
     <ShopDataScript data={shopData(d.products, d.stock, d.rate, d.backorder)} />
   </>, { noindex: true, active: 'cart' });
 });

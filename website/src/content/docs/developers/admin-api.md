@@ -36,6 +36,8 @@ Creating a token asks for the same password and code. When email is set up, Bitp
 | `inventory:write` | Add or remove units, or set a count |
 | `orders:read` | List and read orders, without their buyers |
 | `orders:write` | Ship, mark as ready or delivered, tag, add a note, cancel |
+| `checkout:read` | Read the checkout questions and rules your program added |
+| `checkout:write` | Add texts, questions, tick boxes and rules to checkout |
 | `buyers:read` | Read the name, contact and address of the buyer of one order |
 
 A write scope includes the read scope for the same area.
@@ -63,6 +65,8 @@ Send the token as `Authorization: Bearer <token>`. Send `Content-Type: applicati
 | `POST /orders/:id/notes` | `orders:write` | Add a note for staff |
 | `POST /orders/:id/cancel` | `orders:write` | Cancel, without a refund |
 | `GET /orders/:id/buyer` | `buyers:read` | The buyer of one order |
+| `GET /checkout` | `checkout:read` | What your program added to checkout, and the delivery options |
+| `PUT /checkout` | `checkout:write` | Replace all of it, at most 20 parts |
 
 A stock key is a product slug, or a slug and a variant id joined by a colon.
 
@@ -96,7 +100,7 @@ A program is refused what staff would be refused, with `409`, the reason and the
 
 ### Reading a buyer
 
-`GET /orders/:id/buyer` gives the name, email, phone, company, note and address of one order, and its tracking numbers. Give `buyers:read` only to a program that ships for you.
+`GET /orders/:id/buyer` gives the name, email, phone, company, note, answers at checkout and address of one order, and its tracking numbers. Give `buyers:read` only to a program that ships for you.
 
 - There is no list of buyers. A token can open 500 orders in 24 hours.
 - Each one is in the access log under **Settings → Privacy & data**.

@@ -84,6 +84,7 @@ location.href = cart.links.checkout;
 | You get | |
 |---|---|
 | `ready` | True when all of it can be ordered: no `problem`, no smallest order missed, and a delivery to `country` where one is given |
+| `stopped` | Why the shop's own [rules](/admin/checkout-questions/) stop this cart, as sentences for the buyer. Empty when they don't; `ready` is false when there is one |
 | `lines` | Each with name, picture, `price`, `total`, and `problem` when it can't be bought: `not_found`, `out_of_stock`, `quantity`, `addons`, `amount`, `no_price` or `unavailable`, with a sentence |
 | `subtotal`, `discounts`, `shipping`, `tax`, `duty`, `deposit`, `total` | The figures of the shop's own cart. Without a country, `total` has no shipping in it |
 | `codes` | `applied`, and `errors` with a reason each |

@@ -279,6 +279,8 @@ export type OrderView = SiteOrder & { [K in Exclude<keyof OrderMeta, 'order_id'>
   tag_list?: string | null;
   /** In memory only, opened from buyer_pii (lib/pii.ts): the locker or parcel shop id, and the pickup code. */
   buyer_locker?: string | null;
+  /** Answers to the shop's own checkout questions, from the sealed blob (lib/pii.ts openOrder). */
+  buyer_answers?: import('./core/checkoutParts').Answer[] | null;
   pickup_code?: string | null;
   /** The same for a business buyer: company name and VAT number. */
   buyer_company?: string | null;

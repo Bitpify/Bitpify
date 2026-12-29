@@ -174,7 +174,7 @@ test("the buyer of an order: its own scope, one at a time, in the access log, wi
   assert.equal((await call("GET", `/orders/${id}/buyer`, await token("orders:write"))).status, 403);
   assert.equal((await call("GET", `/orders/${id}`, t)).status, 403, "and it opens nothing else");
   const r = await call("GET", `/orders/${id}/buyer`, t);
-  assert.deepEqual(r.body.buyer, { name: "Ann Example", email: "ann@example.com", phone: "+351 000 000 000", company: null, vat_id: null, note: "Ring twice", address: { street: "1 Example Street", city: "Lisbon", postal_code: "1000-001", country: "Portugal" }, locker: null });
+  assert.deepEqual(r.body.buyer, { name: "Ann Example", email: "ann@example.com", phone: "+351 000 000 000", company: null, vat_id: null, note: "Ring twice", answers: [], address: { street: "1 Example Street", city: "Lisbon", postal_code: "1000-001", country: "Portugal" }, locker: null });
   const log = await one("SELECT admin, action, subject FROM cms_pii_access");
   assert.deepEqual([log.action, log.subject], ["Read a buyer through the API", id]);
   assert.match(log.admin, /^API token “t0/);

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { answersText } from '../../core/checkoutParts';
 import { isLocal, parseTime, storedTime, timeOf, timeText } from '../../core/localDelivery';
 import { deliveryMovedEmail } from '../../lib/mail';
 import { getProducts } from '../../core/catalog';
@@ -192,7 +193,7 @@ r.get('/export.csv', async (c) => {
     : c.env.DB.prepare(`${ORDER_SELECT} ORDER BY o.created_at`)).all<OrderView>();
   await openOrders(results);
   const cols = ['id', 'created_at', 'status', 'flag', 'buyer_name', 'buyer_email', 'buyer_country', 'subtotal_cents', 'discount_cents', 'discount_title', 'total_cents', 'shipping_cents',
-    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind', 'tip_cents', 'discounts', 'tender_cents', 'vat_relief_cents', 'channel', 'deposit_cents', 'balance_due_cents', 'company_id', 'terms_days', 'payment_due', 'po_number', 'market_id', 'buyer_currency', 'buyer_rate', 'duty_cents'] as const;
+    'invoice_total_cents', 'shipping_rate', 'btcpay_invoice_id', 'tracking_number', 'shipping_kind', 'tip_cents', 'discounts', 'tender_cents', 'vat_relief_cents', 'channel', 'deposit_cents', 'balance_due_cents', 'company_id', 'terms_days', 'payment_due', 'po_number', 'market_id', 'buyer_currency', 'buyer_rate', 'duty_cents', 'checkout_answers'] as const;
   const q = (v: any) => {
     let s = String(v ?? '');
     if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
@@ -200,7 +201,7 @@ r.get('/export.csv', async (c) => {
   };
   // Every discount the order got: "SAVE10 500; Free shipping (free shipping)", amounts in minor units like the other columns.
   const discounts = (o: OrderView) => orderDiscounts(o).map((d) => `${d.title ?? ''} ${d.freeShipping ? '(free shipping)' : d.amountCents}`.trim()).join('; ');
-  const rows = results.map((o) => cols.map((k) => q(k === 'discounts' ? discounts(o) : k === 'balance_due_cents' ? (o.deposit_cents == null && o.terms_days == null ? '' : balanceCents(o)) : k === 'payment_due' ? (o.terms_days == null || !o.balance_due_at ? '' : new Date(o.balance_due_at).toISOString()) : (o as any)[k])).join(','));
+  const rows = results.map((o) => cols.map((k) => q(k === 'checkout_answers' ? answersText(o.buyer_answers) : k === 'discounts' ? discounts(o) : k === 'balance_due_cents' ? (o.deposit_cents == null && o.terms_days == null ? '' : balanceCents(o)) : k === 'payment_due' ? (o.terms_days == null || !o.balance_due_at ? '' : new Date(o.balance_due_at).toISOString()) : (o as any)[k])).join(','));
   await logAccess(c, 'Exported orders CSV', `${results.length} orders`);
   return c.body([cols.join(','), ...rows].join('\n'), 200, {
     'content-type': 'text/csv; charset=utf-8',
@@ -695,6 +696,7 @@ r.get('/:id', async (c) => {
 
         <div>
           {o.buyer_note ? <div class="card"><h2 class="mb-8">Buyer note</h2><p style="white-space:pre-wrap;margin:0">{o.buyer_note}</p></div> : null}
+          {o.buyer_answers?.length ? <div class="card" data-answers><h2 class="mb-8">Asked at checkout</h2><dl class="answers">{o.buyer_answers.map((a) => <><dt class="muted">{a.label}</dt><dd style="white-space:pre-wrap;margin:0 0 10px;overflow-wrap:anywhere">{a.tick ? (a.value === 'Yes' ? 'Ticked' : 'Not ticked') : a.value}</dd></>)}</dl></div> : null}
           {o.ack_optional ? <div class="card"><span class="badge b-info plain">Optional box ticked at checkout</span><p class="muted" style="margin:8px 0 0">“{OPTIONAL_ACK || 'Optional confirmation'}”</p></div> : null}
           <div class="card">
             <h2 class="mb-8">Customer</h2>
@@ -1081,6 +1083,7 @@ r.post('/:id/address', async (c) => {
     // Kept through the edit: the pickup code never changes, and a locker id only from its own field.
     ...(o.shipping_kind === 'locker' ? { locker: str(f.locker, 64) || null } : {}), ...(o.pickup_code ? { pickupCode: o.pickup_code } : {}),
     ...(o.buyer_company ? { company: o.buyer_company } : {}), ...(o.buyer_vat_id ? { vatId: o.buyer_vat_id } : {}),
+    ...(o.buyer_answers?.length ? { answers: o.buyer_answers } : {}),
   });
   await c.env.DB.prepare(
     `UPDATE orders SET buyer_pii = ?, buyer_email_idx = ?, buyer_name = '[sealed]', buyer_email = '[sealed]', buyer_phone = NULL, buyer_address = NULL,

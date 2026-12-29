@@ -25,6 +25,7 @@ The rule: the owner edits business settings in the admin; platform and security 
 | Custom fields for products and collections (which exist; their values are on each product and collection) | Settings → Custom fields (owner) | In the admin |
 | [Content types](content-types.md) and their entries | Content → Content types | In the admin |
 | Abandoned checkouts (save carts that get an email but no order) | Settings → Checkout text | In the admin |
+| [Checkout questions and rules](checkout-blocks.md): your own texts, questions and tick boxes at checkout, when an order can’t be sent or a delivery option isn’t offered (none by default) | Settings → Checkout questions and rules (owner) | In the admin |
 | Shipping zones and rates | Settings → Shipping | In the admin |
 | Carriers you ship with: tick and order them from a built-in international list, or add your own with its https tracking address (`{n}` = the number). Until saved, the `carriers` list in `store.config.ts` is offered | Settings → Shipping → Choose carriers | In the admin |
 | Carriers for labels and live prices: sender details, usual parcel, default product weight, test mode for FedEx, UPS, DHL Express and DHL Parcel Germany (all off by default, see [carriers.md](carriers.md)) | Settings → Shipping → Carriers | In the admin |

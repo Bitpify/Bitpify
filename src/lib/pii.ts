@@ -14,6 +14,7 @@
  *   PII_INDEX_KEY        (secret)  blind index; the site has it too
  * Without all three the Worker refuses to serve (see index.tsx).
  */
+import type { Answer } from '../core/checkoutParts';
 import type { Address, Customer, Env, OrderView } from '../types';
 import {
   isSealed, loadIndexer, loadOpener, loadSealer, open, rowAad, seal,
@@ -70,6 +71,8 @@ export type OrderPii = {
   locker?: string | null; pickupCode?: string | null;
   /** A business buyer's company name and VAT number (Settings → Taxes). Absent on other orders. */
   company?: string | null; vatId?: string | null;
+  /** What the buyer answered to the shop's own questions at checkout (core/checkoutParts.ts). Absent when none were asked. */
+  answers?: Answer[];
 };
 
 /** Fills buyer_* in memory from the sealed blob. Erased and legacy rows pass through. */
@@ -87,6 +90,7 @@ export async function openOrder<T extends OrderView | null>(o: T): Promise<T> {
   o.pickup_code = p.pickupCode ?? null;
   o.buyer_company = p.company ?? null;
   o.buyer_vat_id = p.vatId ?? null;
+  o.buyer_answers = p.answers ?? null;
   return o;
 }
 

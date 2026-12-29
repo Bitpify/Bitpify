@@ -73,6 +73,8 @@ Extensions: `dev.ucp.shopping.discount` (carts and checkouts) and `dev.ucp.shopp
 | `address_undeliverable` | The shop does not ship there |
 | `parcel_locker`, `delivery_time` | The buyer picks it on the shop's checkout |
 | `minimum_order` | The smallest order is not reached |
+| `order_stopped` | One of the shop's own [rules](checkout-blocks.md) stops it; the message says why |
+| `checkout_questions` | Only told: what the shop asks the buyer on its own checkout |
 | `discount_code_…` | Why a code does not apply. It is not kept, unless it could not be checked just then |
 | `buyer_review` | Nothing is missing: hand over with `continue_url` |
 

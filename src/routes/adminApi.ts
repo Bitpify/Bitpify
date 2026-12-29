@@ -36,6 +36,9 @@ import { SHOP_URL } from '../core/store';
 import { actorOf, API_BASE, findToken, hasScope, logPath, logStatement, TOKEN_RE, type ApiScope, type ApiToken } from '../lib/apiTokens';
 import { ipKey } from '../lib/auth';
 import { parseBands } from '../core/orderTax';
+import { partJson, PART_LIMITS, readPart, wayOf, type Part, type PartDraft } from '../core/checkoutParts';
+import { countParts, knownFor, programParts, replaceParts } from '../lib/checkoutParts';
+import { shippingZones } from '../lib/shipping';
 
 /** Requests a minute per token, and of those, changes. */
 export const API_PER_MIN = 120;
@@ -604,6 +607,8 @@ api.get('/orders/:id/buyer', need('buyers:read'), async (c) => {
       name: gone(o.buyer_name), email: gone(o.buyer_email), phone: gone(o.buyer_phone), company: gone(o.buyer_company), vat_id: gone(o.buyer_vat_id), note: gone(o.buyer_note),
       address: kind === 'pickup' || kind === 'locker' ? null : { street: gone(o.buyer_address), city: gone(o.buyer_city), postal_code: gone(o.buyer_postal_code), country: gone(o.buyer_country) },
       locker: kind === 'locker' ? gone(o.buyer_locker) : null,
+      // The shop's own questions at checkout. `mine`: this app asked it.
+      answers: (o.buyer_answers ?? []).map((a) => ({ id: a.ext && (a.app ?? null) === (t.app?.id ?? null) ? a.ext : null, mine: !!a.ext && (a.app ?? null) === (t.app?.id ?? null), question: a.label, answer: a.tick ? a.value === 'Yes' : a.value })),
     },
     // Erased when the order was done; the name and email stay a little longer (Settings → Privacy & data).
     address_erased_at: iso(o.shipping_erased_at ?? null),
@@ -727,6 +732,39 @@ api.post('/orders/:id/cancel', need('orders:write'), changeOrder(['expected_stat
   const r = await cancelOrder(c.env, c.var.settings, o, { to: 'cancelled', restock: b.restock === true, by });
   return r.ok ? { ok: true, change: o.status === 'paid' ? `paid order cancelled${b.restock ? ', items back in stock' : ''}` : 'cancelled' } : r;
 }));
+
+// ── Checkout: questions and rules ───────────────────────────────────────
+const stateOf = (p: Part) => (p.pending ? 'waiting' : p.enabled ? 'on' : 'off');
+/** What this program added, never what the owner or another program did. `waiting`: an owner has not said yes to these words yet. */
+async function checkoutJson(c: Ctx) {
+  const t = c.var.apiToken, [own, zones] = await Promise.all([programParts(c.env.DB, t.app?.id ?? null), shippingZones(c.env.DB, c.var.settings)]);
+  return {
+    parts: own.map((p) => ({ ...partJson(p.pending ? { ...p, content: p.pending } : p), state: stateOf(p), live: p.enabled })),
+    delivery_options: zones.flatMap((z) => z.rates.map((r) => ({ id: r.id, name: r.name, zone: z.name, way: wayOf(r) }))),
+  };
+}
+api.get('/checkout', need('checkout:read'), async (c) => c.json(await checkoutJson(c)));
+
+/** All of this program's parts at once: what is not in the list goes. */
+api.put('/checkout', need('checkout:write'), async (c) => {
+  const body = await jsonBody(c), t = c.var.apiToken, appId = t.app?.id ?? null, no = (message: string) => fail(c, 400, 'invalid_request', message);
+  if (body instanceof Response) return body;
+  const odd = unknownKeys(body, ['parts']);
+  if (odd) return no(odd);
+  if (!Array.isArray(body.parts) || body.parts.length > PART_LIMITS.perProgram) return no(`parts is a list of at most ${PART_LIMITS.perProgram}.`);
+  const known = await knownFor(c.env.DB, c.var.settings), had = new Map((await programParts(c.env.DB, appId)).map((p) => [p.ext, p])), parts: { ext: string; part: PartDraft }[] = [];
+  for (const [i, raw] of body.parts.entries()) {
+    const ext = (raw as { id?: unknown } | null)?.id, r = readPart(raw, known);
+    if (typeof ext !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,39}$/.test(ext) || parts.some((p) => p.ext === ext)) return no(`parts[${i}].id: give each part an id of its own, up to 40 lowercase letters, digits, - and _.`);
+    if (!r.ok) return no(`parts[${i}]${r.field ? `.${r.field}` : ''}: ${r.error}`);
+    if (appId && had.has(ext) && had.get(ext)!.kind !== r.part.kind) return no(`parts[${i}].kind: "${ext}" is a ${had.get(ext)!.kind}. Give a ${r.part.kind} another id.`);
+    parts.push({ ext, part: r.part });
+  }
+  if ((await countParts(c.env.DB, appId)) + parts.length > PART_LIMITS.all) return fail(c, 409, 'too_many', `A checkout can have ${PART_LIMITS.all} questions and rules in all.`);
+  await c.env.DB.batch([...replaceParts(c.env.DB, appId, parts), ...record(c, `checkout: ${parts.length ? parts.map((p) => p.ext).join(', ') : 'all of its questions and rules removed'}`)]);
+  c.set('apiLogged', true);
+  return c.json(await checkoutJson(c));
+});
 
 // Everything else under the API is nothing: after the sign-in, so an unknown address tells a stranger no more than a known one.
 api.all('*', (c) => fail(c, 404, 'not_found', `No such endpoint. See docs/api.md; the API starts at ${API_BASE}.`));
