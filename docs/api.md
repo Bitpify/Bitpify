@@ -80,7 +80,7 @@ A product has `slug`, `name`, `status`, `publish_at` (when a scheduled draft goe
 - Prices are from 1 to 100000000; `compare_at_price_cents` is higher than the price, or `null`. A product with variants is priced under `variants`.
 - `publish_at` schedules a draft: a future time with its offset, like `"2027-03-31T09:00:00Z"`, sent with `"status": "draft"` unless the product already is one; `null` removes it. Any other status drops it.
 - `min_quantity`, `case_size` and `max_quantity` follow the [quantity rules](selling.md#quantity-rules) of the admin; `null` puts one back to its default. `company_only` is `true` or `false`.
-- A [custom field](selling.md#custom-fields) is checked as in the admin; `null` or `""` clears it.
+- A [custom field](selling.md#custom-fields) is checked as in the admin; `null` or `""` clears it. One that points to [content entries](content-types.md) is a list of their names, like `["ann-example"]`.
 - With `if_updated_at`, the change is made only if the product has not changed since you read it (else 409).
 - An unknown field is refused, so a typing mistake does not pass silently. One wrong value refuses the whole request.
 - The answer is the product and `changed`, the list of what moved.

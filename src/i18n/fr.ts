@@ -376,6 +376,7 @@ export const fr: Record<string, string> = {
   "Note (optional)": "Note (facultatif)",
   "Nothing changed. A company needs at least one manager.": "Rien n’a changé. Une entreprise a besoin d’au moins un responsable.",
   "Nothing for sale yet": "Rien en vente pour l’instant",
+  "Nothing here yet": "Rien ici pour le moment",
   "Nothing in stock here right now": "Rien en stock ici pour le moment",
   "Nothing is left to pay": "Il ne reste rien à payer",
   "Nothing is left to pay on this order.": "Il ne reste rien à payer sur cette commande.",

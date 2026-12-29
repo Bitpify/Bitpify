@@ -2,7 +2,8 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
-import { FieldList } from './customFields';
+import { EntryBody, FieldList } from './customFields';
+import { entryPath, entryText, typePath, type ContentType, type ShownEntry } from '../core/contentTypes';
 import type { FieldValue } from '../core/customFields';
 import { EAGER_CARDS, imageSrcSet, SIZES } from '../core/images';
 import type { PublicPlan } from '../core/subscriptions';
@@ -271,6 +272,36 @@ export const ShopIndexPage: FC<{
   </section>
   );
 };
+
+/** /info/<type>: every published entry of a content type that has pages. */
+export const EntriesPage: FC<{ type: ContentType; entries: ShownEntry[] }> = ({ type, entries }) => (
+  <section class="section">
+    <div class="page-title"><div><h1>{type.name}</h1>{type.description ? <p class="muted">{type.description}</p> : null}</div></div>
+    {entries.length ? (
+      <div class="p-grid">
+        {entries.map((e, i) => (
+          <a class="p-card" href={entryPath(e.type, e.handle)}>
+            <div class="p-img">{e.image ? <img src={productImageUrl(e.image)} srcset={imageSrcSet(productImageUrl(e.image)) || undefined} sizes={SIZES.card} alt="" loading={i < EAGER_CARDS ? 'eager' : 'lazy'} decoding="async" /> : <Icon name="image" />}</div>
+            <div class="p-body"><h3>{e.title}</h3></div>
+          </a>
+        ))}
+      </div>
+    ) : <div class="card empty"><b>{t('Nothing here yet')}</b><a href="/shop">{t('See all products →')}</a></div>}
+  </section>
+);
+
+/** /info/<type>/<entry>: what it says, and the products it is used on. */
+export const EntryPage: FC<{ e: ShownEntry; products: Product[]; stock: Record<string, number | null>; backorder?: Record<string, string>; rate: BtcRate | null }> = ({ e, products, stock, backorder = {}, rate }) => (
+  <section class="section">
+    <nav class="crumbs" aria-label={t('Breadcrumb')}><a href={typePath(e.type)}>{e.of.name}</a></nav>
+    <article class="entry-page">
+      {e.image ? <img class="entry-img" src={productImageUrl(e.image)} srcset={imageSrcSet(productImageUrl(e.image)) || undefined} sizes={SIZES.card} alt="" /> : null}
+      <div class="page-title"><h1>{e.title}</h1></div>
+      <EntryBody e={e} />
+    </article>
+    {products.length ? <><h2 class="entry-products">{t('Products')}</h2><div class="p-grid">{products.map((x) => <ProductCard p={x} stock={stock[x.slug] ?? null} backorder={!!backorder[x.slug]} rate={rate} />)}</div></> : null}
+  </section>
+);
 
 export const CollectionsPage: FC<{ items: { c: Collection; count: number; image: string | null }[] }> = ({ items }) => (
   <section class="section">
@@ -896,6 +927,7 @@ export const SearchPage: FC<{ q: string; r: SearchResult | null; stock: Record<s
   const others = r ? [
     ...r.collections.map((c) => ({ kind: t('Collection'), title: c.title, href: `/collections/${c.handle}`, text: plainText(c.description, 160) })),
     ...r.pages.map((p) => ({ kind: t('Page'), title: p.title, href: `/pages/${p.handle}`, text: p.seoDescription || plainText(p.body, 160) })),
+    ...r.entries.map((e) => ({ kind: e.of.name, title: e.title, href: entryPath(e.type, e.handle), text: e.seoDescription || plainText(entryText(e, e.of), 160) })),
     ...r.articles.map((a) => ({ kind: t('Blog post'), title: a.title, href: `/blogs/${a.blog}/${a.handle}`, text: a.excerpt.trim() || plainText(a.body, 160) })),
   ] : [];
   const total = r ? r.products.length + others.length : 0;

@@ -34,6 +34,7 @@ export const navItems: NavItem[] = [
   { href: '/admin/pages', icon: 'grid', label: 'Content', key: 'content' },
   { href: '/admin/pages', icon: 'grid', label: 'Pages', key: 'pages', sub: 'content' },
   { href: '/admin/blog', icon: 'grid', label: 'Blog posts', key: 'blog', sub: 'content' },
+  { href: '/admin/content/types', icon: 'grid', label: 'Content types', key: 'contenttypes', sub: 'content' },
   { href: '/admin/redirects', icon: 'grid', label: 'Redirects', key: 'redirects', sub: 'content' },
   { href: '/admin/analytics', icon: 'chart', label: 'Analytics', key: 'analytics' },
   { href: '/admin/theme', icon: 'store', label: 'Online store', key: 'store', sep: 'Sales channels' },

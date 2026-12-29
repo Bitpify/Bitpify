@@ -664,6 +664,14 @@
             h('option', { value: '', text: 'All products', selected: !v }),
             (DATA.collections || []).map(function (c) { return h('option', { value: c.handle, selected: c.handle === v, text: c.title + (c.status !== 'active' ? ' (draft)' : '') }); })),
           (DATA.collections || []).length ? info : h('span', { class: 'info', text: 'Create collections in Admin → Collections.' }));
+      case 'content_type': {
+        var kinds = DATA.contentTypes || [];
+        return h('div', { class: 'f' }, h('label', { for: id, text: def.label }),
+          h('select', { id: id, onchange: function (e) { set(e.target.value, { key: '', panel: true }); } },
+            h('option', { value: '', text: 'Pick a content type', selected: !v }),
+            kinds.map(function (d) { return h('option', { value: d.value, selected: d.value === v, text: d.label }); })),
+          kinds.length ? info : h('span', { class: 'info', text: 'No content types yet. Make one in Admin → Content → Content types.' }));
+      }
       case 'custom_field': {
         var defs = DATA.customFields || [];
         return h('div', { class: 'f' }, h('label', { for: id, text: def.label }),

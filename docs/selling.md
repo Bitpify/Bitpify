@@ -41,7 +41,7 @@ Both are off by default. Each is a balance that pays part or all of an order; th
 
 ## Custom fields
 
-The owner adds fields under *Settings → Custom fields*: text, long text, number, yes/no, date or web address, for products or for collections (up to 30 of each). Staff fill them in on the product or collection page. A filled field marked *Show on the page* is listed on its storefront page; the theme editor's *Custom field* section places one field wherever you want it in the product or collection template. Product fields are also columns `field:<key>` in the product CSV export and import. A web address must be `https://`, `http://` or a path of your shop. Names and values are not translated, and everything in them is public once shown.
+The owner adds fields under *Settings → Custom fields*: text, long text, number, yes/no, date, web address or entries of a [content type](content-types.md), for products or for collections (up to 30 of each). Staff fill them in on the product or collection page. A filled field marked *Show on the page* is listed on its storefront page; the theme editor's *Custom field* section places one field wherever you want it in the product or collection template. Product fields are also columns `field:<key>` in the product CSV export and import. A web address must be `https://`, `http://` or a path of your shop. Names and texts are translated on the Translate page of the product or collection. Everything in them is public once shown.
 
 ## Backorders
 

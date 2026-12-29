@@ -1906,6 +1906,62 @@ console.log('Rules');
   await admin.post(`${HOME}/${id}/delete`, {}); sql(`UPDATE products SET status = 'archived' WHERE slug = '${JAR}'`);
 }
 
+console.log('Content types');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const T = '/admin/content/types', JAR = 'content-jar';
+  ok((await admin.get(T)).text.includes('No content types yet') && (await admin.get('/admin/pages')).text.includes(`href="${T}"`), 'content types: under Content, with examples to start from');
+  for (const k of ['sizes', 'makers', 'materials', 'faq']) ok((await admin.get(`${T}/new?start=${k}`)).status === 200, `content types: the example "${k}" opens`);
+  ok((await admin.post(`${T}/new`, { name: 'New', handle: 'new' })).text.includes('URL name: lowercase letters'), 'content types: a reserved name is refused');
+  r = await admin.post(`${T}/new`, { name: 'Makers', pages: '1', description: 'The people behind it.', label_0: 'Place', type_0: 'text', label_1: 'Story', type_1: 'markdown' });
+  await admin.post(`${T}/new`, { name: 'Size guides', label_0: 'Sizes', type_0: 'table' });
+  ok(r.loc === `${T}/makers` && one("SELECT fields v FROM content_types WHERE handle = 'makers'").v === '[{"key":"place","label":"Place","type":"text"},{"key":"story","label":"Story","type":"markdown"}]', 'content types: made, with fields');
+  r = await admin.post(`${T}/size-guides/new`, { title: 'Rings', ef_sizes: 'one line' });
+  ok(r.text.includes('“Sizes” needs a first line') && r.text.includes('value="Rings"'), 'content types: a wrong value is said, and what was typed stays');
+  await admin.post(`${T}/size-guides/new`, { title: 'Rings', ef_sizes: 'Size\tmm\n52\t16.6' });
+  r = await admin.post(`${T}/makers/new`, { title: 'Ann Example', ef_place: 'Bonn <b>', ef_story: 'She **casts** <script>alert(1)</script> silver.', seo_description: 'Meet Ann.' });
+  ok(r.loc === `${T}/makers/ann-example`, 'content types: an entry', r.loc);
+  await admin.post(`${T}/makers/new`, { title: 'Bob Hidden', status: 'hidden' });
+  // A product points to them.
+  await admin.post('/admin/products/new', { ...newProduct, name: 'Content Jar', slug: JAR, price: '20.00', status: 'active' });
+  ok((await admin.get('/admin/settings/custom-fields?content=makers')).text.includes('value="entries:makers" selected'), 'content types: the custom field to add is picked already');
+  ok((await admin.post('/admin/settings/custom-fields', { resource: 'product', type: 'entries:nope', label: 'X' })).status === 303 && one("SELECT COUNT(*) n FROM custom_field_defs WHERE label = 'X'").n === 0, 'content types: a field needs a type that exists');
+  await admin.post('/admin/settings/custom-fields', { resource: 'product', type: 'entries:makers', label: 'Made by', key: 'maker', show: '1' });
+  await admin.post('/admin/settings/custom-fields', { resource: 'product', type: 'entries:size-guides', label: 'Size guide', key: 'sizeguide', show: '1' });
+  r = await admin.get(`/admin/products/${JAR}`);
+  ok(/<select id="cf-maker"[^>]*multiple/.test(r.text) && r.text.includes('Bob Hidden (hidden)'), 'content types: picked on the product page');
+  const { slug: _s, ...edit } = newProduct;
+  await admin.post(`/admin/products/${JAR}`, { ...edit, name: 'Content Jar', price: '20.00', status: 'active', cf_maker: ['', 'ann-example', 'bob-hidden'], cf_sizeguide: ['', 'rings'] });
+  ok(one(`SELECT value v FROM custom_field_values WHERE entity_id = '${JAR}' AND key = 'maker'`)?.v === 'ann-example,bob-hidden', 'content types: saved on the product', JSON.stringify(one(`SELECT value v FROM custom_field_values WHERE entity_id = '${JAR}' AND key = 'maker'`)));
+  r = await visitor.get(`/shop/${JAR}`);
+  ok(r.text.includes('<a href="/info/makers/ann-example">Ann Example</a>') && !r.text.includes('Bob Hidden') && /<details class="entry-open"><summary><span>Size guide<\/span>: Rings<\/summary>/.test(r.text) && r.text.includes('<td>16.6</td>'), 'content types: the product links to the maker and holds the size guide');
+  r = await visitor.get('/info/makers/ann-example');
+  ok(r.status === 200 && r.text.includes('<strong>casts</strong>') && !r.text.includes('<script>alert(1)') && r.text.includes('Bonn &lt;b&gt;') && r.text.includes('content="Meet Ann."') && r.text.includes(`href="/shop/${JAR}"`), 'content types: the maker’s page, safe, with the product');
+  cspCheck('content entry page');
+  ok((await visitor.get('/info/makers')).text.includes('Ann Example') && (await visitor.get('/info/makers/bob-hidden')).status === 404 && (await visitor.get('/info/size-guides')).status === 404 && (await visitor.get('/info/size-guides/rings')).status === 404, 'content types: a list; nothing for hidden entries or types without pages');
+  ok((await visitor.get('/search?q=casts')).text.includes('/info/makers/ann-example') && (await visitor.get('/sitemap.xml')).text.includes('/info/makers/ann-example') && !(await visitor.get('/sitemap.xml')).text.includes('bob-hidden'), 'content types: in search and the sitemap');
+  ok((await admin.get('/admin/products/export.csv')).text.includes('"ann-example, bob-hidden"'), 'content types: in the product file');
+  // The theme section.
+  const before = JSON.parse((await admin.get('/admin/theme/editor')).text.match(/id="editor-data">([\s\S]*?)<\/script>/)[1]);
+  ok(before.contentTypes.some((x) => x.value === 'makers') && before.links.some((x) => x.url === '/info/makers/ann-example'), 'content types: in the theme editor');
+  const theme = structuredClone(before.theme); theme.groups.home.push({ id: 'cmakers', type: 'content-list', settings: { content: 'makers', layout: 'cards' } }, { id: 'csizes', type: 'content-list', settings: { content: 'size-guides', layout: 'cards' } });
+  await admin.req('POST', '/admin/theme/draft', { json: theme }); await admin.post('/admin/theme/publish', {});
+  r = await visitor.get('/');
+  ok(r.text.includes('id="s-cmakers"') && r.text.includes('href="/info/makers/ann-example"') && /id="s-csizes"[\s\S]*<details class="entry-open">/.test(r.text), 'content types: a theme section, as cards or as rows that open');
+  // As it was: the theme tests further down start from an untouched theme.
+  sql('DELETE FROM theme_history'); sql('DELETE FROM theme');
+  // A field that goes, a type in use, and staff without the Content area.
+  await admin.post(`${T}/makers/edit`, { name: 'Makers', pages: '1', key_0: 'place', label_0: 'Town', type_0: 'url', key_1: 'story', label_1: 'Story', type_1: 'markdown', gone_1: '1' });
+  ok(one("SELECT fields v FROM content_types WHERE handle = 'makers'").v === '[{"key":"place","label":"Town","type":"text"}]' && !(await visitor.get('/info/makers/ann-example')).text.includes('casts'), 'content types: a field is renamed or taken out, and keeps its type');
+  ok((await admin.follow(await admin.post(`${T}/makers/delete`, {}))).text.includes('Delete that field first'), 'content types: one in use stays');
+  await admin.post(`${T}/makers/ann-example/delete`, {});
+  ok(one(`SELECT value v FROM custom_field_values WHERE entity_id = '${JAR}' AND key = 'maker'`)?.v === 'bob-hidden' && (await visitor.get('/info/makers/ann-example')).status === 404, 'content types: a deleted entry leaves its products');
+  for (const k of ['maker', 'sizeguide']) await admin.post(`/admin/settings/custom-fields/product/${k}/delete`, {});
+  for (const k of ['makers', 'size-guides']) await admin.post(`${T}/${k}/delete`, {});
+  ok(one('SELECT (SELECT COUNT(*) FROM content_types) + (SELECT COUNT(*) FROM content_entries) n').n === 0, 'content types: gone with their entries');
+  sql(`UPDATE products SET status = 'archived' WHERE slug = '${JAR}'`);
+}
+
 console.log('Reports staff build');
 {
   sql('DELETE FROM cms_login_attempts');

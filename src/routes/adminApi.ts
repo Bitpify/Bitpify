@@ -178,7 +178,7 @@ function productJson(p: Product, custom: Record<string, string>, defs: readonly 
     // Read only here; set up in the admin. Prices are in the product's own price unit.
     addons: parseAddons(p.addonsRaw).map(({ id, kind, name, required, price, max, choices }) => ({ id, kind, name, required, ...(kind === 'choice' ? { choices } : { price }), ...(kind === 'text' ? { max_length: max } : {}) })),
     variants: p.variants.map((v) => ({ id: v.id, key: v.key, title: v.title, sku: v.sku, barcode: v.barcode, ...prices(v.priceCents, v.priceSats, v.compareAtCents, v.compareAtSats) })),
-    custom_fields: Object.fromEntries(defs.filter((d) => custom[d.key] !== undefined).map((d) => [d.key, d.type === 'yes_no' ? custom[d.key] === '1' : custom[d.key]])),
+    custom_fields: Object.fromEntries(defs.filter((d) => custom[d.key] !== undefined).map((d) => [d.key, d.type === 'yes_no' ? custom[d.key] === '1' : d.type === 'entries' ? custom[d.key]!.split(',') : custom[d.key]])),
     updated_at: new Date(p.updatedAt).toISOString(),
   };
 }
@@ -328,8 +328,9 @@ function planProduct(p: Product, body: Record<string, unknown>, defs: readonly F
     for (const [key, raw] of Object.entries(input as Record<string, unknown>)) {
       const d = defs.find((x) => x.key === key);
       if (!d) return bad(`No custom field with the key “${key.slice(0, 40)}”.`);
-      if (raw !== null && !['string', 'number', 'boolean'].includes(typeof raw)) return bad(`custom_fields.${key} is text, a number, true, false or null.`);
-      const r = parseFieldValue(d.type, raw === null ? '' : String(raw));
+      const list = d.type === 'entries' && Array.isArray(raw) && raw.every((x) => typeof x === 'string');
+      if (raw !== null && !list && !['string', 'number', 'boolean'].includes(typeof raw)) return bad(`custom_fields.${key} is ${d.type === 'entries' ? 'a list of entry handles or null' : 'text, a number, true, false or null'}.`);
+      const r = parseFieldValue(d.type, raw === null ? '' : Array.isArray(raw) ? raw.join(',') : String(raw), d.content?.choices);
       if (!r.ok) return bad(`custom_fields.${key} ${r.error}.`);
       if (r.value !== (stored[key] ?? null)) { custom[key] = r.value; changes.push(`custom field ${key}`); }
     }

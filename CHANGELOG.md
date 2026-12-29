@@ -5,6 +5,9 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 ## Unreleased
 
 - **Build your own report** (*Analytics → Reports → Your reports*). Count orders or items sold, choose up to two groupings (from day to hour, country, delivery method, first or repeat order, tag, product, vendor, collection and more), up to ten figures and a choice of filters. Preview it, save it for everyone who sees Analytics, export it as CSV, and have it sent to the owner accounts every week or month. The figures are those of the ready-made reports. Cost, profit and margin stay behind *Cost per item*. Migration `0098_custom_reports`.
+- **Content types** (*Content → Content types*). Write something once and show it on every product it belongs to: size guides, makers, materials, questions and answers. A type has fields of your choice (text, formatted text, a table you can paste from a spreadsheet, number, date, web address and more). A custom field of the new kind *Entries of a content type* points products and collections to its entries. An entry opens on the product page, or has a page of its own at `/info/<type>/<entry>` that lists its products. A new theme section, *Content*, lists entries as cards or rows. Entries are in search, the sitemap, the product CSV, the Admin API and the Translate pages. Migration `0099_content_types`.
+- **Custom fields can be translated.** Their names and texts are on the Translate page of the product or collection, and in *Translate missing text*.
+- **Fixed:** the *Collections* page, and other pages with little on them, were as narrow as their content.
 - **Fixed:** the notes under *By product* and *By variant* said that profit uses today's cost. Since 1.11.0 it uses the cost of the day of the sale.
 
 ## 1.11.0 — 2026-12-29

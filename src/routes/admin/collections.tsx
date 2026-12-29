@@ -48,7 +48,8 @@ async function readForm(c: Context<AppEnv>): Promise<{ f: Form; file: File | nul
       title: str(b.title, 200), handle: str(b.handle, 100), description: String(b.description ?? '').slice(0, 6000), kind: str(b.kind, 20),
       match: str(b.match, 10), sort: str(b.sort, 20), status: str(b.status, 10), sortKey: str(b.sort_key, 10),
       seoTitle: str(b.seo_title, 120), seoDescription: str(b.seo_description, 400), image: str(b.image, 300), rules,
-      custom: Object.fromEntries(Object.entries(b).filter(([k]) => k.startsWith('cf_')).map(([k, v]) => [k, String(v).slice(0, 6000)])),
+      // A field with content entries sends one value for each.
+      custom: Object.fromEntries(Object.entries(await c.req.parseBody({ all: true })).filter(([k]) => k.startsWith('cf_')).map(([k, v]) => [k, (Array.isArray(v) ? v.map(String).join(',') : String(v)).slice(0, 6000)])),
     },
     file: b.image_file instanceof File && b.image_file.size ? b.image_file : null,
   };

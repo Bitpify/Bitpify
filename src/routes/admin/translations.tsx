@@ -8,6 +8,8 @@ import type { AppEnv } from '../../types';
 import { flash } from '../../lib/auth';
 import { DEFAULT_SETTINGS, saveSettings } from '../../lib/settings';
 import { getProduct, loadProducts } from '../../core/catalog';
+import { allFieldTexts, entityFields, fieldTexts } from '../../core/customFields';
+import { entryTexts, getEntry, getType, loadEntries, loadTypes, typeTexts } from '../../core/contentTypes';
 import { getCollection, loadCollections } from '../../core/collections';
 import { getBlog, getPage, loadBlogs, loadPages, loadPolicies, toArticle } from '../../core/content';
 import { approveStatements, cleanValue as cleanValueOf, machineUsage, releaseMachineChars, reserveMachineChars, usageMonth, entityTranslations, fieldsToTranslate, filledCount, langTranslations, machineStatements, saveStatements, sourceValues, TRANSLATABLE, type Entity, type FieldDef } from '../../core/translations';
@@ -25,16 +27,21 @@ import { render, logActivity } from './common';
  * at `<edit page>/translate`. Each route is mounted under its own area (routes/admin/index.tsx), so it needs the same
  * permission as the edit page it belongs to (lib/permissions.ts): products for products and collections, content for
  * the rest. A product's page also has its options, add-ons and details, and /admin/theme/text/translate the text of the
- * theme and its menus (core/textTranslations.ts): short texts, each translated once for the whole shop.
+ * theme and its menus (core/textTranslations.ts): short texts, each translated once for the whole shop. Content types and their
+ * entries have theirs at /admin/content/entries/<type> or <type>~<entry>/translate.
  * Only the languages that are on can be edited; the default language's text is edited on the edit page.
  */
 
-/** What has a Translate page: every entity, and the theme. */
-type Target = Entity | 'theme';
+/**
+ * What has a Translate page: every entity, the theme, and content types with their entries (core/contentTypes.ts). The last two
+ * have only texts that are translated once for the whole shop.
+ */
+type Target = Entity | 'theme' | 'content';
+const textsOnly = (t: Target): t is 'theme' | 'content' => t === 'theme' || t === 'content';
 type Source = { id: string; title: string; edit: string; nav: string; values: Record<string, string>; texts?: TextDef[] };
 
 const scopeOf = (target: Target): TextScope => (target === 'theme' ? 'theme' : 'catalog');
-const longFields = (target: Target): readonly FieldDef[] => (target === 'theme' ? [] : TRANSLATABLE[target]);
+const longFields = (target: Target): readonly FieldDef[] => (textsOnly(target) ? [] : TRANSLATABLE[target]);
 
 /** One box on a Translate page: a field of the entity, or a short text, whose box is named by its hash. A translation may be longer than the original. */
 type Box = FieldDef & { text?: string; where?: string; ownerOnly?: boolean };
@@ -48,7 +55,7 @@ type Stored = Record<string, import('../../core/translations').StoredTranslation
 /** What is stored for these boxes in every language that is on, by box. */
 async function storedBoxes(c: Context<AppEnv>, target: Target, src: Source, boxes: Box[], langs: readonly Lang[]): Promise<Partial<Record<Lang, Stored>>> {
   const texts = boxes.filter((b) => b.text !== undefined);
-  const long = target === 'theme' ? {} : await entityTranslations(c.env.DB, target, src.id);
+  const long = textsOnly(target) ? {} : await entityTranslations(c.env.DB, target, src.id);
   return Object.fromEntries(await Promise.all(langs.map(async (l) => {
     const found = texts.length ? await storedTexts(c.env.DB, scopeOf(target), texts.map((b) => b.text!), l) : {};
     return [l, { ...long[l], ...Object.fromEntries(texts.filter((b) => found[b.text!]).map((b) => [b.field, found[b.text!]])) }] as const;
@@ -61,19 +68,29 @@ const toFill = (src: Source, boxes: readonly Box[], stored: Stored | undefined, 
   return !cur || (redo && cur.source === 'machine');
 });
 
+/** Each text once: the same one can be a detail and a custom field. */
+const once = (x: TextDef, i: number, all: readonly TextDef[]) => all.findIndex((y) => y.text === x.text) === i;
+
 /** The entity as the admin edits it (default language), or null when it does not exist. */
 async function source(c: Context<AppEnv>, entity: Target, id: string): Promise<Source | null> {
   const db = c.env.DB;
   switch (entity) {
+    case 'content': {
+      const [type, handle] = id.split('~'), t = await getType(db, type ?? '');
+      if (!t) return null;
+      if (handle === undefined) return { id, title: t.name, edit: `/admin/content/types/${t.handle}/edit`, nav: 'contenttypes', values: {}, texts: typeTexts(t).filter(once) };
+      const e = await getEntry(db, t.handle, handle);
+      return e && { id, title: e.title, edit: `/admin/content/types/${t.handle}/${e.handle}`, nav: 'contenttypes', values: {}, texts: entryTexts(e, t).filter(once) };
+    }
     case 'theme':
       return id === 'text' ? { id, title: 'Theme text', edit: '/admin/theme', nav: 'theme', values: {}, texts: await shopTexts(c) } : null;
     case 'product': {
       const p = await getProduct(db, id);
-      return p && { id: p.slug, title: p.name, edit: `/admin/products/${p.slug}`, nav: 'products', values: { name: p.name, description: p.description, preorderNote: p.preorderNote, seoTitle: p.seoTitle, seoDescription: p.seoDescription }, texts: catalogTexts(p) };
+      return p && { id: p.slug, title: p.name, edit: `/admin/products/${p.slug}`, nav: 'products', values: { name: p.name, description: p.description, preorderNote: p.preorderNote, seoTitle: p.seoTitle, seoDescription: p.seoDescription }, texts: [...catalogTexts(p), ...fieldTexts(await entityFields(db, 'product', p.slug))].filter(once) };
     }
     case 'collection': {
       const col = await getCollection(db, id);
-      return col && { id: col.handle, title: col.title, edit: `/admin/collections/${col.handle}`, nav: 'collections', values: { title: col.title, description: col.description, seoTitle: col.seoTitle, seoDescription: col.seoDescription } };
+      return col && { id: col.handle, title: col.title, edit: `/admin/collections/${col.handle}`, nav: 'collections', values: { title: col.title, description: col.description, seoTitle: col.seoTitle, seoDescription: col.seoDescription }, texts: fieldTexts(await entityFields(db, 'collection', col.handle)).filter(once) };
     }
     case 'page': {
       const p = await getPage(db, id);
@@ -108,6 +125,7 @@ async function shopTexts(c: Context<AppEnv>): Promise<TextDef[]> {
 export function translatePath(entity: Target, id: string): string {
   switch (entity) {
     case 'theme': return '/admin/theme/text/translate';
+    case 'content': return `/admin/content/entries/${id}/translate`;
     case 'product': return `/admin/products/${id}/translate`;
     case 'collection': return `/admin/collections/${id}/translate`;
     case 'page': return `/admin/pages/${id}/translate`;
@@ -225,7 +243,7 @@ export function translateRoutes(entity: Target) {
     // A shared text is written only when it changed, so its date and its author's words elsewhere stay.
     for (const [text, v] of texts) { const f = boxes.find((x) => x.text === text)!; if (v && stored[f.field]?.source === 'manual' && stored[f.field].value === v) texts.delete(text); }
     const stmts = [
-      ...(entity === 'theme' ? [] : [...saveStatements(c.env.DB, entity, src.id, lang, values), ...approveStatements(c.env.DB, entity, src.id, lang, approve)]),
+      ...(textsOnly(entity) ? [] : [...saveStatements(c.env.DB, entity, src.id, lang, values), ...approveStatements(c.env.DB, entity, src.id, lang, approve)]),
       ...await saveTextStatements(c.env.DB, scopeOf(entity), lang, texts), ...await approveTextStatements(c.env.DB, scopeOf(entity), lang, approveTexts),
     ];
     if (!stmts.length) { flash(c, 'err', 'Nothing to save.'); return c.redirect(`${action}?lang=${lang}`, 303); }
@@ -261,7 +279,7 @@ export function translateRoutes(entity: Target) {
     if (!out) return c.redirect(back, 303);
     const values = Object.fromEntries(todo.flatMap((f, i) => (f.text === undefined ? [[f.field, out[i]]] : [])));
     const texts = new Map(todo.flatMap((f, i) => (f.text === undefined ? [] : [[f.text, cleanValueOf(f, out[i])] as [string, string]])));
-    const stmts = [...(entity === 'theme' ? [] : machineStatements(c.env.DB, entity, src.id, lang, values)), ...await machineTextStatements(c.env.DB, scopeOf(entity), lang, texts)];
+    const stmts = [...(textsOnly(entity) ? [] : machineStatements(c.env.DB, entity, src.id, lang, values)), ...await machineTextStatements(c.env.DB, scopeOf(entity), lang, texts)];
     for (let i = 0; i < stmts.length; i += 50) await c.env.DB.batch(stmts.slice(i, i + 50));
     await logActivity(c, `${entity} machine-translated: ${src.id} (${lang}, ${charCount(sent)} characters)`);
     flash(c, 'ok', `${tr.name} translated ${todo.length} ${todo.length === 1 ? 'field' : 'fields'} into ${LANGUAGES[lang].name}. Check ${todo.length === 1 ? 'it' : 'them'} below.`);
@@ -346,16 +364,17 @@ type Todo = { item: Item; fields: FieldDef[] } | { scope: TextScope; texts: Text
 const textsOf = (x: Todo): string[] => ('item' in x ? x.fields.map((f) => x.item.values[f.field]) : x.texts.map((d) => d.text));
 /** Short texts are sent in groups of this many, so a press can stop between them. */
 const TEXT_GROUP = 50;
+const TEXT_GROUP_CHARS = 20_000;
 
 /** Every item of every entity as the admin edits it, drafts and hidden items included, and every short text once. */
 async function allSources(c: Context<AppEnv>): Promise<{ items: Item[]; texts: Record<TextScope, TextDef[]> }> {
   const db = c.env.DB;
-  const [products, collections, pages, blogs, articles, policies] = await Promise.all([
+  const [products, collections, pages, blogs, articles, policies, types, entries] = await Promise.all([
     loadProducts(db), loadCollections(db), loadPages(db), loadBlogs(db),
     db.prepare('SELECT * FROM articles ORDER BY id').all().then((r) => (r.results ?? []).map(toArticle)),
-    loadPolicies(db),
+    loadPolicies(db), loadTypes(db), loadEntries(db),
   ]);
-  const words = new Map(products.flatMap(catalogTexts).map((d) => [d.text, d]));
+  const words = new Map([...products.flatMap(catalogTexts), ...await allFieldTexts(db), ...types.flatMap(typeTexts), ...entries.flatMap((e) => entryTexts(e, types.find((t) => t.handle === e.type)!))].map((d) => [d.text, d]));
   return { texts: { catalog: [...words.values()], theme: await shopTexts(c) }, items: [
     ...products.map((x) => ({ entity: 'product' as const, id: x.slug, title: x.name, values: sourceValues('product', x) })),
     ...collections.map((x) => ({ entity: 'collection' as const, id: x.handle, title: x.title, values: sourceValues('collection', x) })),
@@ -371,7 +390,14 @@ async function missing(c: Context<AppEnv>, lang: Lang): Promise<Todo[]> {
   const [all, stored, catalog, theme] = await Promise.all([allSources(c), langTranslations(c.env.DB, lang), allTexts(c.env.DB, 'catalog', lang), allTexts(c.env.DB, 'theme', lang)]);
   const groups = (scope: TextScope, have: Record<string, unknown>): Todo[] => {
     const left = all.texts[scope].filter((d) => !Object.hasOwn(have, d.text));
-    return Array.from({ length: Math.ceil(left.length / TEXT_GROUP) }, (_, i) => ({ scope, texts: left.slice(i * TEXT_GROUP, (i + 1) * TEXT_GROUP) }));
+    // Long texts of content entries fill a group sooner, so one press never sends much more than its share.
+    const out: { scope: TextScope; texts: TextDef[] }[] = [];
+    let size = 0;
+    for (const d of left) {
+      const last = out.at(-1);
+      if (last && last.texts.length < TEXT_GROUP && size + d.text.length <= TEXT_GROUP_CHARS) { last.texts.push(d); size += d.text.length; } else { out.push({ scope, texts: [d] }); size = d.text.length; }
+    }
+    return out;
   };
   return [
     ...all.items.map((item) => ({ item, fields: fieldsToTranslate(item.entity, item.values, stored.get(`${item.entity}:${item.id}`)) })).filter((x) => x.fields.length),
