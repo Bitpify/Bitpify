@@ -5761,6 +5761,14 @@ console.log('Languages (src/i18n)');
   x = await admin.post('/admin/pages/about-tr/translate', { lang: 'fr', title: '', body: '', had_title: '1', had_body: '1' });
   ok(!one("SELECT 1 x FROM translations WHERE entity = 'page' AND entity_id = 'about-tr'") && (await v.get('/fr/pages/about-tr')).text.includes('About us'), 'emptied, the page falls back to English');
   await admin.post('/admin/pages/about-tr/delete', {});
+  // A content entry, with its own page in French.
+  await admin.post('/admin/content/types/new', { name: 'Casters', pages: '1', label_0: 'Place', type_0: 'text', label_1: 'Constructor', type_1: 'text' });
+  ok(!(await admin.get('/admin/content/types/casters/new')).text.includes('native code'), 'a field may have any name');
+  await admin.post('/admin/content/types/casters/new', { title: 'Ann the caster', ef_place: 'Works in Bonn' });
+  await admin.post('/admin/content/entries/casters~ann-the-caster/translate', { lang: 'fr', [(await admin.get('/admin/content/entries/casters~ann-the-caster/translate?lang=fr')).text.match(/for="tr-(x\.[0-9a-f]+)">Ann the caster/)?.[1]]: 'Ann la fondeuse' });
+  x = await v.get('/fr/info/casters/ann-the-caster');
+  ok(x.status === 200 && x.text.includes('Ann la fondeuse') && x.text.includes('Works in Bonn') && !x.text.includes('native code') && /hreflang="fr" href="[^"]*\/fr\/info\/casters\/ann-the-caster"/.test(x.text) && /<loc>[^<]*\/fr\/info\/casters\/ann-the-caster<\/loc>/.test((await v.get('/sitemap.xml')).text), 'a content entry has its page in French', `${x.status}`);
+  await admin.post('/admin/content/types/casters/delete', {});
   await admin.post('/admin/theme/preferences/languages', { default_language: 'en', languages: ['fr'] });
   ok(!(await v.get(`/fr${P}`)).text.includes('lang-switch'), 'the switcher can be turned off');
   await admin.post('/admin/theme/preferences/languages', { default_language: 'en', language_switcher: '1' });

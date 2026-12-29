@@ -73,9 +73,11 @@ type TypeRow = { handle: string; name: string; description: string; fields: stri
 type EntryRow = { type: string; handle: string; title: string; image: string | null; fields: string; status: 'published' | 'hidden'; position: number; seo_description: string; updated_at: number };
 const json = (s: string): unknown => { try { return JSON.parse(s); } catch { return null; } };
 const toType = (r: TypeRow): ContentType => ({ handle: r.handle, name: r.name, description: r.description, fields: readFields(json(r.fields)), pages: !!r.pages, updatedAt: r.updated_at });
+/** Values by field key, with nothing inherited: a field may be called "constructor". */
+const own = (list: [string, string][]): Record<string, string> => Object.assign(Object.create(null), Object.fromEntries(list));
 const toEntry = (r: EntryRow): Entry => {
   const f = json(r.fields);
-  return { type: r.type, handle: r.handle, title: r.title, image: r.image, fields: f && typeof f === 'object' ? Object.fromEntries(Object.entries(f).filter((x): x is [string, string] => typeof x[1] === 'string')) : {}, status: r.status, position: r.position, seoDescription: r.seo_description, updatedAt: r.updated_at };
+  return { type: r.type, handle: r.handle, title: r.title, image: r.image, fields: own(f && typeof f === 'object' ? Object.entries(f).filter((x): x is [string, string] => typeof x[1] === 'string') : []), status: r.status, position: r.position, seoDescription: r.seo_description, updatedAt: r.updated_at };
 };
 const rows = async <T>(db: D1Database, sql: string, ...args: unknown[]) => (await db.prepare(sql).bind(...args).all<T>()).results ?? [];
 
@@ -117,7 +119,7 @@ async function inLanguage(db: D1Database, types: ContentType[], entries: Entry[]
   const of = (s: string) => tr.get(s) ?? s;
   return {
     types: types.map((t) => ({ ...t, name: of(t.name), description: of(t.description), fields: t.fields.map((f) => ({ ...f, label: of(f.label) })) })),
-    entries: entries.map((e) => ({ ...e, title: of(e.title), seoDescription: of(e.seoDescription), fields: Object.fromEntries(Object.entries(e.fields).map(([k, v]) => [k, TRANSLATED.has(by.get(e.type)?.fields.find((f) => f.key === k)?.type ?? 'number') ? of(v) : v])) })),
+    entries: entries.map((e) => ({ ...e, title: of(e.title), seoDescription: of(e.seoDescription), fields: own(Object.entries(e.fields).map(([k, v]) => [k, TRANSLATED.has(by.get(e.type)?.fields.find((f) => f.key === k)?.type ?? 'number') ? of(v) : v])) })),
   };
 }
 

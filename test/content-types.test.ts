@@ -86,6 +86,7 @@ test("pages only for types that have them, search and sitemap likewise", async (
   assert.equal((await shownType(db, "makers"))?.name, "Makers");
   assert.equal(await shownType(db, "sizes"), null);
   assert.deepEqual((await shownEntries(db, { withPages: true })).map((e) => e.handle), ["ann-lee", "ann"]);
+  assert.equal((await shownEntries(db, { type: "makers" }))[0]!.fields["constructor"], undefined, "a field without a value is empty, whatever its name");
   assert.deepEqual(await linkedEntries(db), [{ type: "makers", handle: "ann-lee", title: "Ann Lee" }, { type: "makers", handle: "ann", title: "Ann Example" }], "links without the text of the entries");
   await db.prepare("UPDATE content_entries SET updated_at = 5 WHERE handle = 'ann'").run();
   assert.deepEqual((await shownEntries(db, { withPages: true, limit: 1 })).map((e) => e.handle), ["ann"], "with a limit, the one changed last");
