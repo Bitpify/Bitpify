@@ -77,6 +77,7 @@ test("a manifest: what is taken and what is refused, with the reason", () => {
   assert.match(why({ links: [{ place: "product", label: "x", url: "https://app.example.com/" }] }), /ask for products:read/);
   assert.match(why({ links: [{ place: "checkout", label: "x", url: "https://app.example.com/" }] }), /A link of the app/);
   assert.match(why({ developer: { name: "X" } }), /no way to reach/);
+  assert.match(why({ developer: { name: "X", support: "help?cc=x@example.com" } }), /no way to reach/);
   assert.match(why({ developer: { name: "X", support: "https://example.com" }, scopes: ["buyers:read"] }), /privacy policy/);
   assert.equal(good({ developer: { name: "X", support: "https://example.com", website: "javascript:1" } }).developer.website, "");
   for (const bad of ["http://app.example.com/a", "https://127.0.0.1/a", "https://localhost/a", "https://shop.internal/a", "x"]) assert.ok(checkAppUrl(bad), bad);
@@ -136,7 +137,7 @@ test("an app that doesn't answer is not connected, and its token is dead", async
   assert.equal((await getApp(db, made.id))!.status, "failed");
   assert.equal((await call("/orders", got[0]!.body.token)).status, 401);
   up = true;
-  assert.equal(await connectApp(env, made.id, null, fetchImpl), null);
+  assert.equal(await connectApp(env, made.id, "own", null, fetchImpl), null);
   assert.equal((await getApp(db, made.id))!.status, "on");
   assert.equal((await call("/orders", got[1]!.body.token)).status, 200);
 });
@@ -146,15 +147,15 @@ test("a new version counts only once the app took it; then the old rights end at
   const { got, fetchImpl } = fake(() => (up ? 200 : 503)), t0 = Date.now() - 1000;
   const { id } = await addApp(env, { url: URL_, app: good({ scopes: ["orders:read", "products:read"] }), by: "own" }, fetchImpl, t0) as { id: string };
   up = false;
-  assert.ok(await connectApp(env, id, { app: good({ scopes: ["orders:read", "buyers:read"] }), by: "two" }, fetchImpl, t0 + 1));
+  assert.ok(await connectApp(env, id, "two", good({ scopes: ["orders:read", "buyers:read"] }), fetchImpl, t0 + 1));
   assert.deepEqual((await getApp(db, id))!.manifest.scopes, ["products:read", "orders:read"], "what is shown is what the token can do");
   assert.equal((await getApp(db, id))!.status, "on");
   up = true;
-  assert.equal(await connectApp(env, id, { app: good({ scopes: ["orders:read"] }), by: "two" }, fetchImpl, t0 + 2), null);
+  assert.equal(await connectApp(env, id, "two", good({ scopes: ["orders:read"] }), fetchImpl, t0 + 2), null);
   assert.equal((await call("/products", got[0]!.body.token)).status, 401);
   assert.equal((await call("/products", got[2]!.body.token)).status, 403);
   assert.equal((await getApp(db, id))!.createdBy, "two");
-  assert.ok(await connectApp(env, id, { app: good({ id: "other" }), by: "two" }, fetchImpl), "another app can't take its place");
+  assert.ok(await connectApp(env, id, "two", good({ id: "other" }), fetchImpl), "another app can't take its place");
 });
 
 test("paused, removed", async () => {
@@ -176,6 +177,22 @@ test("paused, removed", async () => {
   assert.equal((await call("/products", token)).status, 404);
   for (const t of ["apps", "api_tokens", "webhook_endpoints", "webhook_deliveries"]) assert.equal((await one(`SELECT COUNT(*) n FROM ${t}`)).n, 0, t);
   assert.ok((await one("SELECT COUNT(*) n FROM api_token_log")).n > 0, "what it did stays in the log");
+});
+
+test("the owner who let it in leaves: it stops, says so, and another owner connects it again; waiting events stay", async () => {
+  const { got, fetchImpl } = fake(), { id } = await addApp(env, { url: URL_, app: good({ scopes: ["products:read"], events: ["review.submitted"], webhook_url: "https://app.example.com/hook" }), by: "two" }, fetchImpl, Date.now() - 61 * DAY) as { id: string };
+  await emitEvent(env, "review.submitted", { id: 1 });
+  await db.prepare("UPDATE cms_admins SET role = 'staff' WHERE id = 'two'").run();
+  try {
+    assert.equal((await getApp(db, id))!.ownerThere, false);
+    assert.equal(await renewApps(env, Date.now(), fetchImpl), 0);
+    assert.match((await getApp(db, id))!.lastError, /no owner any more/);
+    assert.equal(got.length, 1, "no token that would not work is handed out");
+    assert.equal(await connectApp(env, id, "own", null, fetchImpl), null);
+    assert.equal((await call("/products", got[1]!.body.token)).status, 200);
+    assert.deepEqual([(await getApp(db, id))!.createdBy, (await getApp(db, id))!.lastError], ["own", ""]);
+    assert.equal((await one("SELECT COUNT(*) n FROM webhook_deliveries WHERE status = 'pending'")).n, 1);
+  } finally { await db.prepare("UPDATE cms_admins SET role = 'owner' WHERE id = 'two'").run(); }
 });
 
 test("the token is renewed before it ends; while the app is down the old one goes on", async () => {

@@ -19,8 +19,9 @@ import { newWebhookSecret, secretName } from './webhooks';
 type Needs = Env;
 export type AppStatus = 'connecting' | 'on' | 'paused' | 'failed';
 export type App = { id: string; manifestUrl: string; manifest: AppManifest; status: AppStatus; createdBy: string; createdAt: number; updatedAt: number; renewAt: number; lastError: string; secret: string };
-export type AppRow = App & { tokenEnds: number | null; lastUsedAt: number | null };
+export type AppRow = App & { tokenEnds: number | null; lastUsedAt: number | null; /** The account that let it in is still an owner: its tokens work only then. */ ownerThere: boolean };
 
+export const OWNER_GONE = 'The owner who let it in is no owner any more, so it can do nothing. Connect it again to let it go on.';
 const DAY = 86_400_000;
 /** A token lives 90 days and is replaced after 60, so an app that is down for a week or two is not cut off. */
 export const APP_TOKEN_DAYS = 90;
@@ -32,9 +33,9 @@ const sealName = (id: string) => `app:${id}`;
 
 const toApp = (r: any): AppRow => ({
   id: r.id, manifestUrl: r.manifest_url, manifest: JSON.parse(r.manifest), status: r.status, createdBy: r.created_by, createdAt: r.created_at, updatedAt: r.updated_at,
-  renewAt: r.renew_at, lastError: r.last_error, secret: r.secret, tokenEnds: r.token_ends ?? null, lastUsedAt: r.last_used_at ?? null,
+  renewAt: r.renew_at, lastError: r.last_error, secret: r.secret, tokenEnds: r.token_ends ?? null, lastUsedAt: r.last_used_at ?? null, ownerThere: r.role === 'owner',
 });
-const SELECT = `SELECT a.*, (SELECT MAX(expires_at) FROM api_tokens t WHERE t.app_id = a.id AND t.revoked_at IS NULL) AS token_ends,
+const SELECT = `SELECT a.*, (SELECT role FROM cms_admins o WHERE o.id = a.created_by) AS role, (SELECT MAX(expires_at) FROM api_tokens t WHERE t.app_id = a.id AND t.revoked_at IS NULL) AS token_ends,
   (SELECT MAX(last_used_at) FROM api_tokens t WHERE t.app_id = a.id) AS last_used_at FROM apps a`;
 export const listApps = async (db: D1Database): Promise<AppRow[]> => (await db.prepare(`${SELECT} ORDER BY a.created_at, a.id`).all()).results.map(toApp);
 export const getApp = async (db: D1Database, id: string): Promise<AppRow | null> => { const r = await db.prepare(`${SELECT} WHERE a.id = ?1`).bind(id).first(); return r ? toApp(r) : null; };
@@ -102,12 +103,13 @@ async function handOver(env: Needs, a: App, type: 'app.connected' | 'app.renewed
 
 /**
  * Connects an app that has just been approved, or again after a failure. With `next`, a new version the owner approved: it takes
- * the place of the old one only when the app took its new token, so what is shown here is always what its token can do.
+ * the place of the old one only when the app took its new token, so what is shown here is always what its token can do. `by` is the
+ * owner who asked: its tokens hang on that account from then on.
  */
-export async function connectApp(env: Needs, id: string, next: { app: AppManifest; by: string } | null = null, fetchImpl?: typeof fetch, now = Date.now()): Promise<string | null> {
+export async function connectApp(env: Needs, id: string, by: string, next: AppManifest | null = null, fetchImpl?: typeof fetch, now = Date.now()): Promise<string | null> {
   const db = env.DB, old = await getApp(db, id);
-  if (!old || (next && next.app.handle !== old.manifest.handle)) return 'The app is gone.';
-  const a = next ? { ...old, manifest: next.app, createdBy: next.by } : old, error = await handOver(env, a, 'app.connected', now, fetchImpl);
+  if (!old || (next && next.handle !== old.manifest.handle)) return 'The app is gone.';
+  const a = { ...old, manifest: next ?? old.manifest, createdBy: by }, error = await handOver(env, a, 'app.connected', now, fetchImpl);
   if (error) {
     await db.prepare("UPDATE apps SET last_error = ?2, status = CASE status WHEN 'connecting' THEN 'failed' ELSE status END WHERE id = ?1").bind(id, error).run();
     return error;
@@ -115,10 +117,11 @@ export async function connectApp(env: Needs, id: string, next: { app: AppManifes
   const secret = (await openSecret(env.PASSWORD_PEPPER!, sealName(id), a.secret))!;
   await db.batch([
     db.prepare("UPDATE apps SET status = CASE status WHEN 'paused' THEN 'paused' ELSE 'on' END, last_error = '', renew_at = ?2, manifest = ?3, created_by = ?4, updated_at = ?5 WHERE id = ?1").bind(id, now + RENEW_AFTER_DAYS * DAY, JSON.stringify(a.manifest), a.createdBy, now),
-    db.prepare('DELETE FROM webhook_endpoints WHERE app_id = ?1').bind(id),
+    // Changed in place: events that wait for another try stay.
     ...(a.manifest.events.length ? [db.prepare(`INSERT INTO webhook_endpoints (id, url, secret, events, enabled, include_buyer, created_at, created_by, app_id)
-      SELECT ?1, ?2, ?3, ?4, status = 'on', 0, ?5, ?6, ?1 FROM apps WHERE id = ?1`)
-      .bind(id, a.manifest.webhookUrl, await sealSecret(env.PASSWORD_PEPPER!, secretName(id), secret), a.manifest.events.join(','), now, a.createdBy)] : []),
+      SELECT ?1, ?2, ?3, ?4, status = 'on', 0, ?5, ?6, ?1 FROM apps WHERE id = ?1
+      ON CONFLICT (id) DO UPDATE SET url = excluded.url, secret = excluded.secret, events = excluded.events, enabled = excluded.enabled, created_by = excluded.created_by`)
+      .bind(id, a.manifest.webhookUrl, await sealSecret(env.PASSWORD_PEPPER!, secretName(id), secret), a.manifest.events.join(','), now, a.createdBy)] : [db.prepare('DELETE FROM webhook_endpoints WHERE app_id = ?1').bind(id)]),
   ]);
   return null;
 }
@@ -130,7 +133,7 @@ export async function addApp(env: Needs, input: { url: string; app: AppManifest;
     SELECT ?1, ?2, ?3, ?4, ?5, 'connecting', ?6, ?7, ?7, ?7 WHERE (SELECT COUNT(*) FROM apps) < ${APP_LIMITS.apps} AND NOT EXISTS (SELECT 1 FROM apps WHERE handle = ?2)`)
     .bind(id, input.app.handle, input.url, JSON.stringify(input.app), await sealSecret(env.PASSWORD_PEPPER, sealName(id), newWebhookSecret()), input.by, now).run();
   if (!res.meta.changes) return { refused: `You have this app already, or ${APP_LIMITS.apps} apps, which is the limit.` };
-  return { id, error: await connectApp(env, id, null, fetchImpl, now) };
+  return { id, error: await connectApp(env, id, input.by, null, fetchImpl, now) };
 }
 
 /** Paused: its token is refused and it hears nothing, until the owner lets it go on. */
@@ -156,11 +159,11 @@ export async function renewApps(env: Needs, now = Date.now(), fetchImpl?: typeof
   for (const { id } of due) {
     const a = await getApp(env.DB, id);
     if (!a) continue;
-    const error = await handOver(env, a, 'app.renewed', now, fetchImpl);
+    const error = a.ownerThere ? await handOver(env, a, 'app.renewed', now, fetchImpl) : OWNER_GONE;
     await env.DB.prepare('UPDATE apps SET last_error = ?2, renew_at = ?3 WHERE id = ?1').bind(id, error ?? '', error ? now + DAY : now + RENEW_AFTER_DAYS * DAY).run();
     if (!error) { done++; continue; }
     const left = Math.ceil(((a.tokenEnds ?? now) - now) / DAY);
-    if (left <= 8) await notifyOwner(env, { title: `App “${a.manifest.name}” may stop`, body: `${error} Its access ${left > 0 ? `ends in ${left} day${left === 1 ? '' : 's'}` : 'has ended'}. See Settings → Apps.` }).catch(() => {});
+    if (left <= 8 || !a.ownerThere) await notifyOwner(env, { title: `App “${a.manifest.name}” may stop`, body: !a.ownerThere ? `${error} See Settings → Apps.` : `${error} Its access ${left > 0 ? `ends in ${left} day${left === 1 ? '' : 's'}` : 'has ended'}. See Settings → Apps.` }).catch(() => {});
   }
   return done;
 }

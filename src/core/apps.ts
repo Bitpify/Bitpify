@@ -85,7 +85,7 @@ export function readManifest(raw: unknown, from: string, local = false): { ok: t
   }
   /** A page about the developer, anywhere on the web. */
   const page = (v: unknown) => { try { const u = new URL(String(v)); return u.protocol === 'https:' && !u.username && u.href.length <= APP_LIMITS.url ? u.href : ''; } catch { return ''; } };
-  const support = typeof dev.support === 'string' && /^[^\s@<>"]{1,64}@[a-z0-9.-]{3,120}$/i.test(dev.support) ? dev.support : page(dev.support);
+  const support = typeof dev.support === 'string' && /^[a-z0-9._+-]{1,64}@[a-z0-9.-]{3,120}$/i.test(dev.support) ? dev.support : page(dev.support);
   if (!support) return no('The app gives no way to reach its developer: developer.support is an email address or a page.');
   const privacy = page(dev.privacy);
   if (scopes.includes('buyers:read') && !privacy) return no('An app that reads who your buyers are must link to its privacy policy (developer.privacy).');

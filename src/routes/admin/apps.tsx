@@ -10,7 +10,7 @@ import { notifyOwner } from '../../core/notify';
 import { isOrderId } from '../../core/stock';
 import { WEBHOOK_EVENTS } from '../../core/webhooks';
 import { API_BASE, recentLog } from '../../lib/apiTokens';
-import { addApp, appLinks, connectApp, fetchManifest, getApp, listApps, openLink, pauseApp, removeApp, type AppRow } from '../../lib/apps';
+import { addApp, appLinks, connectApp, fetchManifest, getApp, listApps, openLink, OWNER_GONE, pauseApp, removeApp, type AppRow } from '../../lib/apps';
 import { flash } from '../../lib/auth';
 import { devFlagOn, isLocalHostname } from '../../lib/devmode';
 import { mailConfigured, securityNoticeEmail, sendMail } from '../../lib/mail';
@@ -86,7 +86,7 @@ r.get('/', async (c) => {
           <thead><tr><th>App</th><th>Last used</th><th></th></tr></thead>
           <tbody>{apps.map((a) => (
             <tr>
-              <td><a href={`${HOME}/${a.id}`}><b>{a.manifest.name}</b></a> <span class={`badge ${STATE[a.status][1]}`}>{STATE[a.status][0]}</span><div class="muted">{a.manifest.about}</div>{a.lastError ? <div class="fs-12" style="color:var(--crit)">{a.lastError}</div> : null}</td>
+              <td><a href={`${HOME}/${a.id}`}><b>{a.manifest.name}</b></a> <span class={`badge ${STATE[a.status][1]}`}>{STATE[a.status][0]}</span><div class="muted">{a.manifest.about}</div>{a.lastError || !a.ownerThere ? <div class="fs-12" style="color:var(--crit)">{a.ownerThere ? a.lastError : OWNER_GONE}</div> : null}</td>
               <td class="muted nowrap">{a.lastUsedAt ? relTime(a.lastUsedAt) : 'Never'}</td>
               <td class="num">{a.status === 'on' && a.manifest.openUrl ? <a class="btn" href={`/admin/apps/${a.id}/open`} target="_blank" rel="noopener">Open</a> : null}</td>
             </tr>
@@ -164,14 +164,14 @@ r.get('/:id', async (c) => {
       <PageHeader title={<>{app.name} <span class={`badge ${cls}`}>{label}</span></>} back={HOME} sub={app.about}>
         {a.status === 'on' && app.openUrl ? <a class="btn btn-primary" href={`/admin/apps/${a.id}/open`} target="_blank" rel="noopener">Open</a> : null}
       </PageHeader>
-      {a.lastError ? <Banner tone={a.status === 'failed' ? 'err' : 'warn'} title={a.status === 'failed' ? 'Not connected.' : 'Its access could not be renewed.'}>{a.lastError}{a.status !== 'failed' && a.tokenEnds ? ` It goes on until ${fmtDate(a.tokenEnds, false)}, and the shop tries again every day.` : ''}</Banner> : null}
+      {!a.ownerThere ? <Banner tone="err" title="It has stopped.">{OWNER_GONE}</Banner> : a.lastError ? <Banner tone={a.status === 'failed' ? 'err' : 'warn'} title={a.status === 'failed' ? 'Not connected.' : 'Its access could not be renewed.'}>{a.lastError}{a.status !== 'failed' && a.tokenEnds ? ` It goes on until ${fmtDate(a.tokenEnds, false)}, and the shop tries again every day.` : ''}</Banner> : null}
       <div class="card"><About app={app} url={a.manifestUrl} />
         <p class="hint mb-0">Let in {fmtDate(a.createdAt, false)}. {a.lastUsedAt ? `Last used ${relTime(a.lastUsedAt)}.` : 'Not used yet.'}</p></div>
       <div class="card stack"><h2>What it gets</h2><Rights app={app} /></div>
       <div class="card">
         <h2 class="mb-8">Manage</h2>
         <div class="hstack" style="flex-wrap:wrap">
-          {a.status === 'failed' || a.status === 'connecting' || a.lastError ? <form method="post" action={`${url}/connect`} data-nosavebar><button class="btn btn-primary" type="submit">Connect again</button></form> : null}
+          {a.status === 'failed' || a.status === 'connecting' || a.lastError || !a.ownerThere ? <form method="post" action={`${url}/connect`} data-nosavebar><button class="btn btn-primary" type="submit">Connect again</button></form> : null}
           {a.status === 'on' ? <form method="post" action={`${url}/pause`} data-nosavebar><button class="btn" type="submit">Pause</button></form> : null}
           {a.status === 'paused' ? <form method="post" action={`${url}/resume`} data-nosavebar><button class="btn btn-primary" type="submit">Let it go on</button></form> : null}
           <form method="post" action={`${url}/check`} data-nosavebar><button class="btn" type="submit">Look for a new version</button></form>
@@ -197,7 +197,7 @@ r.get('/:id', async (c) => {
 r.post('/:id/connect', async (c) => {
   const a = await load(c);
   if (!a) return c.notFound();
-  const error = await connectApp(c.env, a.id);
+  const error = await connectApp(c.env, a.id, c.var.admin!.id);
   await logActivity(c, `App ${error ? 'could not be connected' : 'connected'}: ${a.manifest.name}`);
   flash(c, error ? 'err' : 'ok', error ?? `${a.manifest.name} is connected.`);
   return c.redirect(`${HOME}/${a.id}`, 303);
@@ -255,7 +255,7 @@ r.post('/:id/update', async (c) => {
   if (got.hash !== str(f.hash, 64)) return changed(c, a, got, 'The app changed again in the meantime. Read it again.');
   const bad = await confirm(c, f);
   if (bad) return changed(c, a, got, bad);
-  const error = await connectApp(c.env, a.id, { app: got.app, by: c.var.admin!.id });
+  const error = await connectApp(c.env, a.id, c.var.admin!.id, got.app);
   if (error) return refuse(c, `${error} The version you had goes on.`, `${HOME}/${a.id}`);
   await logActivity(c, `App updated: ${got.app.name}, ${got.app.scopes.join(', ')}`);
   await announce(c, 'App updated', `The app “${got.app.name}” (${hostOf(a.manifestUrl)}) was given new access`);

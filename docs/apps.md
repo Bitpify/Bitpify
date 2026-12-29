@@ -8,14 +8,16 @@ An app is a program by another developer that works with your shop: it prints la
 
 1. Paste the address its developer gave you, and choose *See what it asks for*. Nothing is connected yet.
 2. Read who made it, where it runs, what it can read or change, and when it is told something. Rights that can cost you money or expose your buyers stand first.
-3. Enter your password (and authenticator code) and choose *Let it in*. Every owner is emailed.
+3. Enter your password (and authenticator code) and choose *Let it in*. Every owner is told, by email when email is set up.
 
 An app gets all it asks for, or nothing. If you don't want to give it a right, don't add it.
 
-- **Pause:** it can read and change nothing and is told nothing, until you let it go on.
+- **Pause:** it can read and change nothing and hears of no events, until you let it go on. Its token is still renewed, so it can go on later.
 - **Remove:** its access ends at once. What it has read by then stays with its developer.
 - **Look for a new version:** if a new version asks for more, you see what, and approve it with your password. Until then the version you have goes on. An app can't give itself more.
 - **What it did** shows its last 50 requests. Changes are also in the activity log, and each buyer it reads is in the access log under *Privacy & data*.
+
+An app hangs on the owner who let it in. When that account is removed or no longer an owner, the app stops, and its page says so. Another owner chooses *Connect again*.
 
 Apps work whether or not *API access* is on: that switch is for your own programs. An app can never reach settings, staff, secrets, customer accounts, store credit or gift cards, refund, mark an order as paid, or make another token. A shop can have 20 apps.
 
@@ -103,7 +105,7 @@ open
 <ref, or empty>
 ```
 
-Refuse a wrong `sig`, and a `t` (seconds) more than 5 minutes old. A good one means that a person in this shop's admin sent it: staff who may see orders or products for a link, an owner for *Open*. It does not say who. Start a session of your own, and don't keep the address.
+Refuse a wrong `sig`, and a `t` (seconds) more than 5 minutes old. A good one means that a person in this shop's admin sent it: staff who may see orders or products for a link, an owner for *Open*. It does not say who, and it proves no more than that: someone who came from a product may not be allowed to see orders, so don't show them buyers' details. Start a session of your own, and don't keep the address.
 
 ### A new version
 

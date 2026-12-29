@@ -595,7 +595,7 @@ api.get('/orders/:id/buyer', need('buyers:read'), async (c) => {
   const o = isOrderId(id) ? await getOrder(db, id) : null;
   if (!o) return fail(c, 404, 'not_found', 'No such order.');
   if (o.pii_erased_at) return c.json({ buyer: null, erased_at: iso(o.pii_erased_at) });
-  if ((await claimIpSlot(db, `api:buyers:${t.id}`, API_BUYERS_PER_DAY, Date.now(), 86_400_000)) === null) return fail(c, 429, 'rate_limited', `At most ${API_BUYERS_PER_DAY} buyers a day per token.`, { 'retry-after': '3600' });
+  if ((await claimIpSlot(db, `api:buyers:${t.app?.id ?? t.id}`, API_BUYERS_PER_DAY, Date.now(), 86_400_000)) === null) return fail(c, 429, 'rate_limited', `At most ${API_BUYERS_PER_DAY} buyers a day.`, { 'retry-after': '3600' });
   // First the log, as when staff open the order: no answer leaves without it.
   await db.prepare('INSERT INTO cms_pii_access (at, admin_id, admin, action, subject) VALUES (?1, ?2, ?3, ?4, ?5)').bind(Date.now(), t.id, actorOf(t), 'Read a buyer through the API', id).run();
   const gone = (v: string | null | undefined) => (!v || v === ERASED || v === '[sealed]' ? null : v), kind = o.shipping_kind;

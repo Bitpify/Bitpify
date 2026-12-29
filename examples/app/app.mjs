@@ -13,6 +13,7 @@ const hmac = async (secret, text) => {
 };
 /** Compares without giving away where two texts differ. */
 const same = (a, b) => { let d = a.length ^ b.length; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ (b.charCodeAt(i) || 0); return d === 0; };
+const read = (body) => { try { const m = JSON.parse(body); return m && typeof m === 'object' ? m : null; } catch { return null; } };
 const fresh = (t) => Math.abs(Date.now() / 1000 - Number(t)) < 300;
 
 /** Did this shop send this body? The header is `t=<seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. */
@@ -46,10 +47,12 @@ export function createApp({ base, store = new Map(), fetchImpl = fetch }) {
 
     // The shop connects us, gives us a new token, or says goodbye.
     if (at === 'POST /connect') {
-      const body = await request.text(), m = JSON.parse(body), known = store.get(m.installation);
+      const body = await request.text(), m = read(body);
+      if (!m) return new Response('not a message', { status: 400 });
+      const known = store.get(m.installation);
       if (m.type === 'app.connected') {
-        // Anyone can send this. Only a token that this shop accepts proves that the shop did.
-        const shop = { ...known, shop: m.shop, api: m.api, token: m.token, secret: m.secret, countries: known?.countries ?? {} };
+        // Anyone can send this. Only a token that this shop accepts proves that the shop did. Anyone can run a shop, too: limit how many you take.
+        const shop = { ...known, shop: m.shop, api: m.api, token: m.token, secret: m.secret, countries: known?.countries ?? {}, done: known?.done ?? new Set() };
         if (!m.api.startsWith(`${m.shop}/`) || (known && known.shop !== m.shop) || (await api(shop, '')).status !== 200) return new Response('not a shop we can reach', { status: 400 });
         store.set(m.installation, shop);
         return new Response(null, { status: 204 });
@@ -65,9 +68,9 @@ export function createApp({ base, store = new Map(), fetchImpl = fetch }) {
       const body = await request.text(), shop = store.get(request.headers.get('bitpify-endpoint') ?? '');
       if (!shop || !(await signed(shop.secret, request.headers.get('bitpify-signature'), body))) return new Response('bad signature', { status: 401 });
       const { id, type, data } = JSON.parse(body);
-      // The same event can arrive twice.
-      if (type === 'order.paid' && shop.last !== id) {
-        shop.last = id;
+      // The same event can arrive twice, also after others: keep the ids you have handled.
+      if (type === 'order.paid' && !shop.done.has(id)) {
+        shop.done.add(id);
         shop.countries[data.order.country ?? '?'] = (shop.countries[data.order.country ?? '?'] ?? 0) + 1;
         if (data.order.total_cents > 50_000) await api(shop, `/orders/${data.order.id}/tags`, { method: 'POST', body: JSON.stringify({ add: ['big'] }) });
       }

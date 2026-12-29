@@ -91,7 +91,7 @@ open
 <ref, or empty>
 ```
 
-Refuse a wrong `sig`, and a `t` (seconds) more than 5 minutes old. A good one means that a person in this shop's admin sent it: staff who may see orders or products for a link, an owner for *Open*. It does not say who. Start a session of your own, and don't keep the address.
+Refuse a wrong `sig`, and a `t` (seconds) more than 5 minutes old. A good one means that a person in this shop's admin sent it: staff who may see orders or products for a link, an owner for *Open*. It does not say who, and it proves no more than that: someone who came from a product may not be allowed to see orders, so don't show them buyers' details. Start a session of your own, and don't keep the address.
 
 ## A new version
 

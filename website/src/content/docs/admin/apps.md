@@ -14,7 +14,7 @@ Only an owner can add, change or remove apps.
 3. Read who made the app, where it runs, and what it gets. Look twice at the rights that stand first: they can change prices or orders, or show who your buyers are.
 4. Enter your password, and the code of your authenticator app if you use one. Select **Let it in**.
 
-An app gets all it asks for, or nothing. Every owner is emailed when an app is added.
+An app gets all it asks for, or nothing. Every owner is told when an app is added, by email when email is set up.
 
 ## Use an app
 
@@ -24,7 +24,7 @@ Select **Open** next to the app. Some apps also add a button to each order or pr
 
 Open the app under **Settings → Apps**.
 
-- **Pause** stops it for now. It can read and change nothing until you select **Let it go on**.
+- **Pause** stops it for now. It can read and change nothing, and hears of no events, until you select **Let it go on**.
 - **Remove** ends its access at once. What it has read by then stays with its developer, so ask them to delete it if you want that.
 
 ## Approve a new version
@@ -44,6 +44,7 @@ It can't reach settings, staff, keys, customer accounts, store credit or gift ca
 - Bitpify does not check apps. Add ones from developers you trust.
 - If an app reads your buyers' details, name its developer in your privacy policy.
 - **API access** is for your own programs. Turning it off does not stop apps.
+- An app stops when the owner who let it in is removed or no longer an owner. Another owner selects **Connect again**.
 - An app says **Not connected** when its server did not answer. Select **Connect again**, or ask its developer.
 
 To build an app, see [Build an app](/developers/apps/).
