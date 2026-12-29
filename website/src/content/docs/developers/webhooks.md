@@ -47,6 +47,7 @@ Each request is a POST with these headers:
 - `user-agent: Bitpify-Webhooks/1`
 - `bitpify-event`: the event name
 - `bitpify-delivery`: the id of the event, the same on every retry
+- `bitpify-endpoint`: the id of this webhook, or of the [app](/developers/apps/)'s installation
 - `bitpify-signature`: the signature, described below
 
 The body has the same shape for every event:

@@ -30,7 +30,7 @@ r.use('*', async (c, next) => {
 });
 
 /** The password, and a fresh authenticator code when the owner has one. A token outlives the session that made it. */
-async function confirm(c: Context<AppEnv>, f: Record<string, unknown>): Promise<string | null> {
+export async function confirm(c: Context<AppEnv>, f: Record<string, unknown>): Promise<string | null> {
   const err = await reauth(c, f.current, { strict: true });
   if (err) return err;
   const me = c.var.admin!;

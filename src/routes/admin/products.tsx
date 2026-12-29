@@ -44,6 +44,7 @@ import { bundleNames, bundlesUsing, MAX_BUNDLE_ITEM_QTY, MAX_BUNDLE_ITEMS, saveB
 /** products.pwyw_max: null when the product takes the built-in ceiling. */
 const pwywMaxColumn = (t: PwywTerms | null) => (t && t.max < PWYW_HARD_MAX[t.unit] ? t.max : null);
 import { Amount, Icon, PageHeader, ProductBadge } from '../../views/ui';
+import { AppLinks } from './apps';
 import { TranslateButton } from './translations';
 import { render, who, logActivity } from './common';
 import { parseAddons } from '../../core/addons';
@@ -779,6 +780,7 @@ r.get('/:slug', async (c) => {
         <div>
           <StatusCard p={form} />
           <OrganizationCard p={form} collections={collections} selected={selected} />
+          <AppLinks c={c} place="product" id={p.slug} />
           <div class="card">
             <div class="card-h"><h2>Stock</h2></div>
             {p.bundle

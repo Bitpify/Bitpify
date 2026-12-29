@@ -10,6 +10,7 @@ import type { ReserveOrderInput } from '../../core/stock';
 import { addressesOf, getCompany, membersOf } from '../../lib/companies';
 import { mostOf } from '../../core/quantityRules';
 import { awaitsBalance, BALANCE_FIRST, balanceCents, depositPcts, onTerms, owes } from '../../core/deposits';
+import { AppLinks } from './apps';
 import { loadTerms, TermsOffer, TermsSection } from './terms';
 import { refreshBalance } from '../../lib/balances';
 import { BalanceSection, loadBalance } from './balance';
@@ -720,6 +721,7 @@ r.get('/:id', async (c) => {
               </div>
             )}
           </div>
+          <AppLinks c={c} place="order" id={o.id} />
           <div class="card">
             <h2 class="mb-12">More actions</h2>
             <div class="stack" style="gap:8px">

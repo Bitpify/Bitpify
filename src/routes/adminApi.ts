@@ -32,7 +32,8 @@ import { addOrderTags, orderTagsOf, removeOrderTags } from '../lib/orderTags';
 import { listShipments } from '../core/shipments';
 import { MAX_TAGS_PER_ACTION, MAX_TAGS_PER_ORDER, parseOrderTags, splitTagList } from '../core/orderTags';
 import type { OrderView } from '../types';
-import { API_BASE, findToken, hasScope, logPath, logStatement, TOKEN_RE, type ApiScope, type ApiToken } from '../lib/apiTokens';
+import { SHOP_URL } from '../core/store';
+import { actorOf, API_BASE, findToken, hasScope, logPath, logStatement, TOKEN_RE, type ApiScope, type ApiToken } from '../lib/apiTokens';
 import { ipKey } from '../lib/auth';
 import { parseBands } from '../core/orderTax';
 
@@ -79,15 +80,17 @@ async function refuse(c: Ctx, error: string, message: string, known?: ApiToken):
 }
 
 api.use('*', async (c, next) => {
-  // Off: say nothing, not even that there is an API.
-  if (!c.var.settings.api_enabled) return fail(c, 404, 'not_found', 'Not found.');
   const header = c.req.header('authorization') ?? '';
-  if (!header) return fail(c, 401, 'missing_token', 'Send the token as "Authorization: Bearer <token>".', { 'www-authenticate': 'Bearer' });
+  // Off: say nothing, not even that there is an API. An app the owner let in works all the same.
+  const off = !c.var.settings.api_enabled, nothing = () => fail(c, 404, 'not_found', 'Not found.');
+  if (!header) return off ? nothing() : fail(c, 401, 'missing_token', 'Send the token as "Authorization: Bearer <token>".', { 'www-authenticate': 'Bearer' });
   const sent = /^Bearer[ ]+(\S+)$/i.exec(header)?.[1] ?? '';
   const token = TOKEN_RE.test(sent) ? await findToken(c.env.DB, sent) : null;
+  if (off && !token?.app) return nothing();
   if (!token || !token.ownerStillThere) return refuse(c, 'invalid_token', 'This token is not valid.');
   if (token.revokedAt !== null) return refuse(c, 'token_revoked', 'This token was revoked.', token);
   if (token.expiresAt <= Date.now()) return refuse(c, 'token_expired', 'This token has expired.', token);
+  if (token.app?.status === 'paused') return fail(c, 403, 'app_paused', 'The shop has paused this app.');
   const now = Date.now();
   if ((await claimIpSlot(c.env.DB, `api:tok:${token.id}`, API_PER_MIN, now, 60_000)) === null) {
     // One log line a minute, not one for every refused request.
@@ -152,7 +155,7 @@ function record(c: Ctx, change: string): D1PreparedStatement[] {
   const t = c.var.apiToken;
   return [
     logStatement(c.env.DB, { tokenId: t.id, tokenName: t.name, method: c.req.method, path: c.req.path, status: 200, change }),
-    c.env.DB.prepare('INSERT INTO cms_activity (at, admin_id, admin, what) VALUES (?1, ?2, ?3, ?4)').bind(Date.now(), t.id, `API token “${t.name}”`, change.slice(0, 300)),
+    c.env.DB.prepare('INSERT INTO cms_activity (at, admin_id, admin, what) VALUES (?1, ?2, ?3, ?4)').bind(Date.now(), t.id, actorOf(t), change.slice(0, 300)),
     touched(c.env.DB, t.id),
   ];
 }
@@ -162,7 +165,7 @@ const conflict = (e: unknown) => String(e instanceof Error ? e.message : e).incl
 
 api.get('/', (c) => {
   const t = c.var.apiToken;
-  return c.json({ token: { name: t.name, scopes: t.scopes, expires_at: new Date(t.expiresAt).toISOString() }, currency: CURRENCY });
+  return c.json({ shop: { name: c.var.settings.store_name, url: SHOP_URL }, token: { name: t.name, scopes: t.scopes, expires_at: new Date(t.expiresAt).toISOString() }, currency: CURRENCY });
 });
 
 // ── Products ─────────────────────────────────────────────────────────────
@@ -452,7 +455,7 @@ api.patch('/inventory/:key', need('inventory:write'), async (c) => {
     db.prepare(`INSERT INTO api_token_log (at, token_id, token_name, method, path, status, change)
       SELECT ?1, ?2, ?3, 'PATCH', ?4, 200, ${change} FROM stock WHERE slug = ?6`).bind(Date.now(), t.id, t.name, logPath(c.req.path), delta, key),
     db.prepare(`INSERT INTO cms_activity (at, admin_id, admin, what) SELECT ?1, ?2, ?3, ${change} FROM stock WHERE slug = ?4 AND ?5 IS NOT NULL`)
-      .bind(Date.now(), t.id, `API token “${t.name}”`, key, delta),
+      .bind(Date.now(), t.id, actorOf(t), key, delta),
     touched(db, t.id),
     htmlCacheBump(db),
     // Last: new units go to waiting backorders before anyone can buy them.
@@ -592,9 +595,9 @@ api.get('/orders/:id/buyer', need('buyers:read'), async (c) => {
   const o = isOrderId(id) ? await getOrder(db, id) : null;
   if (!o) return fail(c, 404, 'not_found', 'No such order.');
   if (o.pii_erased_at) return c.json({ buyer: null, erased_at: iso(o.pii_erased_at) });
-  if ((await claimIpSlot(db, `api:buyers:${t.id}`, API_BUYERS_PER_DAY, Date.now(), 86_400_000)) === null) return fail(c, 429, 'rate_limited', `At most ${API_BUYERS_PER_DAY} buyers a day per token.`, { 'retry-after': '3600' });
+  if ((await claimIpSlot(db, `api:buyers:${t.app?.id ?? t.id}`, API_BUYERS_PER_DAY, Date.now(), 86_400_000)) === null) return fail(c, 429, 'rate_limited', `At most ${API_BUYERS_PER_DAY} buyers a day.`, { 'retry-after': '3600' });
   // First the log, as when staff open the order: no answer leaves without it.
-  await db.prepare('INSERT INTO cms_pii_access (at, admin_id, admin, action, subject) VALUES (?1, ?2, ?3, ?4, ?5)').bind(Date.now(), t.id, `API token “${t.name}”`, 'Read a buyer through the API', id).run();
+  await db.prepare('INSERT INTO cms_pii_access (at, admin_id, admin, action, subject) VALUES (?1, ?2, ?3, ?4, ?5)').bind(Date.now(), t.id, actorOf(t), 'Read a buyer through the API', id).run();
   const gone = (v: string | null | undefined) => (!v || v === ERASED || v === '[sealed]' ? null : v), kind = o.shipping_kind;
   return c.json({
     buyer: {
@@ -634,7 +637,7 @@ const changeOrder = (known: string[], run: (c: Ctx, o: OrderView, body: Record<s
   const line = (await logStatement(db, { tokenId: t.id, tokenName: t.name, method: c.req.method, path: c.req.path, status: 0, change: `order ${id}: not finished` }).run()).meta.last_row_id;
   c.set('apiLogged', true);
   const close = (status: number, what: string | null) => db.prepare('UPDATE api_token_log SET status = ?2, change = ?3 WHERE id = ?1').bind(line, status, what);
-  const done = await run(c, o, body, `API “${t.name}”`);
+  const done = await run(c, o, body, t.app ? actorOf(t) : `API “${t.name}”`);
   if (!done.ok) {
     const wrong = 'bad' in done;
     await db.batch([close(wrong ? 400 : 409, null), touched(db, t.id)]);
@@ -643,7 +646,7 @@ const changeOrder = (known: string[], run: (c: Ctx, o: OrderView, body: Record<s
   const what = `order ${id}: ${done.change}`;
   await db.batch([
     close(200, what), touched(db, t.id),
-    db.prepare('INSERT INTO cms_activity (at, admin_id, admin, what) VALUES (?1, ?2, ?3, ?4)').bind(Date.now(), t.id, `API token “${t.name}”`, what.slice(0, 300)),
+    db.prepare('INSERT INTO cms_activity (at, admin_id, admin, what) VALUES (?1, ?2, ?3, ?4)').bind(Date.now(), t.id, actorOf(t), what.slice(0, 300)),
   ]);
   return c.json({ order: await oneOrder(db, id), ...done.extra });
 };

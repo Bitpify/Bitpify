@@ -6276,6 +6276,58 @@ console.log('Admin API');
   sql('DELETE FROM cms_login_attempts');
 }
 
+console.log('Apps');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const PW = 'correct horse battery', H = '/admin/settings/apps', A = 'http://127.0.0.1:9922/bitpify-app.json';
+  const { serve } = await import('../examples/app/server.mjs');
+  const store = new Map(), appServer = await serve(9922, { store, fetchImpl: (url, init) => fetch(url.replace(/^https?:\/\/[^/]+/, W), init) });
+  ok((await staff.get(H)).status === 403 && (await staff.post(`${H}/review`, { url: A })).status === 403, 'apps: for the owner only');
+  r = await admin.follow(await admin.post(`${H}/review`, { url: 'https://127.0.0.1/x.json' }));
+  ok(r.text.includes('Use a public host name') && r.text.includes('value="https://127.0.0.1/x.json"'), 'apps: an internal address is refused, and stays in the field');
+  ok((await admin.follow(await admin.post(`${H}/review`, { url: 'http://127.0.0.1:9911/prices' }))).text.includes('answer'), 'apps: an address without an app');
+  r = await admin.post(`${H}/review`, { url: A });
+  const hash = r.text.match(/name="hash" value="([0-9a-f]{64})"/)?.[1];
+  ok(r.status === 200 && !!hash && r.text.includes('Let Order counter into your shop?') && r.text.includes('127.0.0.1:9922') && r.text.includes('Never refund') && r.text.includes('To tag an order above 500') && one('SELECT COUNT(*) n FROM apps').n === 0, 'apps: what it asks for, before anything is connected');
+  strictCsp(r, `${H}/review`);
+  r = await admin.post(`${H}/add`, { url: A, hash, current: 'wrong password here' });
+  ok(r.text.includes('Let Order counter') && one('SELECT COUNT(*) n FROM apps').n === 0, 'apps: not without the password');
+  r = await admin.post(`${H}/add`, { url: A, hash: '0'.repeat(64), current: PW });
+  ok(r.text.includes('changed what it asks for') && one('SELECT COUNT(*) n FROM apps').n === 0, 'apps: not when it is no longer what was read');
+  r = await admin.post(`${H}/add`, { url: A, hash, current: PW });
+  const at = r.loc, id = at?.split('/').pop();
+  r = await admin.follow(r);
+  ok(/apps\/\w{16}$/.test(at ?? '') && r.text.includes('Order counter is connected') && store.size === 1, 'apps: connected, and the app has checked us', r.text.slice(0, 200));
+  ok(!(await axeScan(admin, H)) && !(await axeScan(admin, at)), 'axe: apps');
+  const token = store.get(id).token;
+  ok(!(await admin.get('/admin/settings/api')).text.includes('Order counter</b>') && !(await admin.get('/admin/settings/webhooks')).text.includes('9922'), 'apps: apart from the owner\'s own tokens and webhooks');
+  const api = (path, init = {}) => fetch(`${W}/api/admin/v1${path}`, { ...init, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' } });
+  ok(!one("SELECT 1 x FROM cms_settings WHERE key = 'api_enabled' AND value = '1'") && (await api('/orders?limit=1')).status === 200 && (await api('/products')).status === 403, 'apps: works while the API is off, inside its rights');
+  // Told about a paid order, it answers through the API.
+  const big = one("SELECT id FROM orders WHERE status = 'reserved' AND COALESCE(channel, 'web') <> 'pos' LIMIT 1").id;
+  sql(`UPDATE orders SET total_cents = 90000, subtotal_cents = 90000 WHERE id = '${big}'`);
+  await admin.post(`/admin/orders/${big}/mark-paid`, {});
+  await waitFor(() => !!one(`SELECT 1 x FROM order_tags WHERE order_id = '${big}' AND tag = 'big'`), 20_000, 'the app to tag the order');
+  ok(!!one(`SELECT 1 x FROM order_tags WHERE order_id = '${big}' AND tag = 'big'`) && !!one(`SELECT 1 x FROM cms_activity WHERE admin = 'App “Order counter”' AND what LIKE 'order ${big}: tagged big%'`), 'apps: told about a paid order, it tags it, under its own name');
+  // Its button on the order.
+  r = await admin.get(`/admin/orders/${big}`);
+  ok(r.text.includes(`/admin/apps/${id}/order/0/${big}`) && !r.text.includes('sig='), 'apps: a button on the order');
+  r = await admin.get(`/admin/apps/${id}/order/0/${big}`);
+  ok(r.status === 303 && r.loc.startsWith('http://127.0.0.1:9922/?') && (await (await fetch(r.loc)).text()).includes(`You came from order ${big}`), 'apps: it opens signed, and the app believes it', r.loc);
+  ok((await admin.get(`/admin/apps/${id}/order/0/EXM-20200101-00000000`)).status === 404 && (await admin.get(`/admin/apps/${id}/product/0/${WHITE}`)).status === 404 && (await staff.get(`/admin/apps/${id}/open`)).status === 403, 'apps: only for what is there, and Open for the owner');
+  ok((await admin.follow(await admin.post(`${at}/check`, {}))).text.includes('You have the newest version'), 'apps: no new version');
+  await admin.post(`${at}/pause`, {});
+  ok((await api('/orders')).status === 403 && !(await admin.get(`/admin/orders/${big}`)).text.includes('/admin/apps/'), 'apps: paused, it can do nothing');
+  await admin.post(`${at}/resume`, {});
+  ok((await api('/orders')).status === 200, 'apps: and goes on');
+  await admin.post(`${at}/remove`, {});
+  ok((await api('/orders')).status === 404 && one('SELECT (SELECT COUNT(*) FROM apps) + (SELECT COUNT(*) FROM api_tokens WHERE app_id IS NOT NULL) + (SELECT COUNT(*) FROM webhook_endpoints WHERE app_id IS NOT NULL) n').n === 0, 'apps: removed, with everything it had');
+  await waitFor(() => store.size === 0, 10_000, 'the app to forget the shop');
+  ok(store.size === 0, 'apps: and it was told');
+  await new Promise((done) => { appServer.closeAllConnections(); appServer.close(done); });
+  sql('DELETE FROM cms_login_attempts');
+}
+
 console.log('Bundles');
 {
   sql('DELETE FROM cms_login_attempts');
