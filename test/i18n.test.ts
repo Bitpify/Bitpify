@@ -116,6 +116,7 @@ test("localizeHref prefixes storefront links only", () => {
   assert.equal(localizeHref("/shop", ""), "/shop");
   for (const p of ["//evil.example.com", "//evil.example.com/shop", "/\\evil.example.com", "/\\/evil.example.com"]) assert.equal(localizable(p), false, p);
   assert.equal(localizable("/"), true);
+  assert.equal(localizable("/info/makers/ann"), true);
 });
 
 test("localizeAbsolute only touches this origin", () => {

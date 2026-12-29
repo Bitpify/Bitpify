@@ -222,7 +222,7 @@ async function submitEntry(c: Context<AppEnv>, t: ContentType, e: Entry | null) 
   const no = (error: string) => entryForm(c, t, e, f, error);
   if (!title || title.length > CONTENT_LIMITS.title) return no(`A title is required (up to ${CONTENT_LIMITS.title} characters).`);
   if (!Number.isInteger(position) || Math.abs(position) > 100_000) return no('Position is a whole number.');
-  const values: Record<string, string> = {};
+  const values: Record<string, string> = Object.create(null);
   for (const x of t.fields) {
     const p = parseEntryValue(x.type, typed[x.key]);
     if (!p.ok) return no(`“${x.label}” ${p.error}.`);
@@ -250,7 +250,7 @@ async function submitEntry(c: Context<AppEnv>, t: ContentType, e: Entry | null) 
   return c.redirect(`${HOME}/${t.handle}/${handle}`, 303);
 }
 
-r.get('/:type/new', async (c) => { const t = await typeOf(c); return t ? entryForm(c, t, null, { title: '', handle: '', status: 'published', position: '0', seoDescription: '', image: null, values: {} }) : c.notFound(); });
+r.get('/:type/new', async (c) => { const t = await typeOf(c); return t ? entryForm(c, t, null, { title: '', handle: '', status: 'published', position: '0', seoDescription: '', image: null, values: Object.create(null) }) : c.notFound(); });
 r.post('/:type/new', async (c) => { const t = await typeOf(c); return t ? submitEntry(c, t, null) : c.notFound(); });
 const both = async (c: Context<AppEnv>) => { const t = await typeOf(c), e = t && await getEntry(c.env.DB, t.handle, c.req.param('entry')!); return t && e ? { t, e } : null; };
 r.get('/:type/:entry', async (c) => { const x = await both(c); return x ? entryForm(c, x.t, x.e, { title: x.e.title, handle: x.e.handle, status: x.e.status, position: String(x.e.position), seoDescription: x.e.seoDescription, image: x.e.image, values: x.e.fields }) : c.notFound(); });
