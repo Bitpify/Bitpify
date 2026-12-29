@@ -37,10 +37,11 @@ Each block and rule is for every order, or only when all you fill in is true:
 
 ## Answers
 
-They are on the order page, the packing slip (questions, not ticks), in the orders file (`checkout_answers`), on the buyer's own order page and in the file a customer can download of their data. Programs get them with the scope `buyers:read`.
+They are on the order page, the packing slip (questions, not ticks), in the orders file (`checkout_answers`), on the buyer's own order page and in the file a customer can download of their data. Your own programs get them with the scope `buyers:read`; an app only those to its own questions.
 
 - An answer is stored encrypted with the buyer's details, and erased with them ([retention](../SECURITY.md#retention)). That goes for ticks too: if you have to prove a consent for longer, keep a copy.
 - It is kept with the words the question had. If you change a question while someone is at checkout, they are asked to reload the page: no answer is kept for words the buyer did not see.
+- An order that expired and whose address was erased has no answers any more if you reopen it.
 - Ask only what you need. What you ask is personal data, so name it in your privacy policy.
 - Blocks that don't apply are hidden, not secret: their text is in the page.
 
@@ -86,11 +87,11 @@ Over the [admin API](api.md), with the scope `checkout:write` (or `checkout:read
 Each part comes back with `state` and `live`:
 
 - **What an app wants buyers to read waits for the owner** (`waiting`), the first time and each time the words change. This is where people pay, and one sentence there could send their money elsewhere. Until the owner says yes, the words approved before go on (`live` is true).
-- When a part applies (`when`) is not asked again and follows at once.
+- **A rule waits as a whole:** when it applies is part of the yes, because it can stop orders. When a text, a question or a tick box shows follows at once.
 - `off`: the owner turned it off or said no. The same words don't ask again.
 - An app's part can't change its kind. Give the new one another id.
 - What your own programs send is on at once. All your own tokens share one list.
 
-An app's parts stop when you pause it or it no longer has the right, and go when you remove it. **A stop rule of a paused app stops nothing**, so don't leave a rule you must have to an app.
+An app's parts stop when you pause it, when it no longer has the right or when the owner who let it in is no longer one, and go when you remove it. **A stop rule of a paused app stops nothing**, so don't leave a rule you must have to an app.
 
-The answers are in `GET /orders/{id}/buyer` under `answers`: `question`, `answer` (text, or true and false for a tick), and `id` with `mine: true` for what the caller asked.
+The answers are in `GET /orders/{id}/buyer` as `buyer.answers`: `question`, `answer` (text, or true and false for a tick), and `id` with `mine: true` for what the caller asked. An app gets only the answers to its own questions, your own tokens get all.

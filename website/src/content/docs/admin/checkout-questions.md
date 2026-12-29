@@ -50,7 +50,7 @@ Open **When** on any text, question, tick box or rule. You can pick products, co
 
 ## When an app wants to add something
 
-An app you let in can suggest questions and rules too. What it wants your buyers to read waits for you at the top of the page. Read it, and choose **Use it at checkout** or **No**. If the app changes its words later, you are asked again, and the old words stay until you say yes.
+An app you let in can suggest questions and rules too. What it wants your buyers to read waits for you at the top of the page. Read it, and choose **Use it at checkout** or **No**. If the app changes its words or a rule later, you are asked again, and the old one stays until you say yes.
 
 Say no if a text asks for a payment or a password.
 

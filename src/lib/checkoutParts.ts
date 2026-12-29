@@ -18,16 +18,17 @@ const parsed = <T>(s: string): T | null => { try { const v = JSON.parse(s); retu
 const toPart = (r: Row): Part[] => {
   const content = parsed<PartContent>(r.content), when = parsed<PartIf>(r.conditions);
   // Damaged: left out, rather than shown to everyone or stopping every order.
-  return content && when ? [{ id: r.id, appId: r.app_id, ext: r.ext_id, kind: r.kind, content, if: when, position: r.position, enabled: r.enabled === 1, rev: Math.round(r.updated_at), pending: r.pending ? parsed<PartContent>(r.pending) : null }] : [];
+  return content && when ? [{ id: r.id, appId: r.app_id, ext: r.ext_id, kind: r.kind, content, if: when, position: r.position, enabled: r.enabled === 1, rev: Math.round(r.updated_at), pending: r.pending ? parsed<NonNullable<Part['pending']>>(r.pending) : null }] : [];
 };
 const ORDER = 'ORDER BY p.position, p.id';
 
 export const listParts = async (db: D1Database): Promise<Part[]> => (await db.prepare(`SELECT p.* FROM checkout_parts p ${ORDER}`).all<Row>()).results.flatMap(toPart);
 export const getPart = async (db: D1Database, id: number): Promise<Part | null> => { const r = await db.prepare('SELECT * FROM checkout_parts WHERE id = ?1').bind(id).first<Row>(); return (r && toPart(r)[0]) ?? null; };
 
-/** Those in use, as stored: the ones that are on, of the shop itself and of apps that are not paused and still have the right. */
+/** Those in use, as stored: the ones that are on, of the shop itself and of apps that are on, still have the right, and were let in by someone who is still an owner. */
 export const liveParts = async (db: D1Database): Promise<Part[]> =>
-  (await db.prepare(`SELECT p.* FROM checkout_parts p LEFT JOIN apps a ON a.id = p.app_id WHERE p.enabled = 1 AND (p.app_id IS NULL OR (a.status <> 'paused' AND EXISTS (SELECT 1 FROM json_each(a.manifest, '$.scopes') WHERE value = 'checkout:write'))) ${ORDER}`).all<Row>()).results.flatMap(toPart);
+  (await db.prepare(`SELECT p.* FROM checkout_parts p LEFT JOIN apps a ON a.id = p.app_id LEFT JOIN cms_admins o ON o.id = a.created_by
+    WHERE p.enabled = 1 AND (p.app_id IS NULL OR (a.status = 'on' AND o.role = 'owner' AND EXISTS (SELECT 1 FROM json_each(a.manifest, '$.scopes') WHERE value = 'checkout:write'))) ${ORDER}`).all<Row>()).results.flatMap(toPart);
 
 /** What the buyer reads of them, in the page's language: text → translation. Answers are kept in the shop's own. */
 export async function partWords(db: D1Database, parts: readonly Pick<Part, 'kind' | 'content'>[], page?: { lang: unknown; settings: Settings }): Promise<(s: string) => string> {
@@ -84,26 +85,32 @@ export async function movePart(db: D1Database, id: number, up: boolean, together
 /**
  * All parts of one program, replaced in one go: those it no longer sends go, and one the owner turned off stays off.
  * What an app wants buyers to read waits for an owner's yes, the first time and each time it changes: it stands where they
- * pay. When a part applies follows at once.
+ * pay. So does a rule, with when it applies, since it can stop orders. When a block shows follows at once.
  */
 export function replaceParts(db: D1Database, appId: string | null, parts: readonly { ext: string; part: PartDraft }[], now = Date.now()): D1PreparedStatement[] {
   return [
     db.prepare("DELETE FROM checkout_parts WHERE COALESCE(app_id, '') = ?1 AND ext_id IS NOT NULL AND ext_id NOT IN (SELECT value FROM json_each(?2))").bind(appId ?? '', JSON.stringify(parts.map((p) => p.ext))),
-    ...parts.map(({ ext, part }, i) => db.prepare(
-      `INSERT INTO checkout_parts (kind, content, conditions, app_id, ext_id, position, created_at, updated_at, enabled, pending)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?4 IS NULL, CASE WHEN ?4 IS NULL THEN NULL ELSE ?2 END)
-         ON CONFLICT (COALESCE(app_id, ''), ext_id) WHERE ext_id IS NOT NULL DO UPDATE SET conditions = excluded.conditions,
-           pending = CASE WHEN app_id IS NULL OR (content = excluded.content AND (enabled = 1 OR pending IS NULL)) THEN NULL ELSE excluded.content END,
-           updated_at = CASE WHEN app_id IS NOT NULL OR (kind = excluded.kind AND content = excluded.content) THEN updated_at ELSE excluded.updated_at END,
-           kind = CASE WHEN app_id IS NULL THEN excluded.kind ELSE kind END, content = CASE WHEN app_id IS NULL THEN excluded.content ELSE content END`,
-    ).bind(...values(part), appId, ext, 1000 + i, now)),
+    ...parts.map(({ ext, part }, i) => {
+      const rule = isRule(part.kind), waits = appId === null ? null : JSON.stringify(rule ? { content: part.content, if: part.if } : { content: part.content });
+      return db.prepare(
+        `INSERT INTO checkout_parts (kind, content, conditions, app_id, ext_id, position, created_at, updated_at, enabled, pending) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?4 IS NULL, ?8)
+           ON CONFLICT (COALESCE(app_id, ''), ext_id) WHERE ext_id IS NOT NULL DO UPDATE SET
+             pending = CASE WHEN app_id IS NULL OR (content = excluded.content AND (?9 = 0 OR conditions = excluded.conditions) AND (enabled = 1 OR pending IS NULL)) THEN NULL ELSE excluded.pending END,
+             updated_at = CASE WHEN app_id IS NOT NULL OR (kind = excluded.kind AND content = excluded.content) THEN updated_at ELSE excluded.updated_at END,
+             conditions = CASE WHEN app_id IS NULL OR ?9 = 0 THEN excluded.conditions ELSE conditions END,
+             kind = CASE WHEN app_id IS NULL THEN excluded.kind ELSE kind END, content = CASE WHEN app_id IS NULL THEN excluded.content ELSE content END`,
+      ).bind(...values(part), appId, ext, 1000 + i, now, waits, rule ? 1 : 0);
+    }),
   ];
 }
-/** An owner's answer to what an app wants to say. No to a change: what was there goes on. */
-export const answerPending = (db: D1Database, id: number, yes: boolean, seen: string, now = Date.now()) => db.prepare(yes
-  // Only what the owner read: it may have changed since.
-  ? 'UPDATE checkout_parts SET content = pending, pending = NULL, enabled = 1, updated_at = ?3 WHERE id = ?1 AND pending = ?2'
-  : 'UPDATE checkout_parts SET content = CASE WHEN enabled = 1 THEN content ELSE pending END, pending = NULL, updated_at = CASE WHEN enabled = 1 THEN updated_at ELSE ?3 END WHERE id = ?1 AND pending = ?2').bind(id, seen, now).run();
+/** An owner's answer to what an app wants, only for exactly what they read. False: it changed since. No to a change: what was there goes on. */
+export async function answerPending(db: D1Database, p: Part, yes: boolean, seen: string, now = Date.now()): Promise<boolean> {
+  if (!p.pending || JSON.stringify(p.pending) !== seen) return false;
+  const takes = yes || !p.enabled, next = takes ? { content: p.pending.content, if: p.pending.if ?? p.if } : p;
+  const r = await db.prepare('UPDATE checkout_parts SET content = ?3, conditions = CASE WHEN ?4 IS NULL THEN conditions ELSE ?4 END, pending = NULL, enabled = ?5, updated_at = ?6 WHERE id = ?1 AND pending = ?2')
+    .bind(p.id, seen, JSON.stringify(next.content), p.pending.if ? JSON.stringify(next.if) : null, yes || p.enabled ? 1 : 0, takes ? now : p.rev).run();
+  return r.meta.changes === 1;
+}
 export const programParts = async (db: D1Database, appId: string | null): Promise<Part[]> =>
   (await db.prepare(`SELECT p.* FROM checkout_parts p WHERE COALESCE(p.app_id, '') = ?1 AND p.ext_id IS NOT NULL ${ORDER}`).bind(appId ?? '').all<Row>()).results.flatMap(toPart);
 /** How many there are; `notOf`: leaving out those of one program (null: the shop's own programs). */

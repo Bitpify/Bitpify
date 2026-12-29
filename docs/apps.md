@@ -94,7 +94,7 @@ They come to `webhook_url` like any [webhook](https://docs.bitpify.com/developer
 
 ### Adding to checkout
 
-With `checkout:write` you can put a text, a question or a tick box on the checkout page, stop an order, or hide a delivery option. You describe it, the shop shows it and checks it; you are not asked while a buyer waits. What buyers read waits for the owner's yes each time it changes, so tell them to look under *Settings → Checkout questions and rules*. See [checkout-blocks.md](checkout-blocks.md#from-an-app-or-your-own-program).
+With `checkout:write` you can put a text, a question or a tick box on the checkout page, stop an order, or hide a delivery option. You describe it, the shop shows it and checks it; you are not asked while a buyer waits. What buyers read waits for the owner's yes each time it changes, and so does a rule with when it applies, so tell them to look under *Settings → Checkout questions and rules*. See [checkout-blocks.md](checkout-blocks.md#from-an-app-or-your-own-program).
 
 ```js
 await fetch(`${api}/checkout`, { method: 'PUT', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },

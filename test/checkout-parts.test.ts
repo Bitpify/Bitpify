@@ -157,9 +157,9 @@ test("the owner's own: saved, moved, turned off", async () => {
 test("an app's words wait for a yes, the first time and each time they change", async () => {
   await send("app1", { ext: "hello", part: text("Hello") });
   assert.deepEqual(await live(), []);
-  const now = async () => (await programParts(db, "app1"))[0]!, seen = async () => JSON.stringify((await now()).pending), id = (await now()).id;
-  assert.equal((await answerPending(db, id, true, JSON.stringify({ text: "something else" }))).meta.changes, 0, "only what was read");
-  assert.equal((await answerPending(db, id, true, await seen())).meta.changes, 1);
+  const now = async () => (await programParts(db, "app1"))[0]!, seen = async () => JSON.stringify((await now()).pending);
+  assert.equal(await answerPending(db, await now(), true, JSON.stringify({ content: { text: "something else" } })), false, "only what was read");
+  assert.equal(await answerPending(db, await now(), true, await seen()), true);
   assert.deepEqual(await live(), ["Hello"]);
   // The same again changes nothing; when it applies follows at once.
   const rev = (await now()).rev;
@@ -167,30 +167,54 @@ test("an app's words wait for a yes, the first time and each time they change", 
   assert.deepEqual([await live(), (await now()).pending, (await now()).if, (await now()).rev], [["Hello"], null, { countries: ["DE"] }, rev]);
   // New words: the old ones go on until the yes. Back to the old: nothing waits.
   await send("app1", { ext: "hello", part: text("Pay here instead") });
-  assert.deepEqual([await live(), (await now()).pending?.text], [["Hello"], "Pay here instead"]);
+  assert.deepEqual([await live(), (await now()).pending?.content.text], [["Hello"], "Pay here instead"]);
   await send("app1", { ext: "hello", part: text("Hello") });
   assert.equal((await now()).pending, null);
   // No to a change keeps what was there.
   await send("app1", { ext: "hello", part: text("Pay here instead") });
-  await answerPending(db, id, false, await seen());
+  await answerPending(db, await now(), false, await seen());
   assert.deepEqual([await live(), (await now()).pending], [["Hello"], null]);
   // No to something new: off, and the same words don't ask again.
   await send("app1", { ext: "hello", part: text("Hello") }, { ext: "b", part: text("Second") });
   const b = (await programParts(db, "app1")).find((p) => p.ext === "b")!;
-  await answerPending(db, b.id, false, JSON.stringify(b.pending));
+  await answerPending(db, b, false, JSON.stringify(b.pending));
   await send("app1", { ext: "b", part: text("Second") });
   assert.deepEqual((await programParts(db, "app1")).map((p) => [p.ext, p.enabled, p.pending]), [["b", false, null]], "and what it no longer sends is gone");
+});
+
+test("an app's rule waits with when it applies", async () => {
+  const stop = (n: number) => ({ ext: "max", part: { kind: "stop" as const, content: { name: "Max", message: "Too many." }, if: { minQty: n } } }), send = (n: number) => db.batch(replaceParts(db, "app1", [stop(n)]));
+  const now = async () => (await programParts(db, "app1"))[0]!, on = async () => (await liveParts(db)).map((p) => p.if);
+  await send(6);
+  assert.deepEqual([await on(), (await now()).pending?.if], [[], { minQty: 6 }]);
+  await answerPending(db, await now(), true, JSON.stringify((await now()).pending));
+  assert.deepEqual(await on(), [{ minQty: 6 }]);
+  // Aimed at every order now: the one approved goes on.
+  await send(1);
+  assert.deepEqual([await on(), (await now()).pending?.if], [[{ minQty: 6 }], { minQty: 1 }]);
+  await answerPending(db, await now(), false, JSON.stringify((await now()).pending));
+  assert.deepEqual([await on(), (await now()).pending], [[{ minQty: 6 }], null]);
+  await send(4);
+  await answerPending(db, await now(), true, JSON.stringify((await now()).pending));
+  await send(4);
+  assert.deepEqual([await on(), (await now()).pending], [[{ minQty: 4 }], null]);
 });
 
 test("a paused app, one without the right any more, and a removed one say nothing at checkout", async () => {
   await send("app1", { ext: "a", part: text("Hi") });
   const p = (await programParts(db, "app1"))[0]!;
-  await answerPending(db, p.id, true, JSON.stringify(p.pending));
+  await answerPending(db, p, true, JSON.stringify(p.pending));
   assert.deepEqual(await live(), ["Hi"]);
   await db.prepare("UPDATE apps SET status = 'paused'").run();
   assert.deepEqual(await live(), []);
   await db.prepare("UPDATE apps SET status = 'on', manifest = json_set(manifest, '$.scopes', json('[\"orders:read\"]'))").run();
   assert.deepEqual(await live(), []);
+  // The owner who let it in is gone: its tokens stopped, and so did this.
+  await db.prepare("UPDATE apps SET manifest = json_set(manifest, '$.scopes', json('[\"checkout:write\"]'))").run();
+  assert.deepEqual(await live(), ["Hi"]);
+  await db.prepare("UPDATE cms_admins SET role = 'staff' WHERE id = 'own'").run();
+  assert.deepEqual(await live(), []);
+  await db.prepare("UPDATE cms_admins SET role = 'owner' WHERE id = 'own'").run();
   await db.prepare("INSERT INTO apps (id, handle, manifest_url, manifest, secret, status, created_by, created_at, updated_at, renew_at) VALUES ('app2', 'gone', 'https://app.example.com/b.json', '{}', 'x', 'on', 'own', 1, 1, 1)").run();
   await send("app2", { ext: "a", part: text("Bye") });
   await db.prepare("DELETE FROM apps WHERE id = 'app2'").run();
@@ -236,7 +260,7 @@ test("the admin API for an app: its words wait, its kind stays, and it sees nobo
   let r = await put([{ id: "a", kind: "text", text: "Hello" }]);
   assert.deepEqual(r.body.parts.map((p: any) => [p.id, p.text, p.state, p.live]), [["a", "Hello", "waiting", false]]);
   const p = (await programParts(db, "app1"))[0]!;
-  await answerPending(db, p.id, true, JSON.stringify(p.pending));
+  await answerPending(db, p, true, JSON.stringify(p.pending));
   r = await put([{ id: "a", kind: "text", text: "Hello again" }]);
   assert.deepEqual(r.body.parts.map((x: any) => [x.text, x.state, x.live]), [["Hello again", "waiting", true]]);
   assert.deepEqual(await live(), ["The owner's own", "Hello"]);

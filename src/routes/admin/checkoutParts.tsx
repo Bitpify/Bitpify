@@ -37,12 +37,12 @@ const nameOf = (p: Pick<Part, 'kind' | 'content'>) => (p.content.name ?? plainLa
 
 /** What each part does, in a sentence. */
 async function words(c: Context<AppEnv>, parts: readonly Part[]) {
-  const db = c.env.DB, need = (k: 'products' | 'collections') => parts.some((p) => p.if[k]?.length);
-  const [products, collections, zones] = await Promise.all([need('products') ? loadProducts(db) : [], need('collections') ? loadCollections(db) : [], parts.some((p) => p.content.rates?.length || p.pending?.rates?.length) ? shippingZones(db, c.var.settings) : []]);
+  const db = c.env.DB, need = (k: 'products' | 'collections') => parts.some((p) => p.if[k]?.length || p.pending?.if?.[k]?.length);
+  const [products, collections, zones] = await Promise.all([need('products') ? loadProducts(db) : [], need('collections') ? loadCollections(db) : [], parts.some((p) => p.content.rates?.length || p.pending?.content.rates?.length) ? shippingZones(db, c.var.settings) : []]);
   const names = { money: (n: number) => money(n), product: (s: string) => products.find((p) => p.slug === s)?.name ?? s, collection: (h: string) => collections.find((x) => x.handle === h)?.title ?? h };
   const rate = new Map(zones.flatMap((z) => z.rates.map((x) => [x.id, `${x.name} (${z.name})`])));
   return {
-    when: (p: Part) => { const w = whenText(p.if, names); return w.length ? `When ${w.join(', and ')}.` : 'On every order.'; },
+    when: (p: Part, x: PartIf = p.if) => { const w = whenText(x, names); return w.length ? `When ${w.join(', and ')}.` : 'On every order.'; },
     /** `full`: with its own words, for one that waits. The list has them as its title. */
     does: (p: Pick<Part, 'kind'>, x: PartContent, full = false) => (p.kind === 'text' ? x.text : p.kind === 'question' ? `${full ? `${x.label}\n` : ''}${INPUTS[x.input ?? 'line']}${x.required ? ', required' : ''}.${x.help ? `\n${x.help}` : ''}${x.choices ? `\n${x.choices.join(' · ')}` : ''}`
       : p.kind === 'tick' ? `${full ? `${x.label}\n` : ''}${x.required ? 'The order can’t be sent without it.' : 'The buyer may leave it empty.'}` : p.kind === 'stop' ? `The buyer reads: “${x.message}”` : `Hides ${[...(x.rates ?? []).map((id) => rate.get(id) ?? 'an option that is gone'), ...(x.ways ?? []).map((w) => WAYS[w].toLowerCase())].join(', ')}.`) ?? '',
@@ -74,10 +74,10 @@ r.get('/', async (c) => {
       {waiting.map((p) => (
         <div class="card" data-waiting={String(p.id)}>
           <h2 class="mb-8">{from(p)} wants to {p.enabled ? 'change' : 'add'} this</h2>
-          <p class="muted mt-0">{isRule(p.kind) ? RULES[p.kind as keyof typeof RULES] : `${BLOCKS[p.kind as keyof typeof BLOCKS]}, ${PLACES[p.pending!.place ?? 'details'].toLowerCase()}`}. {text.when(p)}</p>
-          {p.enabled ? <><p class="muted m-0">Now:</p><p class="mt-0" style="white-space:pre-wrap;overflow-wrap:anywhere">{text.does(p, p.content, true)}</p><p class="muted m-0">New:</p></> : null}
-          <p class="mt-0" style="white-space:pre-wrap;overflow-wrap:anywhere"><b>{text.does(p, p.pending!, true)}</b></p>
-          <p class="hint">Your buyers read it where they pay. Say no if it asks for a payment, a password or anything you would not ask yourself. The app can change when it applies without asking you again.</p>
+          <p class="muted mt-0">{isRule(p.kind) ? RULES[p.kind as keyof typeof RULES] : `${BLOCKS[p.kind as keyof typeof BLOCKS]}, ${PLACES[p.pending!.content.place ?? 'details'].toLowerCase()}`}. {text.when(p, p.pending!.if)}</p>
+          {p.enabled ? <><p class="muted m-0">Now:</p><p class="mt-0" style="white-space:pre-wrap;overflow-wrap:anywhere">{text.does(p, p.content, true)}{p.pending!.if ? <><br />{text.when(p)}</> : null}</p><p class="muted m-0">New:</p></> : null}
+          <p class="mt-0" style="white-space:pre-wrap;overflow-wrap:anywhere"><b>{text.does(p, p.pending!.content, true)}</b></p>
+          <p class="hint">Your buyers read it where they pay. Say no if it asks for a payment, a password or anything you would not ask yourself. {isRule(p.kind) ? 'You are asked again if the app changes it.' : 'The app can change when it shows without asking you again, but not the words.'}</p>
           <div class="hstack">{(['yes', 'no'] as const).map((a) => <form class="inline" method="post" action={`${HOME}/${p.id}/${a}`}><input type="hidden" name="seen" value={JSON.stringify(p.pending)} /><button class={a === 'yes' ? 'btn btn-primary' : 'btn'} type="submit">{a === 'yes' ? 'Use it at checkout' : 'No'}</button></form>)}</div>
         </div>
       ))}
@@ -209,12 +209,12 @@ r.post('/:id{[0-9]+}/:what{on|off|delete|up|down|yes|no}', async (c) => {
   if (!p || (what === 'delete' && p.ext !== null)) return c.notFound();
   if (what === 'up' || what === 'down') { await movePart(db, p.id, what === 'up', (await listParts(db)).filter((x) => !isRule(x.kind) && x.content.place === p.content.place && (x.enabled || !x.pending))); return c.redirect(HOME, 303); }
   if (what === 'yes' || what === 'no') {
-    const done = p.pending && (await answerPending(db, p.id, what === 'yes', String((await c.req.parseBody()).seen ?? ''))).meta.changes === 1;
+    const done = p.pending && (await answerPending(db, p, what === 'yes', String((await c.req.parseBody()).seen ?? '')));
     if (!done) { flash(c, 'err', 'The app changed it in the meantime. Read it again.'); return c.redirect(HOME, 303); }
   } else if (what === 'on' && p.pending && !p.enabled) return c.notFound(); // answered with yes or no
   else if (what === 'delete') await deletePart(db, p.id);
   else await setPartOn(db, p.id, what === 'on');
-  const name = nameOf(what === 'yes' && p.pending ? { ...p, content: p.pending } : p);
+  const name = nameOf(what === 'yes' && p.pending ? { ...p, content: p.pending.content } : p);
   await logActivity(c, `checkout ${isRule(p.kind) ? 'rule' : 'block'} ${{ delete: 'deleted', on: 'turned on', off: 'turned off', yes: 'of an app approved', no: 'of an app refused' }[what as 'on']}: ${name}`);
   flash(c, 'ok', { delete: 'Deleted.', on: `“${name}” is on.`, off: `“${name}” is off.`, yes: `“${name}” is at checkout now.`, no: 'It is not used.' }[what as 'on']);
   return c.redirect(HOME, 303);

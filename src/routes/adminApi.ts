@@ -607,8 +607,8 @@ api.get('/orders/:id/buyer', need('buyers:read'), async (c) => {
       name: gone(o.buyer_name), email: gone(o.buyer_email), phone: gone(o.buyer_phone), company: gone(o.buyer_company), vat_id: gone(o.buyer_vat_id), note: gone(o.buyer_note),
       address: kind === 'pickup' || kind === 'locker' ? null : { street: gone(o.buyer_address), city: gone(o.buyer_city), postal_code: gone(o.buyer_postal_code), country: gone(o.buyer_country) },
       locker: kind === 'locker' ? gone(o.buyer_locker) : null,
-      // The shop's own questions at checkout. `mine`: this app asked it.
-      answers: (o.buyer_answers ?? []).map((a) => ({ id: a.ext && (a.app ?? null) === (t.app?.id ?? null) ? a.ext : null, mine: !!a.ext && (a.app ?? null) === (t.app?.id ?? null), question: a.label, answer: a.tick ? a.value === 'Yes' : a.value })),
+      // The shop's own questions at checkout. An app gets the answers to those it asked, not what others did.
+      answers: (o.buyer_answers ?? []).filter((a) => !t.app || a.app === t.app.id).map((a) => ({ id: a.ext && (a.app ?? null) === (t.app?.id ?? null) ? a.ext : null, mine: !!a.ext && (a.app ?? null) === (t.app?.id ?? null), question: a.label, answer: a.tick ? a.value === 'Yes' : a.value })),
     },
     // Erased when the order was done; the name and email stay a little longer (Settings → Privacy & data).
     address_erased_at: iso(o.shipping_erased_at ?? null),
@@ -739,7 +739,7 @@ const stateOf = (p: Part) => (p.pending ? 'waiting' : p.enabled ? 'on' : 'off');
 async function checkoutJson(c: Ctx) {
   const t = c.var.apiToken, [own, zones] = await Promise.all([programParts(c.env.DB, t.app?.id ?? null), shippingZones(c.env.DB, c.var.settings)]);
   return {
-    parts: own.map((p) => ({ ...partJson(p.pending ? { ...p, content: p.pending } : p), state: stateOf(p), live: p.enabled })),
+    parts: own.map((p) => ({ ...partJson(p.pending ? { ...p, content: p.pending.content, if: p.pending.if ?? p.if } : p), state: stateOf(p), live: p.enabled })),
     delivery_options: zones.flatMap((z) => z.rates.map((r) => ({ id: r.id, name: r.name, zone: z.name, way: wayOf(r) }))),
   };
 }

@@ -5782,14 +5782,14 @@ console.log('Checkout questions and rules (core/checkoutParts.ts)');
   ok(f.ready === false && f.stopped[0].startsWith('At most 2 bars'), 'checkout rules: a front end of your own is told as well', JSON.stringify(f).slice(0, 200));
   await admin.post('/admin/theme/preferences/storefront-api', {});
   // An app's words: shown to the owner, and at checkout only after the yes.
-  const words = JSON.stringify({ place: 'details', label: 'Insure my parcel' });
-  sql(`INSERT INTO checkout_parts (app_id, ext_id, kind, content, conditions, pending, position, enabled, created_at, updated_at) VALUES (NULL, 'ins', 'tick', '${words}', '{}', '${words}', 1000, 0, 1, 1)`);
+  const words = JSON.stringify({ place: 'details', label: 'Insure my parcel' }), waits = JSON.stringify({ content: JSON.parse(words) });
+  sql(`INSERT INTO checkout_parts (app_id, ext_id, kind, content, conditions, pending, position, enabled, created_at, updated_at) VALUES (NULL, 'ins', 'tick', '${words}', '{}', '${waits}', 1000, 0, 1, 1)`);
   const ins = one("SELECT id FROM checkout_parts WHERE ext_id = 'ins'").id;
   x = await admin.get(HOME);
   ok(x.text.includes(`data-waiting="${ins}"`) && x.text.includes('Insure my parcel') && !(await v.get('/shop/checkout')).text.includes('Insure my parcel') && !(await axeScan(admin, HOME)), 'checkout blocks: what an app wants to say waits for the owner');
-  await admin.post(`${HOME}/${ins}/yes`, { seen: JSON.stringify({ place: 'details', label: 'Something else' }) });
+  await admin.post(`${HOME}/${ins}/yes`, { seen: JSON.stringify({ content: { place: 'details', label: 'Something else' } }) });
   ok(one(`SELECT enabled e FROM checkout_parts WHERE id = ${ins}`).e === 0 && (await admin.post(`${HOME}/${ins}/on`, {})).status === 404 && (await admin.get(`${HOME}/${ins}`)).status === 404, 'checkout blocks: a yes counts only for the words that were read, and it can’t be edited here');
-  await admin.post(`${HOME}/${ins}/yes`, { seen: words });
+  await admin.post(`${HOME}/${ins}/yes`, { seen: waits });
   ok((await v.get('/shop/checkout')).text.includes('Insure my parcel') && !!one("SELECT 1 x FROM cms_activity WHERE what = 'checkout block of an app approved: Insure my parcel'"), 'checkout blocks: approved, it is at checkout, and logged');
   sql(`DELETE FROM checkout_parts WHERE id = ${ins}`);
   // Another language: what the buyer reads, while the owner keeps their own words.

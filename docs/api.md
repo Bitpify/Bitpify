@@ -163,6 +163,8 @@ Only in the admin: refunds, marking as paid, sending invoices, changing items or
 
 `GET /orders/{id}/buyer` answers `buyer` with `name`, `email`, `phone`, `company`, `vat_id`, `note`, `address` (`street`, `city`, `postal_code`, `country`; `null` for pickup and lockers) and `locker`, and `parcels` with their `tracking_number`. `buyer` is `null` once the details were [erased](../SECURITY.md#retention).
 
+`buyer.answers` has what they answered to the shop's [own questions at checkout](checkout-blocks.md): `question`, `answer`, and `id` with `mine: true` for one you asked. An app gets only the answers to its own questions.
+
 Give `buyers:read` only to a program that ships for you. It is a list of people who own what you sell, with their addresses.
 
 - One order at a time. There is no list of buyers.
@@ -170,7 +172,6 @@ Give `buyers:read` only to a program that ships for you. It is a list of people 
 - Each one is written to the access log (*Settings → Privacy & data*), before the answer leaves.
 - Making such a token tells every owner that it can read buyers.
 
-- `answers` has what the buyer answered to the shop's [own questions at checkout](checkout-blocks.md): `question`, `answer`, and `id` with `mine: true` for one you asked.
 
 ## Checkout
 

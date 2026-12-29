@@ -298,3 +298,28 @@ test("the pickup code and the locker id are erased with the buyer's data, on the
   await erasePii(db, h.body.orderId!, "test");
   assert.equal((await row(h.body.orderId!))!.pickup_code_idx, null);
 });
+
+test("answers to the shop's own questions go with the address when an order closes unpaid, and with the rest after delivery", async () => {
+  await db.prepare("INSERT INTO checkout_parts (id, kind, content, conditions, created_at, updated_at) VALUES (1, 'question', '{\"place\":\"details\",\"label\":\"Gift message\",\"required\":true}', '{}', 0, 0)").run();
+  const place = async () => {
+    const ask = request(full, rates.ship), body = { ...((await ask.json()) as object), answers: { "1-0": "For Sam" } };
+    const res = await placeOrder({ request: new Request(ask.url, { method: "POST", headers: ask.headers, body: JSON.stringify(body) }), env: env() as never, skipTurnstile: true, ipLimitPerHour: 1000, autoInvoice: false });
+    const id = ((await res.json()) as { orderId: string }).orderId;
+    assert.deepEqual((await sealed(id))?.answers, [{ label: "Gift message", value: "For Sam" }]);
+    assert.ok(!JSON.stringify(await row(id)).includes("For Sam"), "only sealed");
+    return id;
+  };
+  try {
+    const open = await place(), sent = await place(), t = Date.now();
+    await closeOrder(env(), (await getOrder(db, open))!, "cancelled", false, "test");
+    await db.prepare("UPDATE orders SET updated_at = ?1 WHERE id = ?2").bind(new Date(t - 2 * 3600_000).toISOString(), open).run();
+    await markPaid(env(), DEFAULT_SETTINGS, (await getOrder(db, sent))!, "", "staff@example.com");
+    await db.prepare("UPDATE orders SET status = 'shipped' WHERE id = ?1").bind(sent).run();
+    await updateMeta(db, sent, { shipped_at: t - 32 * 86_400_000, delivered_at: t - 31 * 86_400_000 });
+    await runRetention(env(), DEFAULT_SETTINGS);
+    const left = await sealed(open);
+    assert.ok(left?.name && left.email, "the shop can still write to them");
+    assert.equal(left.answers, undefined);
+    assert.equal((await row(sent))!.buyer_pii, null);
+  } finally { await db.prepare("DELETE FROM checkout_parts").run(); }
+});

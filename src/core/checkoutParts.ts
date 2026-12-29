@@ -45,7 +45,7 @@ export type PartContent = {
   /** stop */ message?: string;
   /** hide: these rates, or every one that delivers in these ways. */ rates?: number[]; ways?: Way[];
 };
-export type Part = { id: number; appId: string | null; ext: string | null; kind: PartKind; content: PartContent; if: PartIf; position: number; enabled: boolean; /** When it last changed. */ rev: number; /** What its app wants it to say now, waiting for an owner's yes. Until then the one above goes on, when it is on. */ pending: PartContent | null };
+export type Part = { id: number; appId: string | null; ext: string | null; kind: PartKind; content: PartContent; if: PartIf; position: number; enabled: boolean; /** When it last changed. */ rev: number; /** What its app wants it to say now, waiting for an owner's yes. Until then the one above goes on, when it is on. A rule waits as a whole, with when it applies. */ pending: { content: PartContent; if?: PartIf } | null };
 export type PartDraft = Pick<Part, 'kind' | 'content' | 'if'>;
 
 export const PART_LIMITS = { all: 60, perProgram: 20, name: 60, text: 1500, label: 200, help: 200, message: 300, choices: 30, choice: 80, line: 200, long: 1000, list: 100, tags: 20, postal: 50 } as const;
@@ -228,7 +228,7 @@ export function readPart(raw: unknown, known: Known): { ok: true; part: PartDraf
   for (const [k, to, most] of [['min_quantity', 'minQty', 100_000], ['max_quantity', 'maxQty', 100_000], ['min_cents', 'min', 1e11], ['max_cents', 'max', 1e11]] as const) {
     const v = w[k];
     if (v === undefined || v === null) continue;
-    if (!Number.isSafeInteger(v) || (v as number) < (k.startsWith('max') && k.endsWith('cents') ? 0 : 1) || (v as number) > most) return bad(`when.${k}`, 'Enter a whole number from 1.');
+    if (!Number.isSafeInteger(v) || (v as number) < (k.startsWith('max') && k.endsWith('cents') ? 0 : 1) || (v as number) > most) return bad(`when.${k}`, k === 'max_cents' ? 'Enter an amount of 0 or more.' : k.endsWith('cents') ? 'Enter an amount above 0.' : 'Enter a whole number from 1.');
     x[to] = v as number;
   }
   if (x.minQty !== undefined && x.maxQty !== undefined && x.minQty > x.maxQty) return bad('when.max_quantity', 'The largest quantity is below the smallest.');

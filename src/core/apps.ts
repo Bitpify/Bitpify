@@ -31,7 +31,7 @@ export const SCOPE_WORDS: Record<ApiScope, string> = {
   'orders:write': 'Mark orders as shipped or delivered, tag them, add notes and cancel them. Never refund.',
   'checkout:read': 'See what it added to your checkout, and the names of your delivery options.',
   'checkout:write': 'Add texts, questions and tick boxes to your checkout, and rules that stop an order or hide a delivery option. What buyers read waits for your yes each time.',
-  'buyers:read': 'See the name, email, phone number and address of the buyer of an order, and what they answered at checkout.',
+  'buyers:read': 'See the name, email, phone number and address of the buyer of an order, and what they answered to its own questions at checkout.',
 };
 /** Rights that can cost money or expose people: shown apart. */
 export const STRONG: ReadonlySet<ApiScope> = new Set(['products:write', 'orders:write', 'checkout:write', 'buyers:read']);
