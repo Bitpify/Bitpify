@@ -78,6 +78,7 @@ The push builds, applies migrations and deploys. This has not been fully tested 
 - API tokens you have keep the rights they had. Make a new one for the new scopes.
 - If you have your own checkout page, read the [changelog](https://github.com/Bitpify/Bitpify/blob/main/CHANGELOG.md) before you add a required question or a stop rule.
 - The new features stay off until you use them: [apps](/admin/apps/), [checkout questions and rules](/admin/checkout-questions/), [orders through AI assistants](/developers/ai-agents/#preparing-an-order) and the [Storefront API](/developers/storefront-api/). The [theme directory](/store/themes/#pick-a-free-theme-from-the-directory) is in the admin at once.
+- Your shop asks bitpify.com for the directory when you open it, and once a day if you use apps. To turn that off, set `DIRECTORY_URL = "off"` under `[vars]` in `wrangler.toml`.
 
 ## Coming from 1.11.0
 
