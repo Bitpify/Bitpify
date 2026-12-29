@@ -114,7 +114,8 @@ test("products: what a visitor sees, with nothing from the back office", async (
   assert.deepEqual([tee.price.min.amount, tee.price.max.amount, tee.needsChoice, tee.image, tee.url, tee.summary.startsWith("Soft cotton.")], [2500, 3000, true, `${SHOP_URL}/site/tee.webp`, `${SHOP_URL}/shop/tee`, true]);
   assert.equal(all.products.find((p: any) => p.handle === BAR).needsChoice, false);
   const { product } = await get("/products/tee"), full = JSON.stringify(product);
-  for (const secret of ["SECRET-SKU", "4006381333931", "777", "costCents", "sku"]) assert.ok(!text.includes(secret) && !full.includes(secret), secret);
+  // The cost as a value of its own: a time in the answer (updatedAt) can hold the same three digits.
+  for (const secret of ["SECRET-SKU", "4006381333931", ":777", "costCents", "sku"]) assert.ok(!text.includes(secret) && !full.includes(secret), secret);
   assert.deepEqual(product.variants.map((v: any) => [v.item, v.title, v.price.amount, v.available, v.stock]), [["tee:aaaaaaa1", "S", 2500, true, 10], ["tee:aaaaaaa2", "L", 3000, true, 10]]);
   assert.ok(product.description.html.includes("<strong>cotton</strong>") && product.description.html.includes(`src="${SHOP_URL}/media/tee.webp"`) && product.description.html.includes('href="/pages/care"'), product.description.html);
   assert.deepEqual((await get("/products/ring")).product.addons, [{ id: "a1b2c3d4", kind: "text", name: "Words", help: "Inside", required: true, maxLength: 20, price: { amount: 500, currency: "EUR" } }]);
