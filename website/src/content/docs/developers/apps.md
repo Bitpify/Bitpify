@@ -62,7 +62,7 @@ After the owner's yes, the shop posts to `connect_url`:
 
 1. **Check where it comes from.** Anyone can post to you, and anyone can run a shop. This first message can't be signed with a secret you know, because it brings the secret.
    - Take `shop` only as an `https://` address on the public web, never an IP address or a name in your own network, and follow no redirects. Otherwise a stranger could make your server call something inside it.
-   - Make sure `api` starts with `shop` and a slash, and that an `installation` you know still belongs to the same `shop`.
+   - Make sure `api` is exactly `shop` followed by `/api/admin/v1`: that address answers 200 only to a token it knows, and that an `installation` you know still belongs to the same `shop`.
    - Call `GET {api}` with the token. A 200 shows that the message comes from that address, not that you know its owner. Limit how many shops you take, or keep a list of those you serve.
 2. Store `installation`, `shop`, `api`, `token` and `secret`, encrypted.
 3. Answer with a 2xx within 10 seconds. With anything else the shop throws the token away and shows the owner that you are not connected.

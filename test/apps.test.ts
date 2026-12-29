@@ -201,6 +201,10 @@ test("the owner who let it in leaves: it stops, says so, and another owner conne
     assert.equal(await renewApps(env, Date.now(), fetchImpl), 0);
     assert.match((await getApp(db, id))!.lastError, /no owner any more/);
     assert.equal(got.length, 1, "no token that would not work is handed out");
+    await emitEvent(env, "review.submitted", { id: 8 });
+    assert.equal((await one("SELECT COUNT(*) n FROM webhook_deliveries")).n, 1, "and it is told nothing new");
+    await deliverDueWebhooks(env, Date.now() + DAY / 2, fetchImpl);
+    assert.equal(got.length, 1, "what waited goes on waiting");
     assert.equal(await connectApp(env, id, "own", null, fetchImpl), null);
     assert.equal((await call("/products", got[1]!.body.token)).status, 200);
     assert.deepEqual([(await getApp(db, id))!.createdBy, (await getApp(db, id))!.lastError], ["own", ""]);

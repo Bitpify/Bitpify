@@ -60,7 +60,7 @@ export function createApp({ base, store = new Map(), fetchImpl = fetch }) {
         const local = base.startsWith('http://127.0.0.1'); // on your own computer, with a shop that runs there too
         if (!local && (typeof m.shop !== 'string' || !isPublic(m.shop))) return new Response('not a shop we can reach', { status: 400 });
         const shop = { ...known, shop: m.shop, api: m.api, token: m.token, secret: m.secret, countries: known?.countries ?? {}, done: known?.done ?? new Set() };
-        if (typeof m.api !== 'string' || !m.api.startsWith(`${m.shop}/`) || (known && known.shop !== m.shop) || (await api(shop, '')).status !== 200) return new Response('not a shop we can reach', { status: 400 });
+        if (m.api !== `${m.shop}/api/admin/v1` || (known && known.shop !== m.shop) || (await api(shop, '')).status !== 200) return new Response('not a shop we can reach', { status: 400 });
         store.set(m.installation, shop);
         return new Response(null, { status: 204 });
       }
