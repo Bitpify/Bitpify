@@ -21,7 +21,6 @@ import { SHOP_URL } from '../core/store';
 import { CAP_CART, CAP_CHECKOUT, CAP_LOOKUP, CAP_SEARCH, getProduct, lookup, MAX_LOOKUP_IDS, profile, search, UCP_PATH, UCP_VERSION, type Catalog } from '../core/ucp';
 import { ipKey } from '../lib/auth';
 import * as agents from '../lib/agentCheckout';
-import { sha256Hex } from '../lib/crypto';
 import { isLocalDev } from '../lib/devmode';
 import { storeSuspended } from '../lib/managed';
 import { readAgent, speaks } from '../lib/ucpAgents';
@@ -113,7 +112,7 @@ function session(kind: 'cart' | 'checkout', op: Operation) {
     };
     if (!rid) return fail(400, 'invalid_request', 'The UCP-Agent and Request-Id headers are required.');
     if (!(await claimIpSlot(c.env.DB, await ipKey(c, 'ucpco'), PER_MIN, Date.now(), 60_000))) return fail(429, 'rate_limited', 'Too many requests. Try again in a minute.');
-    const agent = await readAgent(c.env.DB, c.req.header('ucp-agent'), { local: isLocalDev(c.env, c.req.url, c.req.header('host')) });
+    const agent = await readAgent(c.env.DB, c.req.header('ucp-agent'), { caller: await ipKey(c, 'ucpwho'), local: isLocalDev(c.env, c.req.url, c.req.header('host')) });
     if (!agent.ok) return fail(agent.status, agent.code, agent.content);
     // The platform has to understand what it is asking for, or it could not read the answer.
     if (!agent.can.has(cap)) return c.json({ ucp: { version: UCP_VERSION, status: 'error', capabilities: {} }, messages: [{ type: 'error', code: 'capabilities_incompatible', content: `The profile of the platform does not list ${cap} at version ${UCP_VERSION}.`, severity: 'unrecoverable' }], continue_url: SHOP_URL }, 200, { ...HEADERS, 'request-id': rid });
@@ -126,7 +125,7 @@ function session(kind: 'cart' | 'checkout', op: Operation) {
     }
     const id = c.req.param('id') ?? '', sentKey = changes ? c.req.header('idempotency-key')?.trim() : undefined;
     if (sentKey && sentKey.length > 200) return fail(400, 'invalid_request', 'The Idempotency-Key is too long.');
-    const call = { kind, speaks: speaks(agent.can), key: sentKey ? await agents.requestKey(c.env, agent.profile, `${kind}/${op}/${id}`, sentKey) : null, bodyHash: await sha256Hex(text) };
+    const call = { kind, speaks: speaks(agent.can), key: sentKey ? await agents.requestKey(c.env, agent.profile, `${kind}/${op}/${id}`, sentKey) : null, bodyHash: await agents.bodyKey(c.env, text) };
     const out = op === 'create' ? await agents.create(c, body, call) : op === 'update' ? await agents.update(c, id, body, call) : op === 'cancel' ? await agents.cancel(c, id, call) : op === 'complete' ? await agents.complete(c, id, call) : await agents.read(c, id, call);
     return 'code' in out ? fail(out.status, out.code, out.content) : c.json(out.body, out.status, { ...HEADERS, 'request-id': rid });
   };

@@ -28,9 +28,9 @@ const MAX_ADDRESSES = 5, MAX_CODES = 5;
 export type Address = { id: string; first_name?: string; last_name?: string; phone_number?: string; street_address?: string; extended_address?: string; address_locality?: string; address_region?: string; postal_code?: string; /** The code of a country the shop knows, else what was sent. */ address_country?: string };
 export type Buyer = { first_name?: string; last_name?: string; email?: string; phone_number?: string };
 /** Everything about the person: sealed when it is saved. */
-export type Person = { buyer?: Buyer; addresses?: Address[]; selected?: string };
+export type Person = { buyer?: Buyer; addresses?: Address[]; selected?: string; /** A postal code said before there was an address. */ postal?: string };
 /** The rest of what was asked for. `rate`: the delivery option; `by`: how it gets to the buyer. */
-export type Wants = { codes: string[]; by: 'shipping' | 'pickup'; rate: number | null; country: string | null; postal: string | null; lang: string | null };
+export type Wants = { codes: string[]; by: 'shipping' | 'pickup'; rate: number | null; country: string | null; lang: string | null };
 export type Asked = { cartId: string | null; lines: { id: string; quantity: number; unit: boolean }[]; wants: Wants; person: Person };
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -82,10 +82,10 @@ export function readRequest(body: unknown, kind: 'cart' | 'checkout'): Asked | {
   const lang = text(ctx.language, 35)?.toLowerCase().split('-')[0] ?? null;
   return {
     cartId, lines,
-    wants: { codes: [...new Set(codes.map((x: string) => x.trim().slice(0, 40).toUpperCase()).filter(Boolean))].slice(0, MAX_CODES), by, rate: typeof option === 'string' && /^\d{1,15}$/.test(option) ? Number(option) : null, country: countryCode(text(ctx.address_country, 80)) ?? elsewhere, postal: text(ctx.postal_code, 20) ?? null, lang },
+    wants: { codes: [...new Set(codes.map((x: string) => x.trim().slice(0, 40).toUpperCase()).filter(Boolean))].slice(0, MAX_CODES), by, rate: typeof option === 'string' && /^\d{1,15}$/.test(option) ? Number(option) : null, country: countryCode(text(ctx.address_country, 80)) ?? elsewhere, lang },
     person: clean({
       buyer: b ? clean({ first_name: text(b.first_name, 100), last_name: text(b.last_name, 100), email: text(b.email, 254)?.toLowerCase(), phone_number: text(b.phone_number, 40) }) : undefined,
-      addresses: addresses.length ? addresses : undefined, selected: addresses.length ? (addresses.some((a) => a.id === selected) ? selected : addresses[0]!.id) : undefined,
+      addresses: addresses.length ? addresses : undefined, selected: addresses.length ? (addresses.some((a) => a.id === selected) ? selected : addresses[0]!.id) : undefined, postal: text(ctx.postal_code, 20),
     }),
   };
 }

@@ -535,7 +535,7 @@ docs/                threat model, settings map, managed hosting, admin design r
 
 - [ ] Labels and live prices with more carriers
 - [ ] Native-speaker reviews of the six beta languages
-- [ ] Cart, checkout and orders in the Universal Commerce Protocol (only the read-only catalog exists)
+- [ ] Signed requests, order updates and the MCP transport in the Universal Commerce Protocol (the catalog, carts and checkouts the buyer finishes exist)
 - [ ] **Bitpify.com managed hosting**. Self-hosting stays free and AGPL.
 
 **Before we call it audited**

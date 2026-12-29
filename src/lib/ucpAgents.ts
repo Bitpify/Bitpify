@@ -7,7 +7,7 @@
  * treats it as one: anyone may prepare a checkout, as anyone may fill a cart.
  *
  * The address comes from a stranger, so it is read like one: public https hosts on the usual port only, no redirects,
- * a short wait, a small answer, and a fixed number of fetches a minute for the whole shop. Good and bad results are
+ * a short wait, a small answer, and a fixed number of fetches a minute, for each caller and for the whole shop. Good and bad results are
  * kept for a while in this isolate.
  */
 import type { D1Database } from '@cloudflare/workers-types';
@@ -17,7 +17,7 @@ import { claimIpSlot } from '../core/placeOrder';
 import { CAP_CART, CAP_CHECKOUT, CAP_DISCOUNT, CAP_FULFILLMENT, UCP_VERSION } from '../core/ucp';
 import type { Speaks } from '../core/agentCheckout';
 
-const TIMEOUT_MS = 5000, MAX_BYTES = 128 * 1024, KEEP_MS = 10 * 60_000, KEEP_FAILED_MS = 60_000, MAX_KEPT = 100, FETCHES_PER_MIN = 60;
+const TIMEOUT_MS = 5000, MAX_BYTES = 128 * 1024, KEEP_MS = 10 * 60_000, KEEP_FAILED_MS = 60_000, MAX_KEPT = 100, FETCHES_PER_MIN = 60, PER_CALLER = 6;
 export type Failure = { status: 400 | 422 | 424 | 429; code: string; content: string };
 type Found = { ok: true; profile: string; can: ReadonlySet<string> } | ({ ok: false } & Failure);
 const kept = new Map<string, { until: number; found: Found }>();
@@ -59,12 +59,12 @@ async function look(url: string, fetchImpl: typeof fetch): Promise<Found> {
   return c.code === 'version_unsupported' ? bad(422, c.code, `This shop speaks version ${UCP_VERSION} of UCP.`) : bad(422, c.code, 'The profile of the platform is not valid.');
 }
 
-export async function readAgent(db: D1Database, header: string | undefined, opts: { local?: boolean; fetchImpl?: typeof fetch; now?: number } = {}): Promise<Found> {
+export async function readAgent(db: D1Database, header: string | undefined, opts: { /** Who is asking, as a throttle key (lib/auth.ts ipKey): one caller must not use up what there is for all. */ caller?: string; local?: boolean; fetchImpl?: typeof fetch; now?: number } = {}): Promise<Found> {
   const url = profileUrl(header), now = opts.now ?? Date.now();
   if (!url || checkAppUrl(url, opts.local)) return bad(400, 'invalid_profile_url', 'The UCP-Agent header must name the profile of the platform: profile="https://…", on a public host.');
   const had = kept.get(url);
   if (had && had.until > now) return had.found;
-  if (!(await claimIpSlot(db, 'ucpprofile', FETCHES_PER_MIN, now, 60_000))) return bad(429, 'rate_limited', 'Too many new platforms at once. Try again in a minute.');
+  if ((opts.caller && !(await claimIpSlot(db, opts.caller, PER_CALLER, now, 60_000))) || !(await claimIpSlot(db, 'ucpprofile', FETCHES_PER_MIN, now, 60_000))) return bad(429, 'rate_limited', 'Too many new platforms at once. Try again in a minute.');
   const found = await look(url, opts.fetchImpl ?? fetch);
   if (kept.size >= MAX_KEPT) kept.delete(kept.keys().next().value!);
   kept.set(url, { until: now + (found.ok ? KEEP_MS : KEEP_FAILED_MS), found });

@@ -94,7 +94,7 @@ const HOME = { street_address: "Example Street 1", address_locality: "Berlin", p
 const to = (address: object, extra: object = {}) => ({ methods: [{ type: "shipping", destinations: [address], ...extra }] });
 const full = { line_items: [item(BAR, 2)], buyer: ANN, fulfillment: to(HOME) };
 const total = (x: any, type: string) => x.totals.filter((t: any) => t.type === type).map((t: any) => t.amount);
-const adds = (x: any) => assert.equal(x.totals.filter((t: any) => t.type !== "total").reduce((n: number, t: any) => n + t.amount, 0), total(x, "total")[0], JSON.stringify(x.totals));
+const adds = (x: any) => { if (!x.messages?.some((m: any) => /line_items/.test(m.path ?? "") && m.type === "error")) assert.equal(x.line_items.reduce((n: number, l: any) => n + l.item.price * l.quantity, 0), total(x, "subtotal")[0], "the lines and the subtotal agree"); assert.equal(x.totals.filter((t: any) => t.type !== "total").reduce((n: number, t: any) => n + t.amount, 0), total(x, "total")[0], JSON.stringify(x.totals)); };
 const codes = (x: any, type = "error") => (x.messages ?? []).filter((m: any) => m.type === type).map((m: any) => m.code);
 const checkout = async (r: Response | Promise<Response>, status = 200) => { const x = await said(r, status); valid("shopping/checkout.json", x); valid("shopping/discount.json#/$defs/dev.ucp.shopping.checkout", x); valid("shopping/fulfillment.json#/$defs/dev.ucp.shopping.checkout", x); adds(x); return x; };
 const token = (x: any) => x.continue_url.split("#a.")[1];
@@ -134,6 +134,12 @@ test("the platform's profile: where it may be, what is taken from it, and how of
   assert.equal((await ask(200_000)).ok, true);
   await ask(700_000);
   assert.equal(fetched.length, 3);
+  // One caller with ever new addresses is stopped before it takes what there is for all.
+  let last: any;
+  for (let i = 0; i < 7; i++) { answers[`https://n${i}.example/p`] = () => Response.json(theirs()); last = await readAgent(db, `profile="https://n${i}.example/p"`, { caller: "ucpwho:one", now: 800_000 }); }
+  assert.equal(last.status, 429);
+  answers["https://z.example/p"] = () => Response.json(theirs());
+  assert.equal((await readAgent(db, 'profile="https://z.example/p"', { caller: "ucpwho:two", now: 800_000 })).ok, true);
 });
 
 test("off, locked, without headers or with a platform that can't: no cart and no checkout", async () => {
@@ -220,6 +226,17 @@ test("discounts: applied by name, refused with a reason, and a refused code is n
   const tries = async () => (await one("SELECT COUNT(*) n FROM cms_login_attempts WHERE key LIKE 'discount%'")).n, before = await tries();
   const y = await checkout(call("GET", `/checkout-sessions/${x.id}`));
   assert.deepEqual([codes(y, "warning"), await tries(), total(y, "discount")], [[], before, [off]]);
+  // A cheaper price from a quantity on is a discount of its own, so the lines still add up.
+  await run("INSERT INTO price_rules (title, value_kind, tiers, allow_discounts, created_at, updated_at) VALUES ('From two', 'percent', '[{\"qty\":2,\"value\":20}]', 1, 0, 0)");
+  const two = await checkout(call("GET", `/checkout-sessions/${x.id}`));
+  await run("DELETE FROM price_rules");
+  assert.deepEqual([two.discounts.applied.map((d: any) => d.title), total(two, "subtotal")], [["From two", "Ten off"], total(y, "subtotal")]);
+  // Out of tries: the code is not lost, only not in the price for now.
+  for (let i = 0; i < 25; i++) await checkout(call("PUT", `/checkout-sessions/${x.id}`, { ...full, discounts: { codes: ["TEN", `WRONG${i}`] } }));
+  const late = await checkout(call("GET", `/checkout-sessions/${x.id}`));
+  assert.deepEqual([total(late, "discount"), codes(late, "warning")], [[], ["discount_code_invalid"]]);
+  await run("DELETE FROM cms_login_attempts");
+  assert.deepEqual(total(await checkout(call("GET", `/checkout-sessions/${x.id}`)), "discount"), [off]);
 });
 
 test("the same request twice is one checkout; the key with another body is refused", async () => {
@@ -228,6 +245,8 @@ test("the same request twice is one checkout; the key with another body is refus
   assert.deepEqual([a.id === b.id, (await one("SELECT COUNT(*) n FROM agent_checkouts")).n], [true, 1]);
   assert.equal((await said(call("POST", "/checkout-sessions", { ...full, buyer: {} }, key), 409)).code, "idempotency_conflict");
   answers["https://c.example/p"] = () => Response.json(theirs());
+  await run("UPDATE agent_checkouts SET expires_at = 1");
+  assert.equal((await checkout(call("GET", `/checkout-sessions/${(await checkout(call("POST", "/checkout-sessions", full, key), 201)).id}`))).status, "requires_escalation", "a repeat after it ended makes it again");
   const other = await checkout(call("POST", "/checkout-sessions", full, { ...key, "ucp-agent": 'profile="https://c.example/p"' }), 201);
   assert.notEqual(other.id, a.id, "another platform's key is another key");
   const one2 = { "idempotency-key": "u-1" }, two = { "idempotency-key": "u-2" };
@@ -252,8 +271,8 @@ test("a cart, and the one checkout made from it", async () => {
 });
 
 test("what is kept: hashes, a sealed person, and nothing of them once it is over", async () => {
-  const x = await checkout(call("POST", "/checkout-sessions", full), 201), row = await one("SELECT * FROM agent_checkouts"), text = JSON.stringify(row);
-  for (const secret of ["ann@example.com", "Ann", "Example Street", "10115", "+4930123456", x.id, token(x)]) assert.ok(!text.includes(secret), secret);
+  const x = await checkout(call("POST", "/checkout-sessions", { ...full, context: { postal_code: "99999" } }), 201), row = await one("SELECT * FROM agent_checkouts"), text = JSON.stringify(row);
+  for (const secret of ["ann@example.com", "Ann", "Example Street", "10115", "99999", "+4930123456", x.id, token(x)]) assert.ok(!text.includes(secret), secret);
   assert.deepEqual([row.id_hash, row.link_hash], [await sha256Hex(x.id), await sha256Hex(token(x))]);
   assert.deepEqual([await openForBuyer(db, x.id), await openForBuyer(db, "a".repeat(64)), await openForBuyer(db, "' OR 1=1")], [null, null, null], "the assistant's id does not open it for a buyer");
   const y = await checkout(call("POST", `/checkout-sessions/${x.id}/cancel`, {}));

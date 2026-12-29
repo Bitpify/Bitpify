@@ -82,19 +82,19 @@ async function rowsOf(c: Context<AppEnv>, lines: Line[], front: Front): Promise<
 }
 
 /** Priced as the shop's own checkout would (lib/cartPreview.ts), with the delivery this order asks for. */
-async function price(c: Context<AppEnv>, kind: Kind, lines: Line[], w: Wants, person: Person, country: string | null, speaks: Speaks): Promise<{ q: Priced; said: Message[] }> {
+async function price(c: Context<AppEnv>, kind: Kind, lines: Line[], w: Wants, person: Person, country: string | null, speaks: Speaks): Promise<{ q: Priced; said: Message[]; /** The codes to keep: those that hold, and all of them when they could not be checked. */ codes: string[] }> {
   const market = currentMarket(), a = addressOf(person), said: Message[] = [], there = kind === 'checkout' && speaks.fulfillment;
   const ask = async (codes: string[], rate: number | null): Promise<{ ok: boolean; q: Priced }> => {
     const r = await inMoney(market, () => previewCart(c, {
       lines: lines.map((l) => ({ slug: l.slug, qty: l.quantity })), codes, shippingRate: rate ?? undefined,
-      country: there ? country ?? '' : '', postalCode: a?.postal_code ?? w.postal ?? undefined, city: a?.address_locality,
+      country: there ? country ?? '' : '', postalCode: a?.postal_code ?? person.postal, city: a?.address_locality,
     }, market));
     return { ok: r.ok, q: (await r.json()) as Priced };
   };
   const wellFormed = w.codes.filter((x) => /^[A-Z0-9_-]{3,40}$/.test(x));
   for (const x of w.codes) if (!wellFormed.includes(x)) said.push(note('warning', 'discount_code_invalid', `${x}: This code isn’t valid.`, '$.discounts.codes'));
-  let codes = wellFormed, got = await ask(codes, w.rate);
-  if (!got.ok) { codes = []; if (wellFormed.length) said.push(note('warning', 'discount_code_invalid', 'Discount codes can’t be checked right now. The buyer can enter them at checkout.', '$.discounts.codes')); got = await ask(codes, w.rate); }
+  let codes = wellFormed, got = await ask(codes, w.rate), unchecked = false;
+  if (!got.ok) { codes = []; unchecked = true; if (wellFormed.length) said.push(note('warning', 'discount_code_invalid', 'Discount codes can’t be checked right now. The buyer can enter them at checkout.', '$.discounts.codes')); got = await ask(codes, w.rate); }
   // The checkout page starts with a parcel; here the way it is delivered was said, so the option has to be one of those.
   const fits = (x: { kind: string }) => (w.by === 'pickup') === (x.kind === 'pickup'), s = got.q.shipping, now = s?.rates.find((x) => x.id === s.selected);
   if (there && s && s.rates.length && !(now && fits(now) && (w.by === 'shipping' || now.id === w.rate))) {
@@ -103,21 +103,21 @@ async function price(c: Context<AppEnv>, kind: Kind, lines: Line[], w: Wants, pe
     else { got.q.grandTotalCents -= got.q.shippingCents ?? 0; got.q.shippingCents = null; s.selected = null; }
   }
   if (there && w.rate !== null && got.q.shipping?.rates.length && got.q.shipping.selected !== w.rate) said.push(note('warning', 'delivery_changed', 'The delivery option asked for is not offered for this order.', '$.fulfillment.methods[0].groups[0].selected_option_id'));
-  return { q: got.q, said };
+  return { q: got.q, said, codes: unchecked ? wellFormed : got.q.codes };
 }
 
 const LINKS: Record<string, string> = { refund: 'refund_policy', privacy: 'privacy_policy', terms: 'terms_of_service', shipping: 'shipping_policy', contact: 'contact' };
 
 /** Works out the answer for what is saved (or about to be). */
 async function view(c: Context<AppEnv>, x: { id: string; kind: Kind; status: 'open' | 'canceled'; lines: Line[]; wants: Wants; person: Person; expiresAt: number; speaks: Speaks; said?: Message[] }, front: Front): Promise<{ body: Record<string, any>; kept: string[] }> {
-  const { q, said } = await price(c, x.kind, x.lines, x.wants, x.person, front.country, x.speaks);
+  const { q, said, codes } = await price(c, x.kind, x.lines, x.wants, x.person, front.country, x.speaks);
   const policies = await publishedPolicies(c.env.DB), at = front.site.base + front.site.prefix;
   const body = answer({
     id: x.id, kind: x.kind, status: x.status, expiresAt: x.expiresAt, continueUrl: `${at}${OPEN_CART}#a.${await linkToken(c.env, x.id)}`, currency: CURRENCY,
     links: policies.map((p) => ({ type: LINKS[p.kind] ?? p.kind, url: `${at}/policies/${p.path}`, title: p.title })), rows: await rowsOf(c, x.lines, front), wants: x.wants, person: x.person, priced: q, speaks: x.speaks, said: [...(x.said ?? []), ...said],
     least: q.minOrderCents ? formatMoney(q.minOrderCents) : null,
   });
-  return { body, kept: q.codes };
+  return { body, kept: codes };
 }
 
 const countryOf = (w: Wants, p: Person) => (w.by === 'shipping' ? countryCode(addressOf(p)?.address_country) : null) ?? w.country;
@@ -126,11 +126,13 @@ const inFront = <T>(c: Context<AppEnv>, w: Wants, p: Person, fn: (f: Front) => P
 // ── The operations ──────────────────────────────────────────────────────
 
 const home = (c: Context<AppEnv>, w: Wants) => asVisitor(c, { country: w.country, lang: w.lang }, async (f) => `${f.site.base}${f.site.prefix || '/'}`);
-const NOWHERE: Wants = { codes: [], by: 'shipping', rate: null, country: null, postal: null, lang: null };
+const NOWHERE: Wants = { codes: [], by: 'shipping', rate: null, country: null, lang: null };
 const gone = async (c: Context<AppEnv>, kind: Kind): Promise<Reply> => ({ status: 200, body: refusal(kind, [error('not_found', kind === 'cart' ? 'There is no such cart, or it has ended.' : 'There is no such checkout, or it has ended.', undefined, 'unrecoverable')], await home(c, NOWHERE)) });
 
 export type Call = { kind: Kind; speaks: Speaks; /** Of the Idempotency-Key, the platform and the operation; null without a key. */ key: string | null; bodyHash: string };
 /** The Idempotency-Key as it is kept: the platform and the operation are part of it. */
+/** A request holds the buyer's details, so its hash is made with the shop's key too: nobody can try addresses against it. */
+export const bodyKey = (env: Env, body: string) => derive(env, 'body', body);
 export const requestKey = (env: Env, profile: string, operation: string, key: string) => derive(env, 'request', `${operation}\n${profile}\n${key}`);
 
 /** 'new', 'again' (the same request once more), or 'other' (the key with another body). */
@@ -146,11 +148,11 @@ async function save(c: Context<AppEnv>, call: Call, id: string, x: { lines: Line
   const values = [JSON.stringify(x.lines), JSON.stringify(x.wants), pii, JSON.stringify(withoutPerson(x.body)), now, now + KEEP_MS];
   await db.batch([
     ...remember(db, call, now),
+    // Ended ones go first: one of them may have had this same id. The hourly clean-up takes the rest (lib/retention.ts).
+    ...(fresh ? [db.prepare('DELETE FROM agent_checkouts WHERE expires_at <= ?1').bind(now)] : []),
     fresh
       ? db.prepare('INSERT OR IGNORE INTO agent_checkouts (id_hash, link_hash, kind, lines, wants, pii, shown, created_at, updated_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9)').bind(idHash, await sha256Hex(await linkToken(c.env, id)), call.kind, ...values)
       : db.prepare("UPDATE agent_checkouts SET lines = ?2, wants = ?3, pii = ?4, shown = ?5, updated_at = ?6, expires_at = ?7 WHERE id_hash = ?1 AND status = 'open'").bind(idHash, ...values),
-    // Ended ones go as new ones come; the daily clean-up takes the rest (lib/retention.ts).
-    ...(fresh ? [db.prepare('DELETE FROM agent_checkouts WHERE expires_at < ?1').bind(now)] : []),
   ]);
 }
 
@@ -173,8 +175,8 @@ export async function create(c: Context<AppEnv>, raw: unknown, call: Call, now =
     // What the cart holds counts. The delivery is new here: a cart has none.
     const held = JSON.parse(cart.wants) as Wants, who = await personOf(cart);
     wanted = (JSON.parse(cart.lines) as Line[]).map((l) => ({ id: l.slug, quantity: l.quantity, unit: true }));
-    wants = { ...wants, codes: held.codes.length ? held.codes : wants.codes, country: held.country ?? wants.country, postal: held.postal ?? wants.postal, lang: held.lang ?? wants.lang };
-    person = { ...person, ...(who.buyer ? { buyer: who.buyer } : {}) };
+    wants = { ...wants, codes: held.codes.length ? held.codes : wants.codes, country: held.country ?? wants.country, lang: held.lang ?? wants.lang };
+    person = { ...person, ...(who.buyer ? { buyer: who.buyer } : {}), ...(who.postal ? { postal: who.postal } : {}) };
   }
   if (call.kind === 'checkout' && !checkoutOpen(c.env)) return { status: 200, body: refusal('checkout', [error('shop_not_ready', 'This shop can’t take orders right now.', undefined, 'unrecoverable')], await home(c, wants)) };
   return inFront(c, wants, person, async (front) => {

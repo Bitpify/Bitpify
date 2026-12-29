@@ -254,7 +254,7 @@ r.get('/preferences', async (c) => {
             <label class="check"><input type="checkbox" name="ucp_catalog" value="1" checked={!!s.ucp_catalog} /> Answer catalog requests from AI shopping agents</label>
             <span class="hint">Agents find it at <code>/.well-known/ucp</code>. Products priced in BTC are shown in your store currency at the current rate, and left out while there is no rate. While the store is password protected, agents get nothing.</span>
             <label class="check mt-16"><input type="checkbox" name="ucp_checkout" value="1" checked={!!s.ucp_checkout} /> Let them prepare an order for the buyer</label>
-            <span class="hint">The assistant fills the cart, the delivery address and the delivery option, and gives the buyer a link. The buyer checks everything on your checkout, sends the order and pays there. What the assistant typed is kept sealed for a day, and erased as soon as the order is placed. Needs the first tick too.</span>
+            <span class="hint">The assistant fills the cart, the delivery address and the delivery option, and gives the buyer a link. The buyer checks everything on your checkout, sends the order and pays there. What the assistant typed is kept sealed for a day at most, and erased when the order is sent from that link. Needs the first tick too.</span>
             <div class="mt-16"><button class="btn btn-primary" type="submit">Save</button></div>
           </div>
         </Annotated>

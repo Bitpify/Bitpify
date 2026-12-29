@@ -60,8 +60,8 @@ Extensions: `dev.ucp.shopping.discount` (carts and checkouts) and `dev.ucp.shopp
 ### What the platform has to do
 
 - **Headers:** `UCP-Agent: profile="https://…"` and `Request-Id` on every request; `Idempotency-Key` on those that change something. A repeat with the same key and body does nothing twice and answers with the checkout as it is now. The same key with another body is `409`.
-- **Profile:** the shop fetches it (public https host, port 443, no redirects, 5 seconds, 128 KB) and keeps it for 10 minutes. It must be for version `2026-08-25` and list `dev.ucp.shopping.checkout` or `dev.ucp.shopping.cart`. An extension it does not list is left out of the answers. Errors: `400 invalid_profile_url`, `424 profile_unreachable`, `422 profile_malformed` or `version_unsupported`, and `200` with `capabilities_incompatible`. The catalog needs none of this.
-- **Id:** whoever has it can read and change the checkout, so treat it as a secret. The link does not contain it.
+- **Profile:** the shop fetches it (public https host, port 443, no redirects, 5 seconds, 128 KB) and keeps it for 10 minutes. One address can name 6 new profiles a minute. It must be for version `2026-08-25` and list `dev.ucp.shopping.checkout` or `dev.ucp.shopping.cart`. An extension it does not list is left out of the answers. Errors: `400 invalid_profile_url`, `424 profile_unreachable`, `422 profile_malformed` or `version_unsupported`, and `200` with `capabilities_incompatible`. The catalog needs none of this.
+- **Id:** whoever has it can read and change the checkout, so treat it as a secret. The link does not contain it. The same goes for the `Idempotency-Key`: whoever repeats a request with the same key and body gets that checkout, so use a random one each time.
 
 ### What the answers say
 
@@ -73,18 +73,18 @@ Extensions: `dev.ucp.shopping.discount` (carts and checkouts) and `dev.ucp.shopp
 | `address_undeliverable` | The shop does not ship there |
 | `parcel_locker`, `delivery_time` | The buyer picks it on the shop's checkout |
 | `minimum_order` | The smallest order is not reached |
-| `discount_code_…` | Why a code does not apply. It is not kept |
+| `discount_code_…` | Why a code does not apply. It is not kept, unless it could not be checked just then |
 | `buyer_review` | Nothing is missing: hand over with `continue_url` |
 
 Amounts are in the store currency. The buyer's country decides prices, tax, duties and delivery, as at checkout; with [markets](markets.md) the catalog gives the same prices when `context.address_country` is set. `context.language` picks the language of names and of the link, when the shop has it.
 
 ### What is kept, and for how long
 
-Items, codes and the country, and the buyer's name, email, phone and address, which are sealed like those of an order. All of it goes a day after the last change. The details of the buyer are erased as soon as the order is placed or the checkout is cancelled. The database has only hashes of the id and the link. Nothing is reserved: stock is taken when the buyer sends the order.
+Items, codes and the country, and the buyer's name, email, phone and address, which are sealed like those of an order. All of it goes a day after the last change. The details of the buyer are erased when the order is sent from the link, or the checkout is cancelled. If the buyer orders in another way, for example in another browser, they end with the rest, a day after the last change. The database has only hashes of the id and the link. Nothing is reserved: stock is taken when the buyer sends the order.
 
 A cart with an email that the assistant typed is not saved as an [abandoned checkout](settings.md) until the buyer changes something on the page.
 
-Orders that came this way have the sales channel *AI assistant* in [reports](reports.md).
+Orders that came this way have the sales channel *AI assistant* in [reports](reports.md). The buyer’s browser says so with the order, so it is for counting, not proof.
 
 ### Try it
 
