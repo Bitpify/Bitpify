@@ -191,7 +191,7 @@ export async function previewCart(c: Context<AppEnv>, body: any, market: MarketV
     title: amounts.map((a) => a.discount.title).join(', ') || null, freeShipping: r.freeShipping,
     shippingTitle: r.applied.find((a) => a.freeShipping)?.discount.title ?? null,
     // The subscription saving is the only row with no title of its own.
-    discounts: rows.map((x) => ({ title: x.title || null, subscription: x.id === null && !x.title, amountCents: x.amountCents })),
+    discounts: rows.map((x) => ({ title: x.title || null, subscription: x.id === null && !x.title, ...(x.code ? { code: x.code } : {}), amountCents: x.amountCents })),
     codes: kept, codeErrors: r.codeErrors,
     // The single-code form of the same answer.
     code: codes.length === 1 && !codeError ? codes[0] : null, codeError,

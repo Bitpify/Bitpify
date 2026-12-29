@@ -765,6 +765,8 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
       </section>
       <form id="order-form" class="card" novalidate>
         <h2>{t('Your details')}</h2>
+        {/* Shown by shop.js when an AI assistant prepared this order (lib/agentCheckout.ts). */}
+        <div class="notice" data-agent-note role="note" hidden><p class="m-0">{t('An AI assistant filled this in. Check the items, your email and the address before you send the order.')}</p></div>
         {company ? (
           <div class="notice company-note" id="company-note" data-company={company.name}>
             <p><b>{t('You are ordering for {company}.', { company: company.name })}</b> {company.vatId ? t('VAT number: {number}', { number: company.vatId }) : null}</p>

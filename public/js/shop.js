@@ -255,7 +255,7 @@ function safeUrl(u) {
   function writeLines(lines) {
     try { localStorage.setItem(CART_KEY, JSON.stringify({ lines: lines })); } catch (e) { /* private mode */ }
     // An empty cart is a new start: the next one is not from a shop front of the owner's own (see below).
-    if (!lines.length) { try { sessionStorage.removeItem('bitpifyVia'); } catch (e) { /* private mode */ } }
+    if (!lines.length) { try { ['bitpifyVia', 'bitpifyAgent', 'bitpifyPrepared'].forEach(function (k) { sessionStorage.removeItem(k); }); } catch (e) { /* private mode */ } }
     updateBadge();
     window.dispatchEvent(new CustomEvent('bitpify:cart'));
   }
@@ -1371,6 +1371,7 @@ function safeUrl(u) {
   // ── A shop front of the owner's own (src/core/storefrontApi.ts) ───────
   // It sends the buyer to /shop/cart/open with the cart after the #. The server says what of it is on sale; that becomes
   // the cart of this browser, and the links back lead to the page the buyer came from for as long as this tab is open.
+  // An AI assistant's link (src/lib/agentCheckout.ts) has only a key there, "a.<key>": the server keeps what it prepared.
   var FRONT_KEY = 'bitpifyFront', VIA_KEY = 'bitpifyVia';
   function frontUrl(ordered) {
     try {
@@ -1388,18 +1389,22 @@ function safeUrl(u) {
   linkFront();
   var opening = document.querySelector('[data-open-cart]');
   if (opening) {
-    var sentCart = location.hash.slice(1), openFailed = function () { linkFront(); opening.querySelector('[data-opening]').hidden = true; opening.querySelector('[data-open-failed]').hidden = false; };
+    var sentCart = location.hash.slice(1), agentKey = /^a\.[a-f0-9]{64}$/.test(sentCart) ? sentCart.slice(2) : '', openFailed = function () { linkFront(); opening.querySelector('[data-opening]').hidden = true; opening.querySelector('[data-open-failed]').hidden = false; };
     history.replaceState(null, '', location.pathname);
     Promise.resolve().then(function () {
+      if (agentKey) return JSON.stringify({ agent: agentKey });
       return new TextDecoder().decode(Uint8Array.from(atob(sentCart.replace(/-/g, '+').replace(/_/g, '/')), function (ch) { return ch.charCodeAt(0); }));
     }).then(function (body) {
       return fetch('/api/cms/cart/open', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: body });
     }).then(function (r) { return r.ok ? r.json() : null; }).then(function (r) {
-      try { if (r && r.returnUrl) sessionStorage.setItem(FRONT_KEY, r.returnUrl); } catch (e) { /* storage off */ }
+      try { if (r && r.returnUrl) sessionStorage.setItem(FRONT_KEY, r.returnUrl); else if (agentKey) sessionStorage.removeItem(FRONT_KEY); } catch (e) { /* storage off */ }
       if (!r || !r.lines.length) return openFailed();
       writeLines(r.lines); storeCodes(codeList(r.codes.join(',')));
       try {
-        sessionStorage.setItem(VIA_KEY, 'storefront');
+        sessionStorage.setItem(VIA_KEY, agentKey ? 'agent' : 'storefront');
+        // For this tab, until the order is sent: the fields the assistant filled in, and which of its checkouts this is.
+        if (agentKey) { sessionStorage.setItem('bitpifyAgent', agentKey); sessionStorage.setItem('bitpifyPrepared', JSON.stringify({ fields: r.fields || {}, rate: r.rate || null, country: r.country || '' })); }
+        else ['bitpifyAgent', 'bitpifyPrepared'].forEach(function (k) { sessionStorage.removeItem(k); });
         if (r.country) sessionStorage.setItem('bitpifyPrefillCountry', r.country);
         if (!r.all) sessionStorage.setItem('bitpifyCartNote', '1');
       } catch (e) { /* storage off */ }
@@ -1438,13 +1443,23 @@ function safeUrl(u) {
       ['buyer.address', 'f-address', tr('Street address')], ['buyer.city', 'f-city', tr('City')],
       ['buyer.postalCode', 'f-postal', tr('Postal code')], ['buyer.locker', 'f-locker', tr('Locker or parcel shop id')], ['buyer.phone', 'f-phone', tr('Phone')], ['business.company', 'f-company', tr('Company name')],
     ];
+    var prepared = null;
     try {
       var pre = sessionStorage.getItem('bitpifyPrefillEmail');
       var emailEl = document.getElementById('f-email');
       if (pre && emailEl && !emailEl.value) emailEl.value = pre;
       sessionStorage.removeItem('bitpifyPrefillEmail');
+      // What an AI assistant filled in. The buyer is told, and nothing is saved from it before they change something themselves.
+      if (sessionStorage.getItem('bitpifyVia') === 'agent') {
+        prepared = JSON.parse(sessionStorage.getItem('bitpifyPrepared') || '{}');
+        [['name', 'f-name'], ['email', 'f-email'], ['phone', 'f-phone'], ['address', 'f-address'], ['city', 'f-city'], ['postalCode', 'f-postal']].forEach(function (x) {
+          var el = document.getElementById(x[1]), v = (prepared.fields || {})[x[0]];
+          if (el && !el.value && typeof v === 'string') el.value = v;
+        });
+        document.querySelectorAll('[data-agent-note]').forEach(function (el) { el.hidden = false; });
+      }
       // The country a shop front priced the cart for.
-      var from = sessionStorage.getItem('bitpifyPrefillCountry'), countryIn = document.getElementById('f-country');
+      var from = sessionStorage.getItem('bitpifyPrefillCountry') || (prepared && prepared.country), countryIn = document.getElementById('f-country');
       if (from && countryIn && !countryIn.value) { countryIn.value = from; if (countryIn.selectedIndex === -1) countryIn.value = ''; }
       sessionStorage.removeItem('bitpifyPrefillCountry');
     } catch (e) { /* storage off */ }
@@ -1648,7 +1663,7 @@ function safeUrl(u) {
         if (checked('use-credit')) payload.useCredit = true;
         if (appliedGift) payload.giftCard = appliedGift;
       }
-      try { if (sessionStorage.getItem(VIA_KEY) === 'storefront') payload.via = 'storefront'; } catch (e) { /* storage off */ }
+      try { var via = sessionStorage.getItem(VIA_KEY); if (via === 'storefront' || via === 'agent') payload.via = via; } catch (e) { /* storage off */ }
       if (clean(val('f-po'))) payload.poNumber = clean(val('f-po'));
       // The server checks the VAT number itself; "reverse" only says which total this page showed.
       // Ordering for a company: the server puts its own name and VAT number on the order.
@@ -1701,6 +1716,13 @@ function safeUrl(u) {
       if (e.target && e.target.type === 'checkbox' && e.target.checked) setError(e.target.id, '');
     });
 
+    function orderHeaders() {
+      var h = { 'content-type': 'application/json', accept: 'application/json' }, agent = '';
+      if (checkoutToken(false)) h['x-bp-checkout'] = checkoutToken(false);
+      try { agent = sessionStorage.getItem('bitpifyAgent') || ''; } catch (e) { /* storage off */ }
+      if (agent) h['x-bp-agent'] = agent;
+      return h;
+    }
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       clearErrors();
@@ -1713,7 +1735,7 @@ function safeUrl(u) {
       fetch('/api/cms/orders', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: checkoutToken(false) ? { 'content-type': 'application/json', accept: 'application/json', 'x-bp-checkout': checkoutToken(false) } : { 'content-type': 'application/json', accept: 'application/json' },
+        headers: orderHeaders(),
         body: JSON.stringify(built.payload),
       }).then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (body) { return { status: res.status, body: body || {} }; });
@@ -1823,7 +1845,7 @@ function safeUrl(u) {
       var tip = selectedTip();
       show(document.getElementById('tip-error'), tip === 'bad' ? 'Enter the tip as an amount, like 2.00.' : '');
       var sent = hasLiveRate() ? liveAddress() : { city: '', postalCode: '' };
-      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate(), city: sent.city, postalCode: sent.postalCode, tip: tip === 'bad' ? null : tip, useCredit: checked('use-credit') && !payLater(), payDeposit: payInTwo() && !payLater(), giftCard: payLater() ? '' : tryGift || appliedGift, business: checked('f-business') && clean(val('f-vat')) ? { vatId: clean(val('f-vat')) } : null }).then(function (r) {
+      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate() || (prepared && prepared.rate) || null, city: sent.city, postalCode: sent.postalCode, tip: tip === 'bad' ? null : tip, useCredit: checked('use-credit') && !payLater(), payDeposit: payInTwo() && !payLater(), giftCard: payLater() ? '' : tryGift || appliedGift, business: checked('f-business') && clean(val('f-vat')) ? { vatId: clean(val('f-vat')) } : null }).then(function (r) {
         if (!r) return;
         showBusiness(r);
         if (r.balanceError) show(formError, tr('Store credit and gift cards can’t pay for a gift card. Remove them to send this order.'));
@@ -2042,12 +2064,13 @@ function safeUrl(u) {
 
     // Abandoned checkouts: once the email is valid, the cart and contact details are saved for this browser's
     // token (the page says so under the email field). Sending the order completes it (header x-bp-checkout).
-    var saveDraft = checkout.dataset.abandoned === 'on';
+    var saveDraft = checkout.dataset.abandoned === 'on', typed = !prepared;
+    if (prepared) form.addEventListener('input', function () { typed = true; });
     var lastSent = '', draftTimer = 0;
     function sendDraft() {
       var email = clean(val('f-email')).toLowerCase();
       var lines = currentLines();
-      if (!saveDraft || !EMAIL.test(email) || !lines.length) return;
+      if (!saveDraft || !typed || !EMAIL.test(email) || !lines.length) return;
       var body = JSON.stringify({ token: checkoutToken(true), email: email, name: clean(val('f-name')), country: clean(val('f-country')), lines: lines, discountCode: appliedCodes.join(',') });
       if (body === lastSent) return;
       lastSent = body;

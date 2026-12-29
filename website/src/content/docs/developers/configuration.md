@@ -92,10 +92,11 @@ A deployment that pins Bitpify as a submodule can point `bitpify-store-config` a
 | Webhooks | Settings → Webhooks | No endpoints |
 | Storefront API | Online store → Preferences → Storefront API | Off |
 | UCP catalog | Online store → Preferences → AI shopping agents | Off |
+| Orders prepared by AI assistants | Online store → Preferences → AI shopping agents | Off |
 | Product feed | Online store → Preferences → Product feed | Off |
 | Password protection | Online store → Preferences | Off |
 
-Password protection also closes the Storefront API, the UCP catalog and the product feed to visitors.
+Password protection also closes the Storefront API, UCP and the product feed to visitors.
 
 ## Watch out for
 

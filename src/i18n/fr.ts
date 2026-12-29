@@ -1158,4 +1158,5 @@ export const fr: Record<string, string> = {
   "Nothing in it is on sale any more, or the link is not complete.": "Plus rien de son contenu n’est en vente, ou le lien est incomplet.",
   "Turn on JavaScript in your browser to open this cart.": "Activez JavaScript dans votre navigateur pour ouvrir ce panier.",
   "Some items could not be added. Check your cart before you order.": "Certains articles n’ont pas pu être ajoutés. Vérifiez votre panier avant de commander.",
+  "An AI assistant filled this in. Check the items, your email and the address before you send the order.": "Un assistant IA a rempli ces champs. Vérifiez les articles, votre e-mail et l’adresse avant d’envoyer la commande.",
 };

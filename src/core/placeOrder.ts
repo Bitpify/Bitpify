@@ -107,8 +107,8 @@ export type ParsedOrder = {
   duty: number;
   /** The market the page showed its prices in (core/market.ts); null: none, or it did not say. */
   market: SeenMarket;
-  /** The cart came from a shop front of the owner's own (core/storefrontApi.ts): said in the reports, nothing else follows from it. */
-  fromFront: boolean;
+  /** The cart came from a shop front of the owner's own (core/storefrontApi.ts) or an AI assistant (lib/agentCheckout.ts): said in the reports, nothing else follows from it. */
+  via: "storefront" | "agent" | null;
   /** The company's own reference for the order. */
   poNumber: string | null;
   buyerName: string;
@@ -175,7 +175,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
       market: null,
       duty: 0,
       poNumber: null,
-      fromFront: false,
+      via: null,
       useCredit: false,
       giftCode: null,
       business: null,
@@ -301,7 +301,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
     market: market ?? null,
     duty: (record.duty as number | null | undefined) ?? 0,
     poNumber,
-    fromFront: record.via === "storefront",
+    via: record.via === "storefront" || record.via === "agent" ? record.via : null,
     business,
   };
 }
@@ -790,7 +790,7 @@ async function takeOrder(input: PlaceOrderInput, parsed: ParsedOrder, db: import
     companyBuyer: member ? input.customer!.id : null,
     termsDays: payLater,
     poNumber: member ? parsed.poNumber : null,
-    channel: parsed.fromFront ? "storefront" : null,
+    channel: parsed.via,
     tip: tip.cents > 0 ? { cents: tip.cents, maxPct: tips.maxPercent } : null,
     deposit: pcts ? { pcts, expectCents: parsed.deposit } : null,
     tender: tenderAccounts.length ? { accounts: tenderAccounts, extraDueCents: shippingCents + vatOnTop(taxTerms, vat) } : null,

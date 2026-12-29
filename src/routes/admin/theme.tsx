@@ -249,10 +249,12 @@ r.get('/preferences', async (c) => {
         </Annotated>
       </form>
       <form method="post" action="/admin/theme/preferences/agents">
-        <Annotated id="ai-agents" title="AI shopping agents" about="Let AI shopping assistants search and read your catalog through the Universal Commerce Protocol (UCP), so they can recommend your products with the right price and stock. They can only read what any visitor sees: active products, prices in your store currency and whether each one is in stock. They cannot place orders. Buyers still check out on your shop.">
+        <Annotated id="ai-agents" title="AI shopping agents" about="Let AI shopping assistants find your products and prepare orders through the Universal Commerce Protocol (UCP). They see what any visitor sees: active products, prices in your store currency and whether each one is in stock. They never place an order or pay. The buyer does, on your own checkout.">
           <div class="card">
             <label class="check"><input type="checkbox" name="ucp_catalog" value="1" checked={!!s.ucp_catalog} /> Answer catalog requests from AI shopping agents</label>
             <span class="hint">Agents find it at <code>/.well-known/ucp</code>. Products priced in BTC are shown in your store currency at the current rate, and left out while there is no rate. While the store is password protected, agents get nothing.</span>
+            <label class="check mt-16"><input type="checkbox" name="ucp_checkout" value="1" checked={!!s.ucp_checkout} /> Let them prepare an order for the buyer</label>
+            <span class="hint">The assistant fills the cart, the delivery address and the delivery option, and gives the buyer a link. The buyer checks everything on your checkout, sends the order and pays there. What the assistant typed is kept sealed for a day at most, and erased when the order is sent from that link. Needs the first tick too.</span>
             <div class="mt-16"><button class="btn btn-primary" type="submit">Save</button></div>
           </div>
         </Annotated>
@@ -326,10 +328,11 @@ r.post('/preferences/feed', async (c) => {
 r.post('/preferences/agents', async (c) => {
   const body = await c.req.parseBody();
   const on = body.ucp_catalog === '1' ? 1 : 0;
-  const before = c.var.settings;
-  await saveSettings(c.env.DB, { ucp_catalog: on });
+  const before = c.var.settings, orders = on && body.ucp_checkout === '1' ? 1 : 0;
+  await saveSettings(c.env.DB, { ucp_catalog: on, ucp_checkout: orders });
   if (!!before.ucp_catalog !== !!on) await logActivity(c, `Online store: AI shopping agents ${on ? 'turned on' : 'turned off'}`);
-  flash(c, 'ok', on ? 'Saved. AI shopping agents can read your catalog.' : 'Saved. AI shopping agents are turned off.');
+  if (!!before.ucp_checkout !== !!orders) await logActivity(c, `Online store: orders prepared by AI assistants ${orders ? 'turned on' : 'turned off'}`);
+  flash(c, 'ok', on ? `Saved. AI shopping agents can read your catalog${orders ? ' and prepare orders' : ''}.` : 'Saved. AI shopping agents are turned off.');
   return c.redirect('/admin/theme/preferences#ai-agents', 303);
 });
 
