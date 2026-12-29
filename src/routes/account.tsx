@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { answerWords } from '../lib/checkoutParts';
 import { queueRules } from '../lib/ruleQueue';
 import { linesIn } from '../core/lineText';
 import { exchangeLinks } from '../lib/exchanges';
@@ -662,7 +663,7 @@ acc.get('/account/orders/:id', requireCustomer, async (c) => {
           {again.skipped ? <span class="muted" style="margin-left:10px">{again.skipped === 1 ? t('1 item is no longer available and will be left out.') : t('{n} items are no longer available and will be left out.', { n: again.skipped })}</span> : null}
         </div>
       ) : null}
-      <div style="margin-top:10px"><OrderStatusView o={o} lines={await linesIn(c.env.DB, lines, contentLang(), !contentShowsMachine())} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'owner')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} change={extra.change} owed={owedCents(o, refundedCents(await listRefunds(c.env.DB, o.id)))} payRest={extra.payRest} full /></div>
+      <div style="margin-top:10px"><OrderStatusView say={await answerWords(c.env.DB, o.buyer_answers)} o={o} lines={await linesIn(c.env.DB, lines, contentLang(), !contentShowsMachine())} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'owner')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} change={extra.change} owed={owedCents(o, refundedCents(await listRefunds(c.env.DB, o.id)))} payRest={extra.payRest} full /></div>
       {o.status === 'shipped' && o.delivery !== 'digital' && (o.shipping_kind !== 'pickup' || o.delivered_at) ? await ReturnRequest(c, o.id, creditOn(c.var.settings) || !!o.tender_cents) : null}
     </AccountShell>
   ), { heading: t('My account') }));
@@ -749,7 +750,7 @@ acc.get('/account/order/:id', async (c) => {
   const lines = await getLines(c.env.DB, o.id);
   return inMoney(moneyOfLines(o, lines), async () => page(c, t('Order {id}', { id: o!.id }), (
     <div class="page">
-      <OrderStatusView o={o} lines={await linesIn(c.env.DB, lines, contentLang(), !contentShowsMachine())} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'guest')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} change={extra.change} owed={owedCents(o, refundedCents(await listRefunds(c.env.DB, o.id)))} payRest={extra.payRest} />
+      <OrderStatusView say={await answerWords(c.env.DB, o.buyer_answers)} o={o} lines={await linesIn(c.env.DB, lines, contentLang(), !contentShowsMachine())} s={c.var.settings} parcels={await listShipments(c.env.DB, o.id)} digital={await digitalBlock(c.env, o.id, 'guest')} reviewLinks={await orderReviewLinks(c, o)} pickup={await pickupFor(c.env.DB, o)} exchange={await exchangeLinks(c.env.DB, o.id)} change={extra.change} owed={owedCents(o, refundedCents(await listRefunds(c.env.DB, o.id)))} payRest={extra.payRest} />
       {!cu && !o.pii_erased_at ? (
         <div class="card" style="margin-top:16px">
           <div class="spread">
@@ -1206,6 +1207,7 @@ acc.post('/account/data', requireCustomer, async (c) => {
       shipping_to: o.pii_erased_at ? null : { name: o.buyer_name, address: o.buyer_address, city: o.buyer_city, postal_code: o.buyer_postal_code, country: o.buyer_country, phone: o.buyer_phone },
       ...(o.buyer_company || o.buyer_vat_id ? { company: o.buyer_company, vat_number: o.buyer_vat_id } : {}),
       note: o.pii_erased_at ? null : o.buyer_note,
+      ...(o.buyer_answers?.length && !o.pii_erased_at ? { answers: o.buyer_answers.map((a) => ({ question: a.label, answer: a.value })) } : {}),
       tracking: o.tracking_number ? { carrier: o.tracking_carrier, number: o.tracking_number } : null,
       items: (await getLines(c.env.DB, o.id)).map((l) => ({ product: l.slug, quantity: l.quantity, unit_price_cents: l.unit_price_cents, ...(l.backorder_qty ? { backorder_quantity: l.backorder_qty, backorder_date: l.backorder_date } : {}), ...(l.chosen_amount != null ? { chosen_amount: l.chosen_amount, chosen_unit: l.chosen_unit === 'btc' ? 'sats' : 'minor' } : {}), ...(l.addons ? { addon_cents: l.addon_cents, addons: l.addons.map((a) => ({ quantity: a.units, items: a.items.map((i) => ({ name: i.name, choice: i.choice ?? null, text: i.text ? a.texts?.[i.id] ?? null : null, unit_cents: i.cents })) })) } : {}) })),
       personal_data_erased: !!o.pii_erased_at,

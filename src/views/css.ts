@@ -644,11 +644,12 @@ body.shop{background:radial-gradient(1200px 500px at 50% -200px,color-mix(in srg
 .req{color:var(--accent)}
 .acks{border:0;padding:0;margin:8px 0 14px;display:flex;flex-direction:column;gap:10px}
 .acks legend{font-size:13px;color:var(--text-2);font-weight:500;margin-bottom:8px}
+.co-block.notice{display:block;margin:0}.co-block.rte{font-size:14px;line-height:1.5;overflow-wrap:anywhere}.co-block.rte>:first-child{margin-top:0}.co-block.rte>:last-child{margin-bottom:0}.checkout-grid .card>.co-block{margin-bottom:16px}#order-form>.fields+.acks{margin-top:18px}
 .sf-check{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.45;color:var(--text)}
 .sf-check input{margin-top:2px}
 input[aria-invalid=true],textarea[aria-invalid=true]{border-color:var(--bad) !important}
 .honeypot{position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden}
-.form-error{border:1px solid rgba(255,107,107,.45);background:var(--bad-soft);color:#ffc9c9;padding:10px 14px;border-radius:10px}
+.form-error{border:1px solid rgba(255,107,107,.45);background:var(--bad-soft);color:#ffc9c9;color:color-mix(in srgb,var(--bad) 35%,var(--text));padding:10px 14px;border-radius:10px}
 .terms{margin:14px 0 0;padding-left:18px;color:var(--text-3);font-size:12px;line-height:1.6}
 .ref{font-size:22px;font-weight:700;margin:2px 0 12px}
 .summary-lines{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}

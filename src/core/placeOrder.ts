@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
+import { leftOf, NOTHING_LEFT, outcomeOf, readAnswers, wayOf, withWay, type Answer } from "./checkoutParts.ts";
+import { factsOf, liveParts, partWords } from "../lib/checkoutParts.ts";
 import { parseTime, sameTime, type DeliveryTime } from './localDelivery.ts';
 import { withLocalRates } from '../lib/localDelivery';
 import { formatMoney, chosenPrice, getProducts, resolveKey, splitKey, STOCK_KEY_RE, type Product } from "./catalog.ts";
@@ -107,6 +109,8 @@ export type ParsedOrder = {
   duty: number;
   /** The market the page showed its prices in (core/market.ts); null: none, or it did not say. */
   market: SeenMarket;
+  /** The cart came from a shop front of the owner's own (core/storefrontApi.ts) or an AI assistant (lib/agentCheckout.ts): said in the reports, nothing else follows from it. */
+  via: "storefront" | "agent" | null;
   /** The company's own reference for the order. */
   poNumber: string | null;
   buyerName: string;
@@ -118,6 +122,8 @@ export type ParsedOrder = {
   buyerPostalCode: string | null;
   buyerPhone: string | null;
   buyerNote: string | null;
+  /** Answers to the shop's own questions, as sent: read once the order shows which are asked (core/checkoutParts.ts). */
+  answers: unknown;
   /** Locker or parcel shop id, for a locker rate (core/shipping.ts). Dropped for any other rate. */
   buyerLocker: string | null;
   ackOptional: boolean;
@@ -161,6 +167,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
       buyerNote: null,
       buyerLocker: null,
       ackOptional: false,
+      answers: null,
       lang: null,
       turnstileToken: "",
       discountCodes: [],
@@ -173,6 +180,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
       market: null,
       duty: 0,
       poNumber: null,
+      via: null,
       useCredit: false,
       giftCode: null,
       business: null,
@@ -284,6 +292,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
     buyerNote: buyerNote as string | null,
     buyerLocker: buyerLocker as string | null,
     ackOptional: ackRecord.optional === true,
+    answers: record.answers ?? null,
     useCredit: record.useCredit === true,
     giftCode: record.giftCard == null || record.giftCard === "" ? null : String(record.giftCard).slice(0, 64),
     lang: isLang(record.lang) && AVAILABLE.includes(record.lang) ? record.lang : null,
@@ -298,6 +307,7 @@ export function parseOrderPayload(body: unknown): ParsedOrder | FieldError {
     market: market ?? null,
     duty: (record.duty as number | null | undefined) ?? 0,
     poNumber,
+    via: record.via === "storefront" || record.via === "agent" ? record.via : null,
     business,
   };
 }
@@ -628,11 +638,22 @@ async function takeOrder(input: PlaceOrderInput, parsed: ParsedOrder, db: import
   const tip = priceTip(tips, picked.subtotalCents - discountCents, parsed.tip);
   if (!tip.ok) return json(400, { error: "invalid", field: "tip", message: tip.error });
 
+  // What the shop adds to its checkout: delivery options it hides, orders it stops, and its own questions (core/checkoutParts.ts).
+  const parts = await liveParts(db);
+  const partFacts = parts.length ? await factsOf(db, parts, {
+    country: parsed.buyerCountry, postal: parsed.buyerPostalCode, goodsCents: picked.subtotalCents - discountCents, company: !!(input.customer?.verified && input.company), account: !!input.customer?.verified,
+    lines: parsed.lines, products: [...products.values()],
+  }) : null;
+
   // Shipping: the zone for the country, and the rate picked (or the cheapest).
   let rate: QuoteRate | null = null;
   if (!digitalOnly) {
     const quote = quoteShipping(zones, parsed.buyerCountry, picked.subtotalCents - discountCents, picked.freeShipping, weightG);
     if (!quote.ok) return json(400, { error: "invalid", field: "buyer.country", message: quote.error });
+    if (partFacts && quote.rates.length) {
+      quote.rates = leftOf(parts, partFacts, quote.rates);
+      if (!quote.rates.length) return json(400, { error: "invalid", field: "buyer.country", message: NOTHING_LEFT });
+    }
     // No rate picked: the cheapest that ships to an address. A pickup or locker rate is only ever used when the buyer picked it.
     const pickedRate = parsed.shippingRate === null ? (quote.rates.length ? defaultRate(quote.rates) ?? undefined : null) : quote.rates.find((r) => r.id === parsed.shippingRate);
     if (pickedRate === undefined) return json(400, { error: "invalid", field: "shippingRate", message: "That shipping option isn’t available for this order. Pick another." });
@@ -657,6 +678,18 @@ async function takeOrder(input: PlaceOrderInput, parsed: ParsedOrder, db: import
       : kind === "locker" ? [["buyer.locker", parsed.buyerLocker]] : [];
     const missing = [...need, ["buyer.phone", phone === "required" ? parsed.buyerPhone : "-"] as const].find(([, v]) => !v);
     if (missing) return json(400, invalid(missing[0]));
+  }
+  let answers: Answer[] = [];
+  if (partFacts) {
+    const seen = outcomeOf(parts, withWay(partFacts, digitalOnly ? "digital" : rate ? wayOf(rate) : "ship"));
+    if (seen.stops.length) {
+      const say = await partWords(db, parts, { lang: parsed.lang, settings: taxSettings });
+      return json(409, { error: "order_stopped", messages: seen.stops.map(say) });
+    }
+    const read = readAnswers(seen.blocks, parsed.answers);
+    // Asked since the page was opened, or worded differently: the buyer reads it first.
+    if (!read.ok) return read.changed ? json(409, { error: "checkout_changed" }) : json(400, { error: "invalid", field: "answers", part: read.key, message: read.error });
+    answers = read.answers;
   }
 
   // VAT: the buyer's country's rate under the shop's mode. Inclusive prices
@@ -755,6 +788,7 @@ async function takeOrder(input: PlaceOrderInput, parsed: ParsedOrder, db: import
     buyerPostalCode: parsed.buyerPostalCode,
     buyerPhone: parsed.buyerPhone,
     buyerNote: parsed.buyerNote,
+    answers,
     ackPayInvoiced: true,
     ackReadPayPage: true,
     ackOptional: parsed.ackOptional,
@@ -786,6 +820,7 @@ async function takeOrder(input: PlaceOrderInput, parsed: ParsedOrder, db: import
     companyBuyer: member ? input.customer!.id : null,
     termsDays: payLater,
     poNumber: member ? parsed.poNumber : null,
+    channel: parsed.via,
     tip: tip.cents > 0 ? { cents: tip.cents, maxPct: tips.maxPercent } : null,
     deposit: pcts ? { pcts, expectCents: parsed.deposit } : null,
     tender: tenderAccounts.length ? { accounts: tenderAccounts, extraDueCents: shippingCents + vatOnTop(taxTerms, vat) } : null,

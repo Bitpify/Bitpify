@@ -68,7 +68,7 @@ async function send(env: Needs, ep: Endpoint, d: Delivery, fetchImpl: typeof fet
       redirect: 'manual', // never follow: a receiver can't bounce us to another address
       signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
       headers: {
-        'content-type': 'application/json', 'user-agent': 'Bitpify-Webhooks/1', 'bitpify-event': d.event, 'bitpify-delivery': d.id,
+        'content-type': 'application/json', 'user-agent': 'Bitpify-Webhooks/1', 'bitpify-event': d.event, 'bitpify-delivery': d.id, 'bitpify-endpoint': ep.id,
         'bitpify-signature': await signWebhook(secret, t, payload),
       },
       body: payload,
@@ -79,6 +79,9 @@ async function send(env: Needs, ep: Endpoint, d: Delivery, fetchImpl: typeof fet
     return { ok: false, code: null, error: String((e as Error)?.name === 'TimeoutError' ? 'timed out' : (e as Error)?.name || 'request failed').slice(0, 100) };
   }
 }
+
+/** The webhook of an app hears things only while the account that let the app in is an owner, as its token works only then (lib/apps.ts). */
+const HEARS = "(e.app_id IS NULL OR EXISTS (SELECT 1 FROM apps a JOIN cms_admins o ON o.id = a.created_by WHERE a.id = e.app_id AND o.role = 'owner'))";
 
 async function attempt(env: Needs, id: string, fetchImpl: typeof fetch, now: number): Promise<void> {
   // Claim first, so two overlapping runs never send the same delivery twice. A crash leaves the lease to expire.
@@ -109,7 +112,7 @@ async function attempt(env: Needs, id: string, fetchImpl: typeof fetch, now: num
  */
 async function queueEvent(env: Needs, event: string, build: (id: string, tSeconds: number) => Promise<object | null>, ctx: { waitUntil(p: Promise<unknown>): void } | null | undefined, fetchImpl?: typeof fetch): Promise<void> {
   try {
-    const eps = (await env.DB.prepare('SELECT id, events FROM webhook_endpoints WHERE enabled = 1').all<{ id: string; events: string }>()).results.filter((e) => wantsEvent(e.events, event));
+    const eps = (await env.DB.prepare(`SELECT e.id, e.events FROM webhook_endpoints e WHERE e.enabled = 1 AND ${HEARS}`).all<{ id: string; events: string }>()).results.filter((e) => wantsEvent(e.events, event));
     if (!eps.length) return;
     const now = Date.now();
     const ids: string[] = [];
@@ -150,7 +153,8 @@ export async function emitEvent(env: Needs, event: string, data: Record<string, 
 
 /** Cron: deliver what is due (new, or due for a retry) and drop old rows. */
 export async function deliverDueWebhooks(env: Needs, now = Date.now(), fetchImpl: typeof fetch = fetch): Promise<number> {
-  const due = (await env.DB.prepare("SELECT id FROM webhook_deliveries WHERE status = 'pending' AND next_at <= ?1 ORDER BY next_at LIMIT 25").bind(now).all<{ id: string }>()).results;
+  // What waits for an app without its owner goes on waiting: another owner may connect it again.
+  const due = (await env.DB.prepare(`SELECT d.id FROM webhook_deliveries d WHERE d.status = 'pending' AND d.next_at <= ?1 AND NOT EXISTS (SELECT 1 FROM webhook_endpoints e WHERE e.id = d.endpoint_id AND NOT ${HEARS}) ORDER BY d.next_at LIMIT 25`).bind(now).all<{ id: string }>()).results;
   for (const d of due) await attempt(env, d.id, fetchImpl, now);
   await env.DB.prepare("DELETE FROM webhook_deliveries WHERE created_at < ?1").bind(now - DELIVERY_KEEP_MS).run();
   return due.length;

@@ -20,7 +20,7 @@ import { PROVIDERS } from './lib/carriers';
 import { RETENTION_CRON, runRetention } from './lib/retention';
 import { initPii, openOrders, piiFailure } from './lib/pii';
 import { sealBacklog } from './lib/backlog';
-import { backgroundDevMode, isLocalDev, noteDevRequest, runtimeConfigError } from './lib/devmode';
+import { backgroundDevMode, devFlagOn, isLocalDev, noteDevRequest, runtimeConfigError } from './lib/devmode';
 import { setLocalRateSource } from './lib/btcRate';
 import { now } from './lib/util';
 import { StoreLayout } from './views/ui';
@@ -50,10 +50,14 @@ import { click, resendWebhook, runAutomations } from './lib/email';
 import { sendReviewRequests } from './lib/reviews';
 import { sendScheduledReport } from './lib/reportEmail';
 import { deliverDueWebhooks } from './lib/webhooks';
+import { renewApps } from './lib/apps';
+import { checkWithdrawn } from './lib/directory';
 import { findRedirect } from './core/redirects';
 import { storefrontLock, upgradeStorefrontPassword } from './lib/storefrontLock';
 import { storeSuspended, suspendedStore } from './lib/managed';
 import ucp, { isUcpCall } from './routes/ucp';
+import storefrontApi from './routes/storefrontApi';
+import { STOREFRONT_API } from './core/storefrontApi';
 import productFeed, { isFeedCall } from './routes/productFeed';
 import adminApi from './routes/adminApi';
 import { API_BASE } from './lib/apiTokens';
@@ -128,10 +132,10 @@ app.use('*', async (c, next) => {
 const BACK_ROOM = /^\/(?:admin|api\/admin|api\/cms\/btcpay|api\/cms\/email)(?:\/|$)/;
 // The market of this visitor: on the address of a market, that one; else the country in a link (the product feed's), the
 // one they picked, or the one they connect from. Only what a cached page's key needs; its own prices are read further
-// down, for pages that are rendered. Not for the feed or the agent catalog, which say themselves whose prices they give.
-const NO_MARKET = /^\/(?:ucp|\.well-known|health|media|css|email|download|product-feed\.xml|speculationrules\.json)(?:\/|$)/;
+// down, for pages that are rendered. Not for the feed, the Storefront API or the agent catalog, which say themselves whose prices they give.
+const NO_MARKET = /^\/(?:ucp|api\/storefront|\.well-known|health|media|css|email|download|product-feed\.xml|speculationrules\.json)(?:\/|$)/;
 /** Only at the shop's own address: Cloudflare Access and passkeys are set up for that one. */
-const HOME_ONLY = /^\/(?:admin|api\/admin|ucp|\.well-known)(?:\/|$)/;
+const HOME_ONLY = /^\/(?:admin|api\/admin|api\/storefront|ucp|\.well-known)(?:\/|$)/;
 app.use('*', async (c, next) => {
   if (!c.var.settings.markets_on) { setMarketHosts([]); return next(); }
   if (previewOf(c.req.raw)) return next();
@@ -286,6 +290,8 @@ app.route('/', productFeed);
 // The admin API (routes/adminApi.ts, docs/api.md): bearer tokens only, no cookies, so no origin check either. It
 // answers 404 while off, and every request under it ends there.
 app.route(API_BASE, adminApi);
+// The Storefront API (routes/storefrontApi.ts): for a shop front on another address. No cookies either; it checks the caller's address itself.
+app.route(STOREFRONT_API, storefrontApi);
 
 app.use('*', sameOrigin);
 // Online store password (Online store → Preferences). After the webhooks and email links above, which stay open.
@@ -435,6 +441,8 @@ async function scheduled(ev: ScheduledController, env: Env) {
   if (!suspended) await runSubscriptions(env, s, t).catch((e) => console.error('subscriptions', e instanceof Error ? e.name : 'Error'));
   await runRules(env, s, t).catch((e) => console.error('rules', e instanceof Error ? e.name : 'Error'));
   await deliverDueWebhooks(env).catch((e) => console.error('webhooks', e instanceof Error ? e.name : 'Error'));
+  if (minute === 37 && new Date(t).getUTCHours() === 4) await checkWithdrawn(env, { local: devFlagOn(env), now: t }).catch((e) => console.error('directory', e instanceof Error ? e.name : 'Error'));
+  if (minute === 7) await renewApps(env, t).catch((e) => console.error('apps', e instanceof Error ? e.name : 'Error'));
   if (minute % 5 === 0) await sendOrderEmails(env, s, t).catch((e) => console.error('order emails', e instanceof Error ? e.name : 'Error'));
 
   // Exchange rates for markets: the bank publishes once a day, asked again every few hours (lib/fx.ts).

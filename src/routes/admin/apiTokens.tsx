@@ -15,6 +15,7 @@ import { notifyOwner } from '../../core/notify';
 import { PageHeader } from '../../views/ui';
 import { logActivity, render } from './common';
 import { reauth } from './settings';
+import { API_BUYERS_PER_DAY } from '../adminApi';
 
 /**
  * Settings → API access (owner only: lib/permissions.ts treats this path as owner-only, and every route checks the role
@@ -29,7 +30,7 @@ r.use('*', async (c, next) => {
 });
 
 /** The password, and a fresh authenticator code when the owner has one. A token outlives the session that made it. */
-async function confirm(c: Context<AppEnv>, f: Record<string, unknown>): Promise<string | null> {
+export async function confirm(c: Context<AppEnv>, f: Record<string, unknown>): Promise<string | null> {
   const err = await reauth(c, f.current, { strict: true });
   if (err) return err;
   const me = c.var.admin!;
@@ -42,9 +43,9 @@ async function confirm(c: Context<AppEnv>, f: Record<string, unknown>): Promise<
 }
 
 /** Every owner hears about a new token, without the token. */
-async function announce(c: Context<AppEnv>, summary: string) {
+async function announce(c: Context<AppEnv>, summary: string, scopes: readonly string[]) {
   const me = c.var.admin!;
-  const what = `An API token was created (${summary}) by ${me.email}. It gives a program access to your shop. If this was not you, sign in, revoke it under Settings → API access, and reset your password.`;
+  const what = `An API token was created (${summary}) by ${me.email}. ${scopes.includes('buyers:read') ? 'It can read the names and addresses of your buyers.' : 'It gives a program access to your shop.'} If this was not you, sign in, revoke it under Settings → API access, and reset your password.`;
   if (mailConfigured(c.env)) {
     const owners = (await c.env.DB.prepare("SELECT email FROM cms_admins WHERE role = 'owner'").all<{ email: string }>()).results;
     const sends = Promise.all(owners.map((o) => sendMail(c.env, { to: o.email, ...securityNoticeEmail(c.var.settings, what) }).catch(() => undefined)));
@@ -84,7 +85,7 @@ async function page(c: Context<AppEnv>, fresh?: { token: string; name: string },
       <div class="card">
         <div class="card-h"><h2>Admin API</h2><span class={`badge ${on ? 'b-ok' : 'b-off'}`}>{on ? 'On' : 'Off'}</span></div>
         <p class="mt-0">Address: <span class="mono">{SHOP_URL}{API_BASE}</span></p>
-        <p class="hint">No token can reach settings, staff, secrets, customers, buyers’ names or addresses, refunds, store credit or gift cards.{c.env.CF_ACCESS_AUD ? ' Cloudflare Access protects /admin, not this address: the token is what protects it.' : ''}</p>
+        <p class="hint">No token can reach settings, staff, secrets, customer accounts, store credit or gift cards, or make a refund. Buyers’ names and addresses need an access of their own.{c.env.CF_ACCESS_AUD ? ' Cloudflare Access protects /admin, not this address: the token is what protects it.' : ''}</p>
         {on ? (
           <form method="post" action={`${BACK}/off`} data-nosavebar>
             <button class="btn" type="submit">Turn the API off</button>
@@ -143,7 +144,8 @@ async function page(c: Context<AppEnv>, fresh?: { token: string; name: string },
           </div>
           <div class="field"><label for="t-days">Expires after</label>
             <select id="t-days" name="days">{EXPIRY_DAYS.map((d) => <option value={String(d)} selected={String(d) === (str(typed.days, 4) || '30')}>{d} days</option>)}</select></div>
-          <p class="hint">Give it only what it needs. Whoever holds a token with write access to products can change your prices.</p>
+          <p class="hint">Give it only what it needs. Whoever holds a token with write access to products can change your prices, and with write access to orders can mark them as shipped or cancel them.</p>
+          <p class="hint"><b>Buyer details</b> are the names, emails, phone numbers and addresses on your orders. Pick it only for a program that ships for you. Each order it opens is in the access log, and it can open {API_BUYERS_PER_DAY} a day.</p>
           <Password id="new-password-confirm" />
           <button class="btn btn-primary" type="submit">Create token</button>
         </form>
@@ -160,7 +162,7 @@ async function page(c: Context<AppEnv>, fresh?: { token: string; name: string },
                   <td class="nowrap">{fmtDate(l.at)}</td>
                   <td>{l.token_name}</td>
                   <td><span class="mono fs-12">{l.method} {l.path.slice(API_BASE.length) || '/'}</span>{l.change ? <div class="fs-12">{l.change}</div> : null}</td>
-                  <td class="num">{l.status}</td>
+                  <td class="num">{l.status || 'Not finished'}</td>
                 </tr>
               ))}
             </tbody>
@@ -204,7 +206,7 @@ r.post('/', async (c) => {
   if (!made.ok) { flash(c, 'err', made.error); return c.redirect(BACK, 303); }
   const summary = `“${made.name}”, ${made.scopes.join(', ')}, expires ${new Date(made.expiresAt).toISOString().slice(0, 10)}`;
   await logActivity(c, `API token created: ${summary}`);
-  await announce(c, summary);
+  await announce(c, summary, made.scopes);
   // Answered here rather than after a redirect: the token is never put in a cookie, an address or the database.
   c.header('cache-control', 'no-store');
   return page(c, { token: made.token, name: made.name });

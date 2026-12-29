@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import checkoutPartsAdmin from './checkoutParts';
 import rulesAdmin from './rules';
 import { rememberShopAddress } from '../../lib/setupAfterDeploy';
 import { Hono } from 'hono';
@@ -87,6 +88,7 @@ import newsletter from './newsletter';
 import settings from './settings';
 import customFields from './customFields';
 import apiTokens from './apiTokens';
+import apps, { appOpen } from './apps';
 import pos, { posSettings } from './pos';
 
 const admin = new Hono<AppEnv>();
@@ -785,6 +787,8 @@ admin.route('/pages', translateRoutes('page'));
 admin.route('/blog/posts', translateRoutes('article'));
 admin.route('/blog/blogs', translateRoutes('blog'));
 admin.route('/settings/custom-fields', customFields);
+admin.route('/settings/apps', apps);
+admin.route('/apps', appOpen);
 admin.route('/settings/api', apiTokens);
 admin.route('/settings/pos', posSettings);
 admin.route('/pos', pos);
@@ -819,6 +823,8 @@ admin.route('/settings/shipping', shipping);
 admin.route('/settings/taxes', taxes);
 admin.route('/settings/markets', marketsAdmin);
 admin.route('/settings/rules', rulesAdmin);
+admin.route('/settings/checkout-blocks', translateRoutes('checkout'));
+admin.route('/settings/checkout-blocks', checkoutPartsAdmin);
 admin.route('/analytics/reports/custom', reportBuilderAdmin);
 admin.route('/analytics/reports', reportsAdmin);
 admin.route('/settings/locations', locations);

@@ -93,6 +93,8 @@ export interface Env {
   DEV_INSECURE_COOKIES?: string;
   /** tests only */
   NP_ENDPOINT?: string;
+  /** The directory of apps and themes the admin shows (lib/directory.ts): another one's address, or "off". Unset = bitpify.com's. */
+  DIRECTORY_URL?: string;
   /** External storefront only: URL of its frame for /account pages. Unset = the built-in storefront layout. */
   SITE_SHELL_URL?: string;
 }
@@ -185,7 +187,7 @@ export interface SiteOrder {
   local_delivery?: string | null;
   created_at: string;
   updated_at: string;
-  /** 'pos': sold at the counter (lib/pos.ts). NULL: the online store or staff (source tells which). */
+  /** 'pos': sold at the counter (lib/pos.ts); 'storefront': sent here by a shop front of the owner's own (core/storefrontApi.ts); 'agent': prepared by an AI assistant (lib/agentCheckout.ts). NULL: the online store or staff (source tells which). */
   channel?: string | null;
 }
 
@@ -279,6 +281,8 @@ export type OrderView = SiteOrder & { [K in Exclude<keyof OrderMeta, 'order_id'>
   tag_list?: string | null;
   /** In memory only, opened from buyer_pii (lib/pii.ts): the locker or parcel shop id, and the pickup code. */
   buyer_locker?: string | null;
+  /** Answers to the shop's own checkout questions, from the sealed blob (lib/pii.ts openOrder). */
+  buyer_answers?: import('./core/checkoutParts').Answer[] | null;
   pickup_code?: string | null;
   /** The same for a business buyer: company name and VAT number. */
   buyer_company?: string | null;
@@ -441,8 +445,14 @@ export interface Settings {
   html_cache_version: string;
   /** 1 = answer AI shopping agents' UCP catalog requests (routes/ucp.ts, docs/ucp.md). Off by default. */
   ucp_catalog: number;
+  /** 1: with the catalog on, AI assistants may prepare carts and checkouts (lib/agentCheckout.ts). */
+  ucp_checkout: number;
   /** 1 = publish the product feed for shopping services (routes/productFeed.ts, docs/product-feed.md). Off by default. */
   product_feed: number;
+  /** 1: the Storefront API answers (routes/storefrontApi.ts). */
+  storefront_api: number;
+  /** The addresses whose pages may call it, one per line. */
+  storefront_origins: string;
   /** Storefront language without a URL prefix (i18n/languages.ts code). */
   default_language: string;
   /** Other storefront languages that are on, comma-separated codes, each under /<code>/. Empty = one language. */

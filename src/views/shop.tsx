@@ -12,7 +12,8 @@ import type { Offer } from '../core/priceRules';
 import type { FC } from 'hono/jsx';
 import { Stars } from './reviews';
 import { raw } from 'hono/html';
-import { renderMarkdown } from '../core/markdown';
+import { inline, renderMarkdown } from '../core/markdown';
+import { partKey, PART_LIMITS, type Part, type Place } from '../core/checkoutParts';
 import { saleOf } from '../core/pricing';
 import type { Product, Variant } from '../core/catalog';
 import type { Collection, CollectionSort } from '../core/collections';
@@ -575,7 +576,7 @@ export const CartPage: FC = () => (
         <div class="cart-empty" id="cart-empty" hidden>
           <span class="cart-empty-icon"><Icon name="bag" /></span>
           <div><b>{t('Your cart is empty')}</b><p class="muted">{t('Add an item from the shop, then continue to checkout.')}</p></div>
-          <a class="btn btn-soft" href="/shop">{t('Browse the shop')}</a>
+          <a class="btn btn-soft" href="/shop" data-back-to-front>{t('Browse the shop')}</a>
         </div>
         <div id="cart-lines" class="sf-lines"></div>
       </div>
@@ -595,7 +596,7 @@ export const CartPage: FC = () => (
           <div class="spread summary-total"><span>{t('Total')}</span><b id="cart-total">{formatMoney(0)}</b></div>
           <p class="hint free-ship" id="free-shipping" hidden></p>
           <a id="checkout-btn" class="btn btn-primary sf-block" href="/shop/checkout" aria-disabled="true">{t('Checkout')}</a>
-          <a class="btn btn-plain sf-block" href="/shop">{t('Continue shopping')}</a>
+          <a class="btn btn-plain sf-block" href="/shop" data-back-to-front>{t('Continue shopping')}</a>
         </div>
         <div class="card why">
           <h3>{t('Why shop with us')}</h3>
@@ -679,7 +680,35 @@ const TipBox: FC<{ t: TipSettings }> = ({ t: tips }) => (
   </fieldset>
 );
 
-export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paymentsReady?: boolean; saveCheckout?: boolean; reminder?: boolean; contact: string; policies?: { path: string; title: string }[]; countries?: { code: string; name: string }[] | null; tips?: TipSettings | null; credit?: number; giftCard?: boolean; business?: boolean; /** The company the signed-in buyer orders for (lib/companies.ts). */ company?: { name: string; vatId: string; /** The days it has to pay (core/terms.ts). */ termsDays: number | null } | null }> = ({ siteKey, turnstileSkipped, paymentsReady = true, saveCheckout = false, reminder = false, contact, policies = [], countries = null, tips = null, credit = 0, giftCard = false, business = false, company = null }) => (
+/** Links in a text of the shop's open next to checkout, so what was typed is not lost. */
+const nextTo = (html: string) => html.replace(/<a href="([^"]*)"(?: rel="[^"]*")?>/g, '<a href="$1" target="_blank" rel="noopener">');
+/**
+ * What the shop adds to checkout itself (core/checkoutParts.ts), at one place of the page. Each is on the page from the start;
+ * shop.js shows those the order sees, as the server says. Those with a condition start hidden.
+ */
+export type ShownPart = Part & { say?: (text: string) => string };
+const Blocks: FC<{ all: readonly ShownPart[]; at: Place }> = ({ all, at }) => (
+  <>
+    {all.filter((p) => p.content.place === at).map((p) => {
+      const k = partKey(p), id = `cb-${k}`, c = p.content, attrs = { 'data-part': k, 'data-kind': p.kind, ...(c.required ? { 'data-required': '' } : {}), hidden: Object.keys(p.if).length > 0 };
+      const error = <p id={`${id}-error`} class="field-error" role="alert" hidden></p>, limit = c.input === 'long' ? PART_LIMITS.long : PART_LIMITS.line, hint = c.help ? { 'aria-describedby': `${id}-hint` } : {};
+      if (p.kind === 'text') return <div class={c.notice ? 'notice co-block rte' : 'co-block rte'} {...attrs}>{raw(nextTo(renderMarkdown(c.text ?? '')))}</div>;
+      if (p.kind === 'tick') return <div class="co-block" {...attrs}><div class="sf-check"><input id={id} type="checkbox" required={!!c.required} /><label for={id} data-label>{raw(nextTo(inline(c.label ?? '')))}{c.required ? null : <span class="muted"> {t('(optional)')}</span>}</label></div>{error}</div>;
+      return (
+        <div class="field co-block" {...attrs}>
+          <label for={id}><span data-label>{c.label}</span>{c.required ? <span class="req" aria-hidden="true"> *</span> : <span class="muted"> {t('(optional)')}</span>}</label>
+          {c.input === 'long' ? <textarea id={id} rows={3} maxlength={limit} required={!!c.required} {...hint}></textarea>
+            : c.input === 'choice' ? <select id={id} required={!!c.required} {...hint}><option value="">{t('Choose')}</option>{(c.choices ?? []).map((x) => <option value={x}>{p.say?.(x) ?? x}</option>)}</select>
+            : <input id={id} type={c.input === 'date' ? 'date' : 'text'} maxlength={c.input === 'date' ? undefined : limit} required={!!c.required} autocomplete="off" {...hint} />}
+          {c.help ? <span class="hint" id={`${id}-hint`}>{c.help}</span> : null}
+          {error}
+        </div>
+      );
+    })}
+  </>
+);
+
+export const CheckoutPage: FC<{ /** The shop's own blocks, in the page's language. */ blocks?: readonly ShownPart[]; siteKey: string; turnstileSkipped: boolean; paymentsReady?: boolean; saveCheckout?: boolean; reminder?: boolean; contact: string; policies?: { path: string; title: string }[]; countries?: { code: string; name: string }[] | null; tips?: TipSettings | null; credit?: number; giftCard?: boolean; business?: boolean; /** The company the signed-in buyer orders for (lib/companies.ts). */ company?: { name: string; vatId: string; /** The days it has to pay (core/terms.ts). */ termsDays: number | null } | null }> = ({ blocks = [], siteKey, turnstileSkipped, paymentsReady = true, saveCheckout = false, reminder = false, contact, policies = [], countries = null, tips = null, credit = 0, giftCard = false, business = false, company = null }) => (
   <section class="section" data-page="checkout" data-turnstile={siteKey ? 'on' : turnstileSkipped ? 'skip' : 'off'} data-payments={paymentsReady ? 'on' : 'off'} data-abandoned={saveCheckout ? 'on' : 'off'} data-phone={PHONE_POLICY}>
     <header class="sf-head">
       <p class="kicker">{STORE_NAME}</p>
@@ -692,7 +721,7 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
         <p class="muted" id="cart-loading">{t('Loading your cart…')}</p>
         <div class="cart-empty" id="cart-empty" hidden>
           <div><b>{t('Your cart is empty')}</b><p class="muted">{t('Add an item from the shop, then come back here.')}</p></div>
-          <a class="btn btn-soft" href="/shop">{t('Browse the shop')}</a>
+          <a class="btn btn-soft" href="/shop" data-back-to-front>{t('Browse the shop')}</a>
         </div>
         <div id="cart-lines" class="sf-lines"></div>
         <p class="field-error" id="lines-error" role="alert" hidden></p>
@@ -744,6 +773,7 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
             </div>
           </div>
           <p class="hint" id="shipping-note">{t('Shipping is quoted with the invoice.')}</p>
+          <Blocks all={blocks} at="summary" />
           {/* A pre-order that takes a deposit (core/deposits.ts); shop.js fills in what the server worked out. */}
           <fieldset class="field pay-split" id="deposit-box" hidden>
             <legend>{t('How to pay')}</legend>
@@ -765,6 +795,9 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
       </section>
       <form id="order-form" class="card" novalidate>
         <h2>{t('Your details')}</h2>
+        <Blocks all={blocks} at="top" />
+        {/* Shown by shop.js when an AI assistant prepared this order (lib/agentCheckout.ts). */}
+        <div class="notice" data-agent-note role="note" hidden><p class="m-0">{t('An AI assistant filled this in. Check the items, your email and the address before you send the order.')}</p></div>
         {company ? (
           <div class="notice company-note" id="company-note" data-company={company.name}>
             <p><b>{t('You are ordering for {company}.', { company: company.name })}</b> {company.vatId ? t('VAT number: {number}', { number: company.vatId }) : null}</p>
@@ -817,6 +850,7 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
             <textarea id="f-note" name="note" rows={3} maxlength={1000}></textarea>
             <span class="hint">{t('Delivery notes or special requests.')}</span>
           </div>
+          <Blocks all={blocks} at="details" />
           <fieldset class="field ship-box" id="shipping-box" hidden>
             <legend>{t('Shipping')}</legend>
             <div id="shipping-options" class="ship-options"></div>
@@ -827,6 +861,7 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
               <p class="field-error" id="f-delivery-error" role="alert" hidden></p>
             </div>
           </fieldset>
+          <Blocks all={blocks} at="delivery" />
         </div>
         <fieldset class="acks">
           <legend>{t('Before you send')}</legend>
@@ -839,6 +874,7 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
             <p id="f-ack-read-error" class="field-error" role="alert" hidden></p>
           </div>
           {OPTIONAL_ACK ? <label class="sf-check" for="f-ack-optional"><input id="f-ack-optional" type="checkbox" /><span>{OPTIONAL_ACK}</span></label> : null}
+          <Blocks all={blocks} at="send" />
         </fieldset>
         <div class="field">
           <p class="lbl" id="ts-label">{t('Check that you are a person')}</p>
@@ -849,6 +885,8 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
           <p id="turnstile-error" class="field-error" role="alert" hidden></p>
         </div>
         <div class="honeypot" aria-hidden="true"><label for="website">{t('Website')}</label><input id="website" name="website" type="text" tabindex={-1} autocomplete="off" /></div>
+        {/* Why the shop's own rules stop this order; filled in by shop.js. */}
+        <p id="order-stops" class="form-error" role="status" hidden></p>
         <p id="form-error" class="form-error" role="alert" hidden></p>
         <p id="not-taking-orders" class="unavailable" role="status" hidden={paymentsReady}>{t('This shop isn’t taking orders yet.')} {tj('{link} and we’ll let you know when it opens.', { link: <a href={`mailto:${contact}?subject=${encodeURIComponent('Order request')}`}>{t('Email us')}</a> })}</p>
         <p id="unavailable" class="unavailable" role="status" hidden>{t('Ordering is temporarily unavailable.')} <a href={`mailto:${contact}?subject=${encodeURIComponent('Order request')}`}>{t('Email us')}</a>.</p>
@@ -890,7 +928,7 @@ export const ReceivedPage: FC<{ contact: string }> = ({ contact }) => {
           <li>{t('We ship after {confirmations}, with tracking.', { confirmations: confirmationsText(p.confirmationsBeforeShipment) })}</li>
         </ol>
         <p class="muted">{t('Questions?')} <a href={`mailto:${contact}`}>{contact}</a> · <a href={PAY_INFO_PATH}>{t('How paying with Bitcoin works')}</a></p>
-        <a class="btn" href="/shop">{t('Back to the shop')}</a>
+        <a class="btn" href="/shop" data-back-to-front="ordered">{t('Back to the shop')}</a>
       </div>
     </section>
   );

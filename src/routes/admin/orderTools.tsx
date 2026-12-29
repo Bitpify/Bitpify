@@ -495,6 +495,7 @@ const PrintDoc = ({ o, lines, tender, doc, store, url, contact, seller, stockAt,
       {doc === 'invoice' && o.buyer_currency ? <p>Shown to the buyer as {moneyOn(o, orderValue(o))} (1 {o.currency} = {o.buyer_rate} {o.buyer_currency}).</p> : null}
       {o.vat_reverse ? <p><b>{reverseNote(o)}</b></p> : null}
       {doc === 'slip' && o.buyer_note ? <><h2>Buyer note</h2><div class="note">{o.buyer_note}</div></> : null}
+      {doc === 'slip' && o.buyer_answers?.some((a) => !a.tick) ? <><h2>Asked at checkout</h2>{o.buyer_answers.filter((a) => !a.tick).map((a) => <div class="note"><b>{a.label}</b><br />{a.value}</div>)}</> : null}
       <div class="foot">{doc === 'invoice' && onTerms(o)
         ? <>Payment terms: {o.terms_days} days. Not paid yet: pay it in bitcoin, on-chain, from the order page. Questions: {contact}</>
         : doc === 'invoice'

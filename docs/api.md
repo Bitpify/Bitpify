@@ -1,15 +1,15 @@
 # Admin API
 
-An API for your own programs: a stock sync, a bookkeeping import, a script that reprices products. It covers **products**, **inventory** and **orders** (read only). It is **off** until you turn it on.
+An API for your own programs: a stock sync, a bookkeeping import, a script that reprices products. It covers **products**, **inventory** and **orders**: a program can ship them, tag them and cancel them. It can add [questions and rules](#checkout) to checkout. The buyer of an order has an access of its own. It is **off** until you turn it on.
 
-It is not the storefront: AI shopping agents use the read-only [UCP catalog](ucp.md), and your systems can be told about new and changed orders with webhooks (*Settings → Webhooks*).
+It is not the storefront: AI shopping agents use [UCP](ucp.md), and your systems can be told about new and changed orders with webhooks (*Settings → Webhooks*).
 
 ## Turning it on and making a token
 
 Only the owner can do both, under **Settings → API access**, and each asks for your password (and a code from your authenticator app, if you use one).
 
 1. Turn the API on.
-2. **New token**: give it a name, choose *No access*, *Read* or *Read and write* for each area (orders can only be read), and how long it lives: 7, 30, 90, 180 or 365 days. There are no tokens without an end.
+2. **New token**: give it a name, choose *No access*, *Read* or *Read and write* for each area, and how long it lives: 7, 30, 90, 180 or 365 days. There are no tokens without an end.
 3. Copy the token. It is shown **once**. Bitpify keeps only a hash of it.
 
 Keep the token in your program's secret store, never in code, a URL or an email. To replace one, make the new token, switch your program over, then **Revoke** the old one. Revoking works at once. Turning the API off stops every token until you turn it on again.
@@ -26,7 +26,9 @@ curl -H "Authorization: Bearer $BITPIFY_TOKEN" https://your-shop.example.com/api
 
 Answers are JSON. Amounts are whole numbers of the minor unit (`5900` is 59.00); times are ISO 8601 in UTC. It is made for servers: no CORS headers are sent, so a web page on another site cannot call it.
 
-`GET /api/admin/v1` (no trailing slash) says which token you are using, its scopes and when it expires.
+[Apps](apps.md) by other developers use this API too, with tokens the shop makes and renews for them. They are under *Settings → Apps* and work whether or not the API is on for your own programs.
+
+`GET /api/admin/v1` (no trailing slash) says which shop this is, which token you are using, its scopes and when it expires.
 
 ### Errors
 
@@ -37,8 +39,10 @@ Answers are JSON. Amounts are whole numbers of the minor unit (`5900` is 59.00);
 | 400 | `invalid_request`, `request_too_large` | The request is wrong; the message says how. Nothing was changed. |
 | 401 | `missing_token`, `invalid_token`, `token_expired`, `token_revoked` | Sign-in refused. |
 | 403 | `insufficient_scope` | The token may not do this. |
+| 403 | `app_paused` | The owner paused this app. |
 | 403 | `not_allowed` | This can only be done in the admin (see below). |
 | 404 | `not_found` | No such thing, or the API is off. |
+| 409 | `too_many` | The shop has as many checkout questions and rules as it can. |
 | 409 | `conflict` | It changed meanwhile, or the stock change does not fit. Read again, then decide. |
 | 415 | `unsupported_media_type` | Send `Content-Type: application/json`. |
 | 429 | `rate_limited` | Wait for `Retry-After` seconds. |
@@ -108,20 +112,79 @@ A count stays from 0 to 100000. Gift card products are changed in the admin.
 
 A bundle has no count of its own: `available` is what its items allow, and `PATCH` on it is refused (change the items' stock). On a product, a bundle also has `bundle_items` (`key`, `quantity`); its contents are changed in the admin.
 
-## Orders (read only)
+## Orders
 
 | Request | Scope |
 |---|---|
-| `GET /orders?status=&before=&limit=` | `orders:read` |
+| `GET /orders?status=&tag=&created_after=&before=&limit=` | `orders:read` |
 | `GET /orders/{id}` | `orders:read` |
+| `POST /orders/{id}/parcels` | `orders:write` |
+| `POST /orders/{id}/ready-for-pickup` | `orders:write` |
+| `POST /orders/{id}/out-for-delivery` | `orders:write` |
+| `POST /orders/{id}/delivered` | `orders:write` |
+| `POST /orders/{id}/tags` | `orders:write` |
+| `POST /orders/{id}/notes` | `orders:write` |
+| `POST /orders/{id}/cancel` | `orders:write` |
+| `GET /orders/{id}/buyer` | `buyers:read` |
 
-`status` is `reserved`, `awaiting_payment`, `paid`, `shipped`, `cancelled` or `expired`. An order has `id`, `status`, `company_id` (the [company account](business.md) it is for, or `null`; never the name), `currency`, `subtotal_cents`, `discount_cents`, `tip_cents`, `total_cents` (goods after discounts, plus tip; under reverse charge less `vat_relief_cents`), `shipping_cents`, `shipping_kind`, `local_delivery` (only on a [local delivery](local-delivery.md): `on`, `from` and `to` in the shop's time zone, or `{}` without a time), `vat_cents`, `vat_rate_bps` (the highest rate on the order), `vat_mode`, `vat_rates` (`rate_bps`, `net_cents`, `vat_cents` per rate, shipping included; null on older orders), `reverse_charge`, `vat_relief_cents` (VAT taken out of the listed prices under reverse charge), `amount_total_cents` (what the buyer pays in all), `tender_cents` (the part paid from a balance), `deposit_cents` and `balance_due_cents` (only on an order paid with a [deposit](selling.md#pre-order-deposits): its `status` is `paid` once the deposit is, and it must not ship while `balance_due_cents` is above 0), `terms_days`, `due_at` and `balance_due_cents` (only on an order on [payment terms](business.md#payment-terms): its `status` is `paid` once it is accepted, it may ship, and nothing is left to pay when `balance_due_cents` is 0; `taken_off_cents` is what the shop took off instead of being paid), `po_number` (a company's own order number as its buyer typed it, only when there is one), `duty_cents` ([import duties and taxes](duties.md) collected at checkout, part of `total_cents`; only when there are any), `market_id` (only on an order placed in a [market](markets.md)), `shown_currency` and `shown_rate` (only when its buyer read another currency; every amount here is still in `currency`), `country`, `created_at`, `updated_at` and `items` (`key`, `sku`, `title`, `quantity`, `unit_price_cents`, `line_cents`; a backordered line also has `backorder_quantity` and `backorder_date`; a bundle line also has `components` (`key`, `quantity` per bundle) as ordered; a line with [add-ons](selling.md#add-ons) also has `addon_cents`, on top of `line_cents`, and `addons`: per set its `quantity`, `unit_cents` and `items` with `name`, `choice` and `unit_cents`; `has_text` says that the buyer typed something, never what). Refunds are not included.
+`created_after` is a time in UTC, like `2027-03-31T12:00:00Z`.
 
-**No buyer data.** Names, email addresses, street addresses, phone numbers, company names, VAT numbers, notes, tracking numbers and receipt links are not in the API. They stay sealed; use the admin, where each view is logged. The one text of a buyer that is sent is `po_number`, a company's own order number.
+`status` is `reserved`, `awaiting_payment`, `paid`, `shipped`, `cancelled` or `expired`. An order has `id`, `status`, `company_id` (the [company account](business.md) it is for, or `null`; never the name), `currency`, `subtotal_cents`, `discount_cents`, `tip_cents`, `total_cents` (goods after discounts, plus tip; under reverse charge less `vat_relief_cents`), `shipping_cents`, `shipping_kind`, `local_delivery` (only on a [local delivery](local-delivery.md): `on`, `from` and `to` in the shop's time zone, or `{}` without a time), `vat_cents`, `vat_rate_bps` (the highest rate on the order), `vat_mode`, `vat_rates` (`rate_bps`, `net_cents`, `vat_cents` per rate, shipping included; null on older orders), `reverse_charge`, `vat_relief_cents` (VAT taken out of the listed prices under reverse charge), `amount_total_cents` (what the buyer pays in all), `tender_cents` (the part paid from a balance), `deposit_cents` and `balance_due_cents` (only on an order paid with a [deposit](selling.md#pre-order-deposits): its `status` is `paid` once the deposit is, and it must not ship while `balance_due_cents` is above 0), `terms_days`, `due_at` and `balance_due_cents` (only on an order on [payment terms](business.md#payment-terms): its `status` is `paid` once it is accepted, it may ship, and nothing is left to pay when `balance_due_cents` is 0; `taken_off_cents` is what the shop took off instead of being paid), `po_number` (a company's own order number as its buyer typed it, only when there is one), `duty_cents` ([import duties and taxes](duties.md) collected at checkout, part of `total_cents`; only when there are any), `market_id` (only on an order placed in a [market](markets.md)), `shown_currency` and `shown_rate` (only when its buyer read another currency; every amount here is still in `currency`), `country`, `created_at`, `updated_at` and `items` (`key`, `sku`, `title`, `quantity`, `unit_price_cents`, `line_cents`; a backordered line also has `backorder_quantity` and `backorder_date`; a bundle line also has `components` (`key`, `quantity` per bundle) as ordered; a line with [add-ons](selling.md#add-ons) also has `addon_cents`, on top of `line_cents`, and `addons`: per set its `quantity`, `unit_cents` and `items` with `name`, `choice` and `unit_cents`; `has_text` says that the buyer typed something, never what). It also has `channel` (`web`, `pos`, `storefront` for your [own shop front](storefront-api.md), or `agent` for an order an [AI assistant](ucp.md#preparing-an-order) prepared), `tags`, `refunded_cents` (all refunds together), and `paid_at`, `shipped_at` and `delivered_at`. One order also has `parcels` (`id`, `carrier`, `shipped_at`, `items`) and `refunds` (`amount_cents`, `method`, `created_at`).
+
+**No buyer data.** Names, email addresses, street addresses, phone numbers, company names, VAT numbers, notes, tracking numbers and receipt links are not in these answers. They stay sealed. The texts of people that are sent are `po_number`, a company's own order number, and `tags`, which your staff type: keep names out of tags.
+
+### Changing an order
+
+A program goes through the same steps as staff and is refused what they would be refused: an order that is not paid, one with the rest of a deposit still to pay, one with a change waiting for payment or an unfinished label. That is a 409 with the reason and the order's `status` now. Every answer has the order as it is after the change.
+
+**Ship:** `POST /orders/{id}/parcels`
+
+```json
+{ "carrier": "dhl", "tracking_number": "00340434161094042557", "items": [{ "key": "silver-bar-1oz", "quantity": 1 }], "notify": true }
+```
+
+- `tracking_number` is required: up to 40 letters, digits and `.` `_` `/` `-`. Spaces are taken out.
+- `carrier` is the id of a carrier your shop uses (*Settings → Shipping and delivery*), or `other`, which is also the default.
+- `items` is what is in the parcel. Leave it out for everything that is left. Downloads don't go in a parcel. The order is `shipped` when nothing is left.
+- `notify` emails the buyer. It is off unless you send `true`.
+- A tracking number that is on the order already is refused, so after a lost answer you can send the same request again.
+
+**Pickup and own delivery:** `ready-for-pickup` and `out-for-delivery` take `{"notify": true}` or nothing. `delivered` takes nothing.
+
+**Tags:** `{"add": ["gift"], "remove": ["call back"]}`, up to 10 of each at once and 20 on an order.
+
+**Notes:** `{"text": "Packed by station 2"}`, up to 1,000 characters. Staff see it on the order; the buyer does not. Each request adds one, so don't send it twice.
+
+**Cancel:** `{"expected_status": "paid", "restock": true}`. `expected_status` is the status you read: if the order moved on, for example because it was paid, nothing happens and you get 409. `restock` is needed for a paid order. An unpaid one always gives its stock back. **Cancelling refunds nothing:** the owner refunds in the admin.
+
+Only in the admin: refunds, marking as paid, sending invoices, changing items or the address, undoing a shipment and making labels.
+
+### The buyer of an order
+
+`GET /orders/{id}/buyer` answers `buyer` with `name`, `email`, `phone`, `company`, `vat_id`, `note`, `address` (`street`, `city`, `postal_code`, `country`; `null` for pickup and lockers) and `locker`, and `parcels` with their `tracking_number`. `buyer` is `null` once the details were [erased](../SECURITY.md#retention).
+
+`buyer.answers` has what they answered to the shop's [own questions at checkout](checkout-blocks.md): `question`, `answer`, and `id` with `mine: true` for one you asked. An app gets only the answers to its own questions.
+
+Give `buyers:read` only to a program that ships for you. It is a list of people who own what you sell, with their addresses.
+
+- One order at a time. There is no list of buyers.
+- 500 orders in 24 hours per token, then 429.
+- Each one is written to the access log (*Settings → Privacy & data*), before the answer leaves.
+- Making such a token tells every owner that it can read buyers.
+
+
+## Checkout
+
+| Request | Scope |
+|---|---|
+| `GET /checkout` | `checkout:read` |
+| `PUT /checkout` | `checkout:write` |
+
+Texts, questions, tick boxes and rules your program adds to checkout, all of them in one request. The fields are in [Checkout questions and rules](checkout-blocks.md#from-an-app-or-your-own-program). More than 60 in the shop is a 409 `too_many`.
 
 ## The log
 
-Settings → API access shows the last 100 requests: which token, what it asked, what was answered and, for a change, what moved from what to what. Changes are also in the activity log (*Settings → Activity log*). A change and its log line are written together. Requests that only read are kept for 30 days, changes for a year.
+Settings → API access shows the last 100 requests: which token, what it asked, what was answered and, for a change, what moved from what to what. Changes are also in the activity log (*Settings → Activity log*). A change of a product or of stock and its log line are written together. For an order the line is written first and completed after, so a request that was cut short shows as *Not finished*. Requests that only read are kept for 30 days, changes for a year.
 
 ## With Cloudflare Access
 

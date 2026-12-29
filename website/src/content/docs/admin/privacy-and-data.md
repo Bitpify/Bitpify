@@ -7,7 +7,7 @@ Bitpify encrypts buyer details before storing them and erases them on a schedule
 
 ## What is encrypted
 
-Names, email addresses, street addresses, city, postal code, phone numbers and order notes are sealed in the database. So are locker IDs and pickup codes.
+Names, email addresses, street addresses, city, postal code, phone numbers, order notes and answers to your own checkout questions are sealed in the database. So are locker IDs and pickup codes.
 
 Country, amounts, products, dates, statuses and tracking numbers stay readable.
 
@@ -33,6 +33,7 @@ An hourly job removes the buyer's details, including a company name and VAT numb
 | Closed unpaid: cancelled, expired or never invoiced | Address and phone about an hour later, name and email 30 days after that |
 | Invoice expired unpaid and left alone | The order closes after 7 days, then as above |
 | Order request never invoiced | The request expires after 48 hours, then as above |
+| A checkout an [AI assistant](/developers/ai-agents/#preparing-an-order) prepared | When the order is sent from its link (the order then follows this table), at the latest a day after its last change |
 
 The order number, date, items, amounts and country remain as a sales record. The job works in batches, so a large backlog takes several hours. A paid order that is never shipped keeps its details.
 
@@ -67,7 +68,7 @@ For an order, the owner can open it and choose **Erase shipping details (privacy
 <figcaption>The two logs. The pictures use example data.</figcaption>
 </figure>
 
-The **Data access log** under **Settings → Privacy & data** records staff views, edits, exports and erasures of customer data. It also records sign-ins. The **Activity log** lists changes such as products, discounts, shipping and the theme, and only the owner sees it. Both are kept for 12 months.
+The **Data access log** under **Settings → Privacy & data** records staff views, edits, exports and erasures of customer data. It also records sign-ins, and each buyer a program reads through the [admin API](/developers/admin-api/#reading-a-buyer). The **Activity log** lists changes such as products, discounts, shipping and the theme, and only the owner sees it. Both are kept for 12 months.
 
 ## Services that may receive data
 

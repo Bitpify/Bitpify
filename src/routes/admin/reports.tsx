@@ -60,7 +60,7 @@ const DEFINITIONS: Record<ReportId, string[]> = {
   variant: ['Line sales: price times quantity of each item sold, before discounts, without shipping, tips and gift cards. They do not add up to Sales.', 'Profit: line sales less what each unit cost on the day of the sale, or costs today for sales from before that was kept. Discounts, shipping, tax and refunds are not taken off. A dash: the variant has no cost.'],
   country: ['The country the buyer gave at checkout.'],
   discount: ['An order with two discounts counts under both, so the rows can add up to more than Sales. Free shipping shows 0 as its amount.'],
-  channel: ['Online store, orders staff created in the admin, and point of sale.'],
+  channel: ['Online store, orders staff created in the admin, point of sale, a shop front of your own (Storefront API), and orders an AI assistant prepared.'],
   buyers: ['A returning buyer had paid for an order before the period began; a new buyer had not. Buyers are told apart by their email address, which stays encrypted. An order whose email was erased counts under “No email on record”.'],
   stock: ['In stock and its value are as of now. Value at price uses today’s price. Bundles have no stock of their own; what their sales took from items counts under Sold.', 'Days of cover: units in stock divided by the average units sold per day in the period. A dash: nothing sold.'],
 };

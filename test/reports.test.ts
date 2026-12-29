@@ -104,6 +104,9 @@ test("by country, channel, discount and buyer", async () => {
   const rows = async (id: "country" | "channel" | "discount" | "buyers") => (await report(db, id, { period: q("7d"), now: NOW })).rows;
   assert.deepEqual((await rows("country")).map((r) => [r.key, r.orders]).sort(), [["DE", 2], ["FR", 1]]);
   assert.deepEqual((await rows("channel")).map((r) => [r.name, r.sales]).sort(), [["Online store", 2650], ["Point of sale", 1000], ["Staff order", 3000]]);
+  await db.prepare("UPDATE orders SET channel = 'storefront' WHERE channel = 'pos'").run();
+  assert.ok((await rows("channel")).some((r) => r.name === "Own shop front" && r.sales === 1000), "sent by a shop front of the owner's own");
+  await db.prepare("UPDATE orders SET channel = 'pos' WHERE channel = 'storefront'").run();
   const [d] = await rows("discount");
   assert.deepEqual([d.name, d.code, d.orders, d.amount, d.sales], ["Ten off", "TEN", 1, 100, 2650]);
   const buyers = await rows("buyers");

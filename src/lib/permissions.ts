@@ -115,6 +115,9 @@ export function required(path: string): null | Permission[] | 'owner' {
   if (under('/products') || under('/stock') || under('/transfers') || under('/collections')) return ['products'];
   if (under('/discounts') || under('/catalogs')) return ['discounts'];
   if (under('/pages') || under('/blog') || under('/content') || under('/redirects') || under('/settings/policies')) return ['content'];
+  // A link of an app on an order or a product (routes/admin/apps.tsx). Its own page is the owner's, like Settings → Apps.
+  if (/^\/apps\/[^/]+\/order\/\d\/[^/]+$/.test(p)) return ['orders'];
+  if (/^\/apps\/[^/]+\/product\/\d\/[^/]+$/.test(p)) return ['products'];
   if (under('/theme')) return ['theme'];
   if (under('/settings/shipping')) return ['shipping'];
   // The report email goes to the owner accounts, so only the owner turns it on.

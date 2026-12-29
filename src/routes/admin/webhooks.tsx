@@ -28,9 +28,9 @@ async function page(c: Context<AppEnv>, shownSecret?: { url: string; secret: str
        (SELECT COUNT(*) FROM webhook_deliveries d WHERE d.endpoint_id = e.id AND d.status = 'ok') AS ok,
        (SELECT COUNT(*) FROM webhook_deliveries d WHERE d.endpoint_id = e.id AND d.status = 'failed') AS failed,
        (SELECT COUNT(*) FROM webhook_deliveries d WHERE d.endpoint_id = e.id AND d.status = 'pending') AS pending
-     FROM webhook_endpoints e ORDER BY e.created_at`).all<Ep>()).results;
+     FROM webhook_endpoints e WHERE e.app_id IS NULL ORDER BY e.created_at`).all<Ep>()).results;
   const recent = (await c.env.DB.prepare(
-    'SELECT d.id, d.endpoint_id, d.event, d.status, d.attempts, d.last_code, d.last_error, d.created_at, e.url FROM webhook_deliveries d JOIN webhook_endpoints e ON e.id = d.endpoint_id ORDER BY d.created_at DESC LIMIT 15').all<Dl>()).results;
+    'SELECT d.id, d.endpoint_id, d.event, d.status, d.attempts, d.last_code, d.last_error, d.created_at, e.url FROM webhook_deliveries d JOIN webhook_endpoints e ON e.id = d.endpoint_id WHERE e.app_id IS NULL ORDER BY d.created_at DESC LIMIT 15').all<Dl>()).results;
   const sealed = !!c.env.PASSWORD_PEPPER;
   return render(c, 'Webhooks', 'settings', (
     <div class="page-narrow">
@@ -92,7 +92,7 @@ r.post('/new', async (c) => {
   const url = str(Array.isArray(f.url) ? f.url[0] : f.url, 500);
   const why = checkWebhookUrl(url);
   if (why) { flash(c, 'err', why, { field: 'url' }); return c.redirect(HOME, 303); }
-  const n = (await c.env.DB.prepare('SELECT COUNT(*) AS n FROM webhook_endpoints').first<{ n: number }>())?.n ?? 0;
+  const n = (await c.env.DB.prepare('SELECT COUNT(*) AS n FROM webhook_endpoints WHERE app_id IS NULL').first<{ n: number }>())?.n ?? 0;
   if (n >= MAX_WEBHOOK_ENDPOINTS) { flash(c, 'err', `The limit is ${MAX_WEBHOOK_ENDPOINTS} webhooks.`); return c.redirect(HOME, 303); }
   const withBuyer = (Array.isArray(f.include_buyer) ? f.include_buyer[0] : f.include_buyer) === '1';
   const made = await createEndpoint(c.env, url, parseEvents(f.events), c.var.admin!.email, { includeBuyer: withBuyer });
@@ -109,13 +109,13 @@ r.post('/:id/test', async (c) => {
 });
 
 r.post('/:id/toggle', async (c) => {
-  await c.env.DB.prepare('UPDATE webhook_endpoints SET enabled = 1 - enabled WHERE id = ?1').bind(c.req.param('id')).run();
+  await c.env.DB.prepare('UPDATE webhook_endpoints SET enabled = 1 - enabled WHERE id = ?1 AND app_id IS NULL').bind(c.req.param('id')).run();
   return c.redirect(HOME, 303);
 });
 
 r.post('/:id/delete', async (c) => {
-  await c.env.DB.prepare('DELETE FROM webhook_deliveries WHERE endpoint_id = ?1').bind(c.req.param('id')).run();
-  await c.env.DB.prepare('DELETE FROM webhook_endpoints WHERE id = ?1').bind(c.req.param('id')).run();
+  await c.env.DB.prepare('DELETE FROM webhook_deliveries WHERE endpoint_id = (SELECT id FROM webhook_endpoints WHERE id = ?1 AND app_id IS NULL)').bind(c.req.param('id')).run();
+  await c.env.DB.prepare('DELETE FROM webhook_endpoints WHERE id = ?1 AND app_id IS NULL').bind(c.req.param('id')).run();
   await logAccess(c, 'Removed a webhook', c.req.param('id'));
   return c.redirect(HOME, 303);
 });

@@ -188,7 +188,7 @@ async function orderReport(db: D1Database, p: Period, off: number, expr: string)
   return { rows, prev: new Map(before.map((r) => [r.key, r.sales])) };
 }
 
-export const CHANNELS: Record<string, string> = { web: 'Online store', admin: 'Staff order', pos: 'Point of sale' };
+export const CHANNELS: Record<string, string> = { web: 'Online store', admin: 'Staff order', pos: 'Point of sale', storefront: 'Own shop front', agent: 'AI assistant' };
 /** Where an order was sold: orders.channel where set, else whether staff made it. */
 export const CHANNEL_SQL = "COALESCE(NULLIF(o.channel, ''), m.source, 'web')";
 

@@ -6,8 +6,9 @@
  *
  * Signed in with a bearer token only (lib/apiTokens.ts). Mounted before the same-origin check and never reads a
  * cookie, so an admin session means nothing here and a token means nothing in the admin. No CORS headers are sent,
- * so a web page on another site cannot call it. There are no routes for settings, staff, secrets, customers, refunds,
- * store credit or gift cards, and order answers select no column that holds buyer data.
+ * so a web page on another site cannot call it. There are no routes for settings, staff, secrets, customers, making refunds,
+ * store credit or gift cards. Order answers select no column that holds buyer data: that has one route, a scope and a daily limit
+ * of its own, and goes in the same access log as when staff open an order.
  */
 import { isLocal, timeOf } from '../core/localDelivery';
 import { balanceCents, fullValue } from '../core/deposits';
@@ -24,15 +25,28 @@ import { claimIpSlot } from '../core/placeOrder';
 import { cleanBarcode } from '../core/pricing';
 import { ensureStockRows, isOrderId, readAllStock } from '../core/stock';
 import { fillStatement, readBackorderDates, today } from '../core/backorders';
-import { API_BASE, findToken, hasScope, logPath, logStatement, TOKEN_RE, type ApiScope, type ApiToken } from '../lib/apiTokens';
+import { cancelOrder, markDelivered, outForDelivery, physicalLines, readyForPickup, shipParcel, type Refused } from '../lib/fulfillment';
+import { carrierOf } from '../lib/carrierChoice';
+import { addEvent, ERASED, getLines, getOrder } from '../lib/orders';
+import { addOrderTags, orderTagsOf, removeOrderTags } from '../lib/orderTags';
+import { listShipments } from '../core/shipments';
+import { MAX_TAGS_PER_ACTION, MAX_TAGS_PER_ORDER, parseOrderTags, splitTagList } from '../core/orderTags';
+import type { OrderView } from '../types';
+import { SHOP_URL } from '../core/store';
+import { actorOf, API_BASE, findToken, hasScope, logPath, logStatement, TOKEN_RE, type ApiScope, type ApiToken } from '../lib/apiTokens';
 import { ipKey } from '../lib/auth';
 import { parseBands } from '../core/orderTax';
+import { partJson, PART_LIMITS, readPart, wayOf, type Part, type PartDraft } from '../core/checkoutParts';
+import { countParts, knownFor, programParts, replaceParts } from '../lib/checkoutParts';
+import { shippingZones } from '../lib/shipping';
 
 /** Requests a minute per token, and of those, changes. */
 export const API_PER_MIN = 120;
 export const API_WRITES_PER_MIN = 60;
 /** Refused sign-ins per address in 15 minutes before it gets 429 instead of 401. */
 export const API_FAILS = 30;
+/** Orders whose buyer one token can read in 24 hours, so a stolen one can't empty the shop's customer list in an afternoon. */
+export const API_BUYERS_PER_DAY = 500;
 const FAIL_WINDOW = 15 * 60_000;
 const MAX_BODY = 256 * 1024;
 const MAX_PRICE_CENTS = 100_000_000;
@@ -69,15 +83,17 @@ async function refuse(c: Ctx, error: string, message: string, known?: ApiToken):
 }
 
 api.use('*', async (c, next) => {
-  // Off: say nothing, not even that there is an API.
-  if (!c.var.settings.api_enabled) return fail(c, 404, 'not_found', 'Not found.');
   const header = c.req.header('authorization') ?? '';
-  if (!header) return fail(c, 401, 'missing_token', 'Send the token as "Authorization: Bearer <token>".', { 'www-authenticate': 'Bearer' });
+  // Off: say nothing, not even that there is an API. An app the owner let in works all the same.
+  const off = !c.var.settings.api_enabled, nothing = () => fail(c, 404, 'not_found', 'Not found.');
+  if (!header) return off ? nothing() : fail(c, 401, 'missing_token', 'Send the token as "Authorization: Bearer <token>".', { 'www-authenticate': 'Bearer' });
   const sent = /^Bearer[ ]+(\S+)$/i.exec(header)?.[1] ?? '';
   const token = TOKEN_RE.test(sent) ? await findToken(c.env.DB, sent) : null;
+  if (off && !token?.app) return nothing();
   if (!token || !token.ownerStillThere) return refuse(c, 'invalid_token', 'This token is not valid.');
   if (token.revokedAt !== null) return refuse(c, 'token_revoked', 'This token was revoked.', token);
   if (token.expiresAt <= Date.now()) return refuse(c, 'token_expired', 'This token has expired.', token);
+  if (token.app?.status === 'paused') return fail(c, 403, 'app_paused', 'The shop has paused this app.');
   const now = Date.now();
   if ((await claimIpSlot(c.env.DB, `api:tok:${token.id}`, API_PER_MIN, now, 60_000)) === null) {
     // One log line a minute, not one for every refused request.
@@ -142,7 +158,7 @@ function record(c: Ctx, change: string): D1PreparedStatement[] {
   const t = c.var.apiToken;
   return [
     logStatement(c.env.DB, { tokenId: t.id, tokenName: t.name, method: c.req.method, path: c.req.path, status: 200, change }),
-    c.env.DB.prepare('INSERT INTO cms_activity (at, admin_id, admin, what) VALUES (?1, ?2, ?3, ?4)').bind(Date.now(), t.id, `API token “${t.name}”`, change.slice(0, 300)),
+    c.env.DB.prepare('INSERT INTO cms_activity (at, admin_id, admin, what) VALUES (?1, ?2, ?3, ?4)').bind(Date.now(), t.id, actorOf(t), change.slice(0, 300)),
     touched(c.env.DB, t.id),
   ];
 }
@@ -152,7 +168,7 @@ const conflict = (e: unknown) => String(e instanceof Error ? e.message : e).incl
 
 api.get('/', (c) => {
   const t = c.var.apiToken;
-  return c.json({ token: { name: t.name, scopes: t.scopes, expires_at: new Date(t.expiresAt).toISOString() }, currency: CURRENCY });
+  return c.json({ shop: { name: c.var.settings.store_name, url: SHOP_URL }, token: { name: t.name, scopes: t.scopes, expires_at: new Date(t.expiresAt).toISOString() }, currency: CURRENCY });
 });
 
 // ── Products ─────────────────────────────────────────────────────────────
@@ -442,7 +458,7 @@ api.patch('/inventory/:key', need('inventory:write'), async (c) => {
     db.prepare(`INSERT INTO api_token_log (at, token_id, token_name, method, path, status, change)
       SELECT ?1, ?2, ?3, 'PATCH', ?4, 200, ${change} FROM stock WHERE slug = ?6`).bind(Date.now(), t.id, t.name, logPath(c.req.path), delta, key),
     db.prepare(`INSERT INTO cms_activity (at, admin_id, admin, what) SELECT ?1, ?2, ?3, ${change} FROM stock WHERE slug = ?4 AND ?5 IS NOT NULL`)
-      .bind(Date.now(), t.id, `API token “${t.name}”`, key, delta),
+      .bind(Date.now(), t.id, actorOf(t), key, delta),
     touched(db, t.id),
     htmlCacheBump(db),
     // Last: new units go to waiting backorders before anyone can buy them.
@@ -462,21 +478,24 @@ api.patch('/inventory/:key', need('inventory:write'), async (c) => {
   return c.json({ key, available });
 });
 
-// ── Orders (read only) ───────────────────────────────────────────────────
+// ── Orders ───────────────────────────────────────────────────
 // Named columns only. Buyer name, email, address, phone, note, tracking and receipt data are never selected.
 const ORDER_SQL = `SELECT o.id, o.status, o.company_id, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, COALESCE(o.tip_cents, 0) AS tip_cents, o.tender_cents,
     o.vat_cents, o.vat_rate_bps, o.vat_mode, o.vat_reverse, o.vat_relief_cents, o.vat_bands, COALESCE(o.shipping_kind, 'ship') AS shipping_kind, o.local_delivery, o.buyer_country, o.created_at, o.updated_at,
-    m.shipping_cents, m.invoice_total_cents, o.deposit_cents, o.balance_open, o.shipping_quote_cents, o.terms_days, o.owed_less_cents, o.po_number, o.duty_cents, o.market_id, o.buyer_currency, o.buyer_rate, b.due_at
+    m.shipping_cents, m.invoice_total_cents, m.paid_at, m.shipped_at, m.delivered_at, COALESCE(o.channel, 'web') AS channel,
+    (SELECT GROUP_CONCAT(t.tag) FROM (SELECT tag FROM order_tags WHERE order_id = o.id ORDER BY tag) t) AS tags,
+    (SELECT COALESCE(SUM(r.amount_cents), 0) FROM order_refunds r WHERE r.order_id = o.id) AS refunded_cents, o.deposit_cents, o.balance_open, o.shipping_quote_cents, o.terms_days, o.owed_less_cents, o.po_number, o.duty_cents, o.market_id, o.buyer_currency, o.buyer_rate, b.due_at
   FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id LEFT JOIN order_balances b ON b.order_id = o.id`;
 const ORDER_STATUSES = ['reserved', 'awaiting_payment', 'paid', 'shipped', 'cancelled', 'expired'];
 
 type OrderRow = {
   id: string; status: string; company_id: string | null; currency: string; total_cents: number; subtotal_cents: number | null; discount_cents: number | null; tip_cents: number; tender_cents: number | null;
   vat_cents: number | null; vat_rate_bps: number | null; vat_mode: string | null; vat_reverse: number; vat_relief_cents: number; vat_bands: string | null; shipping_kind: string; local_delivery: string | null; buyer_country: string | null; created_at: string; updated_at: string;
-  shipping_cents: number | null; invoice_total_cents: number | null; deposit_cents: number | null; balance_open: number; shipping_quote_cents: number | null; terms_days: number | null; owed_less_cents: number; po_number: string | null; due_at: number | null; duty_cents: number; market_id: number | null; buyer_currency: string | null; buyer_rate: number | null;
+  shipping_cents: number | null; invoice_total_cents: number | null; paid_at: number | null; shipped_at: number | null; delivered_at: number | null; channel: string; tags: string | null; refunded_cents: number; deposit_cents: number | null; balance_open: number; shipping_quote_cents: number | null; terms_days: number | null; owed_less_cents: number; po_number: string | null; due_at: number | null; duty_cents: number; market_id: number | null; buyer_currency: string | null; buyer_rate: number | null;
 };
 type LineRow = { order_id: string; slug: string; quantity: number; unit_price_cents: number; line_cents: number; addon_cents: number; variant_title: string | null; sku: string | null; backorder_qty: number; backorder_date: string | null };
 
+const iso = (ms: number | null) => (ms ? new Date(ms).toISOString() : null);
 async function orderJson(db: D1Database, rows: OrderRow[]) {
   if (!rows.length) return [];
   const { results } = await db.prepare(
@@ -518,7 +537,10 @@ async function orderJson(db: D1Database, rows: OrderRow[]) {
     ...(o.po_number ? { po_number: o.po_number } : {}),
     // Placed in a market: amounts above are in `currency`; its buyer read them in shown_currency, at this rate.
     ...(o.market_id ? { market_id: o.market_id, ...(o.buyer_currency ? { shown_currency: o.buyer_currency, shown_rate: o.buyer_rate } : {}) } : {}),
-    company_id: o.company_id, country: o.buyer_country, created_at: o.created_at, updated_at: o.updated_at,
+    company_id: o.company_id, country: o.buyer_country, channel: o.channel, tags: splitTagList(o.tags),
+    // All refunds together, to Bitcoin and to a balance. One order has them one by one.
+    refunded_cents: o.refunded_cents,
+    created_at: o.created_at, updated_at: o.updated_at, paid_at: iso(o.paid_at), shipped_at: iso(o.shipped_at), delivered_at: iso(o.delivered_at),
     items: results.filter((l) => l.order_id === o.id).map((l) => ({
       key: l.slug, sku: l.sku, title: l.variant_title, quantity: l.quantity, unit_price_cents: l.unit_price_cents, line_cents: l.line_cents,
       ...(l.backorder_qty ? { backorder_quantity: l.backorder_qty, backorder_date: l.backorder_date } : {}),
@@ -539,20 +561,209 @@ api.get('/orders', need('orders:read'), async (c) => {
     mark = isOrderId(before) ? await c.env.DB.prepare('SELECT created_at FROM orders WHERE id = ?1').bind(before).first<{ created_at: string }>() : null;
     if (!mark) return fail(c, 400, 'invalid_request', 'before is the id of an order.');
   }
+  const tag = parseOrderTags(c.req.query('tag') ?? '')[0] ?? '', since = c.req.query('created_after') ?? '';
+  if (since && (!/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(since) || Number.isNaN(Date.parse(since)))) return fail(c, 400, 'invalid_request', 'created_after is a time in UTC, like 2027-03-31T12:00:00Z.');
   const limit = limitOf(c);
   const { results } = await c.env.DB.prepare(
-    `${ORDER_SQL} WHERE (?1 = '' OR o.status = ?1) AND (?2 = '' OR o.created_at < ?3 OR (o.created_at = ?3 AND o.id < ?2))
+    `${ORDER_SQL} WHERE (?5 = '' OR EXISTS (SELECT 1 FROM order_tags t WHERE t.order_id = o.id AND t.tag = ?5)) AND (?6 = '' OR o.created_at > ?6) AND (?1 = '' OR o.status = ?1) AND (?2 = '' OR o.created_at < ?3 OR (o.created_at = ?3 AND o.id < ?2))
      ORDER BY o.created_at DESC, o.id DESC LIMIT ?4`,
-  ).bind(status, before, mark?.created_at ?? '', limit + 1).all<OrderRow>();
+  ).bind(status, before, mark?.created_at ?? '', limit + 1, tag, since && new Date(since).toISOString()).all<OrderRow>();
   const page = results.slice(0, limit);
   return c.json({ orders: await orderJson(c.env.DB, page), next_before: results.length > page.length ? page[page.length - 1].id : null });
 });
 
+/** One order, with its parcels and refunds. A tracking number says where a buyer lives, so it is not here. */
+async function oneOrder(db: D1Database, id: string) {
+  const row = isOrderId(id) ? await db.prepare(`${ORDER_SQL} WHERE o.id = ?1`).bind(id).first<OrderRow>() : null;
+  if (!row) return null;
+  const [parcels, refunds] = await Promise.all([
+    listShipments(db, id),
+    db.prepare('SELECT amount_cents, method, created_at FROM order_refunds WHERE order_id = ?1 ORDER BY id').bind(id).all<{ amount_cents: number; method: string; created_at: number }>(),
+  ]);
+  return {
+    ...(await orderJson(db, [row]))[0]!,
+    parcels: parcels.map((p) => ({ id: p.id, carrier: p.carrier, shipped_at: iso(p.shipped_at), items: p.items.map((x) => ({ key: x.slug, quantity: x.quantity })) })),
+    refunds: refunds.results.map((r) => ({ amount_cents: r.amount_cents, method: r.method, created_at: iso(r.created_at) })),
+  };
+}
+
 api.get('/orders/:id', need('orders:read'), async (c) => {
-  const id = c.req.param('id') ?? '';
-  const row = isOrderId(id) ? await c.env.DB.prepare(`${ORDER_SQL} WHERE o.id = ?1`).bind(id).first<OrderRow>() : null;
-  if (!row) return fail(c, 404, 'not_found', 'No such order.');
-  return c.json({ order: (await orderJson(c.env.DB, [row]))[0] });
+  const order = await oneOrder(c.env.DB, c.req.param('id') ?? '');
+  return order ? c.json({ order }) : fail(c, 404, 'not_found', 'No such order.');
+});
+
+// ── The buyer of one order ───────────────────────────────────────────────
+api.get('/orders/:id/buyer', need('buyers:read'), async (c) => {
+  const id = c.req.param('id') ?? '', db = c.env.DB, t = c.var.apiToken;
+  const o = isOrderId(id) ? await getOrder(db, id) : null;
+  if (!o) return fail(c, 404, 'not_found', 'No such order.');
+  if (o.pii_erased_at) return c.json({ buyer: null, erased_at: iso(o.pii_erased_at) });
+  if ((await claimIpSlot(db, `api:buyers:${t.app?.id ?? t.id}`, API_BUYERS_PER_DAY, Date.now(), 86_400_000)) === null) return fail(c, 429, 'rate_limited', `At most ${API_BUYERS_PER_DAY} buyers a day.`, { 'retry-after': '3600' });
+  // First the log, as when staff open the order: no answer leaves without it.
+  await db.prepare('INSERT INTO cms_pii_access (at, admin_id, admin, action, subject) VALUES (?1, ?2, ?3, ?4, ?5)').bind(Date.now(), t.id, actorOf(t), 'Read a buyer through the API', id).run();
+  const gone = (v: string | null | undefined) => (!v || v === ERASED || v === '[sealed]' ? null : v), kind = o.shipping_kind;
+  return c.json({
+    buyer: {
+      name: gone(o.buyer_name), email: gone(o.buyer_email), phone: gone(o.buyer_phone), company: gone(o.buyer_company), vat_id: gone(o.buyer_vat_id), note: gone(o.buyer_note),
+      address: kind === 'pickup' || kind === 'locker' ? null : { street: gone(o.buyer_address), city: gone(o.buyer_city), postal_code: gone(o.buyer_postal_code), country: gone(o.buyer_country) },
+      locker: kind === 'locker' ? gone(o.buyer_locker) : null,
+      // The shop's own questions at checkout. An app gets the answers to those it asked, not what others did.
+      answers: (o.buyer_answers ?? []).filter((a) => !t.app || a.app === t.app.id).map((a) => ({ id: a.ext && (a.app ?? null) === (t.app?.id ?? null) ? a.ext : null, mine: !!a.ext && (a.app ?? null) === (t.app?.id ?? null), question: a.label, answer: a.tick ? a.value === 'Yes' : a.value })),
+    },
+    // Erased when the order was done; the name and email stay a little longer (Settings → Privacy & data).
+    address_erased_at: iso(o.shipping_erased_at ?? null),
+    parcels: (await listShipments(db, id)).map((p) => ({ id: p.id, carrier: p.carrier, tracking_number: p.tracking_number })),
+  });
+});
+
+// ── Changing an order ────────────────────────────────────────────────────
+type Done = { ok: true; change: string; extra?: Record<string, unknown> };
+type Bad = { ok: false; bad: string };
+const bad = (message: string): Bad => ({ ok: false, bad: message });
+const unknownKeys = (body: Record<string, unknown>, known: string[]): string | null => {
+  const odd = Object.keys(body).filter((k) => !known.includes(k));
+  return odd.length ? `Unknown field: ${odd.slice(0, 5).join(', ').slice(0, 100)}.` : null;
+};
+const flag = (v: unknown) => v === undefined || typeof v === 'boolean';
+
+/**
+ * A change to one order. It goes through the steps the admin takes, which are more than one batch, so the log line is written
+ * first ("begun") and completed after: a change that can't be logged is not made, and one cut short still left its line.
+ */
+const changeOrder = (known: string[], run: (c: Ctx, o: OrderView, body: Record<string, unknown>, by: string) => Promise<Done | Refused | Bad>) => async (c: Ctx) => {
+  const db = c.env.DB, t = c.var.apiToken, id = c.req.param('id') ?? '';
+  const o = isOrderId(id) ? await getOrder(db, id) : null;
+  if (!o) return fail(c, 404, 'not_found', 'No such order.');
+  // Some changes need nothing said: no body is an empty one.
+  const body = c.req.raw.body === null ? {} : await jsonBody(c);
+  if (body instanceof Response) return body;
+  const odd = unknownKeys(body, known);
+  if (odd) return fail(c, 400, 'invalid_request', odd);
+  const line = (await logStatement(db, { tokenId: t.id, tokenName: t.name, method: c.req.method, path: c.req.path, status: 0, change: `order ${id}: not finished` }).run()).meta.last_row_id;
+  c.set('apiLogged', true);
+  const close = (status: number, what: string | null) => db.prepare('UPDATE api_token_log SET status = ?2, change = ?3 WHERE id = ?1').bind(line, status, what);
+  const done = await run(c, o, body, t.app ? actorOf(t) : `API “${t.name}”`);
+  if (!done.ok) {
+    const wrong = 'bad' in done;
+    await db.batch([close(wrong ? 400 : 409, null), touched(db, t.id)]);
+    return wrong ? fail(c, 400, 'invalid_request', done.bad) : c.json({ error: 'conflict', message: done.error, status: (await getOrder(db, id))?.status ?? null }, 409);
+  }
+  const what = `order ${id}: ${done.change}`;
+  await db.batch([
+    close(200, what), touched(db, t.id),
+    db.prepare('INSERT INTO cms_activity (at, admin_id, admin, what) VALUES (?1, ?2, ?3, ?4)').bind(Date.now(), t.id, actorOf(t), what.slice(0, 300)),
+  ]);
+  return c.json({ order: await oneOrder(db, id), ...done.extra });
+};
+/** Work that may outlive the answer (webhooks, tracking); null where there is none, as in the tests. */
+const later = (c: Ctx) => { try { return c.executionCtx; } catch { return null; } };
+
+api.post('/orders/:id/parcels', need('orders:write'), changeOrder(['carrier', 'tracking_number', 'items', 'notify'], async (c, o, b, by) => {
+  const tracking = typeof b.tracking_number === 'string' ? b.tracking_number.replace(/\s+/g, '') : '';
+  if (!/^[A-Za-z0-9._/-]{1,40}$/.test(tracking)) return bad('tracking_number is required: up to 40 letters, digits and . _ / -');
+  const carrier = b.carrier === undefined ? 'other' : typeof b.carrier === 'string' ? carrierOf(c.var.settings, b.carrier)?.id : undefined;
+  if (!carrier) return bad('carrier is the id of a carrier your shop uses, such as "dhl", or "other".');
+  if (!flag(b.notify)) return bad('notify is true or false.');
+  let items: Record<string, number> | null = null;
+  if (b.items !== undefined) {
+    if (!Array.isArray(b.items) || !b.items.length || b.items.length > 100) return bad('items is a list of what is in the parcel, or left out for everything that is left.');
+    items = Object.create(null) as Record<string, number>;
+    for (const x of b.items as { key?: unknown; quantity?: unknown }[]) {
+      if (!x || typeof x.key !== 'string' || x.key in items || !whole(x.quantity, 1, 100_000)) return bad('Each item has the key of an order item, once, and a quantity.');
+      items[x.key] = x.quantity;
+    }
+    const keys = new Set((await c.env.DB.prepare('SELECT slug FROM order_lines WHERE order_id = ?1').bind(o.id).all<{ slug: string }>()).results.map((l) => l.slug)), ships = new Set(physicalLines(await getLines(c.env.DB, o.id)).map((l) => l.slug));
+    const odd = Object.keys(items).find((k) => !keys.has(k));
+    if (odd) return bad(`This order has no item “${odd.slice(0, 100)}”.`);
+    const file = Object.keys(items).find((k) => !ships.has(k));
+    if (file) return bad(`“${file.slice(0, 100)}” is downloaded, not shipped.`);
+  }
+  const r = await shipParcel(c.env, c.var.settings, o, { carrier, tracking, items, notify: b.notify === true, by, ctx: later(c), once: true });
+  return r.ok ? { ok: true, change: `${r.completes ? 'shipped' : 'part shipped'}, ${r.count} item${r.count === 1 ? '' : 's'} with ${carrier}`, extra: { parcel_id: r.id } } : r;
+}));
+
+api.post('/orders/:id/ready-for-pickup', need('orders:write'), changeOrder(['notify'], async (c, o, b, by) => {
+  if (!flag(b.notify)) return bad('notify is true or false.');
+  const r = await readyForPickup(c.env, c.var.settings, o, { notify: b.notify === true, by, ctx: later(c) });
+  return r.ok ? { ok: true, change: 'ready for pickup' } : r;
+}));
+
+api.post('/orders/:id/out-for-delivery', need('orders:write'), changeOrder(['notify'], async (c, o, b, by) => {
+  if (!flag(b.notify)) return bad('notify is true or false.');
+  const r = await outForDelivery(c.env, c.var.settings, o, { notify: b.notify === true, by, ctx: later(c) });
+  return r.ok ? { ok: true, change: 'out for delivery' } : r;
+}));
+
+api.post('/orders/:id/delivered', need('orders:write'), changeOrder([], async (c, o, _b, by) => {
+  const r = await markDelivered(c.env, o, by);
+  return r.ok ? { ok: true, change: 'delivered' } : r;
+}));
+
+api.post('/orders/:id/tags', need('orders:write'), changeOrder(['add', 'remove'], async (c, o, b) => {
+  const read = (v: unknown): string[] | null => {
+    if (v === undefined) return [];
+    if (!Array.isArray(v) || v.length > MAX_TAGS_PER_ACTION || v.some((x) => typeof x !== 'string')) return null;
+    const tags = v.map((x) => parseOrderTags((x as string).replace(/[,\n]/g, ' '))[0]);
+    return tags.every(Boolean) ? [...new Set(tags as string[])] : null;
+  };
+  const add = read(b.add), remove = read(b.remove);
+  if (!add || !remove || !(add.length + remove.length)) return bad(`Send add, remove or both: lists of up to ${MAX_TAGS_PER_ACTION} tags of letters, digits, spaces and - _ : .`);
+  const have = (await orderTagsOf(c.env.DB, o.id)).filter((t) => !remove.includes(t)), fresh = add.filter((t) => !have.includes(t));
+  // Refused before anything is written.
+  if (have.length + fresh.length > MAX_TAGS_PER_ORDER) return { ok: false, error: `An order holds up to ${MAX_TAGS_PER_ORDER} tags.` };
+  await removeOrderTags(c.env.DB, [o.id], remove);
+  await addOrderTags(c.env.DB, [o.id], fresh);
+  return { ok: true, change: [fresh.length ? `tagged ${fresh.join(', ')}` : '', remove.length ? `untagged ${remove.join(', ')}` : ''].filter(Boolean).join('; ') || 'tags unchanged' };
+}));
+
+api.post('/orders/:id/notes', need('orders:write'), changeOrder(['text'], async (c, o, b, by) => {
+  const text = typeof b.text === 'string' ? b.text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim() : '';
+  if (!text || text.length > 1000) return bad('text is required, up to 1,000 characters.');
+  await addEvent(c.env.DB, o.id, 'comment', text, by);
+  return { ok: true, change: 'note added' };
+}));
+
+/** Cancelling refunds nothing. `expected_status` keeps a program from cancelling an order that was paid while it was deciding. */
+api.post('/orders/:id/cancel', need('orders:write'), changeOrder(['expected_status', 'restock'], async (c, o, b, by) => {
+  if (!['reserved', 'awaiting_payment', 'paid'].includes(String(b.expected_status))) return bad('expected_status is the status you read: reserved, awaiting_payment or paid.');
+  if (!flag(b.restock)) return bad('restock is true or false.');
+  if (b.expected_status === 'paid' && b.restock === undefined) return bad('A paid order needs restock: true puts its items back in stock, false does not.');
+  if (o.status !== b.expected_status) return { ok: false, error: `The order is ${o.status} now.` };
+  const r = await cancelOrder(c.env, c.var.settings, o, { to: 'cancelled', restock: b.restock === true, by });
+  return r.ok ? { ok: true, change: o.status === 'paid' ? `paid order cancelled${b.restock ? ', items back in stock' : ''}` : 'cancelled' } : r;
+}));
+
+// ── Checkout: questions and rules ───────────────────────────────────────
+const stateOf = (p: Part) => (p.pending ? 'waiting' : p.enabled ? 'on' : 'off');
+/** What this program added, never what the owner or another program did. `waiting`: an owner has not said yes to these words yet. */
+async function checkoutJson(c: Ctx) {
+  const t = c.var.apiToken, [own, zones] = await Promise.all([programParts(c.env.DB, t.app?.id ?? null), shippingZones(c.env.DB, c.var.settings)]);
+  return {
+    parts: own.map((p) => ({ ...partJson(p.pending ? { ...p, content: p.pending.content, if: p.pending.if ?? p.if } : p), state: stateOf(p), live: p.enabled })),
+    delivery_options: zones.flatMap((z) => z.rates.map((r) => ({ id: r.id, name: r.name, zone: z.name, way: wayOf(r) }))),
+  };
+}
+api.get('/checkout', need('checkout:read'), async (c) => c.json(await checkoutJson(c)));
+
+/** All of this program's parts at once: what is not in the list goes. */
+api.put('/checkout', need('checkout:write'), async (c) => {
+  const body = await jsonBody(c), t = c.var.apiToken, appId = t.app?.id ?? null, no = (message: string) => fail(c, 400, 'invalid_request', message);
+  if (body instanceof Response) return body;
+  const odd = unknownKeys(body, ['parts']);
+  if (odd) return no(odd);
+  if (!Array.isArray(body.parts) || body.parts.length > PART_LIMITS.perProgram) return no(`parts is a list of at most ${PART_LIMITS.perProgram}.`);
+  const known = await knownFor(c.env.DB, c.var.settings), had = new Map((await programParts(c.env.DB, appId)).map((p) => [p.ext, p])), parts: { ext: string; part: PartDraft }[] = [];
+  for (const [i, raw] of body.parts.entries()) {
+    const ext = (raw as { id?: unknown } | null)?.id, r = readPart(raw, known);
+    if (typeof ext !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,39}$/.test(ext) || parts.some((p) => p.ext === ext)) return no(`parts[${i}].id: give each part an id of its own, up to 40 lowercase letters, digits, - and _.`);
+    if (!r.ok) return no(`parts[${i}]${r.field ? `.${r.field}` : ''}: ${r.error}`);
+    if (appId && had.has(ext) && had.get(ext)!.kind !== r.part.kind) return no(`parts[${i}].kind: "${ext}" is a ${had.get(ext)!.kind}. Give a ${r.part.kind} another id.`);
+    parts.push({ ext, part: r.part });
+  }
+  if ((await countParts(c.env.DB, appId)) + parts.length > PART_LIMITS.all) return fail(c, 409, 'too_many', `A checkout can have ${PART_LIMITS.all} questions and rules in all.`);
+  await c.env.DB.batch([...replaceParts(c.env.DB, appId, parts), ...record(c, `checkout: ${parts.length ? parts.map((p) => p.ext).join(', ') : 'all of its questions and rules removed'}`)]);
+  c.set('apiLogged', true);
+  return c.json(await checkoutJson(c));
 });
 
 // Everything else under the API is nothing: after the sign-in, so an unknown address tells a stranger no more than a known one.

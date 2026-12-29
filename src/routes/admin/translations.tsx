@@ -8,6 +8,8 @@ import type { AppEnv } from '../../types';
 import { flash } from '../../lib/auth';
 import { DEFAULT_SETTINGS, saveSettings } from '../../lib/settings';
 import { getProduct, loadProducts } from '../../core/catalog';
+import { partTexts } from '../../core/checkoutParts';
+import { listParts } from '../../lib/checkoutParts';
 import { allFieldTexts, entityFields, fieldTexts } from '../../core/customFields';
 import { entryTexts, getEntry, getType, loadEntries, loadTypes, typeTexts } from '../../core/contentTypes';
 import { getCollection, loadCollections } from '../../core/collections';
@@ -36,8 +38,8 @@ import { render, logActivity } from './common';
  * What has a Translate page: every entity, the theme, and content types with their entries (core/contentTypes.ts). The last two
  * have only texts that are translated once for the whole shop.
  */
-type Target = Entity | 'theme' | 'content';
-const textsOnly = (t: Target): t is 'theme' | 'content' => t === 'theme' || t === 'content';
+type Target = Entity | 'theme' | 'content' | 'checkout';
+const textsOnly = (t: Target): t is 'theme' | 'content' | 'checkout' => t === 'theme' || t === 'content' || t === 'checkout';
 type Source = { id: string; title: string; edit: string; nav: string; values: Record<string, string>; texts?: TextDef[] };
 
 const scopeOf = (target: Target): TextScope => (target === 'theme' ? 'theme' : 'catalog');
@@ -82,6 +84,8 @@ async function source(c: Context<AppEnv>, entity: Target, id: string): Promise<S
       const e = await getEntry(db, t.handle, handle);
       return e && { id, title: e.title, edit: `/admin/content/types/${t.handle}/${e.handle}`, nav: 'contenttypes', values: {}, texts: entryTexts(e, t).filter(once) };
     }
+    case 'checkout':
+      return id === 'text' ? { id, title: 'Checkout questions and rules', edit: '/admin/settings/checkout-blocks', nav: 'settings', values: {}, texts: (await listParts(db)).flatMap(partTexts).filter(once) } : null;
     case 'theme':
       return id === 'text' ? { id, title: 'Theme text', edit: '/admin/theme', nav: 'theme', values: {}, texts: await shopTexts(c) } : null;
     case 'product': {
@@ -125,6 +129,7 @@ async function shopTexts(c: Context<AppEnv>): Promise<TextDef[]> {
 export function translatePath(entity: Target, id: string): string {
   switch (entity) {
     case 'theme': return '/admin/theme/text/translate';
+    case 'checkout': return '/admin/settings/checkout-blocks/text/translate';
     case 'content': return `/admin/content/entries/${id}/translate`;
     case 'product': return `/admin/products/${id}/translate`;
     case 'collection': return `/admin/collections/${id}/translate`;
@@ -369,12 +374,12 @@ const TEXT_GROUP_CHARS = 20_000;
 /** Every item of every entity as the admin edits it, drafts and hidden items included, and every short text once. */
 async function allSources(c: Context<AppEnv>): Promise<{ items: Item[]; texts: Record<TextScope, TextDef[]> }> {
   const db = c.env.DB;
-  const [products, collections, pages, blogs, articles, policies, types, entries] = await Promise.all([
+  const [products, collections, pages, blogs, articles, policies, types, entries, parts] = await Promise.all([
     loadProducts(db), loadCollections(db), loadPages(db), loadBlogs(db),
     db.prepare('SELECT * FROM articles ORDER BY id').all().then((r) => (r.results ?? []).map(toArticle)),
-    loadPolicies(db), loadTypes(db), loadEntries(db),
+    loadPolicies(db), loadTypes(db), loadEntries(db), listParts(db),
   ]);
-  const words = new Map([...products.flatMap(catalogTexts), ...await allFieldTexts(db), ...types.flatMap(typeTexts), ...entries.flatMap((e) => entryTexts(e, types.find((t) => t.handle === e.type)!))].map((d) => [d.text, d]));
+  const words = new Map([...products.flatMap(catalogTexts), ...await allFieldTexts(db), ...types.flatMap(typeTexts), ...entries.flatMap((e) => entryTexts(e, types.find((t) => t.handle === e.type)!)), ...parts.flatMap(partTexts)].map((d) => [d.text, d]));
   return { texts: { catalog: [...words.values()], theme: await shopTexts(c) }, items: [
     ...products.map((x) => ({ entity: 'product' as const, id: x.slug, title: x.name, values: sourceValues('product', x) })),
     ...collections.map((x) => ({ entity: 'collection' as const, id: x.handle, title: x.title, values: sourceValues('collection', x) })),

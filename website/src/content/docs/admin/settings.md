@@ -74,7 +74,7 @@ Your `store.config.ts` may set other defaults. A product can have its own maximu
 
 ## Set outside Settings
 
-- **Online store:** theme, logo, menus, password protection, languages, page caching, product feed and AI shopping agents. See [Themes](/store/themes/), [Languages](/store/languages/) and [Search engines and speed](/store/search-engines-and-speed/).
+- **Online store:** theme, logo, menus, password protection, languages, page caching, product feed, AI shopping agents and the [Storefront API](/developers/storefront-api/). See [Themes](/store/themes/), [Languages](/store/languages/) and [Search engines and speed](/store/search-engines-and-speed/).
 - **`store.config.ts`:** currency, order ID prefix and `sealDomain`.
 - **Worker configuration:** your address (`PUBLIC_URL`), Turnstile keys, Cloudflare Access, customer-data keys, password pepper and order-link secret. See [Configuration](/developers/configuration/).
 

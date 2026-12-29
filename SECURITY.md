@@ -50,11 +50,13 @@ Generate the PII keys with `node scripts/gen-pii-keys.mjs` on your own machine. 
 
 ### Retention
 
-An hourly cron (`src/lib/retention.ts`) erases the buyer's name, address, phone, note, locker id, pickup code (and its hash) and email. The order id, date, products, amounts and country stay as an anonymous sales record. Erasure happens:
+An hourly cron (`src/lib/retention.ts`) erases the buyer's name, address, phone, note, answers to your own checkout questions, locker id, pickup code (and its hash) and email. The order id, date, products, amounts and country stay as an anonymous sales record. Erasure happens:
 
 - 30 days after delivery, or 60 days after shipping when there is no delivery scan;
-- for an order that closes unpaid (cancelled, expired, an invoice that ran out 7 days ago, or a request never invoiced): the address, phone, note, locker id and pickup code about an hour after it closes, and the name and email 30 days later, so the shop can still write to the buyer. Both stay sealed meanwhile;
+- for an order that closes unpaid (cancelled, expired, an invoice that ran out 7 days ago, or a request never invoiced): the address, phone, note, answers, locker id and pickup code about an hour after it closes, and the name and email 30 days later, so the shop can still write to the buyer. Both stay sealed meanwhile;
 - 7 days after sign-up for accounts and newsletter signups never confirmed.
+
+What an AI assistant typed about a buyer (`agent_checkouts`, sealed) is erased when the order is sent from its link or the checkout is cancelled, and goes a day after the last change at the latest.
 
 These are the defaults (`src/core/retentionPolicy.ts`). A shop that must keep order records longer, for its accounts or taxes, can change them in Admin → Settings → Privacy & data: after delivery and after shipping (up to 10 years, or 0 to keep until erased by hand), the name and email after an unpaid order closes (0 erases them with the address), when an expired invoice closes its order (1 to 90 days) and how long the access and activity logs are kept (30 days to 10 years). Each change is written to the access log, and the storefront and policy template follow the saved values. Erasing an order by hand, or a shopper deleting their account, still erases at once.
 

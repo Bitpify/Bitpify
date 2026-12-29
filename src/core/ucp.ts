@@ -2,10 +2,10 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /**
- * UCP (Universal Commerce Protocol) read-only catalog: the shapes, pinned to one spec version (docs/ucp.md).
+ * UCP (Universal Commerce Protocol) catalog and profile: the shapes, pinned to one spec version (docs/ucp.md).
  *
- * Pure functions: routes/ucp.ts loads the products a visitor may see and passes them in. Only the catalog search and
- * lookup capabilities are offered; no cart, checkout or payment handler. Prices are the store currency in minor
+ * Pure functions: routes/ucp.ts loads the products a visitor may see and passes them in. Read only;
+ * carts and checkouts are in core/agentCheckout.ts, and there is no payment handler. Prices are the store currency in minor
  * units, as the storefront shows them: a BTC-priced product is converted at the current rate, and one with no
  * usable rate is left out. Responses are tested against the spec's own JSON Schemas (test/fixtures/ucp).
  */
@@ -18,6 +18,11 @@ import { searchStore } from './search';
 export const UCP_VERSION = '2026-08-25';
 export const CAP_SEARCH = 'dev.ucp.shopping.catalog.search';
 export const CAP_LOOKUP = 'dev.ucp.shopping.catalog.lookup';
+/** Carts and checkouts an assistant prepares (core/agentCheckout.ts), with a setting of their own. */
+export const CAP_CART = 'dev.ucp.shopping.cart';
+export const CAP_CHECKOUT = 'dev.ucp.shopping.checkout';
+export const CAP_DISCOUNT = 'dev.ucp.shopping.discount';
+export const CAP_FULFILLMENT = 'dev.ucp.shopping.fulfillment';
 /** The REST endpoint the profile advertises; operations are appended to it (/ucp/catalog/search …). */
 export const UCP_PATH = '/ucp';
 export const MAX_LOOKUP_IDS = 50;
@@ -28,13 +33,14 @@ const MAX_QUERY = 100;
 
 type Money = { amount: number; currency: string };
 type Stock = Record<string, number | null>;
-export type Catalog = { products: Product[]; stock: Stock; /** Ship dates of the keys on backorder. */ backorder?: Record<string, string>; shopUrl: string; currency: string };
+export type Catalog = { products: Product[]; stock: Stock; /** Ship dates of the keys on backorder. */ backorder?: Record<string, string>; shopUrl: string; /** The language in front of a page's path, where it has one. */ prefix?: string; currency: string };
 type Msg = { type: 'info' | 'warning'; code: string; content: string } | { type: 'error'; code: string; content: string; severity: 'recoverable' | 'unrecoverable' };
 
 const spec = (path: string) => `https://ucp.dev/${UCP_VERSION}/${path}`;
 
 /** The business profile served at /.well-known/ucp. */
-export function profile(shopUrl: string) {
+export function profile(shopUrl: string, checkout = false) {
+  const one = (page: string, schema: string, more: object = {}) => [{ version: UCP_VERSION, spec: spec(`specification/shopping/${page}`), schema: spec(`schemas/shopping/${schema}.json`), ...more }];
   return {
     ucp: {
       version: UCP_VERSION,
@@ -50,6 +56,10 @@ export function profile(shopUrl: string) {
       capabilities: {
         [CAP_SEARCH]: [{ version: UCP_VERSION, spec: spec('specification/shopping/catalog/search'), schema: spec('schemas/shopping/catalog_search.json') }],
         [CAP_LOOKUP]: [{ version: UCP_VERSION, spec: spec('specification/shopping/catalog/lookup'), schema: spec('schemas/shopping/catalog_lookup.json') }],
+        ...(checkout ? {
+          [CAP_CART]: one('cart', 'cart'), [CAP_CHECKOUT]: one('checkout', 'checkout'),
+          [CAP_DISCOUNT]: one('extensions/discount', 'discount', { extends: [CAP_CART, CAP_CHECKOUT] }), [CAP_FULFILLMENT]: one('extensions/fulfillment', 'fulfillment', { extends: CAP_CHECKOUT }),
+        } : {}),
       },
       payment_handlers: {},
     },
@@ -99,7 +109,7 @@ function variantOut(p: Product, l: Line, cat: Catalog, inputs?: { id: string; ma
     id: l.id,
     title: l.title,
     description: { plain: p.variants.length ? `${p.name}: ${l.title}` : p.name },
-    url: `${cat.shopUrl}/shop/${p.slug}`,
+    url: `${cat.shopUrl}${cat.prefix ?? ''}/shop/${p.slug}`,
     price: money(l.priceCents, cat.currency),
     ...(l.compareAtCents !== null && l.compareAtCents > l.priceCents ? { list_price: money(l.compareAtCents, cat.currency) } : {}),
     availability: availability(p, l.id, cat),
@@ -124,7 +134,7 @@ function productOut(p: Product, ls: Line[], cat: Catalog, inputs?: Map<string, {
     handle: p.slug,
     title: p.name,
     description: { plain: description },
-    url: `${cat.shopUrl}/shop/${p.slug}`,
+    url: `${cat.shopUrl}${cat.prefix ?? ''}/shop/${p.slug}`,
     ...(p.productType ? { categories: [{ value: p.productType }] } : {}),
     price_range: { min: money(Math.min(...prices), cat.currency), max: money(Math.max(...prices), cat.currency) },
     ...(lists.length ? { list_price_range: { min: money(Math.min(...lists), cat.currency), max: money(Math.max(...lists), cat.currency) } } : {}),

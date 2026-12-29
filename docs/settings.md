@@ -16,14 +16,17 @@ The rule: the owner edits business settings in the admin; platform and security 
 | Logo, favicon, menus, announcement, colors, fonts, tagline and footer text | Online store → Themes | In the admin |
 | Password protection (on/off, the store password, the message on the password page) | Online store → Preferences | In the admin |
 | Page caching (on/off, how long a copy is kept; off by default, see [html-caching.md](html-caching.md)) | Online store → Preferences | In the admin |
-| AI shopping agents (UCP read-only catalog; off by default, see [ucp.md](ucp.md)) | Online store → Preferences | In the admin |
+| AI shopping agents: reading the catalog, and preparing orders the buyer finishes (both off by default, see [ucp.md](ucp.md)) | Online store → Preferences | In the admin |
 | Product feed for shopping services (off by default, see [product-feed.md](product-feed.md)) | Online store → Preferences | In the admin |
+| Storefront API for a shop front of your own: on/off, and the websites that may use it (off by default, see [storefront-api.md](storefront-api.md)) | Online store → Preferences | In the admin |
 | Admin API: on/off and tokens (owner only; off by default, see [api.md](api.md)) | Settings → API access | In the admin |
 | Languages: default language, other languages, language switcher (one language by default, see [i18n.md](i18n.md)) | Online store → Preferences | In the admin |
 | Machine translation monthly limit (characters a month, default 500,000; 0 = no limit; see [i18n.md](i18n.md)) | Online store → Preferences → Languages → Translate missing text (owner only) | In the admin |
 | Custom fields for products and collections (which exist; their values are on each product and collection) | Settings → Custom fields (owner) | In the admin |
 | [Content types](content-types.md) and their entries | Content → Content types | In the admin |
 | Abandoned checkouts (save carts that get an email but no order) | Settings → Checkout text | In the admin |
+| [Checkout questions and rules](checkout-blocks.md): your own texts, questions and tick boxes at checkout, when an order can’t be sent or a delivery option isn’t offered (none by default) | Settings → Checkout questions and rules (owner) | In the admin |
+| [Directory of apps and themes](directory.md): bitpify.com's, another one's address, or `off` | `DIRECTORY_URL` in `wrangler.toml` | Deployment |
 | Shipping zones and rates | Settings → Shipping | In the admin |
 | Carriers you ship with: tick and order them from a built-in international list, or add your own with its https tracking address (`{n}` = the number). Until saved, the `carriers` list in `store.config.ts` is offered | Settings → Shipping → Choose carriers | In the admin |
 | Carriers for labels and live prices: sender details, usual parcel, default product weight, test mode for FedEx, UPS, DHL Express and DHL Parcel Germany (all off by default, see [carriers.md](carriers.md)) | Settings → Shipping → Carriers | In the admin |

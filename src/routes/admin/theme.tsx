@@ -15,6 +15,7 @@ import { loadProducts, productImageUrl } from '../../core/catalog';
 import { loadCollections } from '../../core/collections';
 import { loadBlogs, loadPages, publishedPolicies } from '../../core/content';
 import { PAY_INFO_PATH, SHOP_URL } from '../../core/store';
+import { parseOrigins, STOREFRONT_API } from '../../core/storefrontApi';
 import { FEED_PATH } from '../../core/productFeed';
 import { listThemeImages, mediaConfigured, storeFont, storeImage, MAX_UPLOAD_BYTES } from '../../lib/media';
 import { fmtDate, relTime } from '../../lib/util';
@@ -26,6 +27,7 @@ import { loadFieldDefs } from '../../core/customFields';
 import { baseTheme, discardDraft, listHistory, loadDraft, loadLiveTheme, publishDraft, restoreToDraft, saveDraft } from '../../theme/store';
 import { PREVIEW_PAGES, renderPreview } from '../../theme/preview';
 import { themeLibrary } from '../../theme/library';
+import { directoryUrl } from '../../lib/directory';
 import { addPages, getKept, listKept } from '../../lib/themeLibrary';
 import { withoutCode } from '../../theme/files';
 import { KeptThemes, mayAddPages, pagesNote } from './themeLibrary';
@@ -134,7 +136,7 @@ r.get('/', async (c) => {
           ))}
         </div>
       </section>
-      <KeptThemes kept={kept} />
+      <KeptThemes kept={kept} directory={!!directoryUrl(c.env)} />
       <div class="card card-flush mt-16">
         <div class="card-h" style="padding:16px 16px 12px"><h2>Version history</h2><span class="muted">Each publish is kept; restore one into the draft, then publish it.</span></div>
         {history.length ? (
@@ -248,10 +250,26 @@ r.get('/preferences', async (c) => {
         </Annotated>
       </form>
       <form method="post" action="/admin/theme/preferences/agents">
-        <Annotated id="ai-agents" title="AI shopping agents" about="Let AI shopping assistants search and read your catalog through the Universal Commerce Protocol (UCP), so they can recommend your products with the right price and stock. They can only read what any visitor sees: active products, prices in your store currency and whether each one is in stock. They cannot place orders. Buyers still check out on your shop.">
+        <Annotated id="ai-agents" title="AI shopping agents" about="Let AI shopping assistants find your products and prepare orders through the Universal Commerce Protocol (UCP). They see what any visitor sees: active products, prices in your store currency and whether each one is in stock. They never place an order or pay. The buyer does, on your own checkout.">
           <div class="card">
             <label class="check"><input type="checkbox" name="ucp_catalog" value="1" checked={!!s.ucp_catalog} /> Answer catalog requests from AI shopping agents</label>
             <span class="hint">Agents find it at <code>/.well-known/ucp</code>. Products priced in BTC are shown in your store currency at the current rate, and left out while there is no rate. While the store is password protected, agents get nothing.</span>
+            <label class="check mt-16"><input type="checkbox" name="ucp_checkout" value="1" checked={!!s.ucp_checkout} /> Let them prepare an order for the buyer</label>
+            <span class="hint">The assistant fills the cart, the delivery address and the delivery option, and gives the buyer a link. The buyer checks everything on your checkout, sends the order and pays there. What the assistant typed is kept sealed for a day at most, and erased when the order is sent from that link. Needs the first tick too.</span>
+            <div class="mt-16"><button class="btn btn-primary" type="submit">Save</button></div>
+          </div>
+        </Annotated>
+      </form>
+      <form method="post" action="/admin/theme/preferences/storefront-api">
+        <Annotated id="storefront-api" title="Storefront API" about="For a shop front you or your developer builds yourself: another website, an app, a kiosk. It reads your products, collections, pages and blog from here, keeps a cart, and sends the buyer to your checkout with it. You keep one admin, one stock and one checkout.">
+          <div class="card">
+            <label class="check"><input type="checkbox" name="storefront_api" value="1" checked={!!s.storefront_api} /> Answer requests from other shop fronts</label>
+            <span class="hint">Address: <code>{SHOP_URL}{STOREFRONT_API}</code>. It gives what any visitor of your shop sees, and also published content entries of types without pages of their own. No orders, no buyers, no drafts. While the store is password protected it answers “not found”.</span>
+            <div class="field mt-16">
+              <label for="storefront-origins">Websites that may use it</label>
+              <textarea id="storefront-origins" name="storefront_origins" rows={3} placeholder="https://www.example.com" spellcheck={false}>{s.storefront_origins}</textarea>
+              <span class="hint">One address per line, without a path. Buyers can only be sent back to a page on one of these. While you build, <code>http://localhost:3000</code> works too. Leave it empty if only a server reads from here.</span>
+            </div>
             <div class="mt-16"><button class="btn btn-primary" type="submit">Save</button></div>
           </div>
         </Annotated>
@@ -283,6 +301,21 @@ r.post('/preferences/languages', async (c) => {
   return c.redirect('/admin/theme/preferences#languages', 303);
 });
 
+r.post('/preferences/storefront-api', async (c) => {
+  const body = await c.req.parseBody(), before = c.var.settings, on = body.storefront_api === '1' ? 1 : 0;
+  const read = parseOrigins(String(body.storefront_origins ?? '').slice(0, 5000));
+  if (!read.ok) {
+    flash(c, 'err', `Nothing was saved. This is not the address of a website: ${read.bad}. Write it like https://www.example.com, with no path after it.`);
+    return c.redirect('/admin/theme/preferences#storefront-api', 303);
+  }
+  const origins = read.origins.join('\n');
+  await saveSettings(c.env.DB, { storefront_api: on, storefront_origins: origins });
+  if (!!before.storefront_api !== !!on) await logActivity(c, `Online store: Storefront API ${on ? 'turned on' : 'turned off'}`);
+  if (before.storefront_origins !== origins) await logActivity(c, `Online store: Storefront API websites: ${read.origins.join(', ') || 'none'}`);
+  flash(c, 'ok', on ? 'Saved. Your shop answers other shop fronts.' : 'Saved. The Storefront API is turned off.');
+  return c.redirect('/admin/theme/preferences#storefront-api', 303);
+});
+
 r.post('/preferences/feed', async (c) => {
   const body = await c.req.parseBody();
   const on = body.product_feed === '1' ? 1 : 0;
@@ -296,10 +329,11 @@ r.post('/preferences/feed', async (c) => {
 r.post('/preferences/agents', async (c) => {
   const body = await c.req.parseBody();
   const on = body.ucp_catalog === '1' ? 1 : 0;
-  const before = c.var.settings;
-  await saveSettings(c.env.DB, { ucp_catalog: on });
+  const before = c.var.settings, orders = on && body.ucp_checkout === '1' ? 1 : 0;
+  await saveSettings(c.env.DB, { ucp_catalog: on, ucp_checkout: orders });
   if (!!before.ucp_catalog !== !!on) await logActivity(c, `Online store: AI shopping agents ${on ? 'turned on' : 'turned off'}`);
-  flash(c, 'ok', on ? 'Saved. AI shopping agents can read your catalog.' : 'Saved. AI shopping agents are turned off.');
+  if (!!before.ucp_checkout !== !!orders) await logActivity(c, `Online store: orders prepared by AI assistants ${orders ? 'turned on' : 'turned off'}`);
+  flash(c, 'ok', on ? `Saved. AI shopping agents can read your catalog${orders ? ' and prepare orders' : ''}.` : 'Saved. AI shopping agents are turned off.');
   return c.redirect('/admin/theme/preferences#ai-agents', 303);
 });
 

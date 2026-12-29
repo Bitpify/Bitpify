@@ -19,7 +19,7 @@
   <a href="LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-F7931A?style=flat-square"></a>
   <a href="https://github.com/Bitpify/Bitpify/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Bitpify/Bitpify/ci.yml?branch=main&label=CI&style=flat-square"></a>
   <a href="https://github.com/Bitpify/Bitpify/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/Bitpify/Bitpify/codeql.yml?branch=main&label=CodeQL&style=flat-square"></a>
-  <a href="package.json"><img alt="Version 1.12.0" src="https://img.shields.io/badge/version-1.12.0-3f3f46?style=flat-square"></a>
+  <a href="package.json"><img alt="Version 2.0.0" src="https://img.shields.io/badge/version-2.0.0-3f3f46?style=flat-square"></a>
   <a href="#known-limits"><img alt="Status: independent audit pending" src="https://img.shields.io/badge/status-audit_pending-EAB308?style=flat-square"></a>
   <a href="SECURITY.md"><img alt="Security policy" src="https://img.shields.io/badge/security-policy-22C55E?style=flat-square"></a>
   <a href="#how-it-works"><img alt="Runs on Cloudflare Workers" src="https://img.shields.io/badge/runs_on-Cloudflare_Workers-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white"></a>
@@ -123,6 +123,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 | **Payments** | On-chain to your Bitpify Payments or BTCPay Server. Underpaid, overpaid, paid twice or late each have a one-click fix. Refunds from the order page (BTCPay), or from your own wallet (Bitpify Payments). |
 | **Orders** | Tags, saved views, bulk actions, draft orders, partial shipments, packing slips and invoices. [Change a paid order](docs/selling.md#changing-a-paid-order) before it ships. |
 | **Rules** | [Rules](docs/rules.md) that run by themselves: when a large order is paid or an item runs low, email you or your staff, or tag the order or the customer. |
+| **Checkout questions and rules** | [Add a text, a question or a tick box](docs/checkout-blocks.md) to your checkout, stop an order with your own message, or hide a delivery option: always, or by product, amount, country, delivery and more. Answers are encrypted with the order. Apps can suggest their own; you approve what your buyers read. |
 | **Returns** | Returns with restock and refund, and [exchanges](docs/selling.md#exchanges) that invoice the difference for a dearer item. |
 | **Shipping and taxes** | Zones with flat, free-over and weight-based rates, pickup and parcel lockers. [Local delivery](docs/local-delivery.md) to the postal codes you choose, at a time the buyer picks. Over 140 carriers with tracking links, or add your own. Live tracking for DHL, FedEx, UPS, InPost, Nova Poshta and Ukrposhta. [Labels and live prices](docs/carriers.md) (beta) with FedEx, UPS, DHL Express, InPost and Nova Poshta, and labels with DHL Parcel Germany, on your own account. VAT per country with reduced rates, EU reverse charge with VIES checks, and a VAT report. |
 | **Point of sale** | [A till](docs/point-of-sale.md) for a phone or tablet at a counter, paid in Bitcoin by QR code, with a cashier-only permission. [Exchanges](docs/point-of-sale.md#exchange-items) in one step: scan the receipt, take the old item back, pay the difference. |
@@ -136,6 +137,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 | **Theme editor** | Live preview, private drafts, version history, [theme files](docs/theme-files.md) to move or share a theme, 26 self-hosted fonts and ready-made sections. Two built-in themes: Shop and Launch. |
 | **Languages** | English plus French, German, Spanish, Portuguese, Italian and Ukrainian (the six are beta), each at its own addresses. Your own content too: products with their options, variant names and add-ons, pages, policies, and the text of your theme and menus. Optional machine-translated drafts. [Details](docs/i18n.md). |
 | **Discovery** | Canonical links, structured data, sitemap, redirects and optional [page caching](docs/html-caching.md). Optional [product feed](docs/product-feed.md) and read-only [catalog for AI shopping agents](docs/ucp.md). |
+| **Orders through AI assistants** | Optional, over the open [Universal Commerce Protocol](docs/ucp.md#preparing-an-order): an assistant fills the cart, the address and the delivery option, and gives the buyer a link. The buyer checks it on your own checkout, sends the order and pays there. An assistant can't order or pay. Try it with the [example](examples/assistant/assistant.mjs). |
 | **Marketing** | Block-built email campaigns and automations with no open pixel, abandoned-checkout recovery, product reviews. |
 
 ### Run it safely
@@ -147,7 +149,10 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 | **Accounts** | Password or emailed code with optional two-step; order history, returns, saved addresses; shoppers can download or delete their data. |
 | **Privacy and security** | Buyer details sealed and erased on schedule, a strict content security policy, passkeys, breach-checked passwords, order limits. [More](#security-and-privacy). |
 | **Team and operations** | Staff access per area, owner-only refunds and activity log, cookie-free analytics, reports by product, variant, country, discount and channel with CSV, [reports you build yourself](docs/reports.md), a scheduled summary by email, signed webhooks, order alerts by email (with optional ntfy and Telegram). |
-| **Your own programs** | Optional [admin API](docs/api.md) with scoped tokens that expire. |
+| **Apps** | Let programs by other developers work with your shop ([docs/apps.md](docs/apps.md)). They run on their developer's server, you read and approve what each may do, and you can pause or remove it at once. An [example app](examples/app/app.mjs) shows how to build one. |
+| **Directory** | A free [list of apps and themes](docs/directory.md), each one looked at first, in the admin and on [bitpify.com](https://bitpify.com/themes). A theme is only taken when it is the very file that was looked at, and you hear of it when an app you use was taken out. Apps by address and themes by file or link work without it. |
+| **Your own programs** | Optional [admin API](docs/api.md) with scoped tokens that expire: products, stock, and [orders](docs/api.md#changing-an-order) your programs can ship, tag and cancel. The buyer of an order needs a scope of its own, and each look is logged. |
+| **Your own shop front** | Optional [Storefront API](docs/storefront-api.md): build the pages yourself, on any address, and read products, collections, pages and blog posts from your shop. It prices the cart, and a link opens your checkout with it. No key and no buyer data. A [small example](examples/storefront/front.mjs) works without a build step. |
 
 ## Screenshots
 
@@ -265,7 +270,9 @@ Prices always come from the products table, never from the browser. The payment 
 | `/api/cms/*` | Checkout, order summary, discount and shipping preview, store search, analytics beacon, BTCPay and Resend webhooks, checkout prefill, newsletter |
 | `/email/*` | Bitpify Email click counter: counts the click on a link, then redirects |
 | `/api/admin/v1/*` | Admin API for your own programs, when turned on: bearer token only ([docs/api.md](docs/api.md)) |
+| `/api/storefront/v1/*` | Storefront API for a shop front on another address, when turned on (Online store → Preferences → Storefront API): what visitors see, and a priced cart ([docs/storefront-api.md](docs/storefront-api.md)) |
 | `/.well-known/ucp`, `/ucp/catalog/*` | UCP profile and read-only catalog search for AI shopping agents, when turned on (Online store → Preferences → AI shopping agents) |
+| `/ucp/carts*`, `/ucp/checkout-sessions*` | Carts and checkouts an AI assistant prepares for a buyer, when that is turned on too ([docs/ucp.md](docs/ucp.md#preparing-an-order)) |
 | `/product-feed.xml` | Product feed for shopping comparison services, when turned on (Online store → Preferences → Product feed). Some services require a conventional payment method and may reject a Bitcoin-only shop, so acceptance is not guaranteed ([docs](docs/product-feed.md)) |
 
 </details>
@@ -409,7 +416,7 @@ export default defineConfig({
 | **Template (product page)** | The product itself, plus a **Product recommendations** section (heading, up to 10 related products, columns, colour scheme; one per template), and any other section you add |
 | **Template (home page)** | Image banner, rich text, featured products (all, a collection, or picked), collection list, image with text, multicolumn, collapsible content (FAQ), email signup (with an optional tag, e.g. a waitlist), contact form (also on page templates; messages are emailed to you, not stored), and for sites that explain rather than sell: hero (with a rotating last line, a command with a Copy button, or a full-screen video), image strip, expanding panels, slogan tabs, world network, layered showcase (pictures and status chips at different depths on scroll), feature grid, timeline (steps with commands along a line that fills on scroll), logo list (optionally scrolling), stats (optionally counting up), pricing, comparison table and code block (optionally with tabs) |
 | **Theme library** | **Online store → Themes** loads a complete theme into the draft: *Shop* (the default storefront) or *Launch* (a site with a waitlist for a brand that isn't selling yet), optionally with the pages it links to. Those pages are created when missing, or their text replaced when you tick that option. A deployment can add its own themes with a module alias, without changing Bitpify (`src/theme/extraThemes.ts`) |
-| **Theme files** | **Online store → Themes → Your themes** keeps your theme, downloads it as one file with its pictures, fonts and pages, and adds one from a file. A file is checked, shows what is inside, and never changes the live store by itself. See [docs/theme-files.md](docs/theme-files.md) |
+| **Theme files** | **Online store → Themes → Your themes** keeps your theme, downloads it as one file with its pictures, fonts and pages, and adds one from a file, a link or the [directory](docs/directory.md). A file is checked, shows what is inside, and never changes the live store by itself. See [docs/theme-files.md](docs/theme-files.md) |
 | **Footer group** | Email signup, menus, text, social icons, copyright |
 | **Password protection** | **Online store → Preferences** hides the store while you build it: visitors see a password page with your message and an email sign-up (tagged `password-page`), and only people with the password get in. Its layout is the *Password page* template in the theme editor. Staff use *View store* in the admin. Webhooks, email links, product images and the admin keep working, and `robots.txt` asks crawlers to stay out |
 | **Editing** | Drag to reorder, hide, duplicate and remove sections and blocks. Click anything in the preview to select it. Desktop, mobile and full-screen preview, with a picker for which product, collection or page to preview. Undo and redo (Ctrl+Z / Ctrl+Shift+Z), Ctrl+S to save |
@@ -421,6 +428,8 @@ export default defineConfig({
 
 <details>
 <summary><b>External storefront</b>: keep your own site and use Bitpify for checkout and the admin</summary>
+
+If your site may send buyers to the shop's own checkout, use the [Storefront API](docs/storefront-api.md): it works from any address and is much less to build. What follows is for a site on the **same** address that also has a checkout page of its own.
 
 Route only `/admin*`, `/account*` and `/api/cms/*` to the Worker. Your checkout then POSTs JSON to `/api/cms/orders`, from the same origin:
 
@@ -442,6 +451,8 @@ Route only `/admin*`, `/account*` and `/api/cms/*` to the Worker. Your checkout 
 | `409 market_changed` | The shop has [markets](docs/markets.md#for-programs), and `market` is not the one of the delivery country at today's rate. Load the prices again with `GET /api/cms/cart-lines?keys=…&country=…`, show the new total, then retry |
 | `409 terms_changed` | `payLater` is not the company's [payment terms](docs/business.md#payment-terms) any more, or the order goes over its limit. Ask `POST /api/cms/discounts/preview` again and look at `terms` |
 | `409 deposit_changed` | `deposit` is not what these items ask for now. Ask `POST /api/cms/discounts/preview` again, show the buyer `deposit.nowCents`, then retry |
+| `409 order_stopped` + `messages` | A [rule of yours](docs/checkout-blocks.md#for-a-checkout-page-of-your-own) stops this order; show the messages |
+| `409 checkout_changed` | A checkout question was reworded since the page was opened; load it again. A required one without an answer is `400 invalid` with `field: "answers"`, `part` and `message` |
 | `403 turnstile_failed` | The bot check failed |
 | `409 out_of_stock` + `slug` | Not enough stock; nothing was reserved |
 | `409 backorder_changed` + `slug`, `stock`, `backorder` | Part of the order would be [backordered](docs/selling.md#backorders) and `lines[].backorder` did not carry that date; show `backorder` to the buyer and send it again. Nothing was reserved |
@@ -512,7 +523,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0100_theme_library)
+migrations/          D1 schema (0001_shop … 0104_directory)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules
@@ -522,13 +533,13 @@ docs/                threat model, settings map, managed hosting, admin design r
 
 ## Roadmap
 
-**1.12.0** is the current release: reports you build yourself, content you write once and show on many products, and themes you can save, move and share as a file. What each version added is in [CHANGELOG.md](CHANGELOG.md).
+**2.0.0** is the current release, and opens Bitpify up: orders in the admin API, apps by other developers, a shop front of your own on any address, orders prepared by AI assistants, your own questions and rules at checkout, and a free directory of apps and themes. What each version added is in [CHANGELOG.md](CHANGELOG.md).
 
 **Planned**
 
 - [ ] Labels and live prices with more carriers
 - [ ] Native-speaker reviews of the six beta languages
-- [ ] Cart, checkout and orders in the Universal Commerce Protocol (only the read-only catalog exists)
+- [ ] Signed requests, order updates and the MCP transport in the Universal Commerce Protocol (the catalog, carts and checkouts the buyer finishes exist)
 - [ ] **Bitpify.com managed hosting**. Self-hosting stays free and AGPL.
 
 **Before we call it audited**
@@ -542,7 +553,8 @@ docs/                threat model, settings map, managed hosting, admin design r
 
 - **No external security review yet.** Internal reviews, automated scans and a threat model, but no independent human audit. Treat the security as unaudited until then.
 - **Mocked services in tests.** The tests use mock versions of BTCPay, Resend and the parcel-tracking API; the optional `Regtest e2e` workflow runs the same suite against a real BTCPay Server in regtest on demand.
-- **A small theme library.** Two built-in themes (Shop and Launch), plus any a deployment adds; there is no marketplace of third-party themes.
+- **New in 2.0 and not yet used in the wild.** Apps, the Storefront API and orders through AI assistants were tested with the examples in this repository, not yet with another developer's app, a front end on a second real domain or a real assistant. All are off until you use them.
+- **A small theme library.** Two built-in themes (Shop and Launch), and a few free ones in the [directory](docs/directory.md). It has no apps yet.
 - **Fixed account layouts.** Home, product, product grid and page templates are built from sections. The account, blog, search, collections list and “Paying with Bitcoin” pages have a fixed layout; they follow your colour schemes, fonts, buttons, header and footer. The cart and checkout are styled from the theme editor's Checkout group.
 - **Sample products are added once.** `catalog` in `store.config.ts` is copied in on the very first start, and only if the database has no products. Deleting the samples is permanent.
 - **Refunds are pull payments.** With BTCPay, the admin creates the refund there, but the buyer still has to claim it with a wallet, and BTCPay sends the money. With Bitpify Payments, you send it from your own wallet. Overpayments are flagged on the order; returning the difference is manual. The refund path is tested against BTCPay's documented API and a mock, not yet a live server.

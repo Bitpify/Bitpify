@@ -102,7 +102,7 @@ export const PickupCard: FC<{ o: OrderView; p: PickupView; contact: string }> = 
   );
 };
 
-export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings; full?: boolean; parcels?: ShipmentRow[]; digital?: DigitalBlock | null; reviewLinks?: { name: string; url: string }[]; pickup?: PickupView | null; exchange?: { replaces: string | null; replacedBy: string[] }; change?: { due_cents: number; value_cents: number; checkout_link: string | null; items: { name: string; quantity: number }[] } | null; owed?: number; /** Where the buyer pays the rest of a pre-order paid with a deposit. */ payRest?: string | null }> = ({ o, lines, s, full = false, parcels = [], digital = null, reviewLinks = [], pickup = null, exchange, change = null, owed = 0, payRest = null }) => {
+export const OrderStatusView: FC<{ /** The shop's own words in the page's language. */ say?: (text: string) => string; o: OrderView; lines: OrderLine[]; s: Settings; full?: boolean; parcels?: ShipmentRow[]; digital?: DigitalBlock | null; reviewLinks?: { name: string; url: string }[]; pickup?: PickupView | null; exchange?: { replaces: string | null; replacedBy: string[] }; change?: { due_cents: number; value_cents: number; checkout_link: string | null; items: { name: string; quantity: number }[] } | null; owed?: number; /** Where the buyer pays the rest of a pre-order paid with a deposit. */ payRest?: string | null }> = ({ o, lines, s, full = false, parcels = [], digital = null, reviewLinks = [], pickup = null, exchange, change = null, owed = 0, payRest = null, say = (x) => x }) => {
   const email = o.pii_erased_at || !o.buyer_email ? '' : full ? o.buyer_email : maskEmail(o.buyer_email);
   const policy = paymentPolicy;
   const invoiced = o.status !== 'reserved' && !awaitingApproval(o);
@@ -123,6 +123,8 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
   const isLocker = !digitalOnly && o.shipping_kind === 'locker';
   return (
     <div class="stack">
+      {/* Shown by shop.js to a buyer who came from a shop front of the owner's own. */}
+      <p class="m-0" data-front-only hidden><a class="btn btn-soft" href="/shop" data-back-to-front="ordered">{t('Back to the shop')}</a></p>
       <div class="spread">
         <div>
           <h1>{t('Order {id}', { id: o.id })}</h1>
@@ -319,6 +321,12 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
               <hr />
               <div class="muted">{t('Emails go to')}</div>
               <div>{email}</div>
+            </>
+          ) : null}
+          {full && !o.pii_erased_at && o.buyer_answers?.length ? (
+            <>
+              <hr />
+              <div data-answers>{o.buyer_answers.map((x) => <div style="margin-bottom:8px"><div class="muted">{say(x.label)}</div><div style="white-space:pre-wrap;overflow-wrap:anywhere">{x.tick ? (x.value === 'Yes' ? t('Yes') : t('No')) : say(x.value)}</div></div>)}</div>
             </>
           ) : null}
         </div>

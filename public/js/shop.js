@@ -254,6 +254,8 @@ function safeUrl(u) {
   }
   function writeLines(lines) {
     try { localStorage.setItem(CART_KEY, JSON.stringify({ lines: lines })); } catch (e) { /* private mode */ }
+    // An empty cart is a new start: the next one is not from a shop front of the owner's own (see below).
+    if (!lines.length) { try { ['bitpifyVia', 'bitpifyAgent', 'bitpifyPrepared'].forEach(function (k) { sessionStorage.removeItem(k); }); } catch (e) { /* private mode */ } }
     updateBadge();
     window.dispatchEvent(new CustomEvent('bitpify:cart'));
   }
@@ -1024,6 +1026,7 @@ function safeUrl(u) {
     return m === 'Discount codes can’t be used with your company’s prices.' ? tr('Discount codes can’t be used with your company’s prices.')
       : m === 'Subscriptions aren’t offered with your company’s prices. Buy it once.' ? tr('Subscriptions aren’t offered with your company’s prices. Buy it once.')
       : m === 'Enter your postal code to see if we deliver to you.' ? tr('Enter your postal code to see if we deliver to you.') : m === 'We don’t deliver to this postal code.' ? tr('We don’t deliver to this postal code.')
+      : m === 'No delivery option is offered for this order. Email us and we’ll look for one.' ? tr('No delivery option is offered for this order. Email us and we’ll look for one.')
       : m === 'No delivery time is free right now. Try again later or email us.' ? tr('No delivery time is free right now. Try again later or email us.') : m;
   }
   function minOrderText(cents) { return tr('The smallest order is {amount}.', { amount: fiatText(cents) }); }
@@ -1093,6 +1096,7 @@ function safeUrl(u) {
     var seq = ++previewSeq;
     var body = { lines: lines, codes: codes.length ? codes : undefined };
     body.market = seenMarket();
+    body.lang = document.documentElement.lang || undefined;
     if (extra) { body.country = extra.country || undefined; body.shippingRate = extra.shippingRate || undefined; if (extra.city) body.city = extra.city; if (extra.postalCode) body.postalCode = extra.postalCode; if (extra.tip) body.tip = extra.tip; if (extra.useCredit) body.useCredit = true; if (extra.giftCard) body.giftCard = extra.giftCard; if (extra.business) body.business = extra.business; if (extra.payDeposit) body.payDeposit = true; }
     return fetch('/api/cms/discounts/preview', {
       method: 'POST',
@@ -1163,6 +1167,8 @@ function safeUrl(u) {
         if (dRow) { if (on) showDiscounts(dRow, r, 'spread summary-discount', 'muted'); else dRow.hidden = true; }
         if (on && totalEl) totalEl.textContent = fiat(r.totalCents);
         if (r.minOrderCents && message && message.hidden) show(message, minOrderText(r.minOrderCents));
+        // A rule of the shop's own that already stops this cart (src/core/checkoutParts.ts).
+        if (message && (r.stops || []).length && (message.hidden || message.dataset.stop)) { show(message, r.stops.join(' ')); message.dataset.stop = '1'; } else if (message && message.dataset.stop) { delete message.dataset.stop; show(message, ''); }
         showFreeShipping(r);
       });
     };
@@ -1178,6 +1184,7 @@ function safeUrl(u) {
       } else show(message, typed && applied > want ? ruleText(ruleFor(ref.slug), asked) : '');
     };
     showCartCodes(storedCodes());
+    try { if (sessionStorage.getItem('bitpifyCartNote')) { show(message, tr('Some items could not be added. Check your cart before you order.')); sessionStorage.removeItem('bitpifyCartNote'); } } catch (e) { /* storage off */ }
     renderCart();
     window.addEventListener('bitpify:cart', renderCart);
     linesEl.addEventListener('click', function (e) {
@@ -1365,6 +1372,51 @@ function safeUrl(u) {
     history.replaceState(null, '', location.pathname + location.search);
   }
 
+  // ── A shop front of the owner's own (src/core/storefrontApi.ts) ───────
+  // It sends the buyer to /shop/cart/open with the cart after the #. The server says what of it is on sale; that becomes
+  // the cart of this browser, and the links back lead to the page the buyer came from for as long as this tab is open.
+  // An AI assistant's link (src/lib/agentCheckout.ts) has only a key there, "a.<key>": the server keeps what it prepared.
+  var FRONT_KEY = 'bitpifyFront', VIA_KEY = 'bitpifyVia';
+  function frontUrl(ordered) {
+    try {
+      var u = new URL(sessionStorage.getItem(FRONT_KEY) || '');
+      if (!/^https?:$/.test(u.protocol)) return null;
+      if (ordered) u.searchParams.set('ordered', '1');
+      return u.href;
+    } catch (e) { return null; }
+  }
+  function linkFront() {
+    if (!frontUrl()) return;
+    document.querySelectorAll('[data-back-to-front]').forEach(function (a) { a.href = frontUrl(a.getAttribute('data-back-to-front') === 'ordered'); });
+    document.querySelectorAll('[data-front-only]').forEach(function (el) { el.hidden = false; });
+  }
+  linkFront();
+  var opening = document.querySelector('[data-open-cart]');
+  if (opening) {
+    var sentCart = location.hash.slice(1), agentKey = /^a\.[a-f0-9]{64}$/.test(sentCart) ? sentCart.slice(2) : '', openFailed = function () { linkFront(); opening.querySelector('[data-opening]').hidden = true; opening.querySelector('[data-open-failed]').hidden = false; };
+    history.replaceState(null, '', location.pathname);
+    Promise.resolve().then(function () {
+      if (agentKey) return JSON.stringify({ agent: agentKey });
+      return new TextDecoder().decode(Uint8Array.from(atob(sentCart.replace(/-/g, '+').replace(/_/g, '/')), function (ch) { return ch.charCodeAt(0); }));
+    }).then(function (body) {
+      return fetch('/api/cms/cart/open', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: body });
+    }).then(function (r) { return r.ok ? r.json() : null; }).then(function (r) {
+      try { if (r && r.returnUrl) sessionStorage.setItem(FRONT_KEY, r.returnUrl); else if (agentKey) sessionStorage.removeItem(FRONT_KEY); } catch (e) { /* storage off */ }
+      if (!r || !r.lines.length) return openFailed();
+      writeLines(r.lines); storeCodes(codeList(r.codes.join(',')));
+      try {
+        sessionStorage.setItem(VIA_KEY, agentKey ? 'agent' : 'storefront');
+        // For this tab, until the order is sent: the fields the assistant filled in, and which of its checkouts this is.
+        if (agentKey) { sessionStorage.setItem('bitpifyAgent', agentKey); sessionStorage.setItem('bitpifyPrepared', JSON.stringify({ fields: r.fields || {}, rate: r.rate || null, country: r.country || '' })); }
+        else ['bitpifyAgent', 'bitpifyPrepared'].forEach(function (k) { sessionStorage.removeItem(k); });
+        if (r.country) sessionStorage.setItem('bitpifyPrefillCountry', r.country);
+        if (!r.all) sessionStorage.setItem('bitpifyCartNote', '1');
+      } catch (e) { /* storage off */ }
+      // Something was left out: the buyer sees the cart first.
+      location.replace(here(r.to === 'checkout' && r.all ? '/shop/checkout' : '/shop/cart'));
+    }).catch(openFailed);
+  }
+
   // ── Cart recovery link ────────────────────────────────────────────────
   // /shop/recover/<token> (emailed by the shop): puts the saved cart back, adopts the checkout, opens checkout.
   var recover = document.querySelector('[data-recover]');
@@ -1395,11 +1447,25 @@ function safeUrl(u) {
       ['buyer.address', 'f-address', tr('Street address')], ['buyer.city', 'f-city', tr('City')],
       ['buyer.postalCode', 'f-postal', tr('Postal code')], ['buyer.locker', 'f-locker', tr('Locker or parcel shop id')], ['buyer.phone', 'f-phone', tr('Phone')], ['business.company', 'f-company', tr('Company name')],
     ];
+    var prepared = null;
     try {
       var pre = sessionStorage.getItem('bitpifyPrefillEmail');
       var emailEl = document.getElementById('f-email');
       if (pre && emailEl && !emailEl.value) emailEl.value = pre;
       sessionStorage.removeItem('bitpifyPrefillEmail');
+      // What an AI assistant filled in. The buyer is told, and nothing is saved from it before they change something themselves.
+      if (sessionStorage.getItem('bitpifyVia') === 'agent') {
+        prepared = JSON.parse(sessionStorage.getItem('bitpifyPrepared') || '{}');
+        [['name', 'f-name'], ['email', 'f-email'], ['phone', 'f-phone'], ['address', 'f-address'], ['city', 'f-city'], ['postalCode', 'f-postal']].forEach(function (x) {
+          var el = document.getElementById(x[1]), v = (prepared.fields || {})[x[0]];
+          if (el && !el.value && typeof v === 'string') el.value = v;
+        });
+        document.querySelectorAll('[data-agent-note]').forEach(function (el) { el.hidden = false; });
+      }
+      // The country a shop front priced the cart for.
+      var from = sessionStorage.getItem('bitpifyPrefillCountry') || (prepared && prepared.country), countryIn = document.getElementById('f-country');
+      if (from && countryIn && !countryIn.value) { countryIn.value = from; if (countryIn.selectedIndex === -1) countryIn.value = ''; }
+      sessionStorage.removeItem('bitpifyPrefillCountry');
     } catch (e) { /* storage off */ }
     // Every item digital (the server says so in the totals preview): no address or phone, no shipping.
     var digitalOnly = false;
@@ -1466,6 +1532,18 @@ function safeUrl(u) {
     }
     var idFor = { delivery: 'f-delivery', 'buyer.note': 'f-note', poNumber: 'f-po', 'business.vatId': 'f-vat', 'acks.payInvoicedAmount': 'f-ack-pay', 'acks.readPayPage': 'f-ack-read', turnstileToken: 'turnstile' };
     fields.forEach(function (f) { idFor[f[0]] = f[1]; });
+    // What the shop adds itself: texts, questions and tick boxes, each shown when the server says this order sees it.
+    var parts = [].slice.call(document.querySelectorAll('[data-part]')), stops = [];
+    parts.forEach(function (p) { if (p.dataset.kind !== 'text') idFor['answers.' + p.dataset.part] = 'cb-' + p.dataset.part; });
+    function partLabel(key) { var l = document.querySelector('[data-part="' + key + '"] [data-label]'); return l ? clean(l.textContent) : ''; }
+    function showParts(r) {
+      if (r.blocks) parts.forEach(function (p) {
+        p.hidden = r.blocks.indexOf(p.dataset.part) < 0;
+        if (p.hidden && p.dataset.kind !== 'text') setError('cb-' + p.dataset.part, '');
+      });
+      stops = r.stops || [];
+      show(document.getElementById('order-stops'), stops.join(' '));
+    }
 
     var clean = function (v) { return String(v || '').replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim(); };
     var val = function (id) { var el = document.getElementById(id); return el ? el.value : ''; };
@@ -1566,6 +1644,15 @@ function safeUrl(u) {
         var why = Number.isInteger(n) && n > 0 ? ruleText(ruleFor(l.slug), n) : tr('This field is required.');
         if (why) errors.push({ field: 'lines', slug: l.slug, msg: why });
       });
+      var answers = {};
+      parts.forEach(function (p) {
+        var key = p.dataset.part, id = 'cb-' + key, el = document.getElementById(id);
+        if (p.hidden || p.dataset.kind === 'text' || !el) return;
+        var v = el.type === 'checkbox' ? el.checked : el.tagName === 'TEXTAREA' ? el.value.trim() : clean(el.value);
+        if (!v && p.dataset.required !== undefined) errors.push({ field: 'answers.' + key, msg: el.type === 'checkbox' ? tr('Tick this box to go on.') : tr('This field is required.') });
+        answers[key] = v;
+      });
+      if (!errors.length && stops.length) errors.push({ field: 'stops', msg: tr('This order can’t be sent. The reason is above.') });
       if (errors.length) return { errors: errors };
       var buyer = { name: clean(val('f-name')), email: clean(val('f-email')), country: clean(val('f-country')) };
       if (!digitalOnly) {
@@ -1579,6 +1666,7 @@ function safeUrl(u) {
       var acks = { payInvoicedAmount: true, readPayPage: true };
       if (checked('f-ack-optional')) acks.optional = true;
       var payload = { lines: lines, buyer: buyer, acks: acks, turnstileToken: token(), website: '', lang: document.documentElement.lang || '', market: seenMarket() };
+      if (Object.keys(answers).length) payload.answers = answers;
       var tip = selectedTip();
       if (tip === 'bad') return { errors: [{ field: 'tip', msg: tr('Enter the tip as an amount, like 2.00, or pick another option.') }] };
       if (tip) payload.tip = tip;
@@ -1601,6 +1689,7 @@ function safeUrl(u) {
         if (checked('use-credit')) payload.useCredit = true;
         if (appliedGift) payload.giftCard = appliedGift;
       }
+      try { var via = sessionStorage.getItem(VIA_KEY); if (via === 'storefront' || via === 'agent') payload.via = via; } catch (e) { /* storage off */ }
       if (clean(val('f-po'))) payload.poNumber = clean(val('f-po'));
       // The server checks the VAT number itself; "reverse" only says which total this page showed.
       // Ordering for a company: the server puts its own name and VAT number on the order.
@@ -1618,6 +1707,7 @@ function safeUrl(u) {
         setError(id, e.msg);
         var label = fields.find(function (f) { return f[0] === e.field; });
         if (label) missing.push(label[2]);
+        else if (e.field.indexOf('answers.') === 0) missing.push(partLabel(e.field.slice(8)));
         else if (e.field.indexOf('acks.') === 0 && missing.indexOf(tr('the confirmations under “Before you send”')) < 0) missing.push(tr('the confirmations under “Before you send”'));
         if (!focused) { var el = document.getElementById(id); if (el) el.focus(); focused = true; }
       });
@@ -1653,6 +1743,13 @@ function safeUrl(u) {
       if (e.target && e.target.type === 'checkbox' && e.target.checked) setError(e.target.id, '');
     });
 
+    function orderHeaders() {
+      var h = { 'content-type': 'application/json', accept: 'application/json' }, agent = '';
+      if (checkoutToken(false)) h['x-bp-checkout'] = checkoutToken(false);
+      try { agent = sessionStorage.getItem('bitpifyAgent') || ''; } catch (e) { /* storage off */ }
+      if (agent) h['x-bp-agent'] = agent;
+      return h;
+    }
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       clearErrors();
@@ -1665,7 +1762,7 @@ function safeUrl(u) {
       fetch('/api/cms/orders', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: checkoutToken(false) ? { 'content-type': 'application/json', accept: 'application/json', 'x-bp-checkout': checkoutToken(false) } : { 'content-type': 'application/json', accept: 'application/json' },
+        headers: orderHeaders(),
         body: JSON.stringify(built.payload),
       }).then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (body) { return { status: res.status, body: body || {} }; });
@@ -1698,6 +1795,8 @@ function safeUrl(u) {
         if (r.status === 409 && r.body.error === 'duty_changed') { refreshTotals().then(function () { show(formError, tr('Import duties and taxes changed. Check the new total and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'shipping_changed') { show(formError, tr('The delivery price changed. Check the new total and send again.')); refreshTotals(); return; }
         if (r.status === 409 && r.body.error === 'delivery_changed') { refreshTotals().then(function () { setError('f-delivery', tr('This time is taken now. Pick another one.')); var s = document.getElementById('f-delivery'); if (s) s.focus(); }); return; }
+        if (r.status === 409 && r.body.error === 'order_stopped') { refreshTotals(); stops = r.body.messages || []; show(document.getElementById('order-stops'), stops.join(' ')); show(formError, tr('This order can’t be sent. The reason is above.')); return; }
+        if (r.status === 409 && r.body.error === 'checkout_changed') { show(formError, tr('The shop changed this page while you were on it. Reload it, then send your order again.')); return; }
         if (r.status === 409 && r.body.error === 'vat_changed') { sawReverse = false; refreshTotals().then(function () { show(formError, tr('VAT is charged on this order after all. Check the new total and send again.')); }); return; }
         if (r.status === 409 && r.body.error === 'price_changed') { show(formError, r.body.message || tr('The price of an item changed. Check your cart and send again.')); refreshTotals(); return; }
         if (r.status === 409 && r.body.error === 'backorder_changed') {
@@ -1712,6 +1811,12 @@ function safeUrl(u) {
         if (r.status === 409) { lineError(r.body.slug || '', tr('That quantity is no longer available.')); return; }
         if (r.status === 400) {
           var f = r.body.field || '';
+          if (f === 'answers') {
+            var asked = document.querySelector('[data-part="' + CSS.escape(r.body.part || '') + '"]');
+            // Asked since this page was opened.
+            if (!asked) { show(formError, tr('The shop changed this page while you were on it. Reload it, then send your order again.')); return; }
+            asked.hidden = false; setError('cb-' + r.body.part, tr('Please check this field.')); document.getElementById('cb-' + r.body.part).focus(); return;
+          }
           if (f === 'lines.amount') { lineError(r.body.slug || '', (r.body.message || tr('Check the price you entered.')) + ' ' + tr('Change it on the product page.')); return; }
           if (f === 'lines.qty' && r.body.rule) { newRule(r.body.slug, r.body.rule); lineError(r.body.slug, changeInCart(ruleText(r.body.rule, qtyOf(r.body.slug)) || r.body.message)); return; }
           if (f === 'lines.total') { show(linesError, minOrderText(r.body.minOrderCents) + ' ' + tr('Add more to your cart.')); linesError.scrollIntoView({ block: 'nearest' }); return; }
@@ -1775,7 +1880,7 @@ function safeUrl(u) {
       var tip = selectedTip();
       show(document.getElementById('tip-error'), tip === 'bad' ? 'Enter the tip as an amount, like 2.00.' : '');
       var sent = hasLiveRate() ? liveAddress() : { city: '', postalCode: '' };
-      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate(), city: sent.city, postalCode: sent.postalCode, tip: tip === 'bad' ? null : tip, useCredit: checked('use-credit') && !payLater(), payDeposit: payInTwo() && !payLater(), giftCard: payLater() ? '' : tryGift || appliedGift, business: checked('f-business') && clean(val('f-vat')) ? { vatId: clean(val('f-vat')) } : null }).then(function (r) {
+      return previewDiscount(lines, codes, { country: clean(val('f-country')), shippingRate: selectedRate() || (prepared && prepared.rate) || null, city: sent.city, postalCode: sent.postalCode, tip: tip === 'bad' ? null : tip, useCredit: checked('use-credit') && !payLater(), payDeposit: payInTwo() && !payLater(), giftCard: payLater() ? '' : tryGift || appliedGift, business: checked('f-business') && clean(val('f-vat')) ? { vatId: clean(val('f-vat')) } : null }).then(function (r) {
         if (!r) return;
         showBusiness(r);
         if (r.balanceError) show(formError, tr('Store credit and gift cards can’t pay for a gift card. Remove them to send this order.'));
@@ -1788,6 +1893,7 @@ function safeUrl(u) {
         if (r.subtotalCents === undefined) return;
         setDigitalOnly(r.digitalOnly);
         renderShipping(r.shipping);
+        showParts(r);
         // The first answer says whether a carrier prices the delivery; only then are the city and postal code needed, and sent.
         if (hasLiveRate() && (liveAddress().city !== sent.city || liveAddress().postalCode !== sent.postalCode)) return refreshTotals(tryCodes, tryGift);
         var on = r.discountCents > 0, ship = r.shippingCents !== null && r.shippingCents !== undefined, tipOn = r.tipCents > 0;
@@ -1994,12 +2100,13 @@ function safeUrl(u) {
 
     // Abandoned checkouts: once the email is valid, the cart and contact details are saved for this browser's
     // token (the page says so under the email field). Sending the order completes it (header x-bp-checkout).
-    var saveDraft = checkout.dataset.abandoned === 'on';
+    var saveDraft = checkout.dataset.abandoned === 'on', typed = !prepared;
+    if (prepared) form.addEventListener('input', function () { typed = true; });
     var lastSent = '', draftTimer = 0;
     function sendDraft() {
       var email = clean(val('f-email')).toLowerCase();
       var lines = currentLines();
-      if (!saveDraft || !EMAIL.test(email) || !lines.length) return;
+      if (!saveDraft || !typed || !EMAIL.test(email) || !lines.length) return;
       var body = JSON.stringify({ token: checkoutToken(true), email: email, name: clean(val('f-name')), country: clean(val('f-country')), lines: lines, discountCode: appliedCodes.join(',') });
       if (body === lastSent) return;
       lastSent = body;

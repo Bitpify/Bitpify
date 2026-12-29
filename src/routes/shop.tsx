@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import { shownBlocks } from '../lib/checkoutParts';
 import { CSP_STOREFRONT } from '../lib/csp';
 import { tipSettings } from '../core/pwyw';
 import { Hono } from 'hono';
@@ -243,6 +244,18 @@ shop.get('/shop/cart', async (c) => {
   return page(c, t('Cart'), <><CartPage /><ShopDataScript data={shopData(d.products, d.stock, d.rate, d.backorder)} /></>, { noindex: true, active: 'cart' });
 });
 
+// The cart of a shop front of the owner's own (core/storefrontApi.ts cartLink), or of an AI assistant. It, or its key, is in the part of the address that no
+// server is sent, so shop.js reads it, asks POST /api/cms/cart/open what of it is on sale, and goes on to the cart.
+shop.get('/shop/cart/open', (c) => {
+  if (!c.var.settings.storefront_api && !(c.var.settings.ucp_catalog && c.var.settings.ucp_checkout)) return c.notFound();
+  c.header('referrer-policy', 'no-referrer');
+  return page(c, t('Your cart'), <div class="section narrow card empty" data-open-cart>
+    <b data-opening role="status">{t('Loading your cart…')}</b>
+    <div data-open-failed role="alert" hidden><b>{t('This cart can’t be opened')}</b><p class="muted">{t('Nothing in it is on sale any more, or the link is not complete.')}</p><a href="/shop" data-back-to-front>{t('Back to the shop →')}</a></div>
+    <noscript><p class="muted">{t('Turn on JavaScript in your browser to open this cart.')}</p></noscript>
+  </div>, { noindex: true });
+});
+
 shop.get('/shop/checkout', async (c) => {
   const zones = await shippingZones(c.env.DB, c.var.settings);
   const d = await load(c);
@@ -254,7 +267,7 @@ shop.get('/shop/checkout', async (c) => {
   // Cards already sold stay spendable after the setting is turned off.
   const giftBox = giftCardsOn(c.var.settings) || await anyCardWithBalance(c.env.DB);
   return page(c, t('Checkout'), <>
-    <CheckoutPage siteKey={siteKey} turnstileSkipped={skipped} paymentsReady={checkoutOpen(c.env)} saveCheckout={!!c.var.settings.abandoned_checkouts} reminder={!!reminder} contact={c.var.settings.contact_email} policies={c.var.policies} countries={zones.length ? shippableCountries(zones) : null} tips={tipSettings(c.var.settings)} credit={credit} giftCard={giftBox} business={!!c.var.settings.tax_business} company={c.var.company?.company ?? null} />
+    <CheckoutPage blocks={await shownBlocks(c.env.DB)} siteKey={siteKey} turnstileSkipped={skipped} paymentsReady={checkoutOpen(c.env)} saveCheckout={!!c.var.settings.abandoned_checkouts} reminder={!!reminder} contact={c.var.settings.contact_email} policies={c.var.policies} countries={zones.length ? shippableCountries(zones) : null} tips={tipSettings(c.var.settings)} credit={credit} giftCard={giftBox} business={!!c.var.settings.tax_business} company={c.var.company?.company ?? null} />
     <ShopDataScript data={shopData(d.products, d.stock, d.rate, d.backorder)} />
   </>, { noindex: true, active: 'cart' });
 });

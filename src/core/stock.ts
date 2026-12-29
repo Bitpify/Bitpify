@@ -30,6 +30,7 @@
  * paid/shipped, changes nothing.
  */
 
+import type { Answer } from "./checkoutParts.ts";
 import { storedTime, type DeliveryTime } from "./localDelivery.ts";
 import { buyableStock, MAX_ORDER_QTY, mostOf, type QuantitySetting } from "./quantityRules.ts";
 import { type Indexer, rowAad, type Sealer, seal } from "./seal.ts";
@@ -105,13 +106,15 @@ export type ReserveOrderInput = {
   buyerPostalCode?: string | null;
   buyerPhone?: string | null;
   buyerNote?: string | null;
+  /** Answers to the shop's own checkout questions (core/checkoutParts.ts). Only ever stored sealed. */
+  answers?: readonly Answer[] | null;
   ackPayInvoiced?: boolean;
   ackReadPayPage?: boolean;
   ackOptional?: boolean;
   /** The checkout page's language (orders.lang); null or absent reads as the default language. */
   lang?: string | null;
-  /** Where it was sold, when not in the online store or by staff in the admin: 'pos' (orders.channel, migrations/0072). */
-  channel?: "pos" | null;
+  /** Where it was sold, when not in the online store or by staff in the admin: 'pos', 'storefront' or 'agent' (orders.channel, migrations/0072). */
+  channel?: "pos" | "storefront" | "agent" | null;
   /** Take the stock from this location only (core/locations.ts). Left out: from wherever the shop ships from. */
   locationId?: number | null;
   /** SHA-256 hex of the receipt token. The token itself is not stored. */
@@ -547,6 +550,7 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
   if ((locker || pickupCode) && !input.seal) throw new StockError("invalid", "A locker id or pickup code needs the customer-data keys.");
   const company = optionalField(input.company, "Company", 200);
   const vatId = optionalField(input.vatId, "VAT number", 40);
+  if (input.answers?.length && !input.seal) throw new StockError("invalid", "Answers need the customer-data keys.");
   if ((company || vatId) && !input.seal) throw new StockError("invalid", "A company or VAT number needs the customer-data keys.");
   if (pickupCode && !/^[A-Z0-9]{4,12}$/.test(pickupCode)) throw new StockError("invalid", "Bad pickup code.");
 
@@ -561,6 +565,7 @@ export async function reserveOrder(db: D1Database, input: ReserveOrderInput): Pr
         name: buyerName, email: buyerEmail, address: buyerAddress, city: buyerCity, postalCode: buyerPostalCode, phone: buyerPhone, note: buyerNote,
         ...(locker ? { locker } : {}), ...(pickupCode ? { pickupCode } : {}),
         ...(company ? { company } : {}), ...(vatId ? { vatId } : {}),
+        ...(input.answers?.length ? { answers: input.answers } : {}),
       },
       rowAad("orders", input.id),
     );

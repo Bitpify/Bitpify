@@ -14,6 +14,7 @@ Copy `wrangler.example.toml` to `wrangler.toml`, which is git-ignored, and repla
 | Setting | Purpose |
 |---|---|
 | `name`, `main` | The Worker name and entry file, `src/index.tsx` |
+| `DIRECTORY_URL` | The directory of apps and themes in the admin. Leave it out for bitpify.com's, give another one's address, or `off` |
 | `routes` | The shop host. Add it only when you are ready to serve the shop. |
 | `[[d1_databases]]` `DB` | The D1 database. Run `wrangler d1 migrations apply` with `migrations_dir = "migrations"`. |
 | `[[r2_buckets]]` `MEDIA` | Optional. Product photos uploaded in the admin. |
@@ -90,11 +91,13 @@ A deployment that pins Bitpify as a submodule can point `bitpify-store-config` a
 |---|---|---|
 | Admin API | Settings → API access | Off |
 | Webhooks | Settings → Webhooks | No endpoints |
+| Storefront API | Online store → Preferences → Storefront API | Off |
 | UCP catalog | Online store → Preferences → AI shopping agents | Off |
+| Orders prepared by AI assistants | Online store → Preferences → AI shopping agents | Off |
 | Product feed | Online store → Preferences → Product feed | Off |
 | Password protection | Online store → Preferences | Off |
 
-Password protection also closes the UCP catalog and the product feed to visitors.
+Password protection also closes the Storefront API, UCP and the product feed to visitors.
 
 ## Watch out for
 

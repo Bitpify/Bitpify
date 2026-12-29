@@ -2,7 +2,36 @@
 
 All notable changes to Bitpify. Versions follow [Semantic Versioning](https://semver.org/): from 1.0, a database migration that needs anything beyond `wrangler d1 migrations apply` only comes with a new major version.
 
-## Unreleased
+## 2.0.0 — 2026-12-30
+
+Bitpify opens up: orders in the admin API, apps by other developers, a shop front of your own on any address, orders prepared by AI assistants, your own questions and rules at checkout, and a free directory of apps and themes. Your shop looks and works the same for buyers until you use one. It is a major version because other programs can now build on it, not because the upgrade needs a manual step.
+
+### Upgrading from 1.12.0
+1. `git pull && npm ci`, then `npm run upgrade:check`.
+2. **Migrations `0101` to `0104`:** run `wrangler d1 migrations apply` **before** `deploy`. All of them only add.
+3. **If you read the orders CSV by column position:** `checkout_answers` is a new last column.
+4. **API tokens you have** keep exactly the rights they had. To ship or change orders, read a buyer or add to checkout, make a new token with the new scopes.
+5. **If you have your own checkout page** (it posts to `/api/cms/orders`): it doesn't show checkout questions. Before you add a required one or a stop rule, read [for a checkout page of your own](docs/checkout-blocks.md#for-a-checkout-page-of-your-own).
+6. **The directory** is asked for when someone opens it in the admin, when an owner looks at an app, when a theme is added from it, and once a day if you use apps. The request comes from your shop and holds nothing about it but its domain. To turn it off, set `DIRECTORY_URL = "off"` under `[vars]` in `wrangler.toml`.
+7. **If AI shopping agents may read your catalog:** agents that name the buyer's country now get that market's prices. Preparing orders is a tick of its own and stays off.
+
+### Changes
+
+- **A directory of apps and themes,** free, in the admin and on bitpify.com. *Settings → Apps → Browse the directory* and *Online store → Themes → Browse the directory*. Each entry was looked at before it was listed. Before you let an app in, its page says whether it still asks for the same as then, whether another app of that name is the listed one, or whether it was taken out and why. A theme is added only when it is byte for byte the file that was looked at. If an app you use is taken out, you hear of it once; nothing is switched off for you. Your shop asks for the list itself, so the keeper sees your shop's domain and nothing else; `DIRECTORY_URL` turns it off or names another directory. See [docs/directory.md](docs/directory.md). Migration `0104` only adds.
+- **Add a theme by link** (*Online store → Themes → Add a theme*), next to adding one from a file.
+- **Checkout questions and rules** (*Settings → Checkout questions and rules*). Add a text, a question or a tick box to your checkout, in one of five places. Stop an order with your own message, or hide a delivery option. Each for every order, or only by product, collection, tag, quantity, amount, country, postal code, delivery, company or signed-in customer. Answers are encrypted with the buyer's details, erased with them, and shown on the order, the packing slip, the orders file and the buyer's order page. They can be translated. A front end of your own and AI assistants follow the same rules. See [docs/checkout-blocks.md](docs/checkout-blocks.md). Migration `0103` only adds.
+- **Apps and your own programs can add to checkout,** with the new scope `checkout:write`: as a description, never as code. What an app wants your buyers to read waits for your yes, the first time and each time it changes. Apps and tokens you have already can't do it.
+- **Changed:** the orders file has one more column at the end, `checkout_answers`, and `GET /orders/{id}/buyer` has `answers`.
+- **Fixed:** the red message above *Send order request* could hardly be read in a light theme.
+- **Orders through AI assistants** (*Online store → Preferences → AI shopping agents → Let them prepare an order for the buyer*, off by default). An assistant fills the cart, the address, the delivery option and discount codes over the open Universal Commerce Protocol, and gives the buyer a link. It opens your own checkout with everything filled in and a note saying who did it. The buyer checks it, sends the order and pays there. An assistant can't order or pay. What it typed about the buyer is sealed, and erased when the order is sent from that link, or after a day. These orders have a sales channel of their own in reports. Migration `0102_agent_checkouts`. See [docs/ucp.md](docs/ucp.md#preparing-an-order).
+- **Changed:** the catalog for AI shopping agents gives the prices of the buyer's market when the agent says the country, and texts and links in the buyer's language when the shop has it.
+- **Storefront API** (*Online store → Preferences → Storefront API*, off by default). Build your own shop front, on any address and with any tools, and keep your shop behind it: it reads products, collections, search, pages, blog posts, policies, reviews and content entries, in every language and market, and prices a cart with your discounts, shipping and taxes. A link opens your checkout with that cart. There is no key, nothing about buyers in it, and only the websites you list may use it. Orders from there have a sales channel of their own in reports. An example front end is in `examples/storefront`. See [docs/storefront-api.md](docs/storefront-api.md).
+- **Apps** (*Settings → Apps*). Let a program by another developer work with your shop: paste its address, read in plain words what it wants to read and change, and say yes with your password. It runs on its developer's own server; none of its code runs in your shop. It gets exactly the rights you approved, through the admin API, can be told about events, and can have a button on orders and products. Pause it, or remove it and its access ends at once. A new version that asks for more waits for your yes. For developers: the manifest, signed messages, tokens the shop renews by itself, and an [example app](examples/app/app.mjs). See [docs/apps.md](docs/apps.md). Migration `0101_apps`.
+- **Webhooks** have a new header, `Bitpify-Endpoint`: the id of the webhook, or of the app's installation.
+- **Orders in the admin API.** With the new scope `orders:write` a program can ship an order in one or more parcels, mark it as ready for pickup, out for delivery or delivered, tag it, add a note and cancel it. It is refused what staff would be refused. Order answers also have tags, parcels, refunds and the times it was paid, shipped and delivered, and the list can be narrowed by tag and time. Refunds stay with the owner. See [docs/api.md](docs/api.md#changing-an-order).
+- **The buyer of an order in the admin API,** with a scope of its own, `buyers:read`: one order at a time, at most 500 in 24 hours per token, and each one in the access log. Tokens you have already can't do either.
+- **Changed:** marking an order as delivered a second time keeps the first time.
+- **Fixed:** two people shipping the same order in the same moment could put more in parcels than was ordered.
 
 ## 1.12.0 — 2026-12-29
 
