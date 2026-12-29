@@ -24,7 +24,7 @@ export function chosenCountry(c: Context<AppEnv>): string | null {
   const v = getCookie(c, cookie(c));
   return v && (v === EVERYWHERE || KNOWN.has(v)) ? v : null;
 }
-function chooseCountry(c: Context<AppEnv>, country: string): void {
+export function chooseCountry(c: Context<AppEnv>, country: string): void {
   setCookie(c, cookie(c), country, { path: '/', httpOnly: true, sameSite: 'Lax', secure: secure(c), maxAge: 180 * 86400 });
 }
 

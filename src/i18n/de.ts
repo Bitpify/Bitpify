@@ -1154,4 +1154,8 @@ export const de: Record<string, string> = {
   "Your receipt from {store}": "Ihr Beleg von {store}",
   "Paid in Bitcoin": "In Bitcoin bezahlt",
   "Bought in person: nothing ships.": "Vor Ort gekauft: Es wird nichts verschickt.",
+  "This cart can’t be opened": "Dieser Warenkorb lässt sich nicht öffnen",
+  "Nothing in it is on sale any more, or the link is not complete.": "Nichts davon ist noch im Verkauf, oder der Link ist unvollständig.",
+  "Turn on JavaScript in your browser to open this cart.": "Schalten Sie JavaScript in Ihrem Browser ein, um diesen Warenkorb zu öffnen.",
+  "Some items could not be added. Check your cart before you order.": "Einige Artikel konnten nicht hinzugefügt werden. Prüfen Sie Ihren Warenkorb, bevor Sie bestellen.",
 };

@@ -5615,6 +5615,61 @@ console.log('UCP catalog for AI agents (routes/ucp.ts)');
   ok((await call('search', { query: 'silver' })).status === 404, 'turned off, it stops at once');
 }
 
+console.log('Storefront API (routes/storefrontApi.ts)');
+{
+  const A = `${W}/api/storefront/v1`, FRONT = 'https://front.example.com', P = '/admin/theme/preferences', BAR = 'silver-bar-1oz';
+  const call = async (path, init = {}) => { const r = await fetch(A + path, init); return { status: r.status, headers: r.headers, json: await r.json().catch(() => null) }; };
+  const cart = (body, headers = {}) => call('/cart', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  ok((await call('/products')).status === 404 && (await new Browser().get('/shop/cart/open')).status === 404, 'storefront API: off by default, with its cart page');
+  let x = await admin.get(P);
+  ok(x.text.includes('id="storefront-api"') && x.text.includes('/api/storefront/v1'), 'storefront API: in Preferences, with its address');
+  x = await admin.follow(await admin.post(`${P}/storefront-api`, { storefront_api: '1', storefront_origins: 'front.example.com' }));
+  ok(x.text.includes('Nothing was saved. This is not the address of a website: front') && (await call('/products')).status === 404, 'storefront API: an address that is none is named, and nothing is saved');
+  x = await admin.follow(await admin.post(`${P}/storefront-api`, { storefront_api: '1', storefront_origins: `${FRONT}/\nhttp://localhost:3000` }));
+  ok(x.text.includes('Your shop answers other shop fronts') && !!one("SELECT 1 x FROM cms_activity WHERE what = 'Online store: Storefront API turned on'") && !!one(`SELECT 1 x FROM cms_activity WHERE what LIKE 'Online store: Storefront API websites: ${FRONT},%'`), 'storefront API: turned on with two websites, and logged');
+  ok(!(await axeScan(admin, P)), 'axe: Preferences with the Storefront API');
+  let r = await call('/products?limit=2', { headers: { origin: FRONT, cookie: 'bp_admin=x' } });
+  ok(r.status === 200 && r.headers.get('access-control-allow-origin') === FRONT && !r.headers.get('access-control-allow-credentials') && !r.headers.get('set-cookie') && r.json.products.length === 2 && r.json.total > 2, 'storefront API: a listed website reads products, page by page');
+  r = await call('/products', { headers: { origin: 'https://evil.example' } });
+  ok(r.status === 403 && !r.headers.get('access-control-allow-origin'), 'storefront API: another website does not');
+  r = await call('/cart', { method: 'OPTIONS', headers: { origin: FRONT, 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' } });
+  ok(r.status === 204 && r.headers.get('access-control-allow-methods').split(', ').includes('POST'), 'storefront API: the browser may ask before it posts a cart');
+  r = await call('/shop');
+  ok(r.status === 200 && r.json.name.length > 0 && r.json.currency.length === 3 && Array.isArray(r.json.menus.header), 'storefront API: the shop, its currency and its menus');
+  const bar = (await call(`/products/${BAR}`)).json.product, cents = one(`SELECT price_cents n FROM products WHERE slug = '${BAR}'`).n;
+  ok(bar.price.min.amount === cents && bar.item === BAR && bar.available === true && bar.description.html.length > 0, 'storefront API: a product in full, at the shop’s price');
+  for (const p of ['/collections', '/search?q=silver', '/pages', '/blogs', '/policies', '/content']) ok((await call(p)).status === 200, `storefront API: ${p}`);
+  ok((await fetch(`${W}/api/storefront/v2/products`)).status === 404 && (await call('/orders')).status === 404, 'storefront API: nothing else answers');
+  // A cart priced there, opened here, and ordered here.
+  r = await cart({ lines: [{ item: BAR, quantity: 2 }], country: 'DE', returnUrl: `${FRONT}/cart` }, { origin: FRONT });
+  ok(r.status === 200 && r.json.ready && r.json.subtotal.amount === cents * 2 && r.json.shipping.rates.length > 0 && r.headers.get('cache-control') === 'no-store', 'storefront API: a cart is priced, with shipping', JSON.stringify(r.json).slice(0, 300));
+  const [page, hash] = r.json.links.checkout.split('#'), sent = JSON.parse(Buffer.from(hash, 'base64url').toString());
+  ok(new URL(page).pathname === '/shop/cart/open' && !page.includes(BAR) && sent.to === 'checkout', 'storefront API: the link keeps the cart after the #, where no server sees it');
+  const v = new Browser();
+  x = await v.get(new URL(page).pathname);
+  strictCsp(x, 'cart/open');
+  ok(x.status === 200 && x.text.includes('data-open-cart') && x.headers.get('referrer-policy') === 'no-referrer' && !(await axeScan(v, '/shop/cart/open')), 'storefront API: the page that opens a cart');
+  x = await v.req('POST', '/api/cms/cart/open', { json: sent, origin: W });
+  const opened = JSON.parse(x.text);
+  ok(x.status === 200 && opened.all && opened.lines.length === 1 && opened.lines[0].quantity === 2 && opened.returnUrl === `${FRONT}/cart` && opened.country === 'Germany', 'storefront API: the shop checks the cart it is sent', x.text);
+  ok((await v.req('POST', '/api/cms/cart/open', { json: sent, origin: 'https://evil.example' })).status === 403, 'storefront API: another site cannot fill a cart in the background');
+  x = await v.req('POST', '/api/cms/orders', { json: { ...shopOrder(), via: 'storefront', lines: [{ slug: BAR, qty: 2 }], buyer: { ...shopOrder().buyer, email: 'front@example.com' } }, origin: W });
+  const id = JSON.parse(x.text).orderId;
+  ok(x.status === 201 && one(`SELECT channel c FROM orders WHERE id = '${id}'`).c === 'storefront', 'storefront API: the order is marked as coming from the shop front', x.text);
+  ok((await admin.get('/admin/analytics/reports/custom/new')).text.includes('Own shop front'), 'storefront API: and a sales channel of its own to report on');
+  x = await v.req('POST', '/api/cms/orders', { json: { ...shopOrder(), via: 'pos', lines: [{ slug: BAR, qty: 1 }], buyer: { ...shopOrder().buyer, email: 'front2@example.com' } }, origin: W });
+  ok(x.status === 201 && one(`SELECT channel c FROM orders WHERE id = '${JSON.parse(x.text).orderId}'`).c === null, 'storefront API: a page cannot claim another channel');
+  sql("INSERT INTO cms_settings(key, value) VALUES ('storefront_lock', '1') ON CONFLICT(key) DO UPDATE SET value = '1'");
+  ok((await call('/products')).status === 404, 'storefront API: a password-protected store says nothing');
+  sql("UPDATE cms_settings SET value = '0' WHERE key = 'storefront_lock'");
+  let codes = [];
+  for (let i = 0; i < 61; i++) codes.push((await cart({ lines: [] })).status);
+  ok(codes.includes(429) && codes.slice(codes.indexOf(429)).every((c) => c === 429) && (await call('/pages')).status === 200, 'storefront API: past 60 carts a minute from one address it answers 429; reading goes on');
+  await admin.post(`${P}/storefront-api`, { storefront_origins: `${FRONT}` });
+  ok((await call('/products')).status === 404 && one("SELECT value v FROM cms_settings WHERE key = 'storefront_origins'").v === FRONT, 'storefront API: turned off, it stops at once and keeps the list');
+  sql("DELETE FROM cms_login_attempts WHERE key LIKE '%'");
+}
+
 console.log('Product feed (routes/productFeed.ts)');
 {
   const F = `${W}/product-feed.xml`;

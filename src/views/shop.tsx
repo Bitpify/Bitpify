@@ -575,7 +575,7 @@ export const CartPage: FC = () => (
         <div class="cart-empty" id="cart-empty" hidden>
           <span class="cart-empty-icon"><Icon name="bag" /></span>
           <div><b>{t('Your cart is empty')}</b><p class="muted">{t('Add an item from the shop, then continue to checkout.')}</p></div>
-          <a class="btn btn-soft" href="/shop">{t('Browse the shop')}</a>
+          <a class="btn btn-soft" href="/shop" data-back-to-front>{t('Browse the shop')}</a>
         </div>
         <div id="cart-lines" class="sf-lines"></div>
       </div>
@@ -595,7 +595,7 @@ export const CartPage: FC = () => (
           <div class="spread summary-total"><span>{t('Total')}</span><b id="cart-total">{formatMoney(0)}</b></div>
           <p class="hint free-ship" id="free-shipping" hidden></p>
           <a id="checkout-btn" class="btn btn-primary sf-block" href="/shop/checkout" aria-disabled="true">{t('Checkout')}</a>
-          <a class="btn btn-plain sf-block" href="/shop">{t('Continue shopping')}</a>
+          <a class="btn btn-plain sf-block" href="/shop" data-back-to-front>{t('Continue shopping')}</a>
         </div>
         <div class="card why">
           <h3>{t('Why shop with us')}</h3>
@@ -692,7 +692,7 @@ export const CheckoutPage: FC<{ siteKey: string; turnstileSkipped: boolean; paym
         <p class="muted" id="cart-loading">{t('Loading your cart…')}</p>
         <div class="cart-empty" id="cart-empty" hidden>
           <div><b>{t('Your cart is empty')}</b><p class="muted">{t('Add an item from the shop, then come back here.')}</p></div>
-          <a class="btn btn-soft" href="/shop">{t('Browse the shop')}</a>
+          <a class="btn btn-soft" href="/shop" data-back-to-front>{t('Browse the shop')}</a>
         </div>
         <div id="cart-lines" class="sf-lines"></div>
         <p class="field-error" id="lines-error" role="alert" hidden></p>
@@ -890,7 +890,7 @@ export const ReceivedPage: FC<{ contact: string }> = ({ contact }) => {
           <li>{t('We ship after {confirmations}, with tracking.', { confirmations: confirmationsText(p.confirmationsBeforeShipment) })}</li>
         </ol>
         <p class="muted">{t('Questions?')} <a href={`mailto:${contact}`}>{contact}</a> · <a href={PAY_INFO_PATH}>{t('How paying with Bitcoin works')}</a></p>
-        <a class="btn" href="/shop">{t('Back to the shop')}</a>
+        <a class="btn" href="/shop" data-back-to-front="ordered">{t('Back to the shop')}</a>
       </div>
     </section>
   );

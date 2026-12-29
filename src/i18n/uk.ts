@@ -1154,4 +1154,8 @@ export const uk: Record<string, string> = {
   "Your receipt from {store}": "Ваш чек від {store}",
   "Paid in Bitcoin": "Оплачено в Bitcoin",
   "Bought in person: nothing ships.": "Куплено особисто: нічого не надсилається.",
+  "This cart can’t be opened": "Цей кошик неможливо відкрити",
+  "Nothing in it is on sale any more, or the link is not complete.": "Нічого з нього вже немає в продажу, або посилання неповне.",
+  "Turn on JavaScript in your browser to open this cart.": "Увімкніть JavaScript у браузері, щоб відкрити цей кошик.",
+  "Some items could not be added. Check your cart before you order.": "Деякі товари не вдалося додати. Перевірте кошик перед замовленням.",
 };
