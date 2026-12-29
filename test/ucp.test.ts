@@ -28,7 +28,7 @@ const product = (slug: string, over: Partial<Product> = {}): Product => ({
   slug, name: slug.replace(/-/g, " "), priceCents: 1000, description: "A **fine** thing.", status: "active", sortKey: 0, mintage: null, weightG: null, specs: [], images: [], image: null,
   tags: [], productType: "", seoTitle: "", seoDescription: "", preorderNote: "", depositPct: 0, minQty: 1, qtyStep: 1, maxQty: null, companyOnly: false, vendor: "", compareAtCents: null, costCents: null, barcode: "", options: [], variants: [], minPriceCents: 1000, maxPriceCents: 1000, createdAt: 0, updatedAt: 0, priceUnit: "fiat", unpriced: false, priceSats: null, compareAtSats: null, kind: "physical", downloadDays: 30, downloadLimit: 5, licenseKeys: false, pwyw: null, perBtc: null, ...over,
 });
-const v = (id: string, options: string[], priceCents: number, sku = "") => ({ id, key: `shirt:${id}`, options, title: options.join(" / "), priceCents, compareAtCents: null, priceSats: null, compareAtSats: null, sku, barcode: "", image: null });
+const v = (id: string, options: string[], priceCents: number, sku = "") => ({ id, key: `shirt:${id}`, options, title: options.join(" / "), priceCents, compareAtCents: null, priceSats: null, compareAtSats: null, costCents: null, sku, barcode: "", image: null });
 const shirt = product("shirt", {
   productType: "Shirt", tags: ["cotton"], images: ["/site/shirt.webp"], image: "/site/shirt.webp", rating: { avg: 4.25, count: 8 },
   options: [{ name: "Color", values: ["Blue", "Green"] }, { name: "Size", values: ["S", "M", "L"] }],

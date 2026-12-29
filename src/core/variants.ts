@@ -79,13 +79,13 @@ export function optionStatements(db: D1Database, slug: string, options: readonly
 }
 
 /** A variant's editable columns. Prices are cents, or sats for a product priced in BTC. */
-export type VariantEdit = { id: string; priceCents: number; compareAtCents: number | null; sku: string; barcode: string; image: string | null };
+export type VariantEdit = { id: string; priceCents: number; compareAtCents: number | null; sku: string; barcode: string; image: string | null; costCents: number | null };
 
 export function variantUpdate(db: D1Database, slug: string, edits: readonly VariantEdit[]): D1PreparedStatement {
   return db.prepare(
-    `UPDATE product_variants SET price_cents = j.price, compare_at_cents = j.compare, sku = j.sku, barcode = j.barcode, image = j.image
+    `UPDATE product_variants SET price_cents = j.price, compare_at_cents = j.compare, sku = j.sku, barcode = j.barcode, image = j.image, cost_cents = j.cost
        FROM (SELECT ${json('id')} AS id, ${json('priceCents')} AS price, ${json('compareAtCents')} AS compare, ${json('sku')} AS sku,
-                    ${json('barcode')} AS barcode, ${json('image')} AS image FROM json_each(?2)) AS j
+                    ${json('barcode')} AS barcode, ${json('image')} AS image, ${json('costCents')} AS cost FROM json_each(?2)) AS j
       WHERE product_variants.product_slug = ?1 AND product_variants.id = j.id`,
   ).bind(slug, JSON.stringify(edits));
 }

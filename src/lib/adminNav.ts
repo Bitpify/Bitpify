@@ -23,6 +23,7 @@ export const navItems: NavItem[] = [
   { href: '/admin/products', icon: 'bag', label: 'Products', key: 'products' },
   { href: '/admin/collections', icon: 'grid', label: 'Collections', key: 'collections', sub: 'products' },
   { href: '/admin/stock', icon: 'tag', label: 'Inventory', key: 'stock', sub: 'products' },
+  { href: '/admin/purchases', icon: 'tag', label: 'Purchase orders', key: 'purchases', sub: 'products' },
   { href: '/admin/products/reviews', icon: 'bag', label: 'Reviews', key: 'reviews', sub: 'products' },
   { href: '/admin/gift-cards', icon: 'tag', label: 'Gift cards', key: 'giftcards', sub: 'products' },
   { href: '/admin/customers', icon: 'users', label: 'Customers', key: 'customers' },

@@ -1649,6 +1649,85 @@ console.log('Markets');
   ok((await visitor.get(guest)).text.includes(usd(read(pv.grandTotalCents))), 'markets: and its orders still read the same');
 }
 
+console.log('Purchase orders');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const BASE = '/admin/purchases', JAR = 'bought-jar', LID = 'bought-lid', cost = (slug) => one(`SELECT cost_cents c FROM products WHERE slug = '${slug}'`).c, qty = (slug) => one(`SELECT qty q FROM stock WHERE slug = '${slug}'`).q;
+  await admin.post('/admin/products/new', { ...newProduct, name: 'Bought Jar', slug: JAR, price: '49.00', status: 'active' });
+  await admin.post('/admin/products/new', { ...newProduct, name: 'Bought Lid', slug: LID, price: '10.00', status: 'active' });
+  sql(`UPDATE stock SET qty = 10 WHERE slug = '${JAR}'`); sql(`UPDATE products SET cost_cents = 1000 WHERE slug = '${JAR}'`);
+  ok((await admin.get(BASE)).text.includes('No purchase orders yet') && !(await admin.get('/admin/stock')).text.includes('Incoming'), 'purchases: none to start with');
+  ok((await admin.get(`${BASE}/new`)).loc === `${BASE}/suppliers/new`, 'purchases: first a supplier');
+  for (const [bad, why] of [[{ name: '' }, 'supplier’s name'], [{ email: 'nope' }, 'not an email address'], [{ currency: 'XXQ' }, 'currency code']]) ok((await admin.post(`${BASE}/suppliers/new`, { name: 'Example Mint', currency: 'USD', ...bad })).text.includes(why), `purchases: supplier refused, ${why}`);
+  r = await admin.post(`${BASE}/suppliers/new`, { name: 'Example Mint', email: 'mint@example.com', currency: 'usd', address: '1 Example Road\nExampletown', note: 'Net 30' });
+  const sid = r.loc.split('=').pop();
+  sql("UPDATE fx_rates SET day = date('now')");
+  r = await admin.post(`${BASE}/new`, { supplier: sid });
+  const po = r.loc, id = po.split('/').pop(), P = () => one(`SELECT * FROM purchase_orders WHERE id = ${id}`);
+  ok(P().currency === 'USD' && Math.abs(P().rate - 1 / 1.0695) < 0.0001, 'purchases: a draft in the supplier’s currency, at the daily rate', String(P().rate));
+  r = await admin.post(`${po}/add`, { items: [JAR, LID] });
+  ok(one(`SELECT COUNT(*) n FROM purchase_lines WHERE po_id = ${id}`).n === 2, 'purchases: items picked');
+  ok(!(await admin.get(po)).text.includes(`<option value="${JAR}"`), 'purchases: an item is on an order once');
+  await admin.post(`${po}/lines`, { [`qty_${JAR}`]: '10', [`unit_${JAR}`]: '40.00', [`sku_${JAR}`]: 'MINT-1', [`qty_${LID}`]: '20', [`unit_${LID}`]: '5,00' });
+  await admin.post(po, { rate: '0.5', freight: '50.00', other: '25.00', expected: '2099-02-01', deliver_to: 'Example Shop\n2 Example Street', message: 'Please pack well', reference: 'Q-77' });
+  ok((await admin.post(po, { rate: '0' })).loc === po && P().rate === 0.5 && P().freight_cents === 5000 && P().other_cents === 2500, 'purchases: costs saved, a rate of 0 refused');
+  // Goods 500.00 USD = 250.00; 50.00 USD and 25.00 more make 300.00: a fifth on top of each price.
+  r = await admin.get(po);
+  ok(r.text.includes('€24.00') && r.text.includes('€3.00') && r.text.includes('US$550.00') && r.text.includes('€300.00'), 'purchases: what each item costs, with its share of freight and customs');
+  ok((await admin.get(`${po}/receive`)).loc === po, 'purchases: a draft can’t be received');
+  const LOGLEN = fs.readFileSync(LOG, 'utf8').length, mailed = () => fs.readFileSync(LOG, 'utf8').slice(LOGLEN);
+  r = await admin.post(`${po}/order`, { email: '1' });
+  ok(P().status === 'ordered' && P().emailed_at > 0 && /Purchase order PO-0*\d+ from/.test(mailed()) && mailed().includes('mint@example.com'), 'purchases: ordered, and emailed to the supplier');
+  r = await admin.get('/admin/stock');
+  ok(r.text.includes('Incoming') && /Bought Jar[\s\S]*?<td class="num">10<\/td>/.test(r.text), 'purchases: the inventory shows what is coming');
+  r = await admin.get(`${po}/print`);
+  ok(r.text.includes('Please pack well') && r.text.includes('MINT-1') && r.text.includes('2 Example Street') && r.text.includes('Q-77') && !r.text.includes('Net 30') && !r.text.includes('€'), 'purchases: on paper, without notes or your own costs');
+  r = await admin.get(`${po}/items.csv`);
+  ok(r.text.startsWith('item,handle,supplier_item_number') && r.text.includes(`Bought Jar,${JAR},MINT-1,10,40.00,USD,0`), 'purchases: as a file', r.text.slice(0, 200));
+
+  const token = async () => (await admin.get(`${po}/receive`)).text.match(/name="token" value="([^"]+)"/)[1], first = await token();
+  await admin.post(`${po}/receive`, { token: first, [`got_${JAR}`]: '5', [`got_${LID}`]: '20', note: 'Rest next week' });
+  ok(qty(JAR) === 15 && qty(LID) === 20 && cost(JAR) === 1467 && cost(LID) === 300, 'purchases: received in part, stock and average cost follow', `${qty(JAR)} ${cost(JAR)} ${cost(LID)}`);
+  await admin.post(`${po}/receive`, { token: first, [`got_${JAR}`]: '5' });
+  ok(qty(JAR) === 15, 'purchases: the same form sent twice counts once');
+  ok((await admin.get(po)).text.includes('Partly received') && (await admin.get(po)).text.includes('Rest next week'), 'purchases: it says what arrived');
+  await admin.post(`${po}/lines`, { [`qty_${JAR}`]: '2', [`unit_${JAR}`]: '40.00' });
+  ok(one(`SELECT qty q FROM purchase_lines WHERE po_id = ${id} AND slug = '${JAR}'`).q === 10, 'purchases: never fewer than already came');
+  await admin.post(`${po}/receive`, { token: await token(), [`got_${JAR}`]: '5' });
+  ok(P().status === 'closed' && qty(JAR) === 20 && cost(JAR) === 1700, 'purchases: complete, so it closes', `${P().status} ${cost(JAR)}`);
+  ok((await admin.get(`${po}/receive`)).loc === po, 'purchases: nothing more to receive');
+
+  // A sale keeps the cost of its day.
+  const sale = await visitor.req('POST', '/api/cms/orders', { json: { ...shopOrder(), lines: [{ slug: JAR, qty: 1 }] }, origin: W });
+  const oid = JSON.parse(sale.text).orderId;
+  await admin.post(`/admin/orders/${oid}/mark-paid`, {});
+  ok(one(`SELECT cost_cents c FROM order_lines WHERE order_id = '${oid}'`).c === 1700, 'purchases: a sale remembers what the item cost', JSON.stringify(sql(`SELECT o.status, l.cost_cents FROM orders o JOIN order_lines l ON l.order_id = o.id WHERE o.id = '${oid}'`)));
+  sql(`UPDATE products SET cost_cents = 9900 WHERE slug = '${JAR}'`);
+  ok(one(`SELECT cost_cents c FROM order_lines WHERE order_id = '${oid}'`).c === 1700, 'purchases: whatever it costs later');
+
+  // What items cost never reaches a buyer or a program: a cost no other number on these pages has.
+  await admin.post('/admin/products/new', { ...newProduct, name: 'Secret Tee', slug: 'secret-tee', price: '49.00', status: 'active' });
+  await admin.post('/admin/products/secret-tee/options', { name_0: 'Size', values_0: 'S, M' });
+  sql("UPDATE product_variants SET cost_cents = 73913 WHERE product_slug = 'secret-tee'"); sql("UPDATE products SET cost_cents = 73914, images = '[\"/img/one.webp\"]' WHERE slug = 'secret-tee'"); sql("UPDATE stock SET qty = 5 WHERE slug LIKE 'secret-tee%'");
+  const vk = one("SELECT slug s FROM stock WHERE slug LIKE 'secret-tee:%'").s, hadFeed = one("SELECT value v FROM cms_settings WHERE key = 'product_feed'")?.v ?? null, shows = [];
+  sql("INSERT INTO cms_settings (key, value) VALUES ('product_feed', '1') ON CONFLICT(key) DO UPDATE SET value = '1'");
+  for (const p of ['/shop/secret-tee', '/shop', '/search?q=secret', `/api/cms/cart-lines?keys=${encodeURIComponent(vk)}`, '/product-feed.xml', '/sitemap.xml']) { const x = await visitor.get(p); if (x.status !== 200 || !/secret-tee|Secret Tee/.test(x.text)) shows.push(`${p} ${x.status}`); if (/7391[34]|739[.,]1[34]/.test(x.text)) shows.push(`cost in ${p}`); }
+  ok(!shows.length, 'purchases: buyers never see what an item costs', shows.join(', '));
+  sql(hadFeed === null ? "DELETE FROM cms_settings WHERE key = 'product_feed'" : `UPDATE cms_settings SET value = '${hadFeed}' WHERE key = 'product_feed'`);
+  // The next order starts from the last one.
+  const next = (await admin.post(`${BASE}/new`, { supplier: sid })).loc, nid = next.split('/').pop();
+  await admin.post(`${next}/add`, { items: [JAR] });
+  const l = one(`SELECT qty q, unit_cents u, supplier_sku s FROM purchase_lines WHERE po_id = ${nid}`);
+  ok(l.q === 10 && l.u === 4000 && l.s === 'MINT-1' && one(`SELECT deliver_to d FROM purchase_orders WHERE id = ${nid}`).d.includes('2 Example Street'), 'purchases: the next one starts from the last');
+  await admin.post(`${next}/delete`, {});
+  ok(one(`SELECT COUNT(*) n FROM purchase_orders WHERE id = ${nid}`).n === 0, 'purchases: a draft can be deleted');
+  await admin.post(`${po}/delete`, {});
+  ok(!!P(), 'purchases: an order that was placed can’t');
+  await admin.post(`${BASE}/suppliers/${sid}/archive`, {});
+  ok(one(`SELECT archived a FROM suppliers WHERE id = ${sid}`).a === 1 && (await admin.get(`${BASE}?tab=closed&supplier=${sid}`)).text.includes('Example Mint'), 'purchases: a supplier with orders is archived, not deleted');
+  ok((await new Browser().get(BASE)).loc?.startsWith('/admin/login'), 'purchases: for staff only');
+}
+
 console.log('A market with its own address');
 {
   sql('DELETE FROM cms_login_attempts');
@@ -3105,7 +3184,7 @@ ok(r.status === 404 && r.text.includes('Page not found') && r.text.includes('cla
 
 console.log('Pages render');
 for (const p of ['/admin', '/admin/theme', '/admin/theme/editor', '/admin/collections', '/admin/collections/new', '/admin/pages', '/admin/pages/new', '/admin/pages/about-us', '/admin/blog', '/admin/blog/new', '/admin/blog/blogs', '/admin/blog/posts/1', '/admin/settings/policies', '/blogs/news', '/admin/discounts', '/admin/redirects', '/admin/discounts/new?type=products', '/admin/discounts/new?type=bxgy', '/admin/discounts/new?type=shipping', '/admin/collections/staff-picks', '/admin/products', '/admin/products/new', '/admin/products/silver-bar-1oz', '/admin/orders', '/admin/orders?tab=to_ship', '/admin/orders/new', `/admin/orders/${A}`, `/admin/orders/${A}/address`, `/admin/orders/${C}`,
-  '/admin/stock', '/admin/subscriptions', '/admin/customers', '/admin/customers/segments', '/admin/customers/segments/new', `/admin/customers/segments/${segKeep}`, '/admin/newsletter', '/admin/newsletter?tab=automations', '/admin/newsletter/campaigns/new', '/admin/newsletter/automations/welcome', '/admin/newsletter/automations/winback', '/admin/newsletter?tab=subscribers', `/admin/newsletter/campaigns/${camp.id}`,
+  '/admin/stock', '/admin/purchases', '/admin/purchases/1', '/admin/purchases/suppliers', '/admin/purchases/suppliers/1', '/admin/subscriptions', '/admin/customers', '/admin/customers/segments', '/admin/customers/segments/new', `/admin/customers/segments/${segKeep}`, '/admin/newsletter', '/admin/newsletter?tab=automations', '/admin/newsletter/campaigns/new', '/admin/newsletter/automations/welcome', '/admin/newsletter/automations/winback', '/admin/newsletter?tab=subscribers', `/admin/newsletter/campaigns/${camp.id}`,
   '/admin/settings', '/admin/settings/privacy', '/admin/settings/general', '/admin/settings/shipping', '/admin/settings/shipping/new', '/admin/settings/taxes', '/admin/analytics', '/admin/settings/checkout', '/admin/settings/notifications', '/admin/settings/staff',
   '/admin/search?q=Ivan', '/admin/orders/export.csv', '/admin/customers/export.csv']) {
   const x = await admin.get(p);
@@ -3139,7 +3218,7 @@ ok(one(`SELECT permissions p FROM cms_admins WHERE id = '${samId}'`).p === '', '
 const everyone = new Set(['/admin', '/admin/settings', '/admin/settings/staff', '/admin/search?q=Ivan']);
 const adminPages = ['/admin', '/admin/orders/drafts', '/admin/orders/abandoned', '/admin/theme/preferences', '/admin/theme', '/admin/theme/editor', '/admin/collections', '/admin/pages', '/admin/pages/new', '/admin/blog', '/admin/blog/posts/1', '/admin/settings/policies',
   '/admin/discounts', '/admin/redirects', '/admin/products', '/admin/products/import', '/admin/products/silver-bar-1oz', '/admin/orders', '/admin/orders/new', `/admin/orders/${A}`, `/admin/orders/${A}/edit`, `/admin/orders/print?doc=slip&ids=${A}`,
-  '/admin/stock', '/admin/customers', '/admin/customers/segments', '/admin/customers/segments/new', `/admin/customers/segments/${segKeep}`, '/admin/newsletter', '/admin/newsletter?tab=automations', '/admin/newsletter/campaigns/new', '/admin/newsletter/automations/welcome', '/admin/newsletter/automations/winback', `/admin/newsletter/campaigns/${camp.id}`, '/admin/settings', '/admin/settings/privacy', '/admin/settings/taxes', '/admin/settings/general', '/admin/settings/shipping',
+  '/admin/stock', '/admin/purchases', '/admin/customers', '/admin/customers/segments', '/admin/customers/segments/new', `/admin/customers/segments/${segKeep}`, '/admin/newsletter', '/admin/newsletter?tab=automations', '/admin/newsletter/campaigns/new', '/admin/newsletter/automations/welcome', '/admin/newsletter/automations/winback', `/admin/newsletter/campaigns/${camp.id}`, '/admin/settings', '/admin/settings/privacy', '/admin/settings/taxes', '/admin/settings/general', '/admin/settings/shipping',
   '/admin/analytics', '/admin/settings/checkout', '/admin/settings/notifications', '/admin/settings/staff', `/admin/settings/staff/${samId}`, '/admin/search?q=Ivan',
   '/admin/orders/export.csv', '/admin/customers/export.csv', '/admin/newsletter/export.csv', '/admin/no-such-page'];
 let leaks = [];
@@ -5763,6 +5842,8 @@ console.log('Admin API');
 
   const price = one(`SELECT price_cents p FROM products WHERE slug = '${WHITE}'`).p;
   await visitor.get(`/shop/${WHITE}`);
+  r = await api('GET', '/products/secret-tee', token);
+  ok(r.json?.product?.variants?.length === 2 && !/7391[34]/.test(r.text) && !/7391[34]/.test((await api('GET', '/products', token)).text), 'what a product or a variant costs the shop is not in the API', r.text.slice(0, 300));
   r = await api('PATCH', `/products/${WHITE}`, token, { price_cents: price + 100 });
   ok(r.status === 200 && r.json.product.price_cents === price + 100, 'a price change through the API', r.text);
   r = await visitor.get(`/shop/${WHITE}`);

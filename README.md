@@ -112,6 +112,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 |---|---|
 | **Catalog** | Up to 3 options per product, up to 500 variants, each with its own price, stock, SKU and photo. Digital downloads and licence keys. Collections by hand or by rule. [Add-ons](docs/selling.md#add-ons) such as engraving text, a gift box or another paid extra. [Custom fields](docs/selling.md#custom-fields). CSV import and export, and an [importer](docs/importing.md) for products, images, customers and redirects from another shop. [Schedule a product](docs/selling.md#scheduled-products) to go on sale by itself. |
 | **Stock** | Held while an invoice is open and never below zero. [Bundles](docs/selling.md#bundles) share their items' stock. [Backorders](docs/selling.md#backorders) with a ship date. Pre-orders, paid at once or with a [deposit](docs/selling.md#pre-order-deposits) first and the rest when they are ready. [Several locations](docs/selling.md#stock-in-several-locations), each with its own count and the countries it ships to. |
+| **Buying** | [Purchase orders](docs/purchasing.md) to your suppliers: print or email them, see what is on its way, receive it in parts. What each item costs you is averaged, with its share of freight and customs, and each new sale keeps the cost of its day. |
 | **Prices** | BTC first with your currency underneath, or fixed BTC prices. Pay what you want, compare-at price, cost per item. [Price breaks and wholesale](docs/selling.md#price-rules) for everyone or a customer segment. [Minimums and case sizes](docs/selling.md#quantity-rules) per product. |
 | **Discounts and balances** | Codes and automatic discounts: amount off, buy X get Y, free shipping, and [combinations you allow](docs/selling.md#combining-discounts). [Store credit and gift cards](docs/selling.md#store-credit-and-gift-cards). Subscribe and save, one Bitcoin invoice per renewal. |
 
@@ -507,7 +508,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0090_market_domains)
+migrations/          D1 schema (0001_shop … 0092_purchase_orders)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules

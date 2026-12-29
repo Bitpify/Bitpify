@@ -59,7 +59,7 @@ type D1PreparedStatement = import('@cloudflare/workers-types').D1PreparedStateme
 export const CSV_COLUMNS = [
   'handle', 'title', 'status', 'description', 'type', 'tags', 'specs', 'price', 'sku', 'quantity', 'weight_g', 'edition_size', 'position', 'images',
   'option1_name', 'option1_value', 'option2_name', 'option2_value', 'option3_name', 'option3_value',
-  'backorder_date', 'seo_title', 'seo_description', 'preorder_note', 'vendor', 'compare_at_price', 'cost_per_item', 'barcode', 'kind', 'publish_at', 'deposit_percent', 'min_quantity', 'case_size', 'max_quantity', 'company_only',
+  'backorder_date', 'seo_title', 'seo_description', 'preorder_note', 'vendor', 'compare_at_price', 'cost_per_item', 'barcode', 'kind', 'publish_at', 'deposit_percent', 'min_quantity', 'case_size', 'max_quantity', 'company_only', 'variant_cost',
 ] as const;
 export const MAX_CSV_BYTES = 1_000_000;
 export const MAX_CSV_ROWS = 2000;
@@ -137,14 +137,14 @@ export function exportCsv(products: readonly Product[], stock: Record<string, nu
     p.variants.forEach((v, i) => {
       const opt: Record<string, string> = {};
       p.options.forEach((o, k) => { opt[`option${k + 1}_name`] = o.name; opt[`option${k + 1}_value`] = v.options[k] ?? ''; });
-      lines.push(csvLine(head({ ...(i === 0 ? product : {}), price: money(v.priceCents), compare_at_price: v.compareAtCents == null ? '' : money(v.compareAtCents), barcode: v.barcode, sku: v.sku, quantity: stock[v.key] ?? 0, backorder_date: opts.backorder?.[v.key] ?? '', ...opt })));
+      lines.push(csvLine(head({ ...(i === 0 ? product : {}), price: money(v.priceCents), compare_at_price: v.compareAtCents == null ? '' : money(v.compareAtCents), barcode: v.barcode, sku: v.sku, variant_cost: !withCost || v.costCents == null ? '' : money(v.costCents), quantity: stock[v.key] ?? 0, backorder_date: opts.backorder?.[v.key] ?? '', ...opt })));
     });
   }
   return lines.join('\r\n') + '\r\n';
 }
 
 // ── Plan ────────────────────────────────────────────────────────────────
-export interface PlannedVariant { id: string | null; options: string[]; priceCents: number; sku: string; qty: number | null; compareAtCents?: number | null; barcode?: string; backorder?: string | null }
+export interface PlannedVariant { id: string | null; options: string[]; priceCents: number; sku: string; qty: number | null; compareAtCents?: number | null; barcode?: string; backorder?: string | null; /** Its own cost; null for the product's. Undefined = as it is. */ costCents?: number | null }
 export interface PlannedProduct {
   slug: string;
   isNew: boolean;
@@ -381,6 +381,12 @@ export function planImport(text: string, existing: ReadonlyMap<string, Product>,
       return s;
     };
     const barcodeOf = (r: { cells: string[] }): string | undefined => (has('barcode') ? cleanBarcode(cellOf(r, 'barcode') ?? '') : undefined);
+    const costOf = (r: { cells: string[]; line: number }): number | null | undefined => {
+      if (!has('variant_cost')) return undefined;
+      const s = cellOf(r, 'variant_cost') ?? '', c = s === '' ? null : parsePrice(s);
+      if (s !== '' && c === null) err(r.line, `“${s.slice(0, 20)}” is not a cost like 12.50.`);
+      return c;
+    };
     const lineHasError = (line: number) => plan.errors.some((e) => e.line === line);
     const qtyOf = (r: { cells: string[]; line: number }): number | null => {
       const s = cellOf(r, 'quantity') ?? '';
@@ -407,7 +413,7 @@ export function planImport(text: string, existing: ReadonlyMap<string, Product>,
         seen.add(k);
         const price = priceOf(r, base);
         values.forEach((v, i) => { if (!optionValues[i].includes(v)) optionValues[i].push(v); });
-        variants.push({ id: null, options: values, priceCents: price ?? 0, sku: (cellOf(r, 'sku') ?? '').slice(0, 60), qty: qtyOf(r), compareAtCents: compareOf(r, price), barcode: barcodeOf(r), backorder: backorderOf(r) });
+        variants.push({ id: null, options: values, priceCents: price ?? 0, sku: (cellOf(r, 'sku') ?? '').slice(0, 60), qty: qtyOf(r), compareAtCents: compareOf(r, price), barcode: barcodeOf(r), backorder: backorderOf(r), costCents: costOf(r) });
       }
       if (variants.length > MAX_VARIANTS) err(first.line, `At most ${MAX_VARIANTS} variants per product (this has ${variants.length}).`);
       if (names.length > MAX_OPTIONS) err(first.line, `At most ${MAX_OPTIONS} options.`);
@@ -538,14 +544,14 @@ export async function applyPlan(db: D1Database, plan: Plan, existing: ReadonlyMa
       p.variants.forEach((v, position) => {
         if (v.id && old?.variants.some((x) => x.id === v.id)) {
           keep.add(v.id);
-          stmts.push(db.prepare('UPDATE product_variants SET position = ?1, price_cents = ?2, sku = ?3, compare_at_cents = CASE WHEN ?6 THEN ?7 ELSE compare_at_cents END, barcode = CASE WHEN ?8 THEN ?9 ELSE barcode END WHERE product_slug = ?4 AND id = ?5')
-            .bind(position, v.priceCents, v.sku, p.slug, v.id, v.compareAtCents !== undefined ? 1 : 0, v.compareAtCents ?? null, v.barcode !== undefined ? 1 : 0, v.barcode ?? ''));
+          stmts.push(db.prepare('UPDATE product_variants SET position = ?1, price_cents = ?2, sku = ?3, compare_at_cents = CASE WHEN ?6 THEN ?7 ELSE compare_at_cents END, barcode = CASE WHEN ?8 THEN ?9 ELSE barcode END, cost_cents = CASE WHEN ?10 THEN ?11 ELSE cost_cents END WHERE product_slug = ?4 AND id = ?5')
+            .bind(position, v.priceCents, v.sku, p.slug, v.id, v.compareAtCents !== undefined ? 1 : 0, v.compareAtCents ?? null, v.barcode !== undefined ? 1 : 0, v.barcode ?? '', v.costCents !== undefined ? 1 : 0, v.costCents ?? null));
           setStock(`${p.slug}:${v.id}`, v.qty, true);
           setBackorder(`${p.slug}:${v.id}`, v.backorder);
         } else {
           const id = newVariantId();
-          stmts.push(db.prepare('INSERT INTO product_variants (product_slug, id, position, option1, option2, option3, price_cents, sku, compare_at_cents, barcode) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)')
-            .bind(p.slug, id, position, v.options[0], v.options[1] ?? null, v.options[2] ?? null, v.priceCents, v.sku, v.compareAtCents ?? null, v.barcode ?? ''));
+          stmts.push(db.prepare('INSERT INTO product_variants (product_slug, id, position, option1, option2, option3, price_cents, sku, compare_at_cents, barcode, cost_cents) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)')
+            .bind(p.slug, id, position, v.options[0], v.options[1] ?? null, v.options[2] ?? null, v.priceCents, v.sku, v.compareAtCents ?? null, v.barcode ?? '', v.costCents ?? null));
           setStock(`${p.slug}:${id}`, v.qty, false);
           setBackorder(`${p.slug}:${id}`, v.backorder);
         }

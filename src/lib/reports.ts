@@ -149,12 +149,19 @@ async function timeReport(db: D1Database, p: Period, off: number, by: By): Promi
 /** Order lines of the period's paid orders, gift card sales left out. */
 const LINES = `FROM (SELECT o.id, o.vat_relief_cents AS relief ${PAID}) s JOIN order_lines l ON l.order_id = s.id`;
 
+/** What one unit cost when it was sold (migrations/0091), or costs today for a sale without that. */
+const LINE_COST = 'COALESCE(l.cost_cents, cv.cost_cents, cp.cost_cents)';
+
 async function lineReport(db: D1Database, p: Period, off: number, variants: boolean, cost: boolean): Promise<Table> {
   const group = variants ? 'l.slug' : keySlugSql('l.slug');
-  const sql = `SELECT g.key, g.units, g.orders, g.sales, g.title, p.slug AS slug, COALESCE(p.name, ${keySlugSql('g.key')}) AS name, COALESCE(v.sku, '') AS sku, p.cost_cents AS cost
+  const sql = `SELECT g.key, g.units, g.orders, g.sales, g.title, p.slug AS slug, COALESCE(p.name, ${keySlugSql('g.key')}) AS name, COALESCE(v.sku, '') AS sku, g.cost
     FROM (SELECT ${group} AS key, SUM(l.quantity) AS units, COUNT(DISTINCT l.order_id) AS orders,
-        SUM(l.line_cents + l.addon_cents - CASE WHEN s.relief > 0 THEN COALESCE(l.vat_cents, 0) ELSE 0 END) AS sales, MAX(l.variant_title) AS title
-      ${LINES} WHERE l.gift_card = 0 GROUP BY 1) g
+        SUM(l.line_cents + l.addon_cents - CASE WHEN s.relief > 0 THEN COALESCE(l.vat_cents, 0) ELSE 0 END) AS sales, MAX(l.variant_title) AS title,
+        CASE WHEN COUNT(*) = COUNT(${LINE_COST}) THEN SUM(l.quantity * ${LINE_COST}) END AS cost
+      ${LINES}
+        LEFT JOIN products cp ON cp.slug = ${keySlugSql('l.slug')}
+        LEFT JOIN product_variants cv ON cv.product_slug = cp.slug AND cv.id = substr(l.slug, instr(l.slug || ':', ':') + 1)
+      WHERE l.gift_card = 0 GROUP BY 1) g
     LEFT JOIN products p ON p.slug = ${keySlugSql('g.key')}
     LEFT JOIN product_variants v ON instr(g.key, ':') > 0 AND v.product_slug = p.slug AND v.id = substr(g.key, instr(g.key, ':') + 1)`;
   type R = { key: string; units: number; orders: number; sales: number; title: string | null; name: string; sku: string; cost: number | null };
@@ -162,7 +169,7 @@ async function lineReport(db: D1Database, p: Period, off: number, variants: bool
   const prev = new Map(before.map((r) => [r.key, r.sales]));
   const profit = (r: R) => {
     if (r.cost === null) return { cost: null, profit: null, margin: null };
-    const c = r.cost * r.units;
+    const c = r.cost;
     return { cost: c, profit: r.sales - c, margin: r.sales ? Math.round(((r.sales - c) / r.sales) * 1000) / 10 : null };
   };
   return {
@@ -243,7 +250,7 @@ async function stockReport(db: D1Database, p: Period, off: number, cost: boolean
          SELECT p.slug AS key, p.name, '' AS variant, '' AS sku, p.price_cents AS price, p.price_unit AS unit, p.cost_cents AS cost
            FROM products p WHERE p.options = '[]' AND p.status <> 'archived' AND p.gift_card = 0 AND p.slug NOT IN (SELECT bundle_slug FROM bundle_items)
          UNION ALL
-         SELECT p.slug || ':' || v.id, p.name, v.option1 || COALESCE(' / ' || v.option2, '') || COALESCE(' / ' || v.option3, ''), v.sku, v.price_cents, p.price_unit, p.cost_cents
+         SELECT p.slug || ':' || v.id, p.name, v.option1 || COALESCE(' / ' || v.option2, '') || COALESCE(' / ' || v.option3, ''), v.sku, v.price_cents, p.price_unit, COALESCE(v.cost_cents, p.cost_cents)
            FROM products p JOIN product_variants v ON v.product_slug = p.slug WHERE p.options <> '[]' AND p.status <> 'archived' AND p.gift_card = 0
        ) i LEFT JOIN stock s ON s.slug = i.key`),
     // Units that left stock, bundle contents included (the order_line_stock view, written out so the period is read first).

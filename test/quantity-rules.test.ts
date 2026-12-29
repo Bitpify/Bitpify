@@ -174,7 +174,7 @@ test("the product CSV imports, exports, checks and leaves alone", async () => {
   const rule = async (slug: string) => { const p = (await getProduct(db as never, slug))!; return [p.minQty, p.qtyStep, p.maxQty]; };
   await run("handle,title,price,min_quantity,case_size,max_quantity\r\ncase-bar,Case bar,5.00,24,12,240\r\nany-bar,Any bar,5.00,,,\r\n");
   assert.deepEqual([await rule("case-bar"), await rule("any-bar")], [[24, 12, 240], [1, 1, null]]);
-  assert.ok(exportCsv(await loadProducts(db as never), await readAllStock(db as never)).split("\r\n").some((l) => l.startsWith("case-bar,") && l.endsWith(",24,12,240,")));
+  assert.ok(exportCsv(await loadProducts(db as never), await readAllStock(db as never)).split("\r\n").some((l) => l.startsWith("case-bar,") && l.endsWith(",24,12,240,,")));
   await run("handle,title\r\ncase-bar,Renamed\r\n");
   assert.deepEqual(await rule("case-bar"), [24, 12, 240], "absent columns change nothing");
   await run("handle,max_quantity\r\ncase-bar,\r\n");

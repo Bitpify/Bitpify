@@ -56,6 +56,10 @@ Buyers see the ship date before they order. New stock goes first to waiting back
 
 Your shop keeps one count per item until you add a location. If you store items in more than one place, see [Stock in several locations](/sell/locations/).
 
+## Stock from suppliers
+
+Write down what you order from a supplier, see what is on its way and receive it with one form. See [Buy stock from suppliers](/sell/purchasing/).
+
 ## Unpaid order requests
 
 Stock held by an order request that never gets an invoice is released after a set number of hours. The default is 48 hours. You set it under Settings, in **Unpaid order requests**, as **Expire order requests not invoiced within (hours)**. Setting it to 0 turns the expiry off. Then unpaid requests keep their stock until you cancel them. Expired requests also erase the personal data they hold.

@@ -47,7 +47,7 @@ test("drafts, archived, pictureless, unpriced, pay-what-you-want and gift card p
 });
 
 test("each variant is its own item, grouped, linking to itself", () => {
-  const v = (id: string, options: string[], priceCents: number, barcode = "") => ({ id, key: `shirt:${id}`, options, title: options.join(" / "), priceCents, compareAtCents: null, priceSats: null, compareAtSats: null, sku: "INTERNAL-1", barcode, image: null });
+  const v = (id: string, options: string[], priceCents: number, barcode = "") => ({ id, key: `shirt:${id}`, options, title: options.join(" / "), priceCents, compareAtCents: null, priceSats: null, compareAtSats: null, costCents: null, sku: "INTERNAL-1", barcode, image: null });
   const xml = feed([product("shirt", { options: [{ name: "Colour", values: ["Blue"] }, { name: "Size", values: ["S", "M"] }], variants: [v("aaaaaaa1", ["Blue", "S"], 2000, "4006381333931"), v("aaaaaaa2", ["Blue", "M"], 2200, "12345")] })], { "shirt:aaaaaaa1": 1 });
   assert.deepEqual(ids(xml), ["shirt:aaaaaaa1", "shirt:aaaaaaa2"]);
   assert.ok(xml.includes(`<link>${SHOP}/shop/shirt?variant=aaaaaaa2</link>`) && xml.includes("<title>shirt - Blue / M</title>"));
