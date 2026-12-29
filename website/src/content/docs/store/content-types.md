@@ -9,6 +9,14 @@ You need the **Content** permission. The store owner connects it to products.
 
 ## Make a content type
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/content-type-still.webp" />
+<img src="/media/content-type.webp" alt="The Makers example is picked and saved, an entry is filled in, and its page opens in the shop." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>A type for makers, and its first entry. The pictures use example data.</figcaption>
+</figure>
+
 1. Open **Content**, then **Content types**.
 2. Pick an example, such as **Size guides** or **Makers**, or choose **Add content type**.
 3. Check the **Fields**: what every entry should say. A **Table** is good for sizes, **Formatted text** for a story.
@@ -24,6 +32,14 @@ You need the **Content** permission. The store owner connects it to products.
 **Hidden** keeps an entry off the shop until it is ready.
 
 ## Show an entry on products
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/content-type-product-still.webp" />
+<img src="/media/content-type-product.webp" alt="A custom field for makers is added, an entry is picked on a product, and the product page links to it." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Who made the product, linked from its page. The pictures use example data.</figcaption>
+</figure>
 
 As the owner:
 

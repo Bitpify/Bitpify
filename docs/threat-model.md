@@ -263,7 +263,7 @@ Checked and found sound: Access JWT verification; session and cookie handling; s
 ## Accepted risks
 
 - **Guest order links don't expire.** They are in the buyer's own emails; the page masks the address and email. Rotating `ORDER_LINK_SECRET` invalidates all of them.
-- **Admin sessions last 12 hours with no idle timeout.** Access sessions sit in front and have their own lifetime.
+- **Admin sessions last up to 12 hours,** and end after 2 hours without use. Access sessions sit in front and have their own lifetime.
 - **Newsletter unsubscribe tokens are stored in the clear.** A database copy lets someone unsubscribe people, nothing else.
 - **PBKDF2 at 100k iterations** (the Workers cap) is below OWASP's 600k; the pepper means a database copy alone can't be brute-forced.
 - **D1 Time Travel** keeps prior states for up to 30 days, so erased data stays recoverable there until the window passes.

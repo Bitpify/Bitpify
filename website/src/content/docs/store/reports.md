@@ -39,6 +39,14 @@ Only staff with **Cost per item** see the profit.
 
 ## Build your own report
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/report-build-still.webp" />
+<img src="/media/report-build.webp" alt="A report is named, grouped by country, two more figures are ticked, and it is previewed and saved." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Sales by country, with shipping and the average order. The pictures use example data.</figcaption>
+</figure>
+
 When the tabs don't answer your question, put a report together yourself.
 
 1. In **Reports**, open the **Your reports** tab.
