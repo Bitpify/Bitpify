@@ -254,6 +254,8 @@ function safeUrl(u) {
   }
   function writeLines(lines) {
     try { localStorage.setItem(CART_KEY, JSON.stringify({ lines: lines })); } catch (e) { /* private mode */ }
+    // An empty cart is a new start: the next one is not from a shop front of the owner's own (see below).
+    if (!lines.length) { try { sessionStorage.removeItem('bitpifyVia'); } catch (e) { /* private mode */ } }
     updateBadge();
     window.dispatchEvent(new CustomEvent('bitpify:cart'));
   }
@@ -1718,7 +1720,6 @@ function safeUrl(u) {
       }).then(function (r) {
         if (r.status === 201 && r.body.orderId && r.body.receiptToken) {
           writeLines([]);
-          try { sessionStorage.removeItem(VIA_KEY); } catch (e) { /* storage off */ }
           forgetCheckoutToken();
           storeCodes([]);
           // The server only returns a checkout URL on the BTCPay origin. Anything else

@@ -5624,7 +5624,7 @@ console.log('Storefront API (routes/storefrontApi.ts)');
   let x = await admin.get(P);
   ok(x.text.includes('id="storefront-api"') && x.text.includes('/api/storefront/v1'), 'storefront API: in Preferences, with its address');
   x = await admin.follow(await admin.post(`${P}/storefront-api`, { storefront_api: '1', storefront_origins: 'front.example.com' }));
-  ok(x.text.includes('Nothing was saved') && x.text.includes('front.example.com') && (await call('/products')).status === 404, 'storefront API: an address that is none is named, and nothing is saved');
+  ok(x.text.includes('Nothing was saved. This is not the address of a website: front') && (await call('/products')).status === 404, 'storefront API: an address that is none is named, and nothing is saved');
   x = await admin.follow(await admin.post(`${P}/storefront-api`, { storefront_api: '1', storefront_origins: `${FRONT}/\nhttp://localhost:3000` }));
   ok(x.text.includes('Your shop answers other shop fronts') && !!one("SELECT 1 x FROM cms_activity WHERE what = 'Online store: Storefront API turned on'") && !!one(`SELECT 1 x FROM cms_activity WHERE what LIKE 'Online store: Storefront API websites: ${FRONT},%'`), 'storefront API: turned on with two websites, and logged');
   ok(!(await axeScan(admin, P)), 'axe: Preferences with the Storefront API');

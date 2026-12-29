@@ -317,7 +317,9 @@ async function priced(c: Ctx, b: any, lines: Line[], returnUrl: string | null, m
   // Sums read as the shop shows them: each the sum of what stands above it, also in the currency of a market.
   const view: MoneyView | null = market && { currency: market.currency, rate: market.rate, shown: new Map(q.shown ?? []) }, sum = (cents: number) => out.money(cents, view);
   const link = (to: 'cart' | 'checkout') => out.cartLink(site.base + site.prefix, { to, lines, ...(b.codes.length ? { codes: b.codes } : {}), ...(country ? { country } : {}), ...(returnUrl ? { returnUrl } : {}) });
-  const ready = rows.length > 0 && rows.every((x) => !x.problem) && !q.minOrderCents;
+  const ready = rows.length > 0 && rows.every((x) => !x.problem) && !q.minOrderCents && !q.tipError
+    // No delivery to this country. A postal code still missing is asked for at checkout.
+    && !(q.shipping?.error && !q.shipping.asksPostal);
   return c.json({
     ready, lines: rows, subtotal: sum(q.subtotalCents), discount: sum(q.discountCents), discounts: q.discounts.map((d: any) => ({ title: d.title, subscription: d.subscription, amount: sum(d.amountCents) })),
     codes: { applied: q.codes, errors: q.codeErrors }, freeShipping: q.freeShipping, tip: sum(q.tipCents), tipError: q.tipError, minimumOrder: q.minOrderCents ? sum(q.minOrderCents) : null,

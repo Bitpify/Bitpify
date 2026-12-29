@@ -49,7 +49,7 @@ All of these are `GET`. Every one takes `?lang=fr` (a language that is on in you
 
 - **Money** is `{ amount, currency }` in hundredths of the store currency. In a market with another currency, `local` is what to show the buyer. A product priced in BTC also has `sats`. `price` is `null` while such a product has no usable rate.
 - **`needsChoice`**: false means the `handle` can go straight in the cart. True means there is a variant to pick, a required add-on or a price to name. Ask for the product in full and use the `item` of a variant.
-- **Text** that can be formatted comes as `markdown` and as `html`. The HTML is made by Bitpify from the text (no HTML from the text itself gets through). Pictures in it have full addresses; links to pages of the shop stay paths such as `/pages/care`, so your front end can answer them.
+- **Text** that can be formatted (products, pages, articles, policies, content entries) comes as `markdown` and as `html`. The description of a collection is plain text. The HTML is made by Bitpify from the text (no HTML from the text itself gets through). Pictures in it have full addresses; links to pages of the shop stay paths such as `/pages/care`, so your front end can answer them.
 - Answers may be reused for 30 seconds (`cache-control`). A change in the admin shows after that.
 
 ## The cart
@@ -80,7 +80,7 @@ location.href = cart.links.checkout;
 
 | You get | |
 |---|---|
-| `ready` | True when all of it can be ordered |
+| `ready` | True when all of it can be ordered: no `problem`, no smallest order missed, and a delivery to `country` where one is given |
 | `lines` | Each with name, picture, `price`, `total`, and `problem` when it can't be bought: `not_found`, `out_of_stock`, `quantity`, `addons`, `amount`, `no_price` or `unavailable`, with a sentence |
 | `subtotal`, `discounts`, `shipping`, `tax`, `duty`, `deposit`, `total` | The figures of the shop's own cart. Without a country, `total` has no shipping in it |
 | `codes` | `applied`, and `errors` with a reason each |

@@ -135,6 +135,8 @@ test("lists: pages, filters, order, search and named products", async () => {
   assert.deepEqual([one.products.length, one.page, one.pages === one.total], [1, 2, true]);
   assert.equal((await call("/products?sort=constructor")).status, 400);
   assert.equal((await call("/products?collection=nothing")).status, 404);
+  await run("INSERT INTO collections (handle, title, status, created_at, updated_at) VALUES ('quiet', 'Quiet', 'draft', 0, 0)");
+  assert.deepEqual([(await call("/products?collection=quiet")).status, (await call("/collections/quiet")).status], [404, 404], "a collection that is not published");
   await run("UPDATE stock SET qty = 0 WHERE slug LIKE 'tee%'");
   await saveSettings(db, { html_cache_version: "sold" } as never);
   assert.ok(!(await names("available=1")).includes("tee"));
@@ -166,6 +168,9 @@ test("the cart: the shop's prices and discounts, a reason for each line that can
   const bad = await priced({ lines: [{ item: "draft", quantity: 1 }, { item: "tee", quantity: 1 }, { item: "tee:aaaaaaa1", quantity: 6 }, { item: "cased", quantity: 4 }, { item: "ring", quantity: 1 }, { item: "own-price", quantity: 1 }] });
   assert.deepEqual([bad.ready, bad.lines.map((l: any) => l.problem.code)], [false, ["not_found", "not_found", "out_of_stock", "quantity", "addons", "amount"]]);
   assert.ok(!JSON.stringify(bad).includes("Hidden draft"), "the name of a draft stays inside");
+  const away = await priced({ lines: [{ item: "nothing-at-all", quantity: 1 }, { item: "company", quantity: 1 }, { item: BAR, quantity: 1 }] });
+  assert.deepEqual(away.lines.map((l: any) => [l.item, l.problem?.code ?? null, l.name === null, l.price === null]), [["nothing-at-all", "not_found", true, true], ["company", "not_found", true, true], [BAR, null, false, false]], "each answer stays with its own line");
+  assert.ok(!JSON.stringify(away).includes("For companies"), "nor is a product for companies named");
   assert.equal(bad.lines[2].problem.stock, 5);
   const two = await priced({ lines: [{ item: "ring", quantity: 3, addons: { a1b2c3d4: "A" } }, { item: "ring", quantity: 3, addons: { a1b2c3d4: "B" } }] });
   assert.equal(two.lines[0].problem?.code, "out_of_stock", "lines of one item share its stock");
