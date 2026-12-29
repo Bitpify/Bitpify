@@ -1,6 +1,6 @@
 ---
 title: Themes
-description: How to change how your storefront looks, preview a draft, publish it, load a theme from the library and go back to an earlier version.
+description: How to change how your storefront looks, preview a draft, publish it, load a theme from the library, share one as a file and go back to an earlier version.
 ---
 
 Your storefront's look is set in **Online store**, under **Themes**. You edit a draft, check it, and publish it. Nothing changes on the live store until you publish, except pages you choose to load from the library.
@@ -47,6 +47,26 @@ Two checkboxes appear for themes that come with pages:
 
 Your other pages are not touched.
 
+## Keep, move or share your theme
+
+A theme file holds your whole theme: colors, sections, pictures, fonts and the pages you choose.
+
+To make one:
+
+1. Go to **Online store**, then **Themes**. Under **Your themes**, select **Save this theme**.
+2. Give it a name. Leave **Take out what belongs to your shop** ticked if you want to share it. Untick it for your own copy.
+3. Tick the pages that should come with it, then select **Save theme**.
+4. Look it over, then select **Download file**.
+
+To use a file you have:
+
+1. Under **Your themes**, select **Add from a file** and choose the file.
+2. Read **What is inside**: the pages it brings, the other sites it links to, and any custom code.
+3. Select **Preview** to see it with your products.
+4. Select **Load into draft**, then publish when you are happy.
+
+Your live store does not change until you publish. The one exception is **Replace the text of those pages**, which changes your pages at once.
+
 ## Go back to an earlier version
 
 <figure class="walkthrough">
@@ -77,6 +97,8 @@ Under **Online store**, **Preferences** holds settings for the whole store:
 
 ## Watch out for
 
+- Add theme files only from people you trust. Custom code in a file stays out unless the owner ticks **Take its custom code along**.
+- Before you share a theme, read its texts. Bitpify points out email addresses and your shop's name, not other private details.
 - Only the owner can change custom CSS. Other staff saves keep the stored CSS as it was.
 - Publishing changes the live store at once. Check the preview first.
 - Restoring a version only changes the draft. Publish it to go live.

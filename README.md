@@ -133,7 +133,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 |---|---|
 | **Storefront** | Home, collections, product pages, blog and pages. Search, and filters by price, options and stock that work without JavaScript. A contact form that stores nothing. |
 | **Content** | Pages, blogs and policies. [Content types](docs/content-types.md): write a size guide, a maker or a material once and show it on every product it belongs to, on a page of its own, or in a theme section. |
-| **Theme editor** | Live preview, private drafts, version history, 26 self-hosted fonts and ready-made sections. Two built-in themes: Shop and Launch. |
+| **Theme editor** | Live preview, private drafts, version history, [theme files](docs/theme-files.md) to move or share a theme, 26 self-hosted fonts and ready-made sections. Two built-in themes: Shop and Launch. |
 | **Languages** | English plus French, German, Spanish, Portuguese, Italian and Ukrainian (the six are beta), each at its own addresses. Your own content too: products with their options, variant names and add-ons, pages, policies, and the text of your theme and menus. Optional machine-translated drafts. [Details](docs/i18n.md). |
 | **Discovery** | Canonical links, structured data, sitemap, redirects and optional [page caching](docs/html-caching.md). Optional [product feed](docs/product-feed.md) and read-only [catalog for AI shopping agents](docs/ucp.md). |
 | **Marketing** | Block-built email campaigns and automations with no open pixel, abandoned-checkout recovery, product reviews. |
@@ -409,6 +409,7 @@ export default defineConfig({
 | **Template (product page)** | The product itself, plus a **Product recommendations** section (heading, up to 10 related products, columns, colour scheme; one per template), and any other section you add |
 | **Template (home page)** | Image banner, rich text, featured products (all, a collection, or picked), collection list, image with text, multicolumn, collapsible content (FAQ), email signup (with an optional tag, e.g. a waitlist), contact form (also on page templates; messages are emailed to you, not stored), and for sites that explain rather than sell: hero (with a rotating last line, a command with a Copy button, or a full-screen video), image strip, expanding panels, slogan tabs, world network, layered showcase (pictures and status chips at different depths on scroll), feature grid, timeline (steps with commands along a line that fills on scroll), logo list (optionally scrolling), stats (optionally counting up), pricing, comparison table and code block (optionally with tabs) |
 | **Theme library** | **Online store → Themes** loads a complete theme into the draft: *Shop* (the default storefront) or *Launch* (a site with a waitlist for a brand that isn't selling yet), optionally with the pages it links to. Those pages are created when missing, or their text replaced when you tick that option. A deployment can add its own themes with a module alias, without changing Bitpify (`src/theme/extraThemes.ts`) |
+| **Theme files** | **Online store → Themes → Your themes** keeps your theme, downloads it as one file with its pictures, fonts and pages, and adds one from a file. A file is checked, shows what is inside, and never changes the live store by itself. See [docs/theme-files.md](docs/theme-files.md) |
 | **Footer group** | Email signup, menus, text, social icons, copyright |
 | **Password protection** | **Online store → Preferences** hides the store while you build it: visitors see a password page with your message and an email sign-up (tagged `password-page`), and only people with the password get in. Its layout is the *Password page* template in the theme editor. Staff use *View store* in the admin. Webhooks, email links, product images and the admin keep working, and `robots.txt` asks crawlers to stay out |
 | **Editing** | Drag to reorder, hide, duplicate and remove sections and blocks. Click anything in the preview to select it. Desktop, mobile and full-screen preview, with a picker for which product, collection or page to preview. Undo and redo (Ctrl+Z / Ctrl+Shift+Z), Ctrl+S to save |
@@ -511,7 +512,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0099_content_types)
+migrations/          D1 schema (0001_shop … 0100_theme_library)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules

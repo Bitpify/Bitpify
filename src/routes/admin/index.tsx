@@ -52,6 +52,7 @@ import transfers from './transfers';
 import products from './products';
 import productAddons from './productAddons';
 import theme from './theme';
+import themeLibrary from './themeLibrary';
 import collections from './collections';
 import discounts from './discounts';
 import catalogs from './catalogs';
@@ -795,6 +796,7 @@ admin.route('/products', products);
 admin.route('/theme/translate', bulkTranslateRoutes());
 // /admin/theme/text/translate: the text of the theme and its menus.
 admin.route('/theme', translateRoutes('theme'));
+admin.route('/theme/library', themeLibrary);
 admin.route('/theme', theme);
 admin.route('/collections', collections);
 // Before the discounts, so /discounts/price-rules is not read as a discount id.

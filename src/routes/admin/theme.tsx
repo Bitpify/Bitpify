@@ -26,6 +26,9 @@ import { loadFieldDefs } from '../../core/customFields';
 import { baseTheme, discardDraft, listHistory, loadDraft, loadLiveTheme, publishDraft, restoreToDraft, saveDraft } from '../../theme/store';
 import { PREVIEW_PAGES, renderPreview } from '../../theme/preview';
 import { themeLibrary } from '../../theme/library';
+import { addPages, getKept, listKept } from '../../lib/themeLibrary';
+import { withoutCode } from '../../theme/files';
+import { KeptThemes, pagesNote } from './themeLibrary';
 import { EDITOR_CSS } from '../../theme/editorCss';
 import { render, who, logActivity } from './common';
 import { Annotated, Banner } from '../../views/ui';
@@ -83,7 +86,7 @@ async function readJson(c: Context<AppEnv>): Promise<unknown | null> {
 
 // ── Themes page ─────────────────────────────────────────────────────────
 r.get('/', async (c) => {
-  const [draft, history] = await Promise.all([loadDraft(c.env.DB, c.var.settings), listHistory(c.env.DB)]);
+  const [draft, history, kept] = await Promise.all([loadDraft(c.env.DB, c.var.settings), listHistory(c.env.DB), listKept(c.env.DB, c.var.settings)]);
   return render(c, 'Themes', 'theme', (
     <div class="page">
       <PageHeader title="Themes" sub="How your storefront looks: logo, colors, fonts, header, footer and home page.">
@@ -131,6 +134,7 @@ r.get('/', async (c) => {
           ))}
         </div>
       </section>
+      <KeptThemes kept={kept} />
       <div class="card card-flush mt-16">
         <div class="card-h" style="padding:16px 16px 12px"><h2>Version history</h2><span class="muted">Each publish is kept; restore one into the draft, then publish it.</span></div>
         {history.length ? (
@@ -175,18 +179,9 @@ r.post('/presets/:id', async (c) => {
   await saveDraft(c.env.DB, c.var.settings, built, who(c));
   let made = 0, replaced = 0;
   if (f.pages && preset.pages.length) {
-    const t = Date.now();
-    const handles = preset.pages.map((pg) => pg.handle);
-    const had = new Set((await c.env.DB.prepare(`SELECT handle FROM pages WHERE handle IN (${handles.map(() => '?').join(',')})`).bind(...handles).all<{ handle: string }>()).results.map((x) => x.handle));
-    const replace = !!f.replace_pages;
-    await c.env.DB.batch(preset.pages.map((pg) => c.env.DB.prepare(
-      "INSERT INTO pages (handle, title, body, status, seo_title, seo_description, template, created_at, updated_at) VALUES (?, ?, ?, 'published', '', ?, ?, ?, ?)"
-      + (replace ? ' ON CONFLICT(handle) DO UPDATE SET title = excluded.title, body = excluded.body, seo_description = excluded.seo_description, template = excluded.template, updated_at = excluded.updated_at' : ' ON CONFLICT(handle) DO NOTHING'),
-    ).bind(pg.handle, pg.title, pg.body, pg.seoDescription, pg.template, t, t)));
-    made = handles.filter((h) => !had.has(h)).length;
-    replaced = replace ? had.size : 0;
+    ({ made, replaced } = await addPages(c.env.DB, preset.pages, !!f.replace_pages));
   }
-  const pageNote = [made ? `${made} page${made === 1 ? ' was' : 's were'} created` : '', replaced ? `${replaced} page${replaced === 1 ? ' was' : 's were'} replaced` : ''].filter(Boolean).join(' and ');
+  const pageNote = pagesNote(made, replaced);
   await logActivity(c, `theme preset loaded into the draft: ${preset.name}${pageNote ? ` (${pageNote})` : ''}`);
   flash(c, 'ok', `${preset.name} is in your draft${pageNote ? `, and ${pageNote}` : ''}. Customize it, then publish.`, { cta: { label: 'Customize', href: '/admin/theme/editor' } });
   return c.redirect('/admin/theme', 303);
@@ -393,6 +388,11 @@ r.get('/history', async (c) => c.json({ history: await listHistory(c.env.DB) }))
 // ── Preview ─────────────────────────────────────────────────────────────
 r.get('/frame', async (c) => {
   const page = c.req.query('page') ?? 'home';
+  // A theme of the library, before it is loaded. Its custom code stays out: the owner hasn't read it yet.
+  if (c.req.query('kept')) {
+    const kept = await getKept(c.env.DB, c.var.settings, Number(c.req.query('kept')) || 0);
+    return kept ? renderPreview(c.req.raw, await previewPath(c, page), withoutCode(kept.theme), c.env, c.executionCtx) : c.notFound();
+  }
   const theme = c.req.query('live') ? await loadLiveTheme(c.env.DB, c.var.settings) : (await loadDraft(c.env.DB, c.var.settings)).theme;
   return renderPreview(c.req.raw, await previewPath(c, page, c.req.query('item') ?? ''), theme, c.env, c.executionCtx);
 });
