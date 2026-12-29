@@ -33,6 +33,7 @@ import { choice, choose, EVERYWHERE, viewOf } from '../lib/markets';
 import { CURRENCY, productImageUrl } from '../core/catalog';
 import { previewCart } from '../lib/cartPreview';
 import { openSentCart } from '../lib/sentCart';
+import { markOrdered } from '../lib/agentCheckout';
 
 const api = new Hono<AppEnv>();
 
@@ -101,6 +102,12 @@ api.post('/orders', async (c) => {
   if (res.status === 201 && isCheckoutToken(token)) {
     const orderId = await res.clone().json().then((b: any) => (typeof b?.orderId === 'string' ? b.orderId : '')).catch(() => '');
     if (orderId) await completeCheckout(c.env.DB, token, orderId, now()).catch(() => console.warn('checkout completion failed'));
+  }
+  // Prepared by an AI assistant (lib/agentCheckout.ts): it may hear that the order was placed.
+  const prepared = c.req.header('x-bp-agent');
+  if (res.status === 201 && prepared) {
+    const orderId = await res.clone().json().then((b: any) => (typeof b?.orderId === 'string' ? b.orderId : '')).catch(() => '');
+    if (orderId) await markOrdered(c.env.DB, prepared, orderId).catch(() => console.warn('assistant checkout completion failed'));
   }
   return res;
 });

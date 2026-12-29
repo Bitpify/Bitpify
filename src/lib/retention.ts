@@ -7,6 +7,7 @@ import { mailConfigured } from './mail';
 import { closeOrder, erasePii, eraseShippingDetails, ERASED, ORDER_SELECT } from './orders';
 import { now } from './util';
 import { RETENTION_DEFAULTS, retentionPolicy } from '../core/retentionPolicy';
+import { pruneAgentCheckouts } from './agentCheckout';
 import { pruneCheckouts } from './checkouts';
 import { pruneInvites } from './companies';
 import { LOG_READ_DAYS } from './apiTokens';
@@ -122,6 +123,9 @@ export async function runRetention(env: Env, s: Settings, t = now()): Promise<Re
 
   // Abandoned checkouts: 30 days after their last change (lib/checkouts.ts).
   done.checkouts = await pruneCheckouts(db, t).catch(() => 0);
+
+  // Carts and checkouts AI assistants prepared: a day after their last change (lib/agentCheckout.ts).
+  await pruneAgentCheckouts(db, t).catch(() => {});
 
   // Invitations to a company nobody answered (lib/companies.ts).
   done.companyInvites = await pruneInvites(env, t).catch(() => 0);

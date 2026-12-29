@@ -185,7 +185,7 @@ export interface SiteOrder {
   local_delivery?: string | null;
   created_at: string;
   updated_at: string;
-  /** 'pos': sold at the counter (lib/pos.ts); 'storefront': sent here by a shop front of the owner's own (core/storefrontApi.ts). NULL: the online store or staff (source tells which). */
+  /** 'pos': sold at the counter (lib/pos.ts); 'storefront': sent here by a shop front of the owner's own (core/storefrontApi.ts); 'agent': prepared by an AI assistant (lib/agentCheckout.ts). NULL: the online store or staff (source tells which). */
   channel?: string | null;
 }
 
@@ -441,6 +441,8 @@ export interface Settings {
   html_cache_version: string;
   /** 1 = answer AI shopping agents' UCP catalog requests (routes/ucp.ts, docs/ucp.md). Off by default. */
   ucp_catalog: number;
+  /** 1: with the catalog on, AI assistants may prepare carts and checkouts (lib/agentCheckout.ts). */
+  ucp_checkout: number;
   /** 1 = publish the product feed for shopping services (routes/productFeed.ts, docs/product-feed.md). Off by default. */
   product_feed: number;
   /** 1: the Storefront API answers (routes/storefrontApi.ts). */

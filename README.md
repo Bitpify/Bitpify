@@ -136,6 +136,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 | **Theme editor** | Live preview, private drafts, version history, [theme files](docs/theme-files.md) to move or share a theme, 26 self-hosted fonts and ready-made sections. Two built-in themes: Shop and Launch. |
 | **Languages** | English plus French, German, Spanish, Portuguese, Italian and Ukrainian (the six are beta), each at its own addresses. Your own content too: products with their options, variant names and add-ons, pages, policies, and the text of your theme and menus. Optional machine-translated drafts. [Details](docs/i18n.md). |
 | **Discovery** | Canonical links, structured data, sitemap, redirects and optional [page caching](docs/html-caching.md). Optional [product feed](docs/product-feed.md) and read-only [catalog for AI shopping agents](docs/ucp.md). |
+| **Orders through AI assistants** | Optional, over the open [Universal Commerce Protocol](docs/ucp.md#preparing-an-order): an assistant fills the cart, the address and the delivery option, and gives the buyer a link. The buyer checks it on your own checkout, sends the order and pays there. An assistant can't order or pay. Try it with the [example](examples/assistant/assistant.mjs). |
 | **Marketing** | Block-built email campaigns and automations with no open pixel, abandoned-checkout recovery, product reviews. |
 
 ### Run it safely
@@ -269,6 +270,7 @@ Prices always come from the products table, never from the browser. The payment 
 | `/api/admin/v1/*` | Admin API for your own programs, when turned on: bearer token only ([docs/api.md](docs/api.md)) |
 | `/api/storefront/v1/*` | Storefront API for a shop front on another address, when turned on (Online store → Preferences → Storefront API): what visitors see, and a priced cart ([docs/storefront-api.md](docs/storefront-api.md)) |
 | `/.well-known/ucp`, `/ucp/catalog/*` | UCP profile and read-only catalog search for AI shopping agents, when turned on (Online store → Preferences → AI shopping agents) |
+| `/ucp/carts*`, `/ucp/checkout-sessions*` | Carts and checkouts an AI assistant prepares for a buyer, when that is turned on too ([docs/ucp.md](docs/ucp.md#preparing-an-order)) |
 | `/product-feed.xml` | Product feed for shopping comparison services, when turned on (Online store → Preferences → Product feed). Some services require a conventional payment method and may reject a Bitcoin-only shop, so acceptance is not guaranteed ([docs](docs/product-feed.md)) |
 
 </details>
@@ -517,7 +519,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0101_apps)
+migrations/          D1 schema (0001_shop … 0102_agent_checkouts)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules

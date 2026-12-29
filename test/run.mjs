@@ -5615,6 +5615,46 @@ console.log('UCP catalog for AI agents (routes/ucp.ts)');
   ok((await call('search', { query: 'silver' })).status === 404, 'turned off, it stops at once');
 }
 
+console.log('Orders AI assistants prepare (lib/agentCheckout.ts)');
+{
+  const { profile: mine, shopFor } = await import('../examples/assistant/assistant.mjs');
+  const BAR = 'silver-bar-1oz', PREF = '/admin/theme/preferences', AT = 'http://127.0.0.1:9917/';
+  const home = http.createServer((_, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(mine)); });
+  await new Promise((done) => home.listen(9917, '127.0.0.1', done));
+  const H = { 'ucp-agent': `profile="${AT}"`, 'request-id': 'e2e-2', 'content-type': 'application/json' };
+  const call = async (method, path, body, headers = {}) => { const r = await fetch(`${W}/ucp${path}`, { method, headers: { ...H, ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) }); return { status: r.status, headers: r.headers, json: await r.json().catch(() => null) }; };
+  await admin.post(`${PREF}/agents`, { ucp_catalog: '1' });
+  ok((await call('POST', '/checkout-sessions', { line_items: [] })).status === 404 && !JSON.stringify((await (await fetch(`${W}/.well-known/ucp`)).json())).includes('shopping.checkout'), 'assistants: preparing orders is off by default, also with the catalog on');
+  let x = await admin.follow(await admin.post(`${PREF}/agents`, { ucp_catalog: '1', ucp_checkout: '1' }));
+  ok(x.text.includes('read your catalog and prepare orders') && !!one("SELECT 1 x FROM cms_activity WHERE what = 'Online store: orders prepared by AI assistants turned on'"), 'assistants: the owner turns it on, and it is logged');
+  ok(!(await axeScan(admin, PREF)), 'axe: Preferences with prepared orders');
+  sql("DELETE FROM cms_login_attempts");
+  const buyer = { first_name: 'Ann', last_name: 'Example', email: 'ann.agent@example.com', phone_number: '+4930123456' }, address = { street_address: 'Example Street 1', address_locality: 'Berlin', postal_code: '10115', address_country: 'DE' };
+  const { checkout: c } = await shopFor(W, 'silver bar 1 oz', buyer, address, AT);
+  ok(c.status === 'requires_escalation' && c.line_items[0].item.id === BAR && c.line_items[0].item.price === one(`SELECT price_cents n FROM products WHERE slug = '${BAR}'`).n && c.totals.some((t) => t.type === 'fulfillment'), 'assistants: the example finds a product and prepares a checkout at the shop’s price', JSON.stringify(c).slice(0, 500));
+  const row = one('SELECT * FROM agent_checkouts ORDER BY created_at DESC LIMIT 1'), kept = JSON.stringify(row);
+  ok(!!row.pii && !['Ann', 'ann.agent', 'Example Street', '10115', c.id].some((s) => kept.includes(s)), 'assistants: the buyer is sealed and the id only a hash');
+  ok(one('SELECT COUNT(*) n FROM orders WHERE channel = \'agent\'').n === 0 && (await call('POST', `/checkout-sessions/${c.id}/complete`, { payment: { instruments: [] } })).json.status === 'requires_escalation', 'assistants: they cannot place the order');
+  const [page, key] = c.continue_url.split('#a.'), v = new Browser();
+  x = await v.get(new URL(page).pathname);
+  ok(x.status === 200 && x.text.includes('data-open-cart') && !x.text.includes('Ann'), 'assistants: the link opens a page that says nothing about the buyer by itself');
+  x = await v.req('POST', '/api/cms/cart/open', { json: { agent: key }, origin: W });
+  const o = JSON.parse(x.text);
+  ok(x.status === 200 && o.to === 'checkout' && o.fields.address === 'Example Street 1' && o.fields.email === buyer.email && o.country === 'Germany' && o.lines[0].slug === BAR, 'assistants: the shop’s page gets what the assistant filled in', x.text);
+  ok((await v.req('POST', '/api/cms/cart/open', { json: { agent: key }, origin: 'https://evil.example' })).status === 403 && (await v.req('POST', '/api/cms/cart/open', { json: { agent: c.id }, origin: W })).status === 404, 'assistants: not from another site, and not with the assistant’s own id');
+  ok((await v.get('/shop/checkout')).text.includes('data-agent-note'), 'assistants: the checkout can say who filled it in');
+  x = await v.req('POST', '/api/cms/orders', { json: { ...shopOrder(), via: 'agent', lines: [{ slug: BAR, qty: 1 }], buyer: { ...shopOrder().buyer, email: buyer.email } }, origin: W, headers: { 'x-bp-agent': key } });
+  const id = JSON.parse(x.text).orderId, after = await call('GET', `/checkout-sessions/${c.id}`);
+  ok(x.status === 201 && one(`SELECT channel c FROM orders WHERE id = '${id}'`).c === 'agent' && after.json.status === 'completed' && after.json.order.id === id && !JSON.stringify(after.json).includes('Ann'), 'assistants: once the buyer sent the order, the assistant hears its number and nothing else', x.text);
+  ok(one(`SELECT pii p FROM agent_checkouts WHERE order_id = '${id}'`).p === null && (await v.req('POST', '/api/cms/cart/open', { json: { agent: key }, origin: W })).status === 404, 'assistants: what it typed is erased, and the link has done its work');
+  ok((await admin.get('/admin/analytics/reports/custom/new')).text.includes('AI assistant'), 'assistants: a sales channel of its own to report on');
+  ok((await call('GET', `/checkout-sessions/${c.id}`, undefined, { 'ucp-agent': 'profile="http://169.254.169.254/latest"' })).status === 400, 'assistants: a profile inside a network is not fetched');
+  await admin.post(`${PREF}/agents`, {});
+  ok((await call('GET', `/checkout-sessions/${c.id}`)).status === 404 && one("SELECT value v FROM cms_settings WHERE key = 'ucp_checkout'").v === '0', 'assistants: turned off, it stops at once');
+  sql('DELETE FROM agent_checkouts'); sql('DELETE FROM agent_requests'); sql('DELETE FROM cms_login_attempts');
+  home.close();
+}
+
 console.log('Storefront API (routes/storefrontApi.ts)');
 {
   const A = `${W}/api/storefront/v1`, FRONT = 'https://front.example.com', P = '/admin/theme/preferences', BAR = 'silver-bar-1oz';

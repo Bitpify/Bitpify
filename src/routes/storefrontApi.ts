@@ -21,7 +21,7 @@ import { entityFields } from '../core/customFields';
 import { cartLines } from '../core/discounts';
 import { applyFilters, facetsOf, parseFilters } from '../core/filters';
 import { readCapped } from '../core/http';
-import { currentMarket, inMoney, withMarket, type MarketView, type MoneyView } from '../core/market.ts';
+import { currentMarket, inMoney, type MarketView, type MoneyView } from '../core/market.ts';
 import { paginate } from '../core/paging';
 import { claimIpSlot } from '../core/placeOrder';
 import { loadPriceRules, productOffers } from '../core/priceRules';
@@ -30,19 +30,18 @@ import { REVIEWS_PER_PAGE } from '../core/reviews';
 import { MAX_QUERY, queryTerms, searchStore } from '../core/search';
 import { productSeo } from '../core/seo';
 import { readShopStock } from '../core/stock';
-import { SHOP_URL, STORE_DESCRIPTION } from '../core/store';
+import { STORE_DESCRIPTION } from '../core/store';
 import { planLabel, type Plan } from '../core/subscriptions';
 import { cleanPicks, MAX_CART_BYTES } from '../core/addons';
 import * as out from '../core/storefrontApi';
-import { shopLanguages, withLang } from '../i18n/index.ts';
-import { prefixFor } from '../i18n/routing.ts';
+import { shopLanguages } from '../i18n/index.ts';
 import { ipKey } from '../lib/auth';
 import { getBtcRate, isRateExpired } from '../lib/btcRate';
 import { previewCart } from '../lib/cartPreview';
-import { isLocalDev } from '../lib/devmode';
+import { asVisitor, type Front } from '../lib/visitorView';
 import { cleanLines, priceLines } from '../lib/checkouts';
 import { storeSuspended } from '../lib/managed';
-import { choose, EVERYWHERE, liveMarkets, siteAt, viewOf } from '../lib/markets';
+import { EVERYWHERE } from '../lib/markets';
 import { approvedReviews, reviewsOn, withRatings } from '../lib/reviews';
 import { shippingZones } from '../lib/shipping';
 import { shippableCountries } from '../core/shipping';
@@ -56,7 +55,7 @@ const FRESH_SECONDS = 30, CATALOG_MS = 10_000;
 const HEADERS = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', vary: 'Origin' };
 
 /** What was asked for, worked out once per call: `shown` sets it. */
-type FrontEnv = AppEnv & { Variables: { front: { site: out.Site; country: string | null; lang: string; version: string } } };
+type FrontEnv = AppEnv & { Variables: { front: Front } };
 type Ctx = Context<FrontEnv>;
 const r = new Hono<FrontEnv>();
 
@@ -84,17 +83,11 @@ r.use('*', async (c, next) => {
   await next();
 });
 
-/** Runs `fn` in the language and with the prices asked for: `?lang=fr&country=DE`. Neither: the shop's own language, and the prices of a country no market names. */
+/** Runs `fn` in the language and with the prices asked for: `?lang=fr&country=DE` (lib/visitorView.ts). */
 async function shown(c: Ctx, asked: string | null, fn: () => Promise<Response>): Promise<Response> {
-  const s = c.var.settings, { def, others } = shopLanguages(s), lang = [def, ...others].find((l) => l === c.req.query('lang')) ?? def;
   const country = asked && asked !== EVERYWHERE ? countryCode(asked) : null;
   if (asked && asked !== EVERYWHERE && !country) return fail(c, 400, 'invalid_request', 'country: a code of two letters, such as DE.');
-  const live = s.markets_on ? await liveMarkets(c.env.DB) : null, pick = live && choose(live, country), at = live ? siteAt(live, pick?.market.domain ?? '', s) : null;
-  // While somebody builds a front against a shop on their own computer, links stay on that shop.
-  const here = isLocalDev(c.env, c.req.url, c.req.header('host')) ? new URL(c.req.url).origin : null;
-  c.set('front', { site: { base: here ?? at?.base ?? SHOP_URL, prefix: prefixFor(lang, at?.def ?? def) }, country, lang, version: s.html_cache_version ?? '' });
-  c.header('content-language', lang);
-  return withLang(lang, async () => withMarket(await viewOf(c.env.DB, pick), fn), lang === def ? null : lang, !s.machine_translation_approval);
+  return asVisitor(c as unknown as Context<AppEnv>, { country, lang: c.req.query('lang') }, (front) => { c.set('front', front); c.header('content-language', front.lang); return fn(); });
 }
 const read = (path: string, fn: (c: Ctx) => Promise<Response>) => r.get(path, (c) => shown(c as Ctx, c.req.query('country')?.trim() || null, () => fn(c as Ctx)));
 

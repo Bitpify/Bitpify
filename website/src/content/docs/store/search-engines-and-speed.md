@@ -43,7 +43,7 @@ These are off by default. Find them under **Online store**, then **Preferences**
 
 - **Page caching** keeps a short copy of public pages to serve them faster. Home, shop, collections, products, pages, blog posts and policies are kept. Carts, checkout, accounts, orders, search and the admin are never kept. Each copy is kept for 60 seconds by default, between 10 and 600 seconds. Pages with bitcoin prices are kept only while the rate is fresh. Any change you save shows at once.
 - **Product feed** publishes a list of products for shopping comparison services, in the RSS 2.0 format. It leaves out products without a picture, pay-what-you-want products, gift cards and bitcoin-priced products while there is no rate. Some services reject a bitcoin-only shop, so acceptance is not guaranteed.
-- **AI shopping agents** lets assistants read your catalog through the Universal Commerce Protocol, at `/.well-known/ucp`. They can read prices and stock but cannot place orders.
+- **AI shopping agents** lets assistants read your catalog through the Universal Commerce Protocol, at `/.well-known/ucp`. They can read prices and stock. With the second tick, **Let them prepare an order for the buyer**, they can also fill a cart and the address and give the buyer a link. The buyer checks it on your checkout and pays there. An assistant cannot order or pay. See [AI agents](/developers/ai-agents/#preparing-an-order).
 
 ## Watch out for
 

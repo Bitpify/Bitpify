@@ -110,8 +110,8 @@ export type ReserveOrderInput = {
   ackOptional?: boolean;
   /** The checkout page's language (orders.lang); null or absent reads as the default language. */
   lang?: string | null;
-  /** Where it was sold, when not in the online store or by staff in the admin: 'pos' or 'storefront' (orders.channel, migrations/0072). */
-  channel?: "pos" | "storefront" | null;
+  /** Where it was sold, when not in the online store or by staff in the admin: 'pos', 'storefront' or 'agent' (orders.channel, migrations/0072). */
+  channel?: "pos" | "storefront" | "agent" | null;
   /** Take the stock from this location only (core/locations.ts). Left out: from wherever the shop ships from. */
   locationId?: number | null;
   /** SHA-256 hex of the receipt token. The token itself is not stored. */

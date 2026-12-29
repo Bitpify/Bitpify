@@ -32,7 +32,7 @@ Every amount is an integer in minor units. Nothing is stored as a float. Times a
 1. `/health` checks that the database answers.
 2. Webhooks from BTCPay (`/api/cms/btcpay/webhook`) and from the mail provider (`/api/cms/email/webhook`) are answered before the shop's password and suspension checks.
 3. The admin API under `/api/admin/v1` answers before the same-origin check. It reads bearer tokens and no cookies.
-4. The Storefront API, the UCP catalog and the product feed are answered before the theme loads. They read no cookies and change nothing.
+4. The Storefront API, UCP and the product feed are answered before the theme loads. They read no cookies. Only a cart or checkout an AI agent prepares is saved; nothing is ordered.
 5. `/api/cms`, `/admin`, `/account` and the storefront follow. The storefront checks the password and the suspension state first.
 
 Back-office paths, such as `/admin`, `/api`, `/ucp` and `/media`, are never rewritten for languages.
