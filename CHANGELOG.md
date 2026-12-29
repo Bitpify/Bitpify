@@ -4,6 +4,8 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Apps** (*Settings → Apps*). Let a program by another developer work with your shop: paste its address, read in plain words what it wants to read and change, and say yes with your password. It runs on its developer's own server; none of its code runs in your shop. It gets exactly the rights you approved, through the admin API, can be told about events, and can have a button on orders and products. Pause it, or remove it and its access ends at once. A new version that asks for more waits for your yes. For developers: the manifest, signed messages, tokens the shop renews by itself, and an [example app](examples/app/app.mjs). See [docs/apps.md](docs/apps.md). Migration `0101_apps`.
+- **Webhooks** have a new header, `Bitpify-Endpoint`: the id of the webhook, or of the app's installation.
 - **Orders in the admin API.** With the new scope `orders:write` a program can ship an order in one or more parcels, mark it as ready for pickup, out for delivery or delivered, tag it, add a note and cancel it. It is refused what staff would be refused. Order answers also have tags, parcels, refunds and the times it was paid, shipped and delivered, and the list can be narrowed by tag and time. Refunds stay with the owner. See [docs/api.md](docs/api.md#changing-an-order).
 - **The buyer of an order in the admin API,** with a scope of its own, `buyers:read`: one order at a time, at most 500 in 24 hours per token, and each one in the access log. Tokens you have already can't do either.
 - **Changed:** marking an order as delivered a second time keeps the first time.

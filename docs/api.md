@@ -26,7 +26,9 @@ curl -H "Authorization: Bearer $BITPIFY_TOKEN" https://your-shop.example.com/api
 
 Answers are JSON. Amounts are whole numbers of the minor unit (`5900` is 59.00); times are ISO 8601 in UTC. It is made for servers: no CORS headers are sent, so a web page on another site cannot call it.
 
-`GET /api/admin/v1` (no trailing slash) says which token you are using, its scopes and when it expires.
+[Apps](apps.md) by other developers use this API too, with tokens the shop makes and renews for them. They are under *Settings → Apps* and work whether or not the API is on for your own programs.
+
+`GET /api/admin/v1` (no trailing slash) says which shop this is, which token you are using, its scopes and when it expires.
 
 ### Errors
 
@@ -37,6 +39,7 @@ Answers are JSON. Amounts are whole numbers of the minor unit (`5900` is 59.00);
 | 400 | `invalid_request`, `request_too_large` | The request is wrong; the message says how. Nothing was changed. |
 | 401 | `missing_token`, `invalid_token`, `token_expired`, `token_revoked` | Sign-in refused. |
 | 403 | `insufficient_scope` | The token may not do this. |
+| 403 | `app_paused` | The owner paused this app. |
 | 403 | `not_allowed` | This can only be done in the admin (see below). |
 | 404 | `not_found` | No such thing, or the API is off. |
 | 409 | `conflict` | It changed meanwhile, or the stock change does not fit. Read again, then decide. |

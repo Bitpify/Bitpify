@@ -87,6 +87,7 @@ import newsletter from './newsletter';
 import settings from './settings';
 import customFields from './customFields';
 import apiTokens from './apiTokens';
+import apps, { appOpen } from './apps';
 import pos, { posSettings } from './pos';
 
 const admin = new Hono<AppEnv>();
@@ -785,6 +786,8 @@ admin.route('/pages', translateRoutes('page'));
 admin.route('/blog/posts', translateRoutes('article'));
 admin.route('/blog/blogs', translateRoutes('blog'));
 admin.route('/settings/custom-fields', customFields);
+admin.route('/settings/apps', apps);
+admin.route('/apps', appOpen);
 admin.route('/settings/api', apiTokens);
 admin.route('/settings/pos', posSettings);
 admin.route('/pos', pos);

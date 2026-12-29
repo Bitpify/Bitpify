@@ -68,7 +68,7 @@ async function send(env: Needs, ep: Endpoint, d: Delivery, fetchImpl: typeof fet
       redirect: 'manual', // never follow: a receiver can't bounce us to another address
       signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
       headers: {
-        'content-type': 'application/json', 'user-agent': 'Bitpify-Webhooks/1', 'bitpify-event': d.event, 'bitpify-delivery': d.id,
+        'content-type': 'application/json', 'user-agent': 'Bitpify-Webhooks/1', 'bitpify-event': d.event, 'bitpify-delivery': d.id, 'bitpify-endpoint': ep.id,
         'bitpify-signature': await signWebhook(secret, t, payload),
       },
       body: payload,

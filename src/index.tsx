@@ -50,6 +50,7 @@ import { click, resendWebhook, runAutomations } from './lib/email';
 import { sendReviewRequests } from './lib/reviews';
 import { sendScheduledReport } from './lib/reportEmail';
 import { deliverDueWebhooks } from './lib/webhooks';
+import { renewApps } from './lib/apps';
 import { findRedirect } from './core/redirects';
 import { storefrontLock, upgradeStorefrontPassword } from './lib/storefrontLock';
 import { storeSuspended, suspendedStore } from './lib/managed';
@@ -435,6 +436,7 @@ async function scheduled(ev: ScheduledController, env: Env) {
   if (!suspended) await runSubscriptions(env, s, t).catch((e) => console.error('subscriptions', e instanceof Error ? e.name : 'Error'));
   await runRules(env, s, t).catch((e) => console.error('rules', e instanceof Error ? e.name : 'Error'));
   await deliverDueWebhooks(env).catch((e) => console.error('webhooks', e instanceof Error ? e.name : 'Error'));
+  if (minute === 7) await renewApps(env, t).catch((e) => console.error('apps', e instanceof Error ? e.name : 'Error'));
   if (minute % 5 === 0) await sendOrderEmails(env, s, t).catch((e) => console.error('order emails', e instanceof Error ? e.name : 'Error'));
 
   // Exchange rates for markets: the bank publishes once a day, asked again every few hours (lib/fx.ts).

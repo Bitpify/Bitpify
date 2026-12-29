@@ -23,6 +23,7 @@ export const SETTINGS_SECTIONS: readonly (readonly [string, string, string])[] =
   ['rules', 'Rules', 'When something happens, email staff or tag the order or customer'],
   ['emails', 'Email templates', 'Reword the order emails buyers receive'],
   ['custom-fields', 'Custom fields', 'Extra fields of your own on products and collections'],
+  ['apps', 'Apps', 'Programs by other developers that you let into your shop'],
   ['api', 'API access', 'Tokens for your own programs: products, stock and orders'],
   ['webhooks', 'Webhooks', 'Send order events to your own systems'],
   ['policies', 'Policies', 'Refund, privacy, terms, shipping and contact pages'],
