@@ -37,6 +37,7 @@ export type Setting =
   | { id: string; type: 'collections'; label: string; max: number; info?: string }
   | { id: string; type: 'blog'; label: string; info?: string }
   | { id: string; type: 'custom_field'; label: string; info?: string }
+  | { id: string; type: 'content_type'; label: string; info?: string }
   | { id: string; type: 'links'; label: string; max: number; info?: string; /** How many sub-links each link may have (one level only). */ sub?: number }
   | { id: string; type: 'css'; label: string; info?: string }
   | { id: string; type: 'header'; label: string };
@@ -643,6 +644,18 @@ export const SECTIONS: Record<string, SectionSchema> = {
       scheme('scheme-1'),
     ],
   },
+  'content-list': {
+    type: 'content-list', name: 'Content', groups: ['home', 'product', 'collection', 'page'],
+    settings: [
+      { id: 'content', type: 'content_type', label: 'Content type', info: 'Shows its published entries, in their order. Make types in Content → Content types.' },
+      { id: 'heading', type: 'text', label: 'Heading', default: '', max: 120, info: 'Empty shows the name of the type.' },
+      { id: 'layout', type: 'select', label: 'Layout', options: [{ value: 'cards', label: 'Cards with a picture' }, { value: 'rows', label: 'Rows that open' }], default: 'cards', info: 'Entries without a page of their own always open in rows.' },
+      { id: 'columns', type: 'range', label: 'Columns on desktop', min: 2, max: 5, step: 1, default: 4 },
+      { id: 'limit', type: 'range', label: 'Entries to show', min: 1, max: 50, step: 1, default: 12 },
+      { id: 'open_first', type: 'checkbox', label: 'Open the first row', default: false },
+      scheme('scheme-1'),
+    ],
+  },
   'custom-field': {
     type: 'custom-field', name: 'Custom field', groups: ['product', 'collection'],
     settings: [
@@ -761,6 +774,7 @@ function coerce(s: Setting, v: unknown, ctx: Ctx): unknown {
     case 'products': return Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && SLUG_RE.test(x)))].slice(0, s.max) : [];
     case 'collection': return typeof v === 'string' && SLUG_RE.test(v) ? v : '';
     case 'blog': return typeof v === 'string' && SLUG_RE.test(v) ? v : '';
+    case 'content_type': return typeof v === 'string' && v.length <= 40 && SLUG_RE.test(v) ? v : '';
     case 'custom_field': return typeof v === 'string' && /^(product|collection):[a-z][a-z0-9_]{0,39}$/.test(v) ? v : '';
     case 'collections': return Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && SLUG_RE.test(x)))].slice(0, s.max) : [];
     case 'links': return links(v, s.max, s.sub ?? 0);

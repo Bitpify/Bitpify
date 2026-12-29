@@ -25,7 +25,8 @@ import { ProductCard } from '../views/shop';
 import { ReviewForm, ReviewItem, Stars, type ReviewsCtx } from '../views/reviews';
 import { roundRating } from '../core/reviews';
 import { ContactForm } from '../views/contact';
-import { FieldText } from '../views/customFields';
+import { EntryRows, FieldText } from '../views/customFields';
+import { entryPath, typePath, type ShownEntry } from '../core/contentTypes';
 import type { FieldResource, FieldValue } from '../core/customFields';
 import { imageSrcSet, SIZES } from '../core/images';
 import { countParts } from './figures';
@@ -69,6 +70,8 @@ export type RenderCtx = {
   reviews?: ReviewsCtx | null;
   /** The custom fields of the product or collection being shown, for the custom field section. */
   fields?: { resource: FieldResource; values: FieldValue[] };
+  /** Published entries of the content types the Content sections show. */
+  entries?: ShownEntry[];
   /** The page itself (product, product grid or page text), drawn by a template's main section. */
   main?: Child;
   /** The Turnstile site key for the contact form; empty in local development. */
@@ -1013,6 +1016,22 @@ const Footer: SectionFC = ({ n, ctx }) => {
   );
 };
 
+/** The published entries of one content type: cards that lead to their pages, or rows that open. */
+const ContentList: SectionFC = ({ n, ctx }) => {
+  const s = n.settings, all = (ctx.entries ?? []).filter((e) => e.type === s.content), list = all.slice(0, Number(s.limit) || 12), type = list[0]?.of;
+  if (!type) return ctx.editor ? wrap(n, ctx, 't-content', <div class="t-wrap"><div class="card empty"><b>Content</b>Pick a content type that has published entries.</div></div>) : null;
+  const heading = s.heading || type.name;
+  if (!type.pages || s.layout === 'rows') return wrap(n, ctx, 't-content', <div class="t-wrap narrow"><h2 class="t-heading">{heading}</h2><EntryRows entries={list} openFirst={!!s.open_first} />{type.pages && all.length > list.length ? <p><a href={typePath(type.handle)}>{t('View all →')}</a></p> : null}</div>);
+  return wrap(n, ctx, 't-products t-content', (
+    <div class="t-wrap">
+      <div class="t-head"><h2 class="t-heading">{heading}</h2><a href={typePath(type.handle)}>{t('View all →')}</a></div>
+      <div class="p-grid" style={`--cols:${s.columns};--cols-m:2`}>
+        {list.map((e) => <a class="p-card" href={entryPath(e.type, e.handle)}><div class="p-img">{e.image ? <Img src={imgUrl(e.image)} alt="" sizes={SIZES.card} /> : <Icon name="image" />}</div><div class="p-body"><h3>{e.title}</h3></div></a>)}
+      </div>
+    </div>
+  ));
+};
+
 /** One custom field of the product or collection being viewed; nothing when it is empty or the page is something else. */
 const CustomField: SectionFC = ({ n, ctx }) => {
   const s = n.settings;
@@ -1066,7 +1085,7 @@ const PasswordMain: SectionFC = ({ n, ctx }) => {
 const RENDERERS: Record<string, SectionFC> = {
   'password-main': PasswordMain,
   'product-main': MainSection, 'collection-main': MainSection, 'page-content': MainSection,
-  'custom-field': CustomField,
+  'custom-field': CustomField, 'content-list': ContentList,
   'product-recommendations': ProductRecommendations,
   'product-reviews': ProductReviews,
   'announcement-bar': AnnouncementBar, header: Header, footer: Footer,

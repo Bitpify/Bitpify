@@ -11,6 +11,7 @@ import {
   FIELD_KEY_RE, FIELD_MAX, FIELD_TYPES, fieldInputValue, fieldTypeLabel, isFieldResource, isFieldType, keyFromLabel, loadFieldDefs,
   MAX_FIELDS_PER_RESOURCE, type FieldDef, type FieldResource,
 } from '../../core/customFields';
+import { getType, loadTypes } from '../../core/contentTypes';
 import { logActivity, render } from './common';
 
 /**
@@ -27,6 +28,20 @@ r.use('*', async (c, next) => {
 const BACK = '/admin/settings/custom-fields';
 const PLURAL: Record<FieldResource, string> = { product: 'products', collection: 'collections' };
 
+/** Content entries to pick from (core/contentTypes.ts). The empty input makes an empty choice count as one. */
+const EntryPicker = ({ d, id, name, formId, chosen }: { d: FieldDef; id: string; name: string; formId?: string; chosen: string }) => {
+  const on = chosen.split(',').map((x) => x.trim()).filter(Boolean), all = d.content?.choices ?? [];
+  // The ones chosen first, in their order: it is the order the page shows them in.
+  const list = [...on.flatMap((h) => all.find((x) => x.handle === h) ?? []), ...all.filter((x) => !on.includes(x.handle))];
+  return (
+    <>
+      <input type="hidden" form={formId} name={name} value="" />
+      {list.length ? <select id={id} form={formId} name={name} multiple size={Math.min(6, Math.max(3, list.length))} data-picker="entries" data-picker-order>{list.map((x) => <option value={x.handle} selected={on.includes(x.handle)}>{x.title}{x.hidden ? ' (hidden)' : ''}</option>)}</select>
+        : <span class="hint">Nothing to pick yet. <a href={`/admin/content/types/${d.content?.type}/new`}>Add the first entry →</a></span>}
+    </>
+  );
+};
+
 /** The inputs of one entity's custom fields, on the product and collection forms (inputs named cf_<key>). */
 export const CustomFieldsCard = ({ defs, stored = {}, values, formId }: { defs: FieldDef[]; stored?: Record<string, string>; values?: Record<string, unknown>; formId?: string }) => {
   if (!defs.length) return null;
@@ -40,7 +55,8 @@ export const CustomFieldsCard = ({ defs, stored = {}, values, formId }: { defs: 
         return (
           <div class="field">
             <label for={id}>{d.label}</label>
-            {d.type === 'long_text' ? <textarea id={id} form={formId} name={name} rows={4} maxlength={FIELD_MAX.long_text}>{v}</textarea>
+            {d.type === 'entries' ? <EntryPicker d={d} id={id} name={name} formId={formId} chosen={typeof typed === 'string' ? typed : stored[d.key] ?? ''} />
+              : d.type === 'long_text' ? <textarea id={id} form={formId} name={name} rows={4} maxlength={FIELD_MAX.long_text}>{v}</textarea>
               : d.type === 'yes_no' ? (
                 <select id={id} form={formId} name={name}>
                   <option value="" selected={v === ''}>Not set</option>
@@ -59,14 +75,14 @@ export const CustomFieldsCard = ({ defs, stored = {}, values, formId }: { defs: 
   );
 };
 
-const FieldRows = ({ defs, resource }: { defs: FieldDef[]; resource: FieldResource }) => {
+const FieldRows = ({ defs, resource, names }: { defs: FieldDef[]; resource: FieldResource; names: Map<string, string> }) => {
   const list = defs.filter((d) => d.resource === resource);
   return (
     <div class="card">
       <div class="card-h"><h2>Fields for {PLURAL[resource]}</h2><span class="muted">{list.length} of {MAX_FIELDS_PER_RESOURCE}</span></div>
       {list.length ? list.map((d) => (
         <div class="cf-row" style="padding:12px 0;border-bottom:1px solid var(--border)">
-          <div class="subtle fs-12" style="margin-bottom:6px">{fieldTypeLabel(d.type)} · <span class="mono">{d.key}</span></div>
+          <div class="subtle fs-12" style="margin-bottom:6px">{d.content ? <>Entries of <a href={`/admin/content/types/${d.content.type}`}>{names.get(d.content.type) ?? d.content.type}</a></> : fieldTypeLabel(d.type)} · <span class="mono">{d.key}</span></div>
           <form method="post" action={`${BACK}/${resource}/${d.key}`} data-nosavebar class="row" style="grid-template-columns:2fr 90px auto auto;align-items:end">
             <div class="field m-0"><label for={`l-${resource}-${d.key}`}>Name</label><input id={`l-${resource}-${d.key}`} type="text" name="label" value={d.label} required maxlength={FIELD_MAX.label} /></div>
             <div class="field m-0"><label for={`p-${resource}-${d.key}`}>Position</label><input id={`p-${resource}-${d.key}`} type="number" name="position" value={String(d.position)} /></div>
@@ -83,20 +99,22 @@ const FieldRows = ({ defs, resource }: { defs: FieldDef[]; resource: FieldResour
 };
 
 r.get('/', async (c) => {
-  const defs = await loadFieldDefs(c.env.DB);
+  const [defs, types] = await Promise.all([loadFieldDefs(c.env.DB), loadTypes(c.env.DB)]), names = new Map(types.map((t) => [t.handle, t.name])), wanted = types.find((t) => t.handle === c.req.query('content'));
   return render(c, 'Custom fields', 'settings', (
     <div class="page-narrow">
       <PageHeader title="Custom fields" back="/admin/settings" sub="Extra fields of your own, filled in on each product or collection and shown on its page." />
-      <FieldRows defs={defs} resource="product" />
-      <FieldRows defs={defs} resource="collection" />
+      <FieldRows defs={defs} resource="product" names={names} />
+      <FieldRows defs={defs} resource="collection" names={names} />
       <form class="card" method="post" action={BACK} data-nosavebar>
         <div class="card-h"><h2>Add a field</h2></div>
         <div class="row">
           <div class="field"><label for="n-resource">For</label><select id="n-resource" name="resource"><option value="product">Products</option><option value="collection">Collections</option></select></div>
-          <div class="field"><label for="n-type">Type</label><select id="n-type" name="type">{FIELD_TYPES.map(([v, label]) => <option value={v}>{label}</option>)}</select></div>
+          <div class="field"><label for="n-type">Type</label><select id="n-type" name="type">{FIELD_TYPES.filter(([v]) => v !== 'entries').map(([v, label]) => <option value={v}>{label}</option>)}
+            {types.length ? <optgroup label="Entries of a content type">{types.map((t) => <option value={`entries:${t.handle}`} selected={t === wanted}>{t.name}</option>)}</optgroup> : null}</select>
+            {types.length ? null : <span class="hint">Something many products share, like a size guide? Make a <a href="/admin/content/types">content type</a> first.</span>}</div>
         </div>
         <div class="row">
-          <div class="field"><label for="n-label">Name</label><input id="n-label" type="text" name="label" required maxlength={FIELD_MAX.label} placeholder="Care instructions" /><span class="hint">Shoppers see it next to the value.</span></div>
+          <div class="field"><label for="n-label">Name</label><input id="n-label" type="text" name="label" value={wanted?.name.replace(/s$/, '')} required maxlength={FIELD_MAX.label} placeholder="Care instructions" /><span class="hint">Shoppers see it next to the value.</span></div>
           <div class="field"><label for="n-key">Key</label><input id="n-key" type="text" name="key" maxlength={40} pattern={FIELD_KEY_RE.source.slice(1, -1)} placeholder="Filled in from the name" /><span class="hint">Lowercase letters, digits and _. Used in the CSV column <span class="mono">field:key</span>. The key and the type can’t change later.</span></div>
         </div>
         <label class="check"><input type="checkbox" name="show" value="1" checked /> Show on the page</label>
@@ -115,20 +133,20 @@ const cleanLabel = (v: unknown) => str(v, 200).replace(/\s+/g, ' ').trim();
 
 r.post('/', async (c) => {
   const f = await c.req.parseBody();
-  const resource = str(f.resource, 20), type = str(f.type, 20), label = cleanLabel(f.label);
+  const resource = str(f.resource, 20), [type, content] = str(f.type, 60).split(':') as [string, string | undefined], label = cleanLabel(f.label);
   const key = str(f.key, 100).trim() || keyFromLabel(label);
   const fail = (text: string) => { flash(c, 'err', text); return c.redirect(BACK, 303); };
-  if (!isFieldResource(resource) || !isFieldType(type)) return fail('Pick what the field is for and its type.');
+  if (!isFieldResource(resource) || !isFieldType(type) || (type === 'entries') !== !!content || (content && !(await getType(c.env.DB, content)))) return fail('Pick what the field is for and its type.');
   if (!label || label.length > FIELD_MAX.label) return fail(`A name is required (up to ${FIELD_MAX.label} characters).`);
   if (!FIELD_KEY_RE.test(key)) return fail('Key: lowercase letters, digits and _, starting with a letter, up to 40 characters.');
   // The limit and the unique key are settled in one statement.
   const res = await c.env.DB.prepare(
-    `INSERT OR IGNORE INTO custom_field_defs (resource, key, label, type, show_on_page, position, created_at)
-     SELECT ?1, ?2, ?3, ?4, ?5, (SELECT COALESCE(MAX(position), -1) + 1 FROM custom_field_defs WHERE resource = ?1), ?6
+    `INSERT OR IGNORE INTO custom_field_defs (resource, key, label, type, show_on_page, position, created_at, content_type)
+     SELECT ?1, ?2, ?3, ?4, ?5, (SELECT COALESCE(MAX(position), -1) + 1 FROM custom_field_defs WHERE resource = ?1), ?6, ?8
       WHERE (SELECT COUNT(*) FROM custom_field_defs WHERE resource = ?1) < ?7`,
-  ).bind(resource, key, label, type, f.show ? 1 : 0, Date.now(), MAX_FIELDS_PER_RESOURCE).run();
+  ).bind(resource, key, label, content ? 'text' : type, f.show ? 1 : 0, Date.now(), MAX_FIELDS_PER_RESOURCE, content ?? null).run();
   if (!res.meta.changes) return fail(`A field with the key “${key}” already exists, or you have ${MAX_FIELDS_PER_RESOURCE} fields already.`);
-  await logActivity(c, `custom field added: ${resource} ${key} (${type})`);
+  await logActivity(c, `custom field added: ${resource} ${key} (${content ? `entries of ${content}` : type})`);
   flash(c, 'ok', `Field added. Fill it in on your ${PLURAL[resource]}.`);
   return c.redirect(BACK, 303);
 });

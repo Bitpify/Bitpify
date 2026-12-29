@@ -17,6 +17,7 @@
 import type { Product } from "./catalog.ts";
 import type { Collection } from "./collections.ts";
 import type { Article, Page } from "./content.ts";
+import { entryText, type ShownEntry } from "./contentTypes.ts";
 import { plainText } from "./markdown.ts";
 
 export const MAX_QUERY = 100;
@@ -79,9 +80,11 @@ export type SearchInput = {
   collections?: readonly Collection[];
   pages?: readonly Page[];
   articles?: readonly Article[];
+  /** Entries that have a page. */
+  entries?: readonly ShownEntry[];
 };
 
-export type SearchResult = { terms: string[]; products: Product[]; collections: Collection[]; pages: Page[]; articles: Article[] };
+export type SearchResult = { terms: string[]; products: Product[]; collections: Collection[]; pages: Page[]; articles: Article[]; entries: ShownEntry[] };
 
 /**
  * Pass only what visitors may see (active products and collections, published
@@ -89,12 +92,13 @@ export type SearchResult = { terms: string[]; products: Product[]; collections: 
  */
 export function searchStore(q: string, input: SearchInput): SearchResult {
   const terms = queryTerms(q);
-  if (!terms.length) return { terms, products: [], collections: [], pages: [], articles: [] };
+  if (!terms.length) return { terms, products: [], collections: [], pages: [], articles: [], entries: [] };
   return {
     terms,
     products: rank(input.products ?? [], terms, productFields, (a, b) => a.sortKey - b.sortKey || a.name.localeCompare(b.name)),
     collections: rank(input.collections ?? [], terms, (c) => [{ text: c.title, weight: 10 }, { text: c.description, weight: 1 }], (a, b) => a.title.localeCompare(b.title)),
     pages: rank(input.pages ?? [], terms, (p) => [{ text: p.title, weight: 10 }, { text: plainText(p.body, 5000), weight: 1 }], (a, b) => a.title.localeCompare(b.title)),
+    entries: rank(input.entries ?? [], terms, (e) => [{ text: e.title, weight: 10 }, { text: e.of.name, weight: 5 }, { text: plainText(entryText(e, e.of), 5000), weight: 1 }], (a, b) => a.title.localeCompare(b.title)),
     articles: rank(
       input.articles ?? [],
       terms,

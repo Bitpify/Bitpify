@@ -169,7 +169,7 @@ const readForm = async (c: Context<AppEnv>): Promise<Form & { photos: File[]; cu
     kind: str(one(f.kind), 20), downloadDays: str(one(f.download_days), 10), downloadLimit: str(one(f.download_limit), 10), licenseKeys: one(f.license_keys) === '1', termsSent: one(f.terms_sent) === '1',
     collections: ([] as unknown[]).concat(f.collections ?? []).filter((x): x is string => typeof x === 'string').slice(0, 200),
     collectionsSent: one(f.collections_sent) === '1',
-    custom: Object.fromEntries(Object.entries(f).filter(([k]) => k.startsWith('cf_')).map(([k, v]) => [k, String(one(v) ?? '').slice(0, 6000)])),
+    custom: Object.fromEntries(Object.entries(f).filter(([k]) => k.startsWith('cf_')).map(([k, v]) => [k, (Array.isArray(v) ? v.map(String).join(',') : String(v ?? '')).slice(0, 6000)])),
     photos: ([] as unknown[]).concat(f.photos ?? []).filter((x): x is File => x instanceof File && x.size > 0),
   };
 };

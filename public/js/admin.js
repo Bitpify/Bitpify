@@ -266,13 +266,22 @@ document.addEventListener('click',function(e){
           none.hidden = shown > 0;
         });
         q.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
-        list.addEventListener('change', tally); tally();
+        // data-picker-order: the order they are ticked in is the order they are saved in (after the ones chosen before).
+        var turn = [], ordered = sel.hasAttribute('data-picker-order');
+        list.addEventListener('change', function (e) {
+          rows.forEach(function (r) { if (r.c === e.target) { turn = turn.filter(function (x) { return x !== r; }); if (r.c.checked) turn.push(r); } });
+          tally();
+        }); tally();
         function end() { d.close(); if (d.parentNode) d.parentNode.removeChild(d); open.focus(); }
         f.querySelector('[data-pk-cancel]').addEventListener('click', end);
         d.addEventListener('cancel', function () { setTimeout(end, 0); });
         d.addEventListener('click', function (e) { if (e.target === d) end(); });
         ok.addEventListener('click', function () {
           var before = opts().map(function (o) { return o.selected; }).join();
+          if (ordered) {
+            var last = null; opts().forEach(function (o) { if (o.selected && turn.every(function (r) { return r.o !== o; })) last = o; });
+            turn.forEach(function (r) { sel.insertBefore(r.o, last ? last.nextSibling : sel.firstChild); last = r.o; });
+          }
           rows.forEach(function (r) { r.o.selected = r.c.checked; });
           var picked = rows.some(function (r) { return r.c.checked; });
           var rr = sel.getAttribute('data-picker-radio');

@@ -25,6 +25,7 @@ Only an anonymous `GET` that returns `200` HTML, for these paths:
 | Shop and collections | `/shop`, `/collections`, `/collections/<handle>` |
 | Product | `/shop/<slug>` |
 | Content pages, policies, how paying works | `/pages/<handle>`, `/policies/<name>` (one segment), `/pay-with-bitcoin` |
+| Content types and entries with pages | `/info/<type>`, `/info/<type>/<entry>` |
 | Blog index and posts | `/blogs/<blog>`, `/blogs/<blog>/<post>` |
 
 Query parameters: only `page`, `sort`, `available`, `variant`, `tag` and `reviews`, each at most once. Any other parameter (`?next=`, `?template=`, `?review=sent`, tracking tags…) means the page is rendered and not cached. The path may contain only plain characters (`A–Z a–z 0–9 - . _ ~ /`), no percent-escapes, dot segments or double slashes, so the path checked is the path the router sees. A shop whose handles use other characters simply does not cache those pages.

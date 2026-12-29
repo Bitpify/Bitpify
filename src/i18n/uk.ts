@@ -376,6 +376,7 @@ export const uk: Record<string, string> = {
   "Note (optional)": "Примітка (необов’язково)",
   "Nothing changed. A company needs at least one manager.": "Нічого не змінено. Компанії потрібен принаймні один керівник.",
   "Nothing for sale yet": "Поки що нічого не продається",
+  "Nothing here yet": "Тут поки нічого немає",
   "Nothing in stock here right now": "Наразі тут немає товарів у наявності",
   "Nothing is left to pay": "Більше нічого сплачувати",
   "Nothing is left to pay on this order.": "За це замовлення більше нічого сплачувати.",

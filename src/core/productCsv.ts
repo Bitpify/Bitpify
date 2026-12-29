@@ -348,7 +348,7 @@ export function planImport(text: string, existing: ReadonlyMap<string, Product>,
     // ── Custom fields ──
     for (const f of fieldDefs) {
       if (!has(fieldColumn(f))) continue;
-      const r = parseFieldValue(f.type, raw(first, fieldColumn(f)) ?? '');
+      const r = parseFieldValue(f.type, raw(first, fieldColumn(f)) ?? '', f.content?.choices);
       if (!r.ok) err(first.line, `${fieldColumn(f)} ${r.error}.`);
       else (p.fields ??= {})[f.key] = r.value;
     }

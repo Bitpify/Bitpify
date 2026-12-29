@@ -9,7 +9,7 @@ import { isLang, LANGUAGES, type Lang } from './languages.ts';
  * `/<code>/`. Only the storefront and the customer account take a prefix; the admin, the API, media, assets,
  * webhooks and the agent catalog never do.
  */
-const LOCAL = /^\/(?:|shop|collections|search|pages|blogs|policies|pay-with-bitcoin|account|password|reviews|contact)(?:[/?#]|$)/;
+const LOCAL = /^\/(?:|shop|collections|search|pages|blogs|info|policies|pay-with-bitcoin|account|password|reviews|contact)(?:[/?#]|$)/;
 /** A storefront path. Never `//host` or `/\host`: browsers read those as another site. */
 export const localizable = (href: string) => !/^\/[/\\]/.test(href) && LOCAL.test(href);
 

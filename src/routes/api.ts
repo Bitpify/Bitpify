@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
+import { entryPath } from '../core/contentTypes';
 import { shopLanguages, withLang } from '../i18n/index';
 import { planTender } from '../core/ledger';
 import { creditBalance, creditOn } from '../lib/credit';
@@ -390,7 +391,7 @@ async function cartLinesFor(c: Context<AppEnv>, keys: string[]): Promise<Respons
 api.get('/search', async (c) => {
   const q = (c.req.query('q') ?? '').slice(0, MAX_QUERY);
   const limit = Math.min(50, Math.max(1, Number(c.req.query('limit')) || 20));
-  if (!queryTerms(q).length) return c.json({ q, products: [], collections: [], pages: [], articles: [] });
+  if (!queryTerms(q).length) return c.json({ q, products: [], collections: [], pages: [], articles: [], entries: [] });
   if (!(await claimIpSlot(c.env.DB, await ipKey(c, 'search'), SEARCH_PER_MIN, Date.now(), 60_000))) return c.json({ error: 'rate_limited' }, 429);
   const { d, r } = await storeSearch(c, q);
   return c.json({
@@ -403,6 +404,7 @@ api.get('/search', async (c) => {
     collections: r.collections.slice(0, limit).map((x) => ({ handle: x.handle, title: x.title, url: `/collections/${x.handle}` })),
     pages: r.pages.slice(0, limit).map((x) => ({ handle: x.handle, title: x.title, url: `/pages/${x.handle}` })),
     articles: r.articles.slice(0, limit).map((x) => ({ blog: x.blog, handle: x.handle, title: x.title, url: `/blogs/${x.blog}/${x.handle}`, publishedAt: x.publishedAt })),
+    entries: r.entries.slice(0, limit).map((x) => ({ type: x.type, typeName: x.of.name, handle: x.handle, title: x.title, url: entryPath(x.type, x.handle) })),
   }, 200, { 'cache-control': 'no-store' });
 });
 

@@ -41,6 +41,8 @@ const PAGES = [
   /^\/blogs\/[^/]+$/,
   /^\/blogs\/[^/]+\/(?!feed\.atom$)[^/]+$/,
   /^\/policies\/[^/]+$/,
+  /^\/info\/[^/]+$/,
+  /^\/info\/[^/]+\/[^/]+$/,
   /^\/pay-with-bitcoin$/,
 ];
 

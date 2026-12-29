@@ -21,6 +21,7 @@ import { fmtDate, relTime } from '../../lib/util';
 import { Icon, PageHeader } from '../../views/ui';
 import { keepOwnerOnly } from '../../theme/guard';
 import { editorSchema, LIMITS, normalizeTheme, type Theme } from '../../theme/schema';
+import { entryPath, linkedEntries, loadTypes, typePath } from '../../core/contentTypes';
 import { loadFieldDefs } from '../../core/customFields';
 import { baseTheme, discardDraft, listHistory, loadDraft, loadLiveTheme, publishDraft, restoreToDraft, saveDraft } from '../../theme/store';
 import { PREVIEW_PAGES, renderPreview } from '../../theme/preview';
@@ -440,7 +441,7 @@ r.post('/assets', async (c) => {
 
 // ── Editor ──────────────────────────────────────────────────────────────
 r.get('/editor', async (c) => {
-  const [draft, products, images, collections, blogs, pages, policies, fieldDefs] = await Promise.all([
+  const [draft, products, images, collections, blogs, pages, policies, fieldDefs, contentTypes, entries] = await Promise.all([
     loadDraft(c.env.DB, c.var.settings),
     loadProducts(c.env.DB),
     listThemeImages(c.env),
@@ -449,6 +450,8 @@ r.get('/editor', async (c) => {
     loadPages(c.env.DB, { published: true }),
     publishedPolicies(c.env.DB),
     loadFieldDefs(c.env.DB),
+    loadTypes(c.env.DB),
+    linkedEntries(c.env.DB),
   ]);
   const data = {
     theme: draft.theme,
@@ -459,6 +462,7 @@ r.get('/editor', async (c) => {
     collections: collections.map((x) => ({ handle: x.handle, title: x.title, status: x.status })),
     blogs: blogs.map((b) => ({ handle: b.handle, title: b.title })),
     customFields: fieldDefs.map((d) => ({ value: `${d.resource}:${d.key}`, label: `${d.resource === 'product' ? 'Product' : 'Collection'}: ${d.label}` })),
+    contentTypes: contentTypes.map((x) => ({ value: x.handle, label: x.name })),
     /** Suggestions for link fields. */
     links: [
       { label: 'Home', url: '/' }, { label: 'All products', url: '/shop' }, { label: 'Collections', url: '/collections' },
@@ -466,6 +470,8 @@ r.get('/editor', async (c) => {
       ...pages.map((p) => ({ label: `Page: ${p.title}`, url: `/pages/${p.handle}` })),
       ...blogs.map((b) => ({ label: `Blog: ${b.title}`, url: `/blogs/${b.handle}` })),
       ...policies.map((p) => ({ label: `Policy: ${p.title}`, url: `/policies/${p.path}` })),
+      ...contentTypes.filter((x) => x.pages).map((x) => ({ label: `Content: ${x.name}`, url: typePath(x.handle) })),
+      ...entries.map((e) => ({ label: `${contentTypes.find((x) => x.handle === e.type)?.name ?? e.type}: ${e.title}`, url: entryPath(e.type, e.handle) })),
       ...collections.map((x) => ({ label: `Collection: ${x.title}`, url: `/collections/${x.handle}` })),
       ...products.filter((p) => p.status === 'active').map((p) => ({ label: `Product: ${p.name}`, url: `/shop/${p.slug}` })),
     ],

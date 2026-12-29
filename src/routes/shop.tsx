@@ -43,7 +43,7 @@ import { contactFormEmail, sendMail } from '../lib/mail';
 import { ContactForm, MAX_CONTACT_MESSAGE, MAX_CONTACT_NAME } from '../views/contact';
 import { eidx } from '../lib/pii';
 import {
-  CartPage, CheckoutPage, CollectionsPage, PayInfoPage, SORT_OPTIONS, ProductPage, type BundleContent, ReceivedPage, SearchPage, shopData, ShopDataScript, ShopIndexPage,
+  CartPage, CheckoutPage, CollectionsPage, EntriesPage, EntryPage, PayInfoPage, SORT_OPTIONS, ProductPage, type BundleContent, ReceivedPage, SearchPage, shopData, ShopDataScript, ShopIndexPage,
   type GridLayout, type PageLayout, type ProductLayout,
 } from '../views/shop';
 import type { Theme } from '../theme/schema';
@@ -52,6 +52,7 @@ import { GroupSections, type RenderCtx } from '../theme/render';
 import { collectionProducts, getCollection, loadCollections, sortProducts, unitsSold, type CollectionSort } from '../core/collections';
 import { getArticle, getBlog, getPage, isLive, loadArticles, loadBlogs, loadPages, loadPolicies, policyByPath, publishedPolicies } from '../core/content';
 import { plainText } from '../core/markdown';
+import { CONTENT_LIMITS, entryPath, entryText, linkedEntries, shownEntries, shownType, typePath, usersOf } from '../core/contentTypes';
 import { entityFields } from '../core/customFields';
 import { MAX_QUERY, searchStore, type SearchResult } from '../core/search';
 import { shippableCountries } from '../core/shipping';
@@ -103,6 +104,12 @@ const hasContactForm = (theme: Theme) => Object.values(theme.groups).some((nodes
 /** The settings of a template's main section (product, product grid, page content). */
 const mainOf = (theme: Theme, group: string, type: string): Record<string, any> => theme.groups[group]?.find((n) => n.type === type)?.settings ?? {};
 
+/** The entries the Content sections of a template show. */
+async function sectionEntries(c: Context<AppEnv>, group: string) {
+  const types = [...new Set((c.var.theme.groups[group] ?? []).filter((n) => n.type === 'content-list' && n.settings.content).map((n) => String(n.settings.content)))];
+  return (await Promise.all(types.map((type) => shownEntries(c.env.DB, { type })))).flat();
+}
+
 /**
  * What a template's extra sections need (products, collections, blog posts).
  * Loaded only when the template holds more than its main section.
@@ -114,7 +121,7 @@ async function templateCtx(c: Context<AppEnv>, d: Loaded, group: string): Promis
   const [blogs, posts] = has('blog-posts') ? await Promise.all([loadBlogs(c.env.DB), loadArticles(c.env.DB, { live: true, limit: 50 })]) : [[], { articles: [] }];
   return {
     theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor, products: d.products, stock: d.stock, backorder: d.backorder, rate: d.rate, collections,
-    blogs, articles: posts.articles, turnstileKey: turnstileKey(c),
+    blogs, articles: posts.articles, entries: await sectionEntries(c, group), turnstileKey: turnstileKey(c),
   };
 }
 
@@ -132,7 +139,7 @@ shop.get('/', async (c) => {
   const [blogs, posts] = wantsPosts ? await Promise.all([loadBlogs(c.env.DB), loadArticles(c.env.DB, { live: true, limit: 50 })]) : [[], { articles: [] }];
   const ctx = {
     theme: c.var.theme, settings: c.var.settings, customer: c.var.customer ?? null, editor: c.var.themeEditor, products: d.products, stock: d.stock, backorder: d.backorder, rate: d.rate, collections,
-    blogs, articles: posts.articles, turnstileKey: turnstileKey(c),
+    blogs, articles: posts.articles, entries: await sectionEntries(c, 'home'), turnstileKey: turnstileKey(c),
   };
   return page(c, c.var.settings.store_name, <>
     <GroupSections group="home" ctx={ctx} />
@@ -186,12 +193,13 @@ shop.get('/collections/all', (c) => c.redirect('/shop', 301));
 /** Everything a visitor may see, searched in memory (core/search.ts). */
 export async function storeSearch(c: Context<AppEnv>, q: string): Promise<{ d: Loaded; r: SearchResult }> {
   const d = await load(c);
-  const [collections, pages, posts] = await Promise.all([
+  const [collections, pages, posts, entries] = await Promise.all([
     loadCollections(c.env.DB, { status: 'active' }),
     loadPages(c.env.DB, { published: true }),
     loadArticles(c.env.DB, { live: true, limit: 100 }),
+    shownEntries(c.env.DB, { withPages: true, limit: CONTENT_LIMITS.searched }),
   ]);
-  return { d, r: searchStore(q, { products: d.products, collections, pages, articles: posts.articles }) };
+  return { d, r: searchStore(q, { products: d.products, collections, pages, articles: posts.articles, entries }) };
 }
 
 shop.get('/search', async (c) => {
@@ -516,6 +524,23 @@ shop.get('/pages/:handle', async (c) => {
   </>, { description: pageDescription(p), noindex: false, sections: true });
 });
 
+// ── Content types with pages (core/contentTypes.ts) ─────────────────────
+shop.get('/info/:type', async (c) => {
+  const type = await shownType(c.env.DB, c.req.param('type'));
+  if (!type) return c.notFound();
+  const entries = await shownEntries(c.env.DB, { type: type.handle });
+  return page(c, type.name, <EntriesPage type={type} entries={entries} />, { description: type.description.slice(0, 300) || c.var.storeDescription, noindex: !entries.length });
+});
+shop.get('/info/:type/:entry', async (c) => {
+  const { type, entry } = c.req.param(), [e] = await shownEntries(c.env.DB, { wanted: [{ type, handle: entry }], withPages: true });
+  if (!e) return c.notFound();
+  const used = new Set((await usersOf(c.env.DB, type, entry)).filter((x) => x.resource === 'product').map((x) => x.id)), d = used.size ? await load(c) : null, products = d ? d.products.filter((p) => used.has(p.slug)) : [];
+  return page(c, e.title, <>
+    <EntryPage e={e} products={products} stock={d?.stock ?? {}} backorder={d?.backorder} rate={d?.rate ?? null} />
+    {d ? <ShopDataScript data={shopData(d.products, d.stock, d.rate, d.backorder)} /> : null}
+  </>, { description: e.seoDescription || plainText(entryText(e, e.of), 200) || c.var.storeDescription, image: e.image ? `${siteUrl(c)}${productImageUrl(e.image)}` : undefined });
+});
+
 const PER_PAGE = 12;
 shop.get('/blogs/:blog', async (c) => {
   const blog = await getBlog(c.env.DB, c.req.param('blog'));
@@ -622,13 +647,13 @@ shop.get('/sitemap.xml', async (c) => {
   await seedCatalog(c.env.DB);
   const products = await loadProducts(c.env.DB, { status: 'active' });
   const cols = await loadCollections(c.env.DB, { status: 'active' });
-  const [pages, blogs, posts, policies] = await Promise.all([
-    loadPages(c.env.DB, { published: true }), loadBlogs(c.env.DB), loadArticles(c.env.DB, { live: true, limit: 100 }), publishedPolicies(c.env.DB),
+  const [pages, blogs, posts, policies, entries] = await Promise.all([
+    loadPages(c.env.DB, { published: true }), loadBlogs(c.env.DB), loadArticles(c.env.DB, { live: true, limit: 100 }), publishedPolicies(c.env.DB), linkedEntries(c.env.DB),
   ]);
   const urls = [
     '/', '/shop', '/collections', '/pay-with-bitcoin', ...cols.map((x) => `/collections/${x.handle}`), ...products.map((p) => `/shop/${p.slug}`),
     ...pages.map((p) => `/pages/${p.handle}`), ...blogs.map((b) => `/blogs/${b.handle}`), ...posts.articles.map((a) => `/blogs/${a.blog}/${a.handle}`),
-    ...policies.map((p) => `/policies/${p.path}`),
+    ...policies.map((p) => `/policies/${p.path}`), ...new Set(entries.map((e) => typePath(e.type))), ...entries.map((e) => entryPath(e.type, e.handle)),
   ];
   // With more than one language: every page in every language, each entry listing the others (hreflang).
   const { def, others } = c.var.site ?? shopLanguages(c.var.settings);

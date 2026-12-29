@@ -132,6 +132,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 | | |
 |---|---|
 | **Storefront** | Home, collections, product pages, blog and pages. Search, and filters by price, options and stock that work without JavaScript. A contact form that stores nothing. |
+| **Content** | Pages, blogs and policies. [Content types](docs/content-types.md): write a size guide, a maker or a material once and show it on every product it belongs to, on a page of its own, or in a theme section. |
 | **Theme editor** | Live preview, private drafts, version history, 26 self-hosted fonts and ready-made sections. Two built-in themes: Shop and Launch. |
 | **Languages** | English plus French, German, Spanish, Portuguese, Italian and Ukrainian (the six are beta), each at its own addresses. Your own content too: products with their options, variant names and add-ons, pages, policies, and the text of your theme and menus. Optional machine-translated drafts. [Details](docs/i18n.md). |
 | **Discovery** | Canonical links, structured data, sitemap, redirects and optional [page caching](docs/html-caching.md). Optional [product feed](docs/product-feed.md) and read-only [catalog for AI shopping agents](docs/ucp.md). |
@@ -253,7 +254,7 @@ Prices always come from the products table, never from the browser. The payment 
 |---|---|
 | `/`, `/shop`, `/shop/<product>` | Storefront: home, all products, product pages |
 | `/sitemap.xml`, `/robots.txt` | Generated from your products, collections, pages and posts |
-| `/search?q=` | Store search: products (by name, SKU, type, tags, specs, description), collections, pages and blog posts |
+| `/search?q=` | Store search: products (by name, SKU, type, tags, specs, description), collections, pages, blog posts and content entries |
 | `/collections`, `/blogs/<blog>`, `/pages/<page>` | Collection pages, the blog, and the pages you write |
 | `/shop/cart`, `/shop/checkout`, `/shop/order/received` | Cart, checkout, order confirmation |
 | `/download/<order>/<file>` | Paid digital downloads, behind a signed link |
@@ -451,7 +452,7 @@ Route only `/admin*`, `/account*` and `/api/cms/*` to the Worker. Your checkout 
 | `429 rate_limited` | This IP placed the maximum number of orders in the last hour |
 | `503 not_configured` | The encryption keys, Turnstile or the database aren't set up |
 
-Search from your own site with `GET /api/cms/search?q=<words>&limit=20`. It returns `products`, `collections`, `pages` and `articles`, each with a `url`, and finds only what the store shows visitors. Account pages can use your site's header and footer: set `SITE_SHELL_URL` to a page on your site that contains a `#cms-root` element.
+Search from your own site with `GET /api/cms/search?q=<words>&limit=20`. It returns `products`, `collections`, `pages`, `articles` and `entries`, each with a `url`, and finds only what the store shows visitors. Account pages can use your site's header and footer: set `SITE_SHELL_URL` to a page on your site that contains a `#cms-root` element.
 
 </details>
 
@@ -510,7 +511,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0098_custom_reports)
+migrations/          D1 schema (0001_shop … 0099_content_types)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules
