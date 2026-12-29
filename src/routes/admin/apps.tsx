@@ -17,6 +17,8 @@ import { devFlagOn, isLocalHostname } from '../../lib/devmode';
 import { mailConfigured, securityNoticeEmail, sendMail } from '../../lib/mail';
 import { hasTotp } from '../../lib/totp';
 import { fmtDate, relTime, str } from '../../lib/util';
+import { standingOf, type Standing } from '../../core/directory';
+import { directoryUrl, loadDirectory } from '../../lib/directory';
 import { Banner, PageHeader } from '../../views/ui';
 import { confirm } from './apiTokens';
 import { logActivity, render } from './common';
@@ -81,13 +83,13 @@ r.get('/', async (c) => {
   const apps = await listApps(c.env.DB), url = str(c.req.query('url'), APP_LIMITS.url);
   return render(c, 'Apps', 'settings', (
     <div class="page-narrow">
-      <PageHeader title="Apps" back="/admin/settings" sub="Programs by other developers that work with your shop. An app runs on its developer’s own server; none of its code runs here. You see what it asks for before you let it in, and you can remove it at any time." />
+      <PageHeader title="Apps" back="/admin/settings" sub="Programs by other developers that work with your shop. An app runs on its developer’s own server; none of its code runs here. You see what it asks for before you let it in, and you can remove it at any time.">{directoryUrl(c.env) ? <a class="btn" href={`${HOME}/directory`}>Browse the directory</a> : null}</PageHeader>
       {apps.length ? (
         <div class="card card-flush"><table class="tbl">
           <thead><tr><th>App</th><th>Last used</th><th></th></tr></thead>
           <tbody>{apps.map((a) => (
             <tr>
-              <td><a href={`${HOME}/${a.id}`}><b>{a.manifest.name}</b></a> <span class={`badge ${STATE[a.status][1]}`}>{STATE[a.status][0]}</span><div class="muted">{a.manifest.about}</div>{a.lastError || !a.ownerThere ? <div class="fs-12" style="color:var(--crit)">{a.ownerThere ? a.lastError : OWNER_GONE}</div> : null}</td>
+              <td><a href={`${HOME}/${a.id}`}><b>{a.manifest.name}</b></a> <span class={`badge ${STATE[a.status][1]}`}>{STATE[a.status][0]}</span><div class="muted">{a.manifest.about}</div>{a.withdrawn ? <div class="fs-12" style="color:var(--crit)">Taken out of the directory: {a.withdrawn}</div> : null}{a.lastError || !a.ownerThere ? <div class="fs-12" style="color:var(--crit)">{a.ownerThere ? a.lastError : OWNER_GONE}</div> : null}</td>
               <td class="muted nowrap">{a.lastUsedAt ? relTime(a.lastUsedAt) : 'Never'}</td>
               <td class="num">{a.status === 'on' && a.manifest.openUrl ? <a class="btn" href={`/admin/apps/${a.id}/open`} target="_blank" rel="noopener">Open</a> : null}</td>
             </tr>
@@ -105,10 +107,34 @@ r.get('/', async (c) => {
   ));
 });
 
+// ── The directory ───────────────────────────────────────────────────────
+r.get('/directory', async (c) => {
+  if (!directoryUrl(c.env)) return c.notFound();
+  const [got, mine] = await Promise.all([loadDirectory(c.env, { local: local(c) }), listApps(c.env.DB)]), have = new Map(mine.map((a) => [a.manifest.handle, a.id]));
+  return render(c, 'App directory', 'settings', (
+    <div class="page-narrow">
+      <PageHeader title="App directory" back={HOME} sub="Free to browse. Each app was looked at before it was listed: what it asks for fits what it does, and its developer can be reached. It still runs on its developer’s own server." />
+      {!got.ok ? <Banner tone="warn" title="Nothing to show.">{got.error}</Banner> : got.dir.apps.length ? got.dir.apps.map(({ url, app, reviewed }) => {
+        const strong = app.scopes.filter((x) => STRONG.has(x));
+        return (
+          <div class="card" data-app={app.handle}>
+            <div class="card-h"><h2>{app.name}</h2><span class="muted">Reviewed {fmtDate(Date.parse(reviewed), false)}</span></div>
+            <p class="mt-0">{app.about}</p>
+            <p class="muted">By {app.developer.name}, on {hostOf(url)}. {strong.length ? <>Look twice: it can {strong.map((x) => SCOPE_WORDS[x].split(/[:.]/)[0]!.replace(/^./, (l) => l.toLowerCase())).join('; ')}.</> : 'It changes nothing you sell or ship, and does not see who your buyers are.'}</p>
+            {have.has(app.handle) ? <a class="btn" href={`${HOME}/${have.get(app.handle)}`}>You have it</a> : <form method="post" action={`${HOME}/review`} data-nosavebar><input type="hidden" name="url" value={url} /><button class="btn btn-primary" type="submit" aria-label={`See what ${app.name} asks for`}>See what it asks for</button></form>}
+          </div>
+        );
+      }) : <div class="card empty"><b>No apps yet</b><span>Got one from a developer? Add it with its address.</span></div>}
+      {got.ok && got.dir.newer ? <p class="hint">{got.dir.newer === 1 ? '1 more app needs' : `${got.dir.newer} more apps need`} a newer Bitpify.</p> : null}
+      {got.ok ? <p class="hint mt-16">From {got.dir.site ? <a href={got.dir.site} target="_blank" rel="noopener">{got.dir.name}</a> : got.dir.name}. Your shop asks for the list when you open this page. Its keeper can see your shop’s domain, and nothing else about it.</p> : null}
+    </div>
+  ));
+});
+
 // ── Before it is let in ─────────────────────────────────────────────────
 type Got = { app: AppManifest; hash: string };
 async function review(c: Context<AppEnv>, url: string, got: Got, error?: string) {
-  const { app } = got;
+  const { app } = got, listed = directoryUrl(c.env) ? await loadDirectory(c.env, { local: local(c) }) : null, stand: Standing = listed?.ok ? standingOf(listed.dir, url, app) : { is: listed ? 'unknown' : 'unlisted' };
   return render(c, `Add ${app.name}`, 'settings', (
     <form class="page-narrow" method="post" action={`${HOME}/add`} data-nosavebar autocomplete="off">
       <PageHeader title={`Let ${app.name} into your shop?`} back={HOME} sub={app.about} />
@@ -118,7 +144,12 @@ async function review(c: Context<AppEnv>, url: string, got: Got, error?: string)
       <div class="card stack"><h2>What it gets</h2><Rights app={app} /></div>
       <div class="card stack">
         <h2>Is this the developer you trust?</h2>
-        <p class="muted m-0">Bitpify has not checked this app. Whatever it reads leaves your shop for {hostOf(url)}. Removing it ends its access, not what it has read by then.{app.scopes.includes('buyers:read') ? ' For your buyers’ details, name the developer in your privacy policy.' : ''}</p>
+        {stand.is === 'reviewed' ? <Banner tone="ok" title={`Reviewed ${fmtDate(Date.parse(stand.at), false)}.`}>It is in the {listed!.ok ? listed!.dir.name : ''} directory, and asks for nothing else than it did then.</Banner>
+          : stand.is === 'changed' ? <Banner tone="warn" title="It asks for something else than when it was reviewed.">{stand.changes.join('. ')}. Ask its developer why, or wait until the directory has the new version.</Banner>
+          : stand.is === 'withdrawn' ? <Banner tone="err" title="This app was taken out of the directory.">{stand.reason}</Banner>
+          : stand.is === 'other' ? <Banner tone="err" title="This is not the app of that name in the directory.">The one called {stand.name} runs on {stand.host}.</Banner>
+          : stand.is === 'unknown' ? <Banner tone="warn" title="The directory can’t be reached.">So this page can’t say whether the app was reviewed, or taken out. If you are not in a hurry, come back in a few minutes.</Banner> : null}
+        <p class="muted m-0">{stand.is === 'reviewed' ? 'Its developer can change what the app does at any time. ' : stand.is === 'unlisted' ? 'Nobody at Bitpify has checked this app. ' : ''}Whatever it reads leaves your shop for {hostOf(url)}. Removing it ends its access, not what it has read by then.{app.scopes.includes('buyers:read') ? ' For your buyers’ details, name the developer in your privacy policy.' : ''}</p>
         <Password c={c} />
         <div class="hstack"><button class="btn btn-primary" type="submit">Let it in</button><a class="btn" href={HOME}>Cancel</a></div>
       </div>
@@ -166,6 +197,7 @@ r.get('/:id', async (c) => {
       <PageHeader title={<>{app.name} <span class={`badge ${cls}`}>{label}</span></>} back={HOME} sub={app.about}>
         {a.status === 'on' && app.openUrl ? <a class="btn btn-primary" href={`/admin/apps/${a.id}/open`} target="_blank" rel="noopener">Open</a> : null}
       </PageHeader>
+      {a.withdrawn ? <Banner tone="err" title="This app was taken out of the directory.">{a.withdrawn} It still works here until you pause or remove it.</Banner> : null}
       {!a.ownerThere ? <Banner tone="err" title="It has stopped.">{OWNER_GONE}</Banner> : a.lastError ? <Banner tone={a.status === 'failed' ? 'err' : 'warn'} title={a.status === 'failed' ? 'Not connected.' : 'Its access could not be renewed.'}>{a.lastError}{a.status !== 'failed' && a.tokenEnds ? ` It goes on until ${fmtDate(a.tokenEnds, false)}, and the shop tries again every day.` : ''}</Banner> : null}
       <div class="card"><About app={app} url={a.manifestUrl} />
         <p class="hint mb-0">Let in {fmtDate(a.createdAt, false)}. {a.lastUsedAt ? `Last used ${relTime(a.lastUsedAt)}.` : 'Not used yet.'}</p></div>

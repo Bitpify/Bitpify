@@ -6,7 +6,7 @@ A theme file holds a whole theme: its settings, colors and sections, the picture
 
 - **Save:** *Online store → Themes → Save this theme*. It keeps the draft, or the live theme when there is no draft. A shop can keep 30.
 - **Download:** on the theme's page, *Download file*. You get `<name>.bitpify-theme.json`.
-- **Add:** *Add from a file*. The theme goes into *Your themes*. The draft and the live store stay as they are.
+- **Add:** *Add a theme*, from a file or from a link, or pick one from the [directory](directory.md). The theme goes into *Your themes*. The draft and the live store stay as they are.
 - **Use:** on the theme's page, *Load into draft*, then publish as usual.
 
 All of it needs the *Theme* permission. Making or replacing pages needs *Pages, blog and policies* too.
@@ -26,7 +26,7 @@ The page of a saved theme tells you when its texts hold an email address or your
 
 ## What happens to a file you add
 
-A file can come from anyone, so nothing in it is taken as it is.
+A file can come from anyone, so nothing in it is taken as it is. That goes for a link and for the directory too.
 
 - The theme goes through the same check as one from the editor. Unknown sections and settings, unsafe links and wrong values are dropped. Sections this version does not have are named.
 - Each picture and font is recognized by its first bytes, stored under a new name, and counted in your storage. If one is wrong, nothing is added.

@@ -14,6 +14,7 @@ Copy `wrangler.example.toml` to `wrangler.toml`, which is git-ignored, and repla
 | Setting | Purpose |
 |---|---|
 | `name`, `main` | The Worker name and entry file, `src/index.tsx` |
+| `DIRECTORY_URL` | The directory of apps and themes in the admin. Leave it out for bitpify.com's, give another one's address, or `off` |
 | `routes` | The shop host. Add it only when you are ready to serve the shop. |
 | `[[d1_databases]]` `DB` | The D1 database. Run `wrangler d1 migrations apply` with `migrations_dir = "migrations"`. |
 | `[[r2_buckets]]` `MEDIA` | Optional. Product photos uploaded in the admin. |

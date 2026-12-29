@@ -31,7 +31,7 @@ export default defineConfig({
         group('Payments, orders and shipping', ['orders/payments', 'orders/orders', 'orders/shipping', 'orders/local-delivery', 'orders/labels-and-live-prices', 'orders/taxes', 'orders/import-duties', 'orders/returns-and-refunds', 'orders/customers']),
         group('Online store and marketing', ['store/themes', 'store/pages-and-content', 'store/content-types', 'store/languages', 'store/marketing', 'store/reports', 'store/search-engines-and-speed']),
         group('Run your shop safely', ['admin/staff-and-sign-in', 'admin/settings', 'admin/checkout-questions', 'admin/rules', 'admin/apps', 'admin/privacy-and-data']),
-        group('Developers', ['developers/overview', 'developers/admin-api', 'developers/webhooks', 'developers/apps', 'developers/storefront-api', 'developers/ai-agents', 'developers/product-feed', 'developers/configuration', 'developers/architecture']),
+        group('Developers', ['developers/overview', 'developers/admin-api', 'developers/webhooks', 'developers/apps', 'developers/directory', 'developers/storefront-api', 'developers/ai-agents', 'developers/product-feed', 'developers/configuration', 'developers/architecture']),
       ],
     }),
   ],

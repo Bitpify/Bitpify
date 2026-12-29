@@ -6,6 +6,7 @@
  * app's own server. From then on the app is a user of the admin API with exactly the scopes that were approved, and hears about
  * the events it named. The shop renews its token by itself; removing the app ends token and webhook in the same step.
  */
+import { fetchCapped } from './fetchCapped.ts';
 import type { Env } from '../types';
 import { SHOP_URL } from '../core/store';
 import { APP_LIMITS, checkAppUrl, readManifest, type AppManifest, type AppPlace } from '../core/apps';
@@ -19,7 +20,7 @@ import { newWebhookSecret, secretName } from './webhooks';
 type Needs = Env;
 export type AppStatus = 'connecting' | 'on' | 'paused' | 'failed';
 export type App = { id: string; manifestUrl: string; manifest: AppManifest; status: AppStatus; createdBy: string; createdAt: number; updatedAt: number; renewAt: number; lastError: string; secret: string };
-export type AppRow = App & { tokenEnds: number | null; lastUsedAt: number | null; /** The account that let it in is still an owner: its tokens work only then. */ ownerThere: boolean };
+export type AppRow = App & { tokenEnds: number | null; lastUsedAt: number | null; /** The account that let it in is still an owner: its tokens work only then. */ ownerThere: boolean; /** Why it was taken out of the directory, or ''. */ withdrawn: string };
 
 export const OWNER_GONE = 'The owner who let it in is no owner any more, so it can do nothing. Connect it again to let it go on.';
 const DAY = 86_400_000;
@@ -33,7 +34,7 @@ const sealName = (id: string) => `app:${id}`;
 
 const toApp = (r: any): AppRow => ({
   id: r.id, manifestUrl: r.manifest_url, manifest: JSON.parse(r.manifest), status: r.status, createdBy: r.created_by, createdAt: r.created_at, updatedAt: r.updated_at,
-  renewAt: r.renew_at, lastError: r.last_error, secret: r.secret, tokenEnds: r.token_ends ?? null, lastUsedAt: r.last_used_at ?? null, ownerThere: r.role === 'owner',
+  renewAt: r.renew_at, lastError: r.last_error, secret: r.secret, tokenEnds: r.token_ends ?? null, lastUsedAt: r.last_used_at ?? null, ownerThere: r.role === 'owner', withdrawn: r.withdrawn ?? '',
 });
 const SELECT = `SELECT a.*, (SELECT role FROM cms_admins o WHERE o.id = a.created_by) AS role, (SELECT MAX(expires_at) FROM api_tokens t WHERE t.app_id = a.id AND t.revoked_at IS NULL) AS token_ends,
   (SELECT MAX(last_used_at) FROM api_tokens t WHERE t.app_id = a.id) AS last_used_at FROM apps a`;
@@ -53,20 +54,10 @@ export async function fetchManifest(url: string, opts: { local?: boolean; fetchI
   const no = (error: string) => ({ ok: false as const, error }), bad = checkAppUrl(url, opts.local);
   if (bad) return no(bad);
   if (new URL(url).host === new URL(SHOP_URL).host) return no('That is the address of this shop.');
-  let text = '';
-  try {
-    const r = await (opts.fetchImpl ?? fetch)(url, { redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT), headers: { accept: 'application/json', 'user-agent': 'Bitpify-Apps/1' } });
-    if (r.status !== 200) { await r.body?.cancel().catch(() => {}); return no(r.status >= 300 && r.status < 400 ? 'That address sends you on to another one. Enter the final address.' : `That address answered with an error (${r.status}).`); }
-    const reader = r.body?.getReader(), dec = new TextDecoder();
-    for (let n = 0; reader;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if ((n += value.byteLength) > APP_LIMITS.bytes) { await reader.cancel().catch(() => {}); return no('That address does not answer with an app.'); }
-      text += dec.decode(value, { stream: true });
-    }
-  } catch { return no('That address could not be reached. Check it, and try again.'); }
+  const got = await fetchCapped(url, { max: APP_LIMITS.bytes, tooBig: 'That address does not answer with an app.', agent: 'Bitpify-Apps', timeout: TIMEOUT, fetchImpl: opts.fetchImpl });
+  if (!got.ok) return no(got.error);
   let raw: unknown;
-  try { raw = JSON.parse(text); } catch { return no('That address does not answer with an app.'); }
+  try { raw = JSON.parse(new TextDecoder().decode(got.bytes)); } catch { return no('That address does not answer with an app.'); }
   const read = readManifest(raw, url, opts.local);
   return read.ok ? { ...read, hash: await sha256Hex(JSON.stringify(read.app)) } : read;
 }

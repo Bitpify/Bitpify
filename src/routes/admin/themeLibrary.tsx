@@ -11,7 +11,10 @@ import { contentDisposition } from '../../core/digital.ts';
 import { formatMb } from '../../lib/limits';
 import { mediaConfigured } from '../../lib/media';
 import { can, isOwner } from '../../lib/permissions';
-import { addFromFile, addPages, deleteKept, exportKept, getKept, keepTheme, renameKept, type KeptRow } from '../../lib/themeLibrary';
+import { directoryUrl, loadDirectory, themePicture } from '../../lib/directory';
+import { devFlagOn, isLocalHostname } from '../../lib/devmode';
+import { sniffImage } from '../../lib/media';
+import { addFromFile, addFromLink, addPages, deleteKept, exportKept, getKept, keepTheme, renameKept, type KeptRow } from '../../lib/themeLibrary';
 import { fmtDate } from '../../lib/util';
 import { assetsOf, FILE_LIMITS, fileName, forSharing, hasCode, line, linksOut, mentions, pagesLinked, withoutCode } from '../../theme/files';
 import { keepOwnerOnly } from '../../theme/guard';
@@ -37,11 +40,13 @@ export const mayAddPages = (c: Context<AppEnv>) => can(c.var.admin!, 'content');
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** The card on the Themes page. */
-export const KeptThemes = ({ kept }: { kept: KeptRow[] }) => (
+/** Where a theme came from, for the list and its page. */
+const fromText = (k: Pick<KeptRow, 'source' | 'origin'>) => (k.source === 'saved' ? 'This shop' : k.origin.startsWith('directory ') ? `The directory on ${k.origin.slice(10)}` : k.origin ? `A link on ${k.origin}` : 'A file');
+export const KeptThemes = ({ kept, directory }: { kept: KeptRow[]; directory: boolean }) => (
   <section class="card card-flush mt-16" aria-labelledby="kept-h" id="your-themes">
     <div class="card-h" style="padding:16px 16px 12px">
       <div><h2 id="kept-h">Your themes</h2><span class="muted">Keep your theme as a file, move it to another shop, share it, or add one you were given.</span></div>
-      <div class="hstack"><a class="btn" href={`${HOME}/add`}>Add from a file</a><a class="btn" href={`${HOME}/save`}>Save this theme</a></div>
+      <div class="hstack">{directory ? <a class="btn" href={`${HOME}/directory`}>Browse the directory</a> : null}<a class="btn" href={`${HOME}/add`}>Add a theme</a><a class="btn" href={`${HOME}/save`}>Save this theme</a></div>
     </div>
     {kept.length ? (
       <table class="tbl">
@@ -50,7 +55,7 @@ export const KeptThemes = ({ kept }: { kept: KeptRow[] }) => (
           {kept.map((k) => (
             <tr>
               <td><a href={`${HOME}/${k.id}`}><b>{k.name}</b></a>{k.about ? <div class="muted">{k.about}</div> : null}</td>
-              <td class="muted">{k.source === 'file' ? `A file${k.author ? ` by ${k.author}` : ''}` : 'This shop'}</td>
+              <td class="muted">{fromText(k)}{k.source === 'file' && k.author ? ` by ${k.author}` : ''}</td>
               <td class="muted">{fmtDate(k.createdAt)}</td>
               <td class="num"><a class="btn btn-plain" href={`${HOME}/${k.id}/download`}>Download</a></td>
             </tr>
@@ -117,18 +122,72 @@ r.post('/save', async (c) => {
   return c.redirect(`${HOME}/${kept.id}`, 303);
 });
 
-// ── Add from a file ─────────────────────────────────────────────────────
-r.get('/add', (c) => render(c, 'Add a theme from a file', 'theme', (
-  <form class="page" method="post" action={`${HOME}/add`} enctype="multipart/form-data" data-nosavebar>
-    <PageHeader title="Add a theme from a file" back="/admin/theme" sub="It goes into your library. Your draft and your live store stay as they are." />
+// ── Add from a file, a link or the directory ─────────────────────────────
+const local = (c: Context<AppEnv>) => devFlagOn(c.env) && isLocalHostname(new URL(c.req.url).hostname);
+r.get('/add', (c) => render(c, 'Add a theme', 'theme', (
+  <div class="page">
+    <PageHeader title="Add a theme" back="/admin/theme" sub="It goes into your library. Your draft and your live store stay as they are.">{directoryUrl(c.env) ? <a class="btn" href={`${HOME}/directory`}>Browse the directory</a> : null}</PageHeader>
     {mediaConfigured(c.env) ? null : <Banner tone="warn" title="Uploads are not set up.">A theme that comes with pictures or fonts can't be added until an R2 bucket is bound as MEDIA.</Banner>}
-    <div class="card stack">
-      <div class="field"><label for="tl-file">Theme file</label><input id="tl-file" type="file" name="file" accept=".json,application/json" required /><span class="hint">A file ending in .bitpify-theme.json, up to {formatMb(FILE_LIMITS.bytes)}. Its pictures and fonts are checked and copied into your shop.</span></div>
-      <p class="muted m-0">Add files from people you trust. You see what is inside before you use it.</p>
+    <form class="card stack" method="post" action={`${HOME}/add`} enctype="multipart/form-data" data-nosavebar>
+      <h2>From a file</h2>
+      <div class="field"><label for="tl-file">Theme file</label><input id="tl-file" type="file" name="file" accept=".json,application/json" required /><span class="hint">A file ending in .bitpify-theme.json, up to {formatMb(FILE_LIMITS.bytes)}. Its pictures and fonts are checked and copied into your store.</span></div>
       <div class="hstack"><button class="btn btn-primary" type="submit">Add theme</button></div>
-    </div>
-  </form>
+    </form>
+    <form class="card stack mt-16" method="post" action={`${HOME}/link`} data-nosavebar>
+      <h2>From a link</h2>
+      <div class="field"><label for="tl-url">Address of the file</label><input id="tl-url" type="url" name="url" value={line(c.req.query('url'), 400)} maxlength={400} placeholder="https://example.com/calm.bitpify-theme.json" required /><span class="hint">Your shop downloads it once. Later changes at that address change nothing here.</span></div>
+      <div class="hstack"><button class="btn btn-primary" type="submit">Add theme</button></div>
+    </form>
+    <p class="hint">Add themes from people you trust. You see what is inside before you use one.</p>
+  </div>
 )));
+
+/** What was added, or why not; the same for all three ways in. */
+async function added(c: Context<AppEnv>, res: Awaited<ReturnType<typeof addFromFile>>, back: string, from: string) {
+  if ('error' in res) { flash(c, 'err', res.error); return c.redirect(back, 303); }
+  await logActivity(c, `theme added from ${from}: ${res.name}`);
+  flash(c, res.unknown.length ? 'warn' : 'ok', res.unknown.length ? `${res.name} is in your library. This version of Bitpify doesn't have ${res.unknown.length === 1 ? 'one of its sections' : 'some of its sections'}, so ${res.unknown.length === 1 ? 'it was' : 'they were'} left out: ${res.unknown.join(', ')}.` : `${res.name} is in your library. Look it over, then load it into your draft.`);
+  return c.redirect(`${HOME}/${res.id}`, 303);
+}
+
+r.post('/link', async (c) => {
+  const url = line((await c.req.parseBody()).url, 400);
+  return added(c, await addFromLink(c.env, c.var.settings, url, who(c), { local: local(c) }), `${HOME}/add?url=${encodeURIComponent(url)}`, 'a link');
+});
+
+r.get('/directory', async (c) => {
+  if (!directoryUrl(c.env)) return c.notFound();
+  const got = await loadDirectory(c.env, { local: local(c) });
+  return render(c, 'Theme directory', 'theme', (
+    <div class="page">
+      <PageHeader title="Theme directory" back="/admin/theme" sub="Free themes, each one looked at before it was listed. Adding one changes nothing on your store until you load it into your draft and publish." />
+      {!got.ok ? <Banner tone="warn" title="Nothing to show.">{got.error}</Banner> : got.dir.themes.length ? (
+        <div class="dir-grid">{got.dir.themes.map((t) => (
+          <section class="card" data-theme-id={t.id} aria-labelledby={`dt-${t.id}`}>
+            <img src={`${HOME}/directory/${t.id}/picture`} alt={`A shop that uses ${t.name}`} loading="lazy" width="600" height="400" />
+            <h2 id={`dt-${t.id}`}>{t.name}</h2>
+            <p>{t.about}</p>
+            <p class="muted">{t.author ? <>By {t.website ? <a href={t.website} target="_blank" rel="noopener noreferrer">{t.author}</a> : t.author}. </> : null}{t.license ? `${t.license}. ` : ''}Reviewed {fmtDate(Date.parse(t.reviewed), false)}.{t.code ? ' It has custom code, which stays out unless the owner takes it along.' : ''}</p>
+            <form method="post" action={`${HOME}/directory/${t.id}`} data-nosavebar><button class="btn btn-primary" type="submit" aria-label={`Add ${t.name} to your themes`}>Add to your themes</button></form>
+          </section>
+        ))}</div>
+      ) : <div class="card empty"><b>No themes yet</b><span>You can add one from a file or a link.</span></div>}
+      {got.ok ? <p class="hint mt-16">From {got.dir.site ? <a href={got.dir.site} target="_blank" rel="noopener">{got.dir.name}</a> : got.dir.name}. Your shop asks for the list when you open this page. Its keeper can see your shop’s domain, and nothing else about it.</p> : null}
+      <style>{raw('.dir-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:16px}.dir-grid .card{margin:0;display:flex;flex-direction:column}.dir-grid img{width:100%;height:auto;aspect-ratio:3/2;object-fit:cover;object-position:top;border:1px solid var(--border);border-radius:10px;margin-bottom:14px;background:var(--bg-2)}.dir-grid p{margin:6px 0 0}.dir-grid form{margin-top:auto;padding-top:14px}')}</style>
+    </div>
+  ));
+});
+const listed = async (c: Context<AppEnv>) => { const got = directoryUrl(c.env) ? await loadDirectory(c.env, { local: local(c) }) : null; return got?.ok ? got.dir.themes.find((t) => t.id === c.req.param('id')) ?? null : null; };
+r.get('/directory/:id{[a-z0-9-]+}/picture', async (c) => {
+  const t = await listed(c), bytes = t && await themePicture(t), ext = bytes && sniffImage(bytes);
+  if (!bytes || !ext) return c.notFound();
+  return c.body(bytes.buffer as ArrayBuffer, 200, { 'content-type': ext === 'jpg' ? 'image/jpeg' : `image/${ext}`, 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" });
+});
+r.post('/directory/:id{[a-z0-9-]+}', async (c) => {
+  const t = await listed(c);
+  if (!t) { flash(c, 'err', 'That theme is no longer in the directory.'); return c.redirect(`${HOME}/directory`, 303); }
+  return added(c, await addFromLink(c.env, c.var.settings, t.url, who(c), { sha256: t.sha256, local: local(c) }), `${HOME}/directory`, 'the directory');
+});
 
 r.post('/add', async (c) => {
   const back = (msg: string) => { flash(c, 'err', msg); return c.redirect(`${HOME}/add`, 303); };
@@ -136,11 +195,7 @@ r.post('/add', async (c) => {
   if (!Number.isFinite(len) || len > FILE_LIMITS.bytes + 100_000) return back(`Choose a theme file of up to ${formatMb(FILE_LIMITS.bytes)}.`);
   const file = (await c.req.parseBody()).file;
   if (!(file instanceof File) || !file.size) return back('Choose a theme file.');
-  const res = await addFromFile(c.env, c.var.settings, file, who(c));
-  if ('error' in res) return back(res.error);
-  await logActivity(c, `theme added from a file: ${res.name}`);
-  flash(c, res.unknown.length ? 'warn' : 'ok', res.unknown.length ? `${res.name} is in your library. This version of Bitpify doesn't have ${res.unknown.length === 1 ? 'one of its sections' : 'some of its sections'}, so ${res.unknown.length === 1 ? 'it was' : 'they were'} left out: ${res.unknown.join(', ')}.` : `${res.name} is in your library. Look it over, then load it into your draft.`);
-  return c.redirect(`${HOME}/${res.id}`, 303);
+  return added(c, await addFromFile(c.env, c.var.settings, file, who(c)), `${HOME}/add`, 'a file');
 });
 
 // ── One theme ───────────────────────────────────────────────────────────
@@ -158,7 +213,7 @@ r.get('/:id{[0-9]+}', async (c) => {
   const url = `${HOME}/${k.id}`, sections = Object.values(k.theme.groups).reduce((n, g) => n + g.length, 0);
   return render(c, k.name, 'theme', (
     <div class="page">
-      <PageHeader title={k.name} back="/admin/theme" sub={k.about || (k.source === 'file' ? 'Added from a file.' : 'Saved from this shop.')}>
+      <PageHeader title={k.name} back="/admin/theme" sub={k.about || (k.source === 'file' ? `Added from ${fromText(k).replace(/^[AT]/, (l) => l.toLowerCase())}.` : 'Saved from this shop.')}>
         <a class="btn" href={`/admin/theme/frame?kept=${k.id}`} target="_blank" rel="noopener">Preview</a>
         <a class="btn" href={`${url}/download`}>Download file</a>
       </PageHeader>
@@ -170,7 +225,7 @@ r.get('/:id{[0-9]+}', async (c) => {
         <div class="card">
           <h2>What is inside</h2>
           <dl class="kept-facts">
-            <dt>From</dt><dd>{k.source === 'file' ? 'A file' : 'This shop'}{k.author ? `, made by ${k.author}` : ''}. Added {fmtDate(k.createdAt)}{k.createdBy ? ` by ${k.createdBy}` : ''}.</dd>
+            <dt>From</dt><dd>{fromText(k)}{k.author ? `, made by ${k.author}` : ''}. Added {fmtDate(k.createdAt)}{k.createdBy ? ` by ${k.createdBy}` : ''}.</dd>
             <dt>Holds</dt><dd>{count(sections, 'section')}, {count(assets.filter((a) => !a.startsWith('fonts/')).length, 'picture')}, {count(assets.filter((a) => a.startsWith('fonts/')).length, 'uploaded font')}</dd>
             <dt>Pages</dt><dd>{k.pages.length ? k.pages.map((p) => p.title).join(', ') : 'None'}</dd>
             <dt>Links to other sites</dt><dd>{sites.length ? sites.join(', ') : 'None'}</dd>

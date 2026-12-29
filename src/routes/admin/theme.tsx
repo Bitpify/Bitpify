@@ -27,6 +27,7 @@ import { loadFieldDefs } from '../../core/customFields';
 import { baseTheme, discardDraft, listHistory, loadDraft, loadLiveTheme, publishDraft, restoreToDraft, saveDraft } from '../../theme/store';
 import { PREVIEW_PAGES, renderPreview } from '../../theme/preview';
 import { themeLibrary } from '../../theme/library';
+import { directoryUrl } from '../../lib/directory';
 import { addPages, getKept, listKept } from '../../lib/themeLibrary';
 import { withoutCode } from '../../theme/files';
 import { KeptThemes, mayAddPages, pagesNote } from './themeLibrary';
@@ -135,7 +136,7 @@ r.get('/', async (c) => {
           ))}
         </div>
       </section>
-      <KeptThemes kept={kept} />
+      <KeptThemes kept={kept} directory={!!directoryUrl(c.env)} />
       <div class="card card-flush mt-16">
         <div class="card-h" style="padding:16px 16px 12px"><h2>Version history</h2><span class="muted">Each publish is kept; restore one into the draft, then publish it.</span></div>
         {history.length ? (

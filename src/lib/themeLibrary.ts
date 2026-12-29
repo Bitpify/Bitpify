@@ -13,24 +13,27 @@ import type { PresetPage } from '../theme/presets';
 import { assetsOf, FILE_LIMITS, fit, fromBase64, readFile, readPages, toBase64, unknownSections, writeFile } from '../theme/files';
 import { deleteMedia, storeFont, storeImage } from './media';
 import { formatMb } from './limits';
+import { fetchCapped } from './fetchCapped';
+import { checkAppUrl } from '../core/apps';
+import { hex } from '../core/webhooks';
 
 export const MAX_KEPT = 30;
-export type KeptTheme = { id: number; name: string; about: string; author: string; source: 'saved' | 'file'; theme: Theme; pages: PresetPage[]; createdBy: string; createdAt: number };
-type Meta = Pick<KeptTheme, 'name' | 'about' | 'author' | 'source'>;
+export type KeptTheme = { id: number; name: string; about: string; author: string; source: 'saved' | 'file'; /** Not from this computer: 'directory <host>', or the host of a link. */ origin: string; theme: Theme; pages: PresetPage[]; createdBy: string; createdAt: number };
+type Meta = Pick<KeptTheme, 'name' | 'about' | 'author' | 'source'> & { origin?: string };
 
 const toKept = (r: any, s: Settings): KeptTheme => {
   const parse = (v: string) => { try { return JSON.parse(v); } catch { return null; } };
-  return { id: r.id, name: r.name, about: r.about, author: r.author, source: r.source, theme: normalizeTheme(parse(r.json), baseTheme(s)), pages: readPages(parse(r.pages)), createdBy: r.created_by, createdAt: r.created_at };
+  return { id: r.id, name: r.name, about: r.about, author: r.author, source: r.source, origin: r.origin, theme: normalizeTheme(parse(r.json), baseTheme(s)), pages: readPages(parse(r.pages)), createdBy: r.created_by, createdAt: r.created_at };
 };
 export type KeptRow = Omit<KeptTheme, 'theme' | 'pages' | 'createdBy'>;
 /** The list, without the themes themselves. */
 export const listKept = async (db: D1Database): Promise<KeptRow[]> =>
-  (await db.prepare(`SELECT id, name, about, author, source, created_at AS createdAt FROM theme_library ORDER BY id DESC LIMIT ${MAX_KEPT}`).all<KeptRow>()).results;
+  (await db.prepare(`SELECT id, name, about, author, source, origin, created_at AS createdAt FROM theme_library ORDER BY id DESC LIMIT ${MAX_KEPT}`).all<KeptRow>()).results;
 export async function getKept(db: D1Database, s: Settings, id: number): Promise<KeptTheme | null> {
   const r = await db.prepare('SELECT * FROM theme_library WHERE id = ?1').bind(id).first();
   return r ? toKept(r, s) : null;
 }
-export const renameKept = (db: D1Database, id: number, m: Omit<Meta, 'source'>) => db.prepare('UPDATE theme_library SET name = ?2, about = ?3, author = ?4 WHERE id = ?1').bind(id, m.name, m.about, m.author).run();
+export const renameKept = (db: D1Database, id: number, m: Omit<Meta, 'source' | 'origin'>) => db.prepare('UPDATE theme_library SET name = ?2, about = ?3, author = ?4 WHERE id = ?1').bind(id, m.name, m.about, m.author).run();
 export const deleteKept = async (db: D1Database, id: number) => (await db.prepare('DELETE FROM theme_library WHERE id = ?1').bind(id).run()).meta.changes > 0;
 
 const FULL = `The library holds up to ${MAX_KEPT} of your own themes. Delete one first.`;
@@ -39,9 +42,9 @@ export async function keepTheme(db: D1Database, meta: Meta, theme: Theme, pages:
   const json = JSON.stringify(theme), pageJson = JSON.stringify(pages);
   if (json.length > LIMITS.json) return { error: 'This theme is too large to keep.' };
   if (pageJson.length > FILE_LIMITS.pageJson) return { error: 'The pages of this theme are too long to keep together. Choose fewer.' };
-  const row = await db.prepare(`INSERT INTO theme_library (name, about, author, source, json, pages, created_by, created_at)
-    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE (SELECT COUNT(*) FROM theme_library) < ${MAX_KEPT} RETURNING id`)
-    .bind(meta.name, meta.about, meta.author, meta.source, json, pageJson, by, now).first<{ id: number }>();
+  const row = await db.prepare(`INSERT INTO theme_library (name, about, author, source, json, pages, created_by, created_at, origin)
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE (SELECT COUNT(*) FROM theme_library) < ${MAX_KEPT} RETURNING id`)
+    .bind(meta.name, meta.about, meta.author, meta.source, json, pageJson, by, now, meta.origin ?? '').first<{ id: number }>();
   return row ? { id: row.id } : { error: FULL };
 }
 
@@ -65,7 +68,7 @@ export async function exportKept(env: AppEnv['Bindings'], k: KeptTheme): Promise
  * Adds a theme file to the library. Every picture and font is checked and stored under a new name first; if anything is wrong,
  * what was stored is removed again and nothing is added.
  */
-export async function addFromFile(env: AppEnv['Bindings'], s: Settings, file: File, by: string): Promise<{ id: number; name: string; unknown: string[] } | { error: string }> {
+export async function addFromFile(env: AppEnv['Bindings'], s: Settings, file: File, by: string, origin = ''): Promise<{ id: number; name: string; unknown: string[] } | { error: string }> {
   if (file.size > FILE_LIMITS.bytes) return { error: `That file is over ${formatMb(FILE_LIMITS.bytes)}.` };
   const read = readFile(await file.text());
   if (!read.ok) return read;
@@ -90,12 +93,25 @@ export async function addFromFile(env: AppEnv['Bindings'], s: Settings, file: Fi
       renamed.set(key, r.ref.slice('media:'.length));
     }
     const { theme, pages } = fit(f, renamed, baseTheme(s));
-    const kept = await keepTheme(env.DB, { name: f.name, about: f.about, author: f.author, source: 'file' }, theme, pages, by);
+    const kept = await keepTheme(env.DB, { name: f.name, about: f.about, author: f.author, source: 'file', origin }, theme, pages, by);
     return 'error' in kept ? undo(kept.error) : { id: kept.id, name: f.name, unknown: unknownSections(f.theme) };
   } catch (e) {
     console.error('theme file not added', e instanceof Error ? e.message : e);
     return undo('The theme could not be added. Nothing was changed.');
   }
+}
+
+/**
+ * Adds a theme file from an address: a link someone was given, or an entry of the directory, whose file has to be the very one
+ * that was looked at (`sha256`). What is in it is checked as for a file from the computer.
+ */
+export async function addFromLink(env: AppEnv['Bindings'], s: Settings, url: string, by: string, opts: { sha256?: string; local?: boolean; fetchImpl?: typeof fetch } = {}): ReturnType<typeof addFromFile> {
+  const bad = checkAppUrl(url, opts.local);
+  if (bad) return { error: bad };
+  const got = await fetchCapped(url, { max: FILE_LIMITS.bytes, tooBig: `That file is over ${formatMb(FILE_LIMITS.bytes)}.`, agent: 'Bitpify-Themes', timeout: 20_000, fetchImpl: opts.fetchImpl });
+  if (!got.ok) return { error: got.error };
+  if (opts.sha256 && hex(await crypto.subtle.digest('SHA-256', got.bytes)) !== opts.sha256) return { error: 'This is not the file that was reviewed. Nothing was added. Tell whoever keeps the directory.' };
+  return addFromFile(env, s, new File([got.bytes], 'theme.json'), by, `${opts.sha256 ? 'directory ' : ''}${new URL(url).host}`);
 }
 
 /** The pages a theme comes with: made when missing, rewritten only with `replace` (pages have no draft, so that is live at once). */

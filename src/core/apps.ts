@@ -41,7 +41,7 @@ const EVENT_NEEDS = (e: WebhookEvent): ApiScope => (e.startsWith('review.') ? 'p
 const PLACE_NEEDS: Record<AppPlace, ApiScope> = { order: 'orders:read', product: 'products:read' };
 const reads = (scopes: readonly ApiScope[], s: ApiScope) => scopes.includes(s) || scopes.includes(s.replace(':read', ':write') as ApiScope);
 
-const line = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '');
+export const line = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 /** Why the shop won't talk to this address, or null. `local`: a shop in development may use an app on the same computer. */

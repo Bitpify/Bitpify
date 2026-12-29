@@ -16,6 +16,16 @@ Only an owner can add, change or remove apps.
 
 An app gets all it asks for, or nothing. Every owner is told when an app is added, by email when email is set up.
 
+## Find an app
+
+1. Open **Settings → Apps**, and select **Browse the directory**. It is free.
+2. Read what each app does and who made it. **Look twice** names the rights that can change orders or show who your buyers are.
+3. Select **See what it asks for**. Nothing is connected until you enter your password.
+
+Before you let an app in, the page says whether it was reviewed and whether it still asks for the same. You can add an app that isn't in the directory with its address.
+
+If an app you use is taken out of the directory, you get an alert and see the reason on its page. It keeps working until you pause or remove it.
+
 ## Use an app
 
 Select **Open** next to the app. Some apps also add a button to each order or product, under **Apps**. It opens the app in a new tab.
@@ -45,7 +55,7 @@ It can't reach settings, staff, keys, customer accounts, store credit or gift ca
 
 ## Watch out for
 
-- Bitpify does not check apps. Add ones from developers you trust.
+- Only apps in the directory were looked at, and an app can change what it does on its own server later. Add ones from developers you trust.
 - If an app reads your buyers' details, name its developer in your privacy policy.
 - **API access** is for your own programs. Turning it off does not stop apps.
 - An app stops when the owner who let it in is removed or no longer an owner. Another owner selects **Connect again**.
