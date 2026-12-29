@@ -11,7 +11,7 @@ import { contentDisposition } from '../../core/digital.ts';
 import { formatMb } from '../../lib/limits';
 import { mediaConfigured } from '../../lib/media';
 import { can, isOwner } from '../../lib/permissions';
-import { addFromFile, addPages, deleteKept, exportKept, getKept, keepTheme, renameKept, type KeptTheme } from '../../lib/themeLibrary';
+import { addFromFile, addPages, deleteKept, exportKept, getKept, keepTheme, renameKept, type KeptRow } from '../../lib/themeLibrary';
 import { fmtDate } from '../../lib/util';
 import { assetsOf, FILE_LIMITS, fileName, forSharing, hasCode, line, linksOut, mentions, pagesLinked, withoutCode } from '../../theme/files';
 import { keepOwnerOnly } from '../../theme/guard';
@@ -37,7 +37,7 @@ export const mayAddPages = (c: Context<AppEnv>) => can(c.var.admin!, 'content');
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** The card on the Themes page. */
-export const KeptThemes = ({ kept }: { kept: KeptTheme[] }) => (
+export const KeptThemes = ({ kept }: { kept: KeptRow[] }) => (
   <section class="card card-flush mt-16" aria-labelledby="kept-h" id="your-themes">
     <div class="card-h" style="padding:16px 16px 12px">
       <div><h2 id="kept-h">Your themes</h2><span class="muted">Keep your theme as a file, move it to another shop, share it, or add one you were given.</span></div>
@@ -184,12 +184,12 @@ r.get('/:id{[0-9]+}', async (c) => {
           {code.map((x) => <details><summary>{x.title}</summary><pre class="kept-code">{x.code}</pre></details>)}
         </section>
       ) : null}
-      <form class="card stack mt-16" method="post" action={`${url}/load`} data-nosavebar data-confirm={`Replace your draft with “${k.name}”? Your live store does not change until you publish.`}>
+      <form class="card stack mt-16" method="post" action={`${url}/load`} data-nosavebar data-confirm={`Replace your draft with “${k.name}”? Your live theme does not change until you publish.`}>
         <h2>Use it</h2>
-        <span class="muted">It replaces your draft. Your live store stays as it is until you publish.</span>
+        <span class="muted">It replaces your draft. Your live theme stays as it is until you publish.</span>
         {k.pages.length && !mayAddPages(c) ? <span class="hint">Its pages stay out: that takes the <i>Pages, blog and policies</i> permission.</span> : k.pages.length ? (
           <>
-            <label class="check"><input type="checkbox" name="pages" value="1" checked /> Also create its pages if they don't exist yet</label>
+            <label class="check"><input type="checkbox" name="pages" value="1" checked={k.source === 'saved'} /> Also create its pages if they don't exist yet <span class="muted">(they are on the live store at once)</span></label>
             <label class="check"><input type="checkbox" name="replace_pages" value="1" /> Replace the text of those pages if they already exist <span class="muted">(changes them on the live store now)</span></label>
           </>
         ) : null}

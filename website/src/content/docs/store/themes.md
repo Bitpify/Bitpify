@@ -79,9 +79,10 @@ To use a file you have:
 1. Under **Your themes**, select **Add from a file** and choose the file.
 2. Read **What is inside**: the pages it brings, the other sites it links to, and any custom code.
 3. Select **Preview** to see it with your products.
-4. Select **Load into draft**, then publish when you are happy.
+4. Tick **Also create its pages** if you want them. They go live at once.
+5. Select **Load into draft**, then publish when you are happy.
 
-Your live store does not change until you publish. The one exception is **Replace the text of those pages**, which changes your pages at once.
+Your live store does not change until you publish. The exception is the pages: the ones you tick are on your live store at once.
 
 ## Go back to an earlier version
 

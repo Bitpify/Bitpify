@@ -115,16 +115,17 @@ test("files that are refused, with nothing left behind", async () => {
   const html = await add(doc({ assets: { [FONT]: toBase64(WOFF), [IMG]: toBase64(new TextEncoder().encode("<script>alert(1)</script>")) } }));
   assert.match(html.r.error, /not a PNG/);
   assert.equal(html.e.files.size, 0, "the font stored before it is removed again");
-  assert.equal((await listKept(html.e.env.DB, S)).length, 0);
+  assert.equal((await listKept(html.e.env.DB)).length, 0);
   assert.match((await add(doc({ theme: { ...sample(), x: "a".repeat(500_000) } }))).r.error, /too large/);
 });
 
 test("a picture that is not in the file is left out, and one nothing uses is not stored", async () => {
-  const { e, r } = await add(doc({ assets: { "theme/aaaaaaaaaaaaaaaa.png": toBase64(PNG) } }));
+  const { e, r } = await add(doc({ assets: { "theme/aaaaaaaaaaaaaaaa.png": toBase64(PNG) }, pages: [page] }));
   const k = (await getKept(e.env.DB, S, r.id))!;
   assert.equal(e.files.size, 0);
   assert.equal(k.theme.settings.logo, "");
   assert.equal(find(k.theme, "pic").settings.image, "");
+  assert.ok(k.pages[0]!.body.includes("hello@example.com") && !k.pages[0]!.body.includes("/media/"), "nor does a page point to a picture of the shop it came to");
   assert.equal(k.theme.fonts.length, 0);
   assert.notEqual(k.theme.settings.heading_font, "custom-aaaaaaaaaaaaaaaa");
 });

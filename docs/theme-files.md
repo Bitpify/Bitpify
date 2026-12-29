@@ -32,7 +32,7 @@ A file can come from anyone, so nothing in it is taken as it is.
 - Each picture and font is recognized by its first bytes, stored under a new name, and counted in your storage. If one is wrong, nothing is added.
 - Its page lists the other sites it links to, its pages and its custom code.
 - **Custom code stays out** of the preview and of the draft, unless the owner ticks *Take its custom code along*. Custom HTML is cleaned on every page view as always; custom CSS can still move, hide or restyle anything.
-- Its pages are made only when you leave them ticked. Existing ones change only when you tick that too, and that is live at once.
+- Its pages are made only when you tick them, and are live at once. Existing ones change only when you tick that too, and that is live at once.
 
 Files are up to 15 MB. Deleting a theme leaves its pictures in your picture library, because your draft or another version may use them.
 
