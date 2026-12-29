@@ -53,13 +53,31 @@ export async function listShipments(db: D1Database, orderId: string): Promise<Sh
   return (ships ?? []).map((s: any) => ({ ...s, items: (items ?? []).filter((i: any) => i.shipment_id === s.id).map((i: any) => ({ slug: i.slug, quantity: i.quantity })) }));
 }
 
-/** Records a parcel in one batch. Returns its id. */
-export async function addShipment(db: D1Database, o: { orderId: string; carrier: string; tracking: string; at: number; by: string; parcel: Parcel[] }): Promise<number> {
-  const res = await db.prepare('INSERT INTO order_shipments (order_id, carrier, tracking_number, shipped_at, created_by) VALUES (?1, ?2, ?3, ?4, ?5)')
-    .bind(o.orderId, o.carrier, o.tracking, o.at, o.by).run();
-  const id = Number(res.meta.last_row_id);
-  await db.batch(o.parcel.map((p) => db.prepare('INSERT INTO order_shipment_items (shipment_id, slug, quantity) VALUES (?1, ?2, ?3)').bind(id, p.slug, p.quantity)));
-  return id;
+/**
+ * Records a parcel of a paid order, in one batch, and marks the order shipped when nothing is left. Two at once can't put more
+ * in parcels than was ordered: the later one is refused, and null comes back. `slugs` are the lines that ship at all; with
+ * `once`, a tracking number the order has already is refused too, so a program can safely send the same parcel again.
+ */
+export async function addShipment(db: D1Database, o: { orderId: string; carrier: string; tracking: string; at: number; by: string; parcel: Parcel[]; slugs?: string[]; once?: boolean }): Promise<{ id: number; completes: boolean } | null> {
+  const mine = '(SELECT MAX(id) FROM order_shipments WHERE order_id = ?1)', stop = (when: string) => `INSERT INTO api_write_guard (sentinel) SELECT 1 WHERE ${when}`;
+  const shipped = '(SELECT COALESCE(SUM(i.quantity), 0) FROM order_shipment_items i JOIN order_shipments s ON s.id = i.shipment_id WHERE s.order_id = l.order_id AND i.slug = l.slug)';
+  try {
+    const res = await db.batch<any>([
+      db.prepare(`INSERT INTO order_shipments (order_id, carrier, tracking_number, shipped_at, created_by) SELECT ?1, ?2, ?3, ?4, ?5
+        WHERE EXISTS (SELECT 1 FROM orders WHERE id = ?1 AND status = 'paid')${o.once ? ' AND NOT EXISTS (SELECT 1 FROM order_shipments WHERE order_id = ?1 AND tracking_number = ?3)' : ''} RETURNING id`)
+        .bind(o.orderId, o.carrier, o.tracking, o.at, o.by),
+      db.prepare(stop('changes() <> 1')),
+      ...o.parcel.map((p) => db.prepare(`INSERT INTO order_shipment_items (shipment_id, slug, quantity) VALUES (${mine}, ?2, ?3)`).bind(o.orderId, p.slug, p.quantity)),
+      db.prepare(stop(`EXISTS (SELECT 1 FROM order_lines l WHERE l.order_id = ?1 AND l.slug IN (SELECT value FROM json_each(?2)) AND ${shipped} > l.quantity)`)).bind(o.orderId, JSON.stringify(o.parcel.map((p) => p.slug))),
+      db.prepare(`UPDATE orders SET status = 'shipped', updated_at = ?2 WHERE id = ?1 AND status = 'paid'
+        AND NOT EXISTS (SELECT 1 FROM order_lines l WHERE l.order_id = ?1 AND l.slug IN (SELECT value FROM json_each(?3)) AND ${shipped} < l.quantity)`)
+        .bind(o.orderId, new Date(o.at).toISOString(), JSON.stringify(o.slugs ?? o.parcel.map((p) => p.slug))),
+    ]);
+    return { id: Number(res[0]!.results[0].id), completes: res[res.length - 1]!.meta.changes === 1 };
+  } catch (e) {
+    if (String(e instanceof Error ? e.message : e).includes('sentinel = 0')) return null;
+    throw e;
+  }
 }
 
 export async function clearShipments(db: D1Database, orderId: string): Promise<void> {

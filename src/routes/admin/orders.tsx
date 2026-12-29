@@ -3,7 +3,7 @@
 
 /** @jsxImportSource hono/jsx */
 import { isLocal, parseTime, storedTime, timeOf, timeText } from '../../core/localDelivery';
-import { deliveryMovedEmail, outForDeliveryEmail } from '../../lib/mail';
+import { deliveryMovedEmail } from '../../lib/mail';
 import { getProducts } from '../../core/catalog';
 import { asStaffFor } from '../../lib/catalogs';
 import type { ReserveOrderInput } from '../../core/stock';
@@ -11,7 +11,7 @@ import { addressesOf, getCompany, membersOf } from '../../lib/companies';
 import { mostOf } from '../../core/quantityRules';
 import { awaitsBalance, BALANCE_FIRST, balanceCents, depositPcts, onTerms, owes } from '../../core/deposits';
 import { loadTerms, TermsOffer, TermsSection } from './terms';
-import { refreshBalance, stopBalance } from '../../lib/balances';
+import { refreshBalance } from '../../lib/balances';
 import { BalanceSection, loadBalance } from './balance';
 import { AddonDefs, AddonFields, readPicks } from '../../views/addonForm';
 import { addonLines, lineTotal, staffLines } from '../../lib/addons';
@@ -31,17 +31,17 @@ import { shippingZones } from '../../lib/shipping';
 import { Hono } from 'hono';
 import { raw } from 'hono/html';
 import type { Context } from 'hono';
-import type { AppEnv, OrderLine, OrderView } from '../../types';
+import type { AppEnv, OrderView } from '../../types';
 import { digitalBlock, resetAccess, revokeAccess } from '../../lib/digital';
 import { flash } from '../../lib/auth';
 import { btcpayReady, retryAutoInvoice } from '../../lib/autoInvoice';
 import { appOfShop } from '../../lib/paymentApp';
 import { invoiceAdminUrl } from '../../lib/btcpay';
-import { downloadsEmail, orderShippedEmail, pickupReadyEmail, sendMail, type DigitalBlock } from '../../lib/mail';
-import { pickupFor, pickupForStaff } from '../../lib/pickup';
+import { downloadsEmail, sendMail, type DigitalBlock } from '../../lib/mail';
+import { pickupForStaff } from '../../lib/pickup';
 import { normalizePickupCode, pickupCodeIndexInput, PICKUP_CODE_RE } from '../../core/shipping';
 import {
-  addEvent, awaitingApproval, bitcoinDue, canSendInvoice, closeOrder, declineOrder, emailInvoice, erasePii, getLines, getOrder, invoiceTotal, markPaid, ORDER_SELECT, orderLink, orderValue,
+  addEvent, awaitingApproval, bitcoinDue, canSendInvoice, declineOrder, emailInvoice, erasePii, getLines, getOrder, invoiceTotal, markPaid, ORDER_SELECT, orderLink, orderValue,
   refreshFromBtcpay, sendInvoice, updateMeta,
 } from '../../lib/orders';
 import { needsAddress, reopenBlocked, reopenOrder } from '../../lib/reopen';
@@ -60,15 +60,14 @@ import { like, logAccess, logActivity, OrderTable, PAGE_SIZE, pageNum, render, w
 import { loadExchanged, loadOrderTags, giftContext, loadRefunds, loadReturnRequests, loadReturns, RefundsCard, ReturnsCard, TagsCard } from './orderTools';
 import { isOwner } from '../../lib/permissions';
 import { exchangeLinks } from '../../lib/exchanges';
-import { changeView, pendingChange, refreshChange } from '../../lib/orderEdits';
-import { addShipment, clearShipments, listShipments, planParcel, remaining, shippedQuantities } from '../../core/shipments';
+import { changeView, refreshChange } from '../../lib/orderEdits';
+import { clearShipments, listShipments, remaining, shippedQuantities } from '../../core/shipments';
+import { cancelOrder, markDelivered, outForDelivery, physicalLines, readyForPickup, shipParcel } from '../../lib/fulfillment';
 import { can, canOpen } from '../../lib/permissions';
-import { emitWebhook } from '../../lib/webhooks';
 import { explorerUrl, txidList } from '../../lib/txid';
 import { addOrderTags, allOrderTags, orderTagsOf, removeOrderTags } from '../../lib/orderTags';
 import { parseOrderTags } from '../../core/orderTags';
 import { orderDiscounts } from '../../core/discounts';
-import { labelOpen } from '../../lib/parcels/labels';
 import { LabelSection, loadLabels } from './labels';
 
 const r = new Hono<AppEnv>();
@@ -756,12 +755,7 @@ r.get('/:id', async (c) => {
   ));
 });
 
-const CHANGE_WAITS = 'A change to this order is waiting for payment. Cancel it first, or wait until it is paid.';
-
 const load = (c: Context<AppEnv>) => getOrder(c.env.DB, c.req.param('id')!);
-
-/** The lines a parcel can hold: the physical ones, or every line when none is physical. */
-const physicalLines = (lines: OrderLine[]) => (lines.some((l) => !l.digital) ? lines.filter((l) => !l.digital) : lines);
 
 /** Downloads and keys of the order, for staff: terms, use, key ends. Never the keys themselves. */
 const DigitalCard = ({ o, d }: { o: OrderView; d: DigitalBlock }) => {
@@ -881,41 +875,13 @@ r.post('/:id/mark-paid', async (c) => {
 r.post('/:id/ship', async (c) => {
   const o = await load(c); if (!o) return c.notFound();
   const f = await c.req.parseBody();
-  // Any carrier the shop knows: the list on the page may be older than the saved choice.
-  const carrier = carrierOf(c.var.settings, String(f.carrier))?.id ?? 'other';
-  const tracking = str(f.tracking, 40).replace(/\s+/g, '');
-  if (!tracking) { flash(c, 'err', 'Enter a tracking number.'); return back(c, o.id); }
-  if (o.status !== 'paid') { flash(c, 'err', 'Only paid orders can be shipped.'); return back(c, o.id); }
-  if (awaitsBalance(o)) { flash(c, 'err', BALANCE_FIRST); return back(c, o.id); }
-  if (o.shipping_kind === 'pickup') { flash(c, 'err', 'A pickup order is not shipped: use Ready for pickup.'); return back(c, o.id); }
-  if (await pendingChange(c.env.DB, o.id)) { flash(c, 'err', CHANGE_WAITS); return back(c, o.id); }
-  if (await labelOpen(c.env.DB, o.id)) { flash(c, 'err', 'A label for this order is unfinished. Finish or close it first.'); return back(c, o.id); }
-  const db = c.env.DB;
-  const lines = physicalLines(await getLines(db, o.id));
   // `qty_<n>` fields (n = the line's position among the lines that ship) put only some items in this parcel; none means everything that is left.
-  const partial = Object.keys(f).some((k) => k.startsWith('qty_'));
-  const want = partial ? Object.fromEntries(lines.map((l, i) => [l.slug, Number(String(f[`qty_${i}`] ?? '0').trim() === '' ? 0 : f[`qty_${i}`])])) : null;
-  const plan = planParcel(lines, await shippedQuantities(db, o.id), want);
-  if (!plan.ok) { flash(c, 'err', plan.error); return back(c, o.id); }
-  await addShipment(db, { orderId: o.id, carrier, tracking, at: now(), by: who(c), parcel: plan.parcel });
-  const count = plan.parcel.reduce((a, p) => a + p.quantity, 0);
-  const what = plan.completes && !partial ? '' : ` (${count} item${count === 1 ? '' : 's'})`;
-  await addEvent(db, o.id, 'fulfillment', `${plan.completes ? 'Shipped' : 'Part shipped'} with ${carrierName(c.var.settings, carrier)} · ${tracking}${what}`, who(c));
-  if (plan.completes) {
-    // The "shipped" transition; the order's own tracking fields follow the last parcel.
-    const res = await db.prepare("UPDATE orders SET status = 'shipped', updated_at = ? WHERE id = ? AND status = 'paid'").bind(new Date().toISOString(), o.id).run();
-    if (!res.meta.changes) { flash(c, 'err', 'Only paid orders can be shipped.'); return back(c, o.id); }
-    await updateMeta(db, o.id, { tracking_carrier: carrier, tracking_number: tracking, tracking_status: '', tracking_code: '', tracking_checked_at: null, shipped_at: now(), delivered_at: null });
-  }
-  if (f.notify) {
-    const after = (await getOrder(db, o.id))!;
-    const parcelOrder = { ...after, tracking_carrier: carrier, tracking_number: tracking };
-    const m = await sendMail(c.env, { to: after.buyer_email, ...orderShippedEmail(c.var.settings, parcelOrder, await orderLink(c.env, o.id), plan.completes ? undefined : 'part') });
-    await addEvent(db, o.id, 'email', m.ok ? 'Shipping email sent to the buyer' : `Shipping email failed: ${m.error}`);
-  }
-  if (plan.completes) await emitWebhook(c.env, 'order.shipped', o.id, { ctx: c.executionCtx });
-  if (plan.completes && hasLiveTracking(carrier)) c.executionCtx.waitUntil(refreshTracking(c.env, [(await getOrder(db, o.id))!]));
-  flash(c, 'ok', plan.completes ? 'Marked as shipped.' : `Parcel saved. ${count} item${count === 1 ? '' : 's'} shipped, the rest is still to ship.`);
+  const lines = Object.keys(f).some((k) => k.startsWith('qty_')) ? physicalLines(await getLines(c.env.DB, o.id)) : null;
+  const items = lines && Object.fromEntries(lines.map((l, i) => [l.slug, Number(String(f[`qty_${i}`] ?? '0').trim() === '' ? 0 : f[`qty_${i}`])]));
+  // Any carrier the shop knows: the list on the page may be older than the saved choice.
+  const done = await shipParcel(c.env, c.var.settings, o, { carrier: carrierOf(c.var.settings, String(f.carrier))?.id ?? 'other', tracking: str(f.tracking, 40).replace(/\s+/g, ''), items, notify: !!f.notify, by: who(c), ctx: c.executionCtx });
+  if (!done.ok) flash(c, 'err', done.error);
+  else flash(c, 'ok', done.completes ? 'Marked as shipped.' : `Parcel saved. ${done.count} item${done.count === 1 ? '' : 's'} shipped, the rest is still to ship.`);
   return back(c, o.id);
 });
 
@@ -959,22 +925,8 @@ const LocalDelivery = ({ o, blocked }: { o: OrderView; blocked: boolean }) => {
 
 r.post('/:id/local-out', async (c) => {
   const o = await load(c); if (!o) return c.notFound();
-  const f = await c.req.parseBody(), db = c.env.DB;
-  if (!isLocal(o) || o.status !== 'paid') { flash(c, 'err', 'Only a paid order with local delivery can go out for delivery.'); return back(c, o.id); }
-  if (awaitsBalance(o)) { flash(c, 'err', BALANCE_FIRST); return back(c, o.id); }
-  if (await pendingChange(db, o.id)) { flash(c, 'err', CHANGE_WAITS); return back(c, o.id); }
-  if (await labelOpen(db, o.id)) { flash(c, 'err', 'A label for this order is unfinished. Finish or close it first.'); return back(c, o.id); }
-  const res = await db.prepare("UPDATE orders SET status = 'shipped', updated_at = ? WHERE id = ? AND status = 'paid'").bind(new Date().toISOString(), o.id).run();
-  if (!res.meta.changes) { flash(c, 'err', 'Only a paid order with local delivery can go out for delivery.'); return back(c, o.id); }
-  await updateMeta(db, o.id, { shipped_at: now(), delivered_at: null });
-  await addEvent(db, o.id, 'fulfillment', 'Out for delivery', who(c));
-  const after = (await getOrder(db, o.id))!;
-  if (f.notify && !after.pii_erased_at) {
-    const m = await sendMail(c.env, { to: after.buyer_email, ...outForDeliveryEmail(c.var.settings, after, await orderLink(c.env, o.id)) });
-    await addEvent(db, o.id, 'email', m.ok ? 'Out-for-delivery email sent to the buyer' : `Out-for-delivery email failed: ${m.error}`);
-  }
-  await emitWebhook(c.env, 'order.shipped', o.id, { ctx: c.executionCtx });
-  flash(c, 'ok', 'Out for delivery.');
+  const done = await outForDelivery(c.env, c.var.settings, o, { notify: !!(await c.req.parseBody()).notify, by: who(c), ctx: c.executionCtx });
+  flash(c, done.ok ? 'ok' : 'err', done.ok ? 'Out for delivery.' : done.error);
   return back(c, o.id);
 });
 
@@ -997,28 +949,10 @@ r.post('/:id/delivery-time', async (c) => {
   return back(c, o.id);
 });
 
-/** A paid pickup order is ready to collect: the "shipped" state without tracking (lib/orders.ts fulfillmentBadge). */
 r.post('/:id/pickup-ready', async (c) => {
   const o = await load(c); if (!o) return c.notFound();
-  if (o.shipping_kind !== 'pickup' || o.status !== 'paid') { flash(c, 'err', 'Only a paid pickup order can be made ready for pickup.'); return back(c, o.id); }
-  if (awaitsBalance(o)) { flash(c, 'err', BALANCE_FIRST); return back(c, o.id); }
-  const f = await c.req.parseBody();
-  const db = c.env.DB;
-  if (await pendingChange(db, o.id)) { flash(c, 'err', CHANGE_WAITS); return back(c, o.id); }
-  const res = await db.prepare("UPDATE orders SET status = 'shipped', updated_at = ? WHERE id = ? AND status = 'paid'").bind(new Date().toISOString(), o.id).run();
-  if (!res.meta.changes) { flash(c, 'err', 'Only a paid pickup order can be made ready for pickup.'); return back(c, o.id); }
-  await updateMeta(db, o.id, { shipped_at: now(), delivered_at: null });
-  await addEvent(db, o.id, 'fulfillment', 'Ready for pickup', who(c));
-  const after = (await getOrder(db, o.id))!;
-  if (f.notify && !after.pii_erased_at) {
-    const p = await pickupFor(db, after);
-    if (p) {
-      const m = await sendMail(c.env, { to: after.buyer_email, ...pickupReadyEmail(c.var.settings, after, p, await orderLink(c.env, o.id)) });
-      await addEvent(db, o.id, 'email', m.ok ? 'Ready-for-pickup email sent to the buyer' : `Ready-for-pickup email failed: ${m.error}`);
-    }
-  }
-  await emitWebhook(c.env, 'order.shipped', o.id, { ctx: c.executionCtx });
-  flash(c, 'ok', 'Marked ready for pickup.');
+  const done = await readyForPickup(c.env, c.var.settings, o, { notify: !!(await c.req.parseBody()).notify, by: who(c), ctx: c.executionCtx });
+  flash(c, done.ok ? 'ok' : 'err', done.ok ? 'Marked ready for pickup.' : done.error);
   return back(c, o.id);
 });
 
@@ -1058,10 +992,7 @@ r.post('/:id/digital/resend', async (c) => {
 
 r.post('/:id/delivered', async (c) => {
   const o = await load(c); if (!o) return c.notFound();
-  if (o.status === 'shipped') {
-    await updateMeta(c.env.DB, o.id, { delivered_at: now() });
-    await addEvent(c.env.DB, o.id, 'fulfillment', o.shipping_kind === 'pickup' ? 'Picked up' : 'Marked as delivered', who(c));
-  }
+  await markDelivered(c.env, o, who(c));
   return back(c, o.id);
 });
 
@@ -1080,14 +1011,9 @@ r.post('/:id/close', async (c) => {
   const o = await load(c); if (!o) return c.notFound();
   const f = await c.req.parseBody();
   const to = f.to === 'expired' ? 'expired' : 'cancelled';
-  if (o.status === 'paid' && await pendingChange(c.env.DB, o.id)) { flash(c, 'err', CHANGE_WAITS); return back(c, o.id); }
-  if (owes(o)) {
-    // Its open invoice must not stay payable.
-    const stopped = await stopBalance(c.env, c.var.settings, o);
-    if (!stopped.ok) { flash(c, 'err', stopped.error); return back(c, o.id); }
-  }
-  const ok = await closeOrder(c.env, o, to, !!f.restock, who(c));
-  flash(c, ok ? 'ok' : 'err', ok ? (o.status === 'paid' ? (onTerms(o) ? 'Cancelled. Nothing was paid yet, so there is nothing to refund.' : o.balance_open ? `Cancelled. Its deposit of ${money(invoiceTotal(o))} was paid: refund it from this page, or keep it if your terms say so.` : o.tender_cents ? 'Cancelled. Part of it was paid from a balance: refund it from this page.' : 'Cancelled. Refund it yourself: in BTCPay (Invoice → Issue refund), or from your own wallet if you use Bitpify Payments.') : `Order ${to}; stock restored.`) : 'Nothing changed — the order moved on meanwhile.');
+  const done = await cancelOrder(c.env, c.var.settings, o, { to, restock: !!f.restock, by: who(c) });
+  const ok = done.ok;
+  flash(c, ok ? 'ok' : 'err', ok ? (o.status === 'paid' ? (onTerms(o) ? 'Cancelled. Nothing was paid yet, so there is nothing to refund.' : o.balance_open ? `Cancelled. Its deposit of ${money(invoiceTotal(o))} was paid: refund it from this page, or keep it if your terms say so.` : o.tender_cents ? 'Cancelled. Part of it was paid from a balance: refund it from this page.' : 'Cancelled. Refund it yourself: in BTCPay (Invoice → Issue refund), or from your own wallet if you use Bitpify Payments.') : `Order ${to}; stock restored.`) : done.error);
   return back(c, o.id);
 });
 

@@ -4,6 +4,10 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Orders in the admin API.** With the new scope `orders:write` a program can ship an order in one or more parcels, mark it as ready for pickup, out for delivery or delivered, tag it, add a note and cancel it. It is refused what staff would be refused. Order answers also have tags, parcels, refunds and the times it was paid, shipped and delivered, and the list can be narrowed by tag and time. Refunds stay with the owner. See [docs/api.md](docs/api.md#changing-an-order).
+- **The buyer of an order in the admin API,** with a scope of its own, `buyers:read`: one order at a time, at most 500 in 24 hours per token, and each one in the access log. Tokens you have already can't do either.
+- **Fixed:** two people shipping the same order in the same moment could put more in parcels than was ordered.
+
 ## 1.12.0 — 2026-12-29
 
 Reports you build yourself, content you write once and show on many products, and themes you can save, move and share as a file. Nothing changes for buyers until you use one.
