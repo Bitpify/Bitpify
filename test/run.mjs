@@ -1906,6 +1906,45 @@ console.log('Rules');
   await admin.post(`${HOME}/${id}/delete`, {}); sql(`UPDATE products SET status = 'archived' WHERE slug = '${JAR}'`);
 }
 
+console.log('Reports staff build');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const R = '/admin/analytics/reports/custom';
+  ok((await admin.get(R)).text.includes('No reports yet') && (await admin.get('/admin/analytics/reports')).text.includes(`href="${R}"`), 'own reports: a tab, and examples to start from');
+  for (const k of ['best', 'profit', 'repeat', 'hours', 'delivery']) { r = await admin.get(`${R}/new?start=${k}`); ok(r.status === 200 && r.text.includes('id="preview"') && !r.text.includes('went wrong'), `own reports: the example "${k}" opens with a preview`); }
+  cspCheck('own report editor');
+  r = await admin.post(`${R}/new`, { name: '', source: 'items', fig: ['units'] });
+  ok(r.text.includes('Give the report a name.') && one('SELECT COUNT(*) n FROM custom_reports').n === 0, 'own reports: needs a name');
+  r = await admin.post(`${R}/new`, { name: 'Bad', source: 'orders', fig: ['sales'], min: 'abc' });
+  ok(r.text.includes('Enter the order total as an amount') && one('SELECT COUNT(*) n FROM custom_reports').n === 0, 'own reports: a wrong amount is said');
+  r = await admin.post(`${R}/new`, { name: 'Items by country', source: 'items', by1: 'country', by2: 'product', fig: ['units', 'lineSales', 'profit', 'sales'], period: '12m', f_country: ['Germany', 'Poland'], sort: 'profit', dir: 'desc', compare: '1' });
+  const rep = one('SELECT id, spec FROM custom_reports');
+  ok(r.status === 303 && r.loc === `${R}/${rep.id}` && JSON.parse(rep.spec).figures.join() === 'units,lineSales,profit' && JSON.parse(rep.spec).filters.country.values.length === 2, 'own reports: saved, without figures that do not fit', rep.spec);
+  r = await admin.get(`${R}/${rep.id}`);
+  ok(r.text.includes('Items by country') && r.text.includes('<tfoot>') && r.text.includes('Country is Germany or Poland'), 'own reports: shows rows, a total and what it is narrowed to');
+  r = await admin.get(`${R}/${rep.id}/edit`);
+  ok(/<option value="Germany" selected/.test(r.text) && /<td[^>]*>Germany<\/td>/.test(r.text), 'own reports: narrowed to the country of real orders');
+  cspCheck('own report');
+  r = await admin.get(`${R}/${rep.id}/export.csv?range=12m`);
+  ok(r.text.startsWith('Country,Product,Units,Line sales,Profit,"Profit, period before"') && /items-by-country-\d{4}/.test(r.headers.get('content-disposition') ?? ''), 'own reports: as CSV', r.text.slice(0, 120));
+  ok((await admin.get(`${R}/${rep.id}?range=custom&from=2020-01-01&to=2020-01-31`)).text.includes('Nothing to report'), 'own reports: another period, without changing it');
+  // Staff with Analytics only: they see and change it, without the costs, and the cost figure stays in it.
+  await admin.post('/admin/settings/staff/add', { email: 'figures@example.com', password: 'figures password 1', name: 'Fig', perm: ['analytics'] });
+  const fig = new Browser(); await fig.post('/admin/login', { email: 'figures@example.com', password: 'figures password 1' }); await fig.post('/admin/settings/staff/password', { current: 'figures password 1', password: 'figures password 2' });
+  r = await fig.get(`${R}/${rep.id}`);
+  ok(r.status === 200 && !r.text.includes('Profit') && !r.text.includes('Send it by email') && !(await fig.get(`${R}/${rep.id}/export.csv`)).text.includes('Profit'), 'own reports: no costs without the permission', String(r.status));
+  await fig.post(`${R}/${rep.id}/edit`, { name: 'Items by country 2', source: 'items', by1: 'country', fig: ['units', 'profit'], period: '90d' });
+  ok(JSON.parse(one('SELECT spec FROM custom_reports').spec).figures.join() === 'units,profit' && JSON.parse(one('SELECT spec FROM custom_reports').spec).sort === 'profit' && one('SELECT name FROM custom_reports').name === 'Items by country 2', 'own reports: their change keeps the cost figures');
+  ok((await fig.post(`${R}/${rep.id}/email`, { frequency: 'weekly' })).status === 403 && one('SELECT email FROM custom_reports').email === '', 'own reports: only the owner has it emailed');
+  await admin.post(`${R}/${rep.id}/email`, { frequency: 'monthly' });
+  ok(one('SELECT email FROM custom_reports').email === 'monthly' && (await admin.get(R)).text.includes('Emailed monthly'), 'own reports: emailed every month');
+  await admin.post(`${R}/${rep.id}/copy`, {});
+  ok(one("SELECT COUNT(*) n FROM custom_reports WHERE name = 'Items by country 2 (copy)' AND email = ''").n === 1, 'own reports: a copy is not emailed');
+  for (const x of JSON.parse(one('SELECT json_group_array(id) v FROM custom_reports').v)) await admin.post(`${R}/${x}/delete`, {});
+  ok(one('SELECT COUNT(*) n FROM custom_reports').n === 0 && (await admin.get(`${R}/${rep.id}`)).status === 404, 'own reports: deleted');
+  sql("DELETE FROM cms_login_attempts"); sql("DELETE FROM cms_sessions WHERE subject_id IN (SELECT id FROM cms_admins WHERE email = 'figures@example.com')"); sql("DELETE FROM cms_admins WHERE email = 'figures@example.com'");
+}
+
 console.log('DHL Parcel Germany');
 {
   sql('DELETE FROM cms_login_attempts');

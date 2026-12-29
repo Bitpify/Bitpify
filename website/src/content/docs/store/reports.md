@@ -1,6 +1,6 @@
 ---
 title: Reports
-description: How to see sales by product, country, discount and channel, compare periods, export CSV files and get a summary by email.
+description: How to see sales by product, country, discount and channel, compare periods, build your own report, export CSV files and get them by email.
 ---
 
 Reports show what you sold, to whom and where, for any dates. They need the **Analytics** permission.
@@ -36,6 +36,26 @@ Each figure is compared with the period of the same length before it.
 | **Stock** | What you hold, what it is worth and how many days it will last |
 
 Only staff with **Cost per item** see the profit.
+
+## Build your own report
+
+When the tabs don't answer your question, put a report together yourself.
+
+1. In **Reports**, open the **Your reports** tab.
+2. Pick an example, or choose **Create report**.
+3. Under **What to count**, choose **Orders** or **Items sold**.
+4. Under **One row for each**, choose how to split it, such as **Country**. Add a second one under **Then split by** if you like.
+5. Tick the **Figures** you want.
+6. To look at some orders only, open **Only some orders or items** and pick them.
+7. Choose **Preview**. Change what you like, then give it a name and choose **Create report**.
+
+Everyone with the **Analytics** permission can open it. On the report you can pick another period, sort by any column, export it, or duplicate it.
+
+As the owner you can also get it by email: under **Send it by email**, choose **Every week** or **Every month**, then **Save**.
+
+:::note
+An order with two tags counts under both, and so does a product in two collections. The rows can then add up to more than the total. The total is right.
+:::
 
 ## Get a summary by email
 

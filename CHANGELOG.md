@@ -4,6 +4,10 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+- **Build your own report** (*Analytics → Reports → Your reports*). Count orders or items sold, choose up to two groupings (from day to hour, country, delivery method, first or repeat order, tag, product, vendor, collection and more), up to ten figures and a choice of filters. Preview it, save it for everyone who sees Analytics, export it as CSV, and have it sent to the owner accounts every week or month. The figures are those of the ready-made reports. Cost, profit and margin stay behind *Cost per item*. Migration `0098_custom_reports`.
+- **Fixed:** *Sales over time* left out the most recent days of a custom period longer than 800 days. The totals above it were right.
+- **Fixed:** the notes under *By product* and *By variant* said that profit uses today's cost. Since 1.11.0 it uses the cost of the day of the sale.
+
 ## 1.11.0 — 2026-12-29
 
 Buying and stock: purchase orders and what each item costs you, transfers between locations, your own local delivery, exchanges at the counter, rules that run by themselves, and labels with DHL Parcel Germany. Nothing changes for buyers until you set one up.

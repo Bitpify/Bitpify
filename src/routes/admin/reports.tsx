@@ -25,7 +25,8 @@ const r = new Hono<AppEnv>();
 /** Rows the page shows; the CSV file holds them all. */
 const SHOWN = 200;
 
-const num = (n: number) => new Intl.NumberFormat('en-US').format(n);
+export const num = (n: number) => new Intl.NumberFormat('en-US').format(n);
+export const SALES_NOTE = 'Sales: paid orders by payment date, in the shop’s time zone, with shipping, tips and import duties collected, without gift card sales (they count when a card is spent) and without VAT added on top of prices. Refunds are not taken off. It is the same figure as on the Analytics page.';
 
 function request(c: Context<AppEnv>) {
   const id: ReportId = REPORTS.find((x) => x.id === c.req.query('report'))?.id ?? 'time';
@@ -37,19 +38,26 @@ function request(c: Context<AppEnv>) {
 const href = (q: Record<string, string>, patch: Record<string, string>, path = '') =>
   `/admin/analytics/reports${path}?${new URLSearchParams(Object.entries({ ...q, ...patch }).filter(([, v]) => v))}`;
 
-const cell = (c: Column, v: Row[string]) => {
+export const cell = (c: Column, v: Row[string]) => {
   if (v === null || v === undefined) return '—';
   if (c.kind === 'money') return money(Number(v));
   if (c.kind === 'pct') return `${Number(v) > 0 && c.key === 'change' ? '+' : ''}${v}%`;
-  if (c.kind === 'days') return num(Number(v));
+  if (c.kind === 'days' || c.kind === 'dec') return num(Number(v));
   return c.kind === 'int' ? num(Number(v)) : String(v);
 };
+
+export const ReportTabs = ({ on, q = {} }: { on: string; q?: Record<string, string> }) => (
+  <nav class="tabs" aria-label="Report">
+    {REPORTS.map((x) => <a href={href(q, { report: x.id, sort: '', dir: '' })} class={x.id === on ? 'on' : ''} aria-current={x.id === on ? 'page' : undefined}>{x.label}</a>)}
+    <a href="/admin/analytics/reports/custom" class={on === 'custom' ? 'on' : ''} aria-current={on === 'custom' ? 'page' : undefined}>Your reports</a>
+  </nav>
+);
 
 /** What each figure of a report means, printed under it. */
 const DEFINITIONS: Record<ReportId, string[]> = {
   time: ['Goods: what was paid for items after discounts. Shipping: what was charged for delivery. Tips: what buyers added.', 'VAT inside sales: the tax contained in tax-inclusive prices. VAT added on top: tax charged in addition to prices; it is not part of Sales.', 'Refunds issued: refunds made on these days, whenever the order was paid. They are not taken off Sales.'],
-  product: ['Line sales: price times quantity of each item sold, before discounts, without shipping, tips and gift cards. They do not add up to Sales.', 'Profit: line sales less units times the cost per item set on the product today (not on the day of sale). Discounts, shipping, tax and refunds are not taken off. A dash: the product has no cost.'],
-  variant: ['Line sales: price times quantity of each item sold, before discounts, without shipping, tips and gift cards. They do not add up to Sales.', 'Profit: line sales less units times the cost per item set on the product today (all variants share it). Discounts, shipping, tax and refunds are not taken off.'],
+  product: ['Line sales: price times quantity of each item sold, before discounts, without shipping, tips and gift cards. They do not add up to Sales.', 'Profit: line sales less what each unit cost on the day of the sale, or costs today for sales from before that was kept. Discounts, shipping, tax and refunds are not taken off. A dash: the product has no cost.'],
+  variant: ['Line sales: price times quantity of each item sold, before discounts, without shipping, tips and gift cards. They do not add up to Sales.', 'Profit: line sales less what each unit cost on the day of the sale, or costs today for sales from before that was kept. Discounts, shipping, tax and refunds are not taken off. A dash: the variant has no cost.'],
   country: ['The country the buyer gave at checkout.'],
   discount: ['An order with two discounts counts under both, so the rows can add up to more than Sales. Free shipping shows 0 as its amount.'],
   channel: ['Online store, orders staff created in the admin, and point of sale.'],
@@ -132,9 +140,7 @@ r.get('/', async (c) => {
       <PageHeader title="Reports" back="/admin/analytics" sub={`${period.from} to ${period.to}, compared with ${period.prevFrom} to ${period.prevTo}`}>
         <a class="btn" href={href(q, {}, '/export.csv')}>Export CSV</a>
       </PageHeader>
-      <nav class="tabs" aria-label="Report">
-        {REPORTS.map((x) => <a href={href(q, { report: x.id, sort: '', dir: '' })} class={x.id === id ? 'on' : ''} aria-current={x.id === id ? 'page' : undefined}>{x.label}</a>)}
-      </nav>
+      <ReportTabs on={id} q={q} />
       <form class="card hstack" method="get" action="/admin/analytics/reports" data-nosavebar style="flex-wrap:wrap;align-items:flex-end">
         <input type="hidden" name="report" value={id} />
         <div class="field m-0"><label for="r-range">Period</label><select id="r-range" name="range" data-no-dirty>{PRESETS.map((p) => <option value={p.id} selected={p.id === period.preset}>{p.label}</option>)}</select></div>
@@ -152,7 +158,7 @@ r.get('/', async (c) => {
       </div>
       <Chart id={id} table={table} />
       <Figures table={table} q={q} />
-      <p class="hint mt-12">Sales: paid orders by payment date, in the shop’s time zone, with shipping, tips and import duties collected, without gift card sales (they count when a card is spent) and without VAT added on top of prices. Refunds are not taken off. It is the same figure as on the Analytics page.</p>
+      <p class="hint mt-12">{SALES_NOTE}</p>
       {DEFINITIONS[id].map((x) => <p class="hint">{x}</p>)}
       {frequency === null ? null : (
         <form class="card" method="post" action="/admin/analytics/reports/email">

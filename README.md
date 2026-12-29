@@ -145,7 +145,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 | **Other countries** | [Markets](docs/markets.md): buyers read prices, cart, order and emails in their own currency, at the daily rate or your own. Per country: a price change, tidy rounding, and exact prices for single items. A market can have [its own address and language](docs/markets.md#an-address-of-its-own), and has its own [product feed](docs/markets.md#a-product-feed-per-market). Orders, VAT and reports stay in your currency. [Import duties](docs/duties.md) per country: collect them at checkout at your own percentages, or tell buyers that they pay on delivery. |
 | **Accounts** | Password or emailed code with optional two-step; order history, returns, saved addresses; shoppers can download or delete their data. |
 | **Privacy and security** | Buyer details sealed and erased on schedule, a strict content security policy, passkeys, breach-checked passwords, order limits. [More](#security-and-privacy). |
-| **Team and operations** | Staff access per area, owner-only refunds and activity log, cookie-free analytics, reports by product, variant, country, discount and channel with CSV and a scheduled email, signed webhooks, order alerts by email (with optional ntfy and Telegram). |
+| **Team and operations** | Staff access per area, owner-only refunds and activity log, cookie-free analytics, reports by product, variant, country, discount and channel with CSV, [reports you build yourself](docs/reports.md), a scheduled summary by email, signed webhooks, order alerts by email (with optional ntfy and Telegram). |
 | **Your own programs** | Optional [admin API](docs/api.md) with scoped tokens that expire. |
 
 ## Screenshots
@@ -510,7 +510,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0097_customs_files)
+migrations/          D1 schema (0001_shop … 0098_custom_reports)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules
