@@ -4,6 +4,20 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+## 1.11.0 — 2026-12-29
+
+Buying and stock: purchase orders and what each item costs you, transfers between locations, your own local delivery, exchanges at the counter, rules that run by themselves, and labels with DHL Parcel Germany. Nothing changes for buyers until you set one up.
+
+### Upgrading from 1.10.0
+1. `git pull && npm ci`, then `npm run upgrade:check`.
+2. **Migrations `0091` to `0097`:** run `wrangler d1 migrations apply` **before** `deploy`. All add to what is there, except `0097`, which makes the table of stored label files again with the same rows.
+3. **If you have your own storefront:** before you add a local delivery rate, make its checkout send `postalCode` to the preview and `delivery` with the order. Otherwise nobody is offered that rate. See [local delivery](docs/local-delivery.md#for-programs).
+4. **If you read the product CSV by column position:** `variant_cost` is a new last column. For staff without *Cost per item* both cost columns are now left out.
+5. **Profit reports** keep the cost of the day of the sale from now on. Earlier sales still use today's cost.
+6. **A purchase order in another currency** fetches the European Central Bank's exchange rates (`www.ecb.europa.eu`). Nothing about your shop is sent.
+
+### Changes
+
 - **Labels with DHL Parcel Germany (beta).** DHL Paket, Kleinpaket and Warenpost International from an address in Germany: to an address, a Packstation or a post office, and abroad with the customs declaration and a commercial invoice. Cancel, find a lost label, test mode with DHL's own test account. DHL gives no prices for it, so your rates keep their own. Off until you set it up. It was built from DHL's published files and not run with a live account. See [docs/carriers.md](docs/carriers.md#dhl-parcel-germany). Migration `0097`.
 - **Rules that run by themselves.** *Settings → Rules*: when an order is placed, paid, shipped, cancelled, refunded or needs someone, or an item runs low, email the owner or staff, or tag the order or the customer. With conditions on the total, country, products, buyer, delivery and more, and a button to try a rule on your last orders. None by default. See [docs/rules.md](docs/rules.md). Migration `0096`.
 - **Exchanges at the counter.** At the till, press *Exchange* and scan the receipt or enter the order number, also of an online order. Pick what comes back and what the customer takes instead: they pay the difference by QR code, or nothing. Returned items go back in stock at that location. Off by default: set the days in *Settings → Point of sale*. The printed receipt now has the order number as a code. See [docs/point-of-sale.md](docs/point-of-sale.md#exchange-items). Migration `0095`.

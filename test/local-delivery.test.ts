@@ -28,7 +28,7 @@ test("postal codes: one, all that begin with it, or a range; spaces and dashes d
   assert.deepEqual(c, ["10115", "12*", "SW1A1AA", "20000 to 20005", "00950"]);
   for (const yes of ["10115", "12043", " sw1a1aa ", "20003", "00-950", "00950"]) assert.ok(inArea(c, yes), yes);
   for (const no of ["10116", "11200", "SW1A 1AB", "20006", "2000", "200031", ""]) assert.ok(!inArea(c, no), no);
-  for (const bad of ["*", "10 € 5", "20005 to 20000", "1 to 200", "ab*c"]) assert.ok(!parseCodes(bad).ok, bad);
+  for (const bad of ["*", "10 € 5", "20005 to 20000", "1 to 200", "ab*c", "10115-10119", "10115 - 10119"]) assert.ok(!parseCodes(bad).ok, bad);
 });
 
 test("delivery times: read, written back, or the wrong line is named", () => {

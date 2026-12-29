@@ -43,6 +43,14 @@ A test label is marked as a test. It never marks an order as shipped and sends n
 
 ## Set up DHL Parcel Germany
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/dhl-parcel-still.webp" />
+<img src="/media/dhl-parcel.webp" alt="DHL Parcel Germany is ticked in test mode and saved. On a paid order its label form opens with the Packstation and the Postnummer filled in." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>Test mode, and a label for a Packstation. The pictures use example data.</figcaption>
+</figure>
+
 This is for business customers of DHL Paket who send from Germany.
 
 1. At developer.dhl.com, create an app with the API **Parcel DE Shipping (Post & Parcel Germany)**. Copy its API key and secret.

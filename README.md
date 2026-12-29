@@ -19,7 +19,7 @@
   <a href="LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-F7931A?style=flat-square"></a>
   <a href="https://github.com/Bitpify/Bitpify/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Bitpify/Bitpify/ci.yml?branch=main&label=CI&style=flat-square"></a>
   <a href="https://github.com/Bitpify/Bitpify/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/Bitpify/Bitpify/codeql.yml?branch=main&label=CodeQL&style=flat-square"></a>
-  <a href="package.json"><img alt="Version 1.10.0" src="https://img.shields.io/badge/version-1.10.0-3f3f46?style=flat-square"></a>
+  <a href="package.json"><img alt="Version 1.11.0" src="https://img.shields.io/badge/version-1.11.0-3f3f46?style=flat-square"></a>
   <a href="#known-limits"><img alt="Status: independent audit pending" src="https://img.shields.io/badge/status-audit_pending-EAB308?style=flat-square"></a>
   <a href="SECURITY.md"><img alt="Security policy" src="https://img.shields.io/badge/security-policy-22C55E?style=flat-square"></a>
   <a href="#how-it-works"><img alt="Runs on Cloudflare Workers" src="https://img.shields.io/badge/runs_on-Cloudflare_Workers-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white"></a>
@@ -520,7 +520,7 @@ docs/                threat model, settings map, managed hosting, admin design r
 
 ## Roadmap
 
-**1.10.0** is the current release, for selling abroad: prices and currency by country, import duties at checkout, and an address, a language and a product feed per market. What each version added is in [CHANGELOG.md](CHANGELOG.md).
+**1.11.0** is the current release, for buying and stock: purchase orders with the average cost of each item, transfers between locations, local delivery, exchanges at the counter, rules that run by themselves, and labels with DHL Parcel Germany. What each version added is in [CHANGELOG.md](CHANGELOG.md).
 
 **Planned**
 

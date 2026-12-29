@@ -24,6 +24,9 @@ export const cleanCode = (v: string) => v.toUpperCase().replace(/[\s-]+/g, '');
 function parseCode(raw: string): string | null {
   const range = raw.split(/\s+(?:to|TO|To)\s+|\s*(?:\.\.|–)\s*/).map(cleanCode);
   if (range.length === 2) return range[0].length === range[1].length && range.every((x) => /^\d{1,12}$/.test(x)) && range[0] <= range[1] ? `${range[0]} to ${range[1]}` : null;
+  // "10115-10119" would be the one code 1011510119, which nobody has.
+  const dash = /^(\d{4,})\s*-\s*(\d{4,})$/.exec(raw);
+  if (dash && dash[1].length === dash[2].length) return null;
   const one = cleanCode(raw);
   return /^[A-Z0-9]{1,12}\*?$/.test(one) ? one : null;
 }
