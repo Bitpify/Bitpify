@@ -102,10 +102,12 @@ export async function pruneAnalytics(db: D1Database, now: number): Promise<{ sal
   return { salts: s.meta.changes ?? 0, hits: h.meta.changes ?? 0 };
 }
 
-/** Days from `from` to `to` inclusive ("YYYY-MM-DD"). */
+/** The longest period read day by day: five years. */
+export const MAX_DAYS = 1830;
+/** Days from `from` to `to` inclusive ("YYYY-MM-DD"), at most MAX_DAYS. */
 export function daysBetween(from: string, to: string): string[] {
   const out: string[] = [];
-  for (let t = Date.parse(`${from}T00:00:00Z`); t <= Date.parse(`${to}T00:00:00Z`) && out.length < 800; t += 86400_000) out.push(new Date(t).toISOString().slice(0, 10));
+  for (let t = Date.parse(`${from}T00:00:00Z`); t <= Date.parse(`${to}T00:00:00Z`) && out.length < MAX_DAYS; t += 86400_000) out.push(new Date(t).toISOString().slice(0, 10));
   return out;
 }
 

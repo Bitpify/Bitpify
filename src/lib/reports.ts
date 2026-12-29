@@ -7,7 +7,7 @@
  * count when a card is spent) and without VAT added on top of prices. Refunds are not taken off; they are shown apart.
  * Everything here is totals: no name, email or address is read, and buyers are told apart by the blind email index only.
  */
-import { change, dayOf, daysBetween } from '../core/analytics';
+import { change, dayOf, daysBetween, MAX_DAYS } from '../core/analytics';
 import { keySlugSql } from '../core/catalog';
 import { countryName } from '../core/countries';
 import { csvLine } from '../core/productCsv';
@@ -33,8 +33,6 @@ export const PRESETS = [
 ] as const;
 export type PresetId = (typeof PRESETS)[number]['id'];
 
-/** The longest custom period: five years of days. */
-const MAX_DAYS = 1830;
 /** Rows a CSV file holds at most. */
 export const MAX_ROWS = 10_000;
 
