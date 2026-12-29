@@ -1714,6 +1714,17 @@ console.log('Purchase orders');
   for (const p of ['/shop/secret-tee', '/shop', '/search?q=secret', `/api/cms/cart-lines?keys=${encodeURIComponent(vk)}`, '/product-feed.xml', '/sitemap.xml']) { const x = await visitor.get(p); if (x.status !== 200 || !/secret-tee|Secret Tee/.test(x.text)) shows.push(`${p} ${x.status}`); if (/7391[34]|739[.,]1[34]/.test(x.text)) shows.push(`cost in ${p}`); }
   ok(!shows.length, 'purchases: buyers never see what an item costs', shows.join(', '));
   sql(hadFeed === null ? "DELETE FROM cms_settings WHERE key = 'product_feed'" : `UPDATE cms_settings SET value = '${hadFeed}' WHERE key = 'product_feed'`);
+  // A page opened before goods arrived: the average they made stays, a cost that was typed counts.
+  const st = (await admin.get('/admin/products/secret-tee')).text, vid = vk.split(':')[1], shownCost = st.match(new RegExp(`name="was_cost_${vid}" value="([^"]*)"`))?.[1];
+  ok(shownCost === '739.13' && st.includes('name="cost_was" value="739.14"'), 'purchases: the product page remembers the costs it showed', String(shownCost));
+  sql(`UPDATE product_variants SET cost_cents = 80000 WHERE product_slug = 'secret-tee' AND id = '${vid}'`); sql("UPDATE products SET cost_cents = 81000 WHERE slug = 'secret-tee'");
+  await admin.post('/admin/products/secret-tee/variants', { [`price_${vid}`]: '48.00', [`cost_${vid}`]: '739.13', [`was_cost_${vid}`]: '739.13' });
+  await admin.post('/admin/products/secret-tee', { ...newProduct, name: 'Secret Tee', slug: 'secret-tee', price: '49.00', status: 'active', cost: '739.14', cost_was: '739.14' });
+  const kept = one(`SELECT v.cost_cents v, v.price_cents r, p.cost_cents p FROM product_variants v JOIN products p ON p.slug = v.product_slug WHERE v.id = '${vid}'`);
+  ok(kept.v === 80000 && kept.r === 4800 && kept.p === 81000, 'purchases: an old page does not put an old cost back', JSON.stringify(kept));
+  await admin.post('/admin/products/secret-tee/variants', { [`price_${vid}`]: '48.00', [`cost_${vid}`]: '739.13', [`was_cost_${vid}`]: '800.00' });
+  await admin.post('/admin/products/secret-tee', { ...newProduct, name: 'Secret Tee', slug: 'secret-tee', price: '49.00', status: 'active', cost: '739.14', cost_was: '810.00' });
+  ok(one(`SELECT cost_cents c FROM product_variants WHERE id = '${vid}'`).c === 73913 && one("SELECT cost_cents c FROM products WHERE slug = 'secret-tee'").c === 73914, 'purchases: a new cost does');
   // The next order starts from the last one.
   const next = (await admin.post(`${BASE}/new`, { supplier: sid })).loc, nid = next.split('/').pop();
   await admin.post(`${next}/add`, { items: [JAR] });
@@ -1816,6 +1827,48 @@ console.log('Local delivery');
   await admin.post(`${ZONES}/${z}/delete`, {});
   ok((await admin.get(`/admin/orders/${id}`)).text.includes('14:00–15:00'), 'local delivery: an order keeps its time when the rate is gone');
   ok((await new Browser().get('/admin/orders/deliveries')).loc?.startsWith('/admin/login'), 'local delivery: for staff only');
+}
+
+console.log('Exchange at the counter');
+{
+  sql('DELETE FROM cms_login_attempts');
+  const [OLD, NEW] = ['till-mug', 'till-cup'], qty = (slug) => one(`SELECT qty q FROM stock WHERE slug = '${slug}'`).q, keep = sql("SELECT key, value FROM cms_settings WHERE key LIKE 'pos_%'");
+  for (const [slug, name, price] of [[OLD, 'Till Mug', '20.00'], [NEW, 'Till Cup', '20.00']]) await admin.post('/admin/products/new', { ...newProduct, name, slug, price, status: 'active' });
+  sql(`UPDATE stock SET qty = 5 WHERE slug IN ('${OLD}', '${NEW}')`);
+  await admin.post('/admin/settings/pos', { pos_enabled: '1', pos_country: 'DE' });
+  const till = async (path, body) => { const x = await admin.req(body ? 'POST' : 'GET', `/admin/pos${path}`, body ? { json: body, origin: W } : {}); return { status: x.status, text: x.text, json: JSON.parse(x.text) }; };
+  ok((await admin.get('/admin/pos')).status === 200 && !(await admin.get('/admin/pos')).text.includes('data-open-exchange'), 'till exchange: off until the owner sets the days');
+  ok((await admin.post('/admin/settings/pos', { pos_enabled: '1', pos_country: 'DE', pos_exchange_days: '999' })).loc === '/admin/settings/pos' && !(await admin.get('/admin/pos')).text.includes('data-open-exchange'), 'till exchange: not for more than a year');
+  await admin.post('/admin/settings/pos', { pos_enabled: '1', pos_country: 'DE', pos_exchange_days: '30' });
+  ok((await admin.get('/admin/pos')).text.includes('data-open-exchange'), 'till exchange: on');
+  // An online order, shipped.
+  const id = JSON.parse((await checkout(shopOrder({ lines: [{ slug: OLD, qty: 2 }], buyer: { ...shopOrder().buyer, email: 'mug@example.com' } }))).text).orderId;
+  ok((await till(`/exchange?order=${id}`)).status === 409, 'till exchange: not before it shipped');
+  await admin.post(`/admin/orders/${id}/mark-paid`, {});
+  sql(`UPDATE orders SET status = 'shipped' WHERE id = '${id}'`);
+  let x = await till(`/exchange?order=${id}`);
+  ok(x.status === 200 && x.json.lines[0].left === 2 && !/mug@example|Hauptstr|Shop Buyer/.test(x.text), 'till exchange: found by its number, without the buyer', x.text);
+  const body = { lines: [{ slug: NEW, qty: 1 }], codes: [], tip: null, note: null, email: null, location: null, exchange: { order: id, lines: [{ slug: OLD, qty: 1 }], reason: 'changed_mind', restock: true } };
+  x = await till('/quote', body);
+  ok(x.json.due === 0 && x.json.rows.some((row) => row[0] === 'Returned items'), 'till exchange: an even swap costs nothing', x.text);
+  x = await till('/charge', { ...body, key: 'ab'.repeat(16), expect: 0 });
+  const nid = x.json.sale?.id;
+  ok(x.json.sale?.state === 'paid' && /Keep the returned/.test(x.json.sale.back.text) && order(nid).status === 'shipped' && order(nid).total_cents === 0 && qty(OLD) === 4 && qty(NEW) === 4, 'till exchange: done at once, both counts right', x.text);
+  r = await admin.get(`/admin/pos/sales/${nid}/receipt`);
+  ok(r.text.includes('Exchange credit') && r.text.includes('<svg') && !r.text.includes('Paid in Bitcoin'), 'till exchange: a receipt with the order number as a code');
+  ok((await admin.get(`/admin/orders/${id}`)).text.includes(nid) && !(await admin.get(`/admin/orders/${id}`)).text.includes('Items received</button>'), 'till exchange: on the old order too, already received');
+  // A cashier with nothing but the till: a few wrong numbers, then a pause. The owner has none.
+  await admin.post('/admin/settings/staff/add', { email: 'cashier@example.com', password: 'cashier password 1', name: 'Cashier', perm: ['pos'] });
+  const cashier = new Browser(); await cashier.post('/admin/login', { email: 'cashier@example.com', password: 'cashier password 1' });
+  await cashier.post('/admin/settings/staff/password', { current: 'cashier password 1', password: 'my own new password 9' });
+  ok((await cashier.get(`/admin/pos/exchange?order=${id}`)).status === 200 && (await cashier.get(`/admin/orders/${id}`)).status === 403, 'till exchange: a cashier can, without opening the order');
+  for (let i = 0; i < 6; i++) await cashier.get(`/admin/pos/exchange?order=EXM-20260101-0000000${i}`);
+  ok((await cashier.get(`/admin/pos/exchange?order=${id}`)).status === 429 && (await cashier.req('POST', '/admin/pos/quote', { json: body, origin: W })).status === 429 && (await till(`/exchange?order=${id}`)).status !== 429, 'till exchange: order numbers can’t be tried out');
+  sql("DELETE FROM cms_login_attempts"); sql("DELETE FROM cms_sessions WHERE subject_id IN (SELECT id FROM cms_admins WHERE email = 'cashier@example.com')"); sql("DELETE FROM cms_admins WHERE email = 'cashier@example.com'");
+  ok((await new Browser().get(`/admin/pos/exchange?order=${id}`)).loc?.startsWith('/admin/login'), 'till exchange: for staff only');
+  // The lists of the shop are counted further down.
+  sql(`UPDATE products SET status = 'archived' WHERE slug IN ('${OLD}', '${NEW}')`);
+  sql("DELETE FROM cms_settings WHERE key LIKE 'pos_%'"); for (const k of keep) sql(`INSERT INTO cms_settings (key, value) VALUES ('${k.key}', '${k.value}')`);
 }
 
 console.log('A market with its own address');

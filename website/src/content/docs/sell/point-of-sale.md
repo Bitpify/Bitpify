@@ -73,7 +73,23 @@ The till says **Paid** after the number of confirmations set in **Settings → P
 2. Open a sale to see its code again, or whether it has been confirmed.
 3. Choose **Cancel sale** if nothing has been paid. The items go back in stock.
 
-A sale with money on it can't be cancelled at the till. To take goods back later, record a return on the order. See [Returns and refunds](/orders/returns-and-refunds/).
+A sale with money on it can't be cancelled at the till. To take goods back later, exchange them as below, or record a return on the order. See [Returns and refunds](/orders/returns-and-refunds/).
+
+## Exchange items
+
+Swap something a customer brings back for something else, in one sale. This works for counter sales and for online orders.
+
+1. First turn it on: in **Settings → Point of sale**, enter for how many days after a sale items can be exchanged, and save.
+2. At the till, press **Exchange**.
+3. Scan the code on the receipt, or type the order number and press **Find the order**.
+4. Use **+** to say how many of which item come back, and pick the **Reason**.
+5. Untick **The items can be sold again** if they are damaged.
+6. Press **Pick the new items** and tap what the customer takes instead.
+7. Press **Charge** and let the customer scan the code. If there is nothing to pay, press **Finish the exchange**.
+
+What the customer paid for the returned items comes off the new ones. If the new items cost less, the till shows what is left for the customer. The owner refunds it on the old order.
+
+If the sale is cancelled or nobody pays, nothing has changed: give the items back.
 
 ## Give a cashier access
 
@@ -89,7 +105,7 @@ A sale with money on it can't be cancelled at the till. To take goods back later
 2. Set every area to **No access**, and tick **Point of sale**.
 3. Choose **Add staff member**.
 
-A cashier can sell and see today's counter sales. They can't open other orders, customers, products or settings, change a price, or give a discount without a code.
+A cashier can sell and see today's counter sales. If you turned on exchanges, they can also enter an order number and exchange its items, without seeing who bought them. They can't open other orders, customers, products or settings, change a price, or give a discount without a code.
 
 ## Watch out for
 

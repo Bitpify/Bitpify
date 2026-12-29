@@ -14,7 +14,7 @@ import type { Admin } from '../types';
 export const PERMISSIONS = [
   ['orders', 'Orders', "View, invoice, ship, edit and print orders. Shows buyers' names and addresses."],
   ['customers', 'Customers', 'Customer accounts and companies, staff notes, password resets and sign-outs.'],
-  ['pos', 'Point of sale', "Sell at the counter and see today's counter sales. Nothing else: no other orders, customers or settings."],
+  ['pos', 'Point of sale', "Sell at the counter and see today's counter sales, and exchange items when you turn that on. Nothing else: no other orders, customers or settings."],
   ['credit', 'Store credit and gift cards', "Remove a customer's store credit (needs Customers too; only the owner adds it), and disable, void or re-send gift cards."],
   ['export', 'Export customer data', 'Download orders, customers or subscribers as CSV, for the areas above they can open.'],
   ['products', 'Products and stock', 'Products, variants, photos, stock and collections.'],

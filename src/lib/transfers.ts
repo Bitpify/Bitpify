@@ -100,6 +100,7 @@ export async function receive(db: D1Database, id: number, input: { token: string
     const m = failed(e);
     if (m.includes('transfer_not_open')) return { ok: false, error: 'This transfer isn’t on the way. Nothing was saved.' };
     if (m.includes('transfer_too_many')) return { ok: false, error: 'More than was sent can’t arrive. If there is more, correct the stock in Inventory. Nothing was saved.' };
+    if (m.includes('transfer_bad_item')) return { ok: false, error: 'One of these items is not on this transfer. Reload the page. Nothing was saved.' };
     if (m.includes('stock_transfer_receipts.token')) return { ok: false, error: 'These units were already received: the form was sent twice.' };
     if (m.includes('FOREIGN KEY')) return { ok: false, error: 'One of these items is not in the shop any more, so it can’t be received. Nothing was saved.' };
     throw e;

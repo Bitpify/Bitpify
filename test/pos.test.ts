@@ -27,6 +27,9 @@ import { allowed, PERMISSIONS, required } from "../src/lib/permissions.ts";
 import { initPii } from "../src/lib/pii.ts";
 import { cancelSale, chargeSale, listSales, loadSale, payView, quoteSale, retrySale, saleView, type Charged } from "../src/lib/pos.ts";
 import { runPos } from "../src/lib/posPaid.ts";
+import { lookupExchange, returnOfSale } from "../src/lib/posExchange.ts";
+import { listReturnRows } from "../src/lib/exchanges.ts";
+import { addLocation } from "../src/lib/locations.ts";
 import { vatRows } from "../src/lib/taxView.ts";
 import { PEOPLE } from "../src/lib/people.ts";
 import { reopenBlocked } from "../src/lib/reopen.ts";
@@ -146,7 +149,7 @@ beforeEach(async () => {
   app = new FakeApp();
   sent = [];
   paymentPolicy.autoInvoice = true;
-  for (const t of ["pos_sales", "discount_redemptions", "discounts", "tax_rates", "review_requests", "cms_order_events", "order_invoices", "cms_webhook_deliveries", "order_lines", "cms_order_meta", "orders"]) {
+  for (const t of ["order_returns", "order_refunds", "pos_sales", "discount_redemptions", "discounts", "tax_rates", "review_requests", "cms_order_events", "order_invoices", "cms_webhook_deliveries", "order_lines", "cms_order_meta", "orders"]) {
     await db.prepare(`DELETE FROM ${t}`).run();
   }
   await db.prepare("UPDATE stock SET qty = 5, backorder_date = NULL").run();
@@ -654,4 +657,135 @@ test("with locations: a sale takes from the one it is made at, even if it doesn'
   assert.ok((await cancelSale(env(), s, await fresh(won.order.id), ANN)).ok);
   assert.ok((await cancelSale(env(), s, await fresh(o.id), ANN)).ok);
   assert.deepEqual([await at(1), await at(2), await qty()], [5, 2, 5]);
+});
+
+// ── Exchanges (lib/posExchange.ts) ───────────────────────────────────────
+const X = { ...S, pos_exchange_days: 30 };
+/** The tests above leave locations behind. */
+const oneCount = async () => {
+  for (const t of ["stock_levels", "stock_moves", "stock_locations"]) await db.prepare(`DELETE FROM ${t}`).run().catch(() => null);
+  await db.prepare("UPDATE stock SET qty = 5").run();
+};
+/** A counter sale that is paid and handed over. */
+const sold = async (over: Over = {}, s = X) => {
+  const o = await charge(over, s);
+  app.set(o.btcpay_invoice_id!, "Settled");
+  assert.equal((await sync(o.id, s)).status, "shipped");
+  return fresh(o.id);
+};
+const bring = (o: OrderView, slug = BAR, quantity = 1, over = {}) => ({ orderId: o.id, lines: [{ slug, quantity }], reason: "changed_mind" as const, restock: true, ...over });
+
+test("exchange: dearer items are paid for with what the customer gave for the old ones", async () => {
+  await oneCount();
+  const old = await sold({ lines: [{ slug: ROUND, quantity: 2 }], expectCents: 7800, email: "kit@example.com" });
+  assert.deepEqual([await qty(ROUND), await qty()], [3, 5]);
+  const x = sale({ exchange: bring(old, ROUND), expectCents: 2000 });
+  const q = await quoteSale(env(), X, x);
+  assert.ok(q.ok);
+  assert.deepEqual([q.quote.dueCents, q.quote.exchange], [2000, { items: [{ name: "Silver Round", quantity: 1 }].map((l) => ({ ...l, name: q.quote.exchange!.items[0].name })), creditCents: 3900, refundCents: 0 }]);
+  const two = await Promise.all([chargeSale(env(), X, x, ANN), chargeSale(env(), X, x, ANN)]) as Charged[];
+  assert.ok(two.every((r) => r.ok && r.order.id === two[0].order.id), "two taps, one exchange");
+  const o = await fresh(two[0].order.id), open = await saleView(env(), o);
+  assert.deepEqual([o.total_cents, o.discount_cents, o.status, o.buyer_email, open.state, open.back!.order], [2000, 3900, "awaiting_payment", "kit@example.com", "waiting", old.id]);
+  assert.match(open.back!.text, /aside/);
+  // Not paid yet: nothing came back, but the piece can't be used twice.
+  assert.equal(await qty(ROUND), 3);
+  assert.equal((await lookupExchange(db, X, old.id, false) as any).lines[0].left, 1);
+  app.set(o.btcpay_invoice_id!, "Settled");
+  await sync(o.id, X);
+  assert.deepEqual([(await fresh(o.id)).status, await qty(ROUND), await qty()], ["shipped", 4, 4]);
+  const [back] = await listReturnRows(db, old.id);
+  assert.deepEqual([back.restocked, back.received_at !== null, back.exchange_order_id], [1, true, o.id]);
+  assert.match((await saleView(env(), await fresh(o.id))).back!.text, /Keep/);
+  await runPos(env(), X, Date.now() + 120_000);
+  assert.equal(await qty(ROUND), 4, "once");
+  // The new sale is itself an exchange, and the old one has one piece left.
+  assert.match((await lookupExchange(db, X, o.id, true) as any).error, /itself a replacement/);
+  assert.match((await quoteSale(env(), X, sale({ exchange: bring(old, ROUND, 2) })) as any).error, /at most 1/);
+});
+
+test("exchange: an even one needs no payment app and is done at once; a cheaper one leaves money for the customer", async () => {
+  await oneCount();
+  const old = await sold({ lines: [{ slug: BAR, quantity: 2 }], expectCents: 11800 });
+  app.down = true;
+  const even = await chargeSale(env({ BTCPAY_URL: "", BTCPAY_API_KEY: "" }), X, sale({ exchange: bring(old), expectCents: 0 }), ANN) as Charged;
+  assert.ok(even.ok, JSON.stringify(even));
+  assert.deepEqual([even.order.status, even.order.total_cents, even.order.btcpay_invoice_id ?? null, await qty()], ["shipped", 0, null, 3]);
+  const x = sale({ lines: [{ slug: ROUND, quantity: 1 }], exchange: bring(old, BAR, 1, { restock: false }), expectCents: 0 });
+  const cheap = await chargeSale(env(), X, x, ANN) as Charged;
+  assert.ok(cheap.ok, JSON.stringify(cheap));
+  const v = await saleView(env(), cheap.order);
+  assert.deepEqual([v.state, v.back!.left, v.receipt, await qty(), await qty(ROUND)], ["paid", "€20.00", true, 3, 4], "damaged: not back in stock");
+  assert.equal((await returnOfSale(db, cheap.order.id))!.refundCents, 2000);
+  assert.equal(await count("SELECT COUNT(*) AS n FROM order_returns"), 2);
+  // Sent again: the same exchange. All of it came back now.
+  assert.equal((await chargeSale(env(), X, x, ANN) as Charged).order.id, cheap.order.id);
+  assert.match((await lookupExchange(db, X, old.id, false) as any).error, /Nothing of this order/);
+});
+
+test("exchange: cancelled or run out, everything is as it was", async () => {
+  await oneCount();
+  const old = await sold({ lines: [{ slug: ROUND, quantity: 1 }], expectCents: 3900 });
+  const r = await chargeSale(env(), X, sale({ exchange: bring(old, ROUND), expectCents: 2000 }), ANN) as Charged;
+  assert.match((await quoteSale(env(), X, sale({ exchange: bring(old, ROUND) })) as any).error, /at most 0/, "in use");
+  assert.ok((await cancelSale(env(), X, r.order, ANN)).ok);
+  assert.match((await saleView(env(), await fresh(r.order.id))).back!.text, /give the returned items back/);
+  assert.deepEqual([await qty(ROUND), await qty()], [4, 5]);
+  assert.equal((await lookupExchange(db, X, old.id, false) as any).lines[0].left, 1);
+});
+
+test("exchange: only what the shop allows, and nothing about the buyer", async () => {
+  await oneCount();
+  const old = await sold({ email: "kit@example.com" });
+  const look = async (o = X, id = old.id, orders = false) => lookupExchange(db, o, id, orders) as any;
+  assert.match((await look(S as any)).error, /turned off/);
+  assert.match((await quoteSale(env(), S, sale({ exchange: bring(old) })) as any).error, /turned off/);
+  assert.equal((await look(X, old.id.toUpperCase())).id, old.id);
+  assert.ok(!/kit@example/.test(JSON.stringify(await look())));
+  assert.match((await look(X, "EXM-20990101-aaaaaaaa")).error, /No order/);
+  await db.prepare("UPDATE cms_order_meta SET delivered_at = ?2 WHERE order_id = ?1").bind(old.id, Date.now() - 31 * 86400_000).run();
+  assert.match((await look()).error, /more than 30 days/);
+  assert.match((await quoteSale(env(), X, sale({ exchange: bring(old) }), { orders: false }) as any).error, /more than 30 days/);
+  assert.ok((await look(X, old.id, true)).ok && (await quoteSale(env(), X, sale({ exchange: bring(old) }), { orders: true })).ok, "staff who can open Orders");
+  await db.prepare("UPDATE cms_order_meta SET delivered_at = ?2 WHERE order_id = ?1").bind(old.id, Date.now()).run();
+  // Refunded: its money can't be used again.
+  await db.prepare("INSERT INTO order_refunds (order_id, amount_cents, currency, created_at) VALUES (?1, 5900, 'EUR', 0)").bind(old.id).run();
+  assert.match((await quoteSale(env(), X, sale({ exchange: bring(old) })) as any).error, /already refunded/);
+  const unpaid = await charge({ lines: [{ slug: ROUND, quantity: 1 }], expectCents: 3900 }, X);
+  assert.match((await look(X, unpaid.id)).error, /has shipped/);
+  for (const bad of [{ order: old.id }, { order: "x", lines: [{ slug: BAR, qty: 1 }], reason: "other", restock: true }, { order: old.id, lines: [{ slug: BAR, qty: 1, price: 1 }], reason: "other", restock: true }, { order: old.id, lines: [{ slug: BAR, qty: 1 }], reason: "constructor", restock: true }]) {
+    assert.equal(parseSale({ lines: [{ slug: BAR, qty: 1 }], exchange: bad }, false).ok, false);
+  }
+  assert.equal(parseSale({ lines: [{ slug: BAR, qty: 1 }], tip: { percent: 5 }, exchange: { order: old.id, lines: [{ slug: BAR, qty: 1 }], reason: "other", restock: true } }, false).ok, false, "no tip");
+});
+
+test("exchange: VAT on top, a discount code and the credit together", async () => {
+  await oneCount();
+  await db.prepare("INSERT INTO tax_rates(country, rate_bps, updated_at) VALUES ('DE', 1900, 0)").run();
+  const s = { ...X, tax_mode: "exclusive" };
+  const old = await sold({ lines: [{ slug: ROUND, quantity: 1 }], expectCents: 4641 }, s);
+  await db.prepare("INSERT INTO discounts (id, method, code, title, type, value_kind, value, active, starts_at, once_per_customer, created_at, updated_at) VALUES (9, 'code', 'TEN', 'TEN', 'order', 'percent', 10, 1, 0, 0, 0, 0)").run();
+  const x = sale({ codes: ["TEN"], exchange: bring(old, ROUND) }), q = await quoteSale(env(), s, x);
+  assert.ok(q.ok, JSON.stringify(q));
+  // 59.00 less 10 percent is 53.10, with VAT 63.19; the customer paid 46.41.
+  assert.equal(q.quote.dueCents, 6319 - 4641);
+  const r = await chargeSale(env(), s, { ...x, expectCents: q.quote.dueCents }, ANN) as Charged;
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(app.invoices.get(r.order.btcpay_invoice_id!)!.amount, "16.78");
+});
+
+// Last: a shop with locations stays one.
+test("exchange: the items go back in stock where the new sale is", async () => {
+  await oneCount();
+  await db.prepare("UPDATE stock SET qty = 5").run();
+  const old = await sold({ lines: [{ slug: ROUND, quantity: 1 }], expectCents: 3900 });
+  for (const name of ["Main", "Stall"]) assert.equal(await addLocation(db as any, { name, country: "DE", shipsTo: [], active: true, online: name === "Main" }), null);
+  const stall = Number((await db.prepare("SELECT id FROM stock_locations WHERE name = 'Stall'").first<{ id: number }>())!.id);
+  await db.prepare("INSERT INTO stock_moves (slug, location_id, units) VALUES (?1, ?2, 2)").bind(BAR, stall).run();
+  const r = await chargeSale(env(), X, sale({ locationId: stall, exchange: bring(old, ROUND), expectCents: 2000 }), ANN) as Charged;
+  assert.ok(r.ok, JSON.stringify(r));
+  app.set(r.order.btcpay_invoice_id!, "Settled");
+  await sync(r.order.id, X);
+  const at = await readStockAt(db as any, stall);
+  assert.deepEqual([at[ROUND], at[BAR]], [1, 1]);
 });

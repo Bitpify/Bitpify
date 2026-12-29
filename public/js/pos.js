@@ -61,7 +61,7 @@
     $$('[data-view]').forEach((x) => show(x, x.dataset.view === view));
     show($('[data-pick]'), wide.matches || !cartOpen);
     show($('[data-cart]'), wide.matches || cartOpen);
-    show($('[data-bar]'), view === 'sell' && !wide.matches && !cartOpen && cart.size > 0);
+    show($('[data-bar]'), view === 'sell' && !wide.matches && !cartOpen && (cart.size > 0 || !!back));
   }
   function go(v) { view = v; say(''); layout(); window.scrollTo(0, 0); }
   wide.addEventListener('change', layout);
@@ -137,6 +137,8 @@
     e.preventDefault();
     const code = q.value.trim().toLowerCase();
     if (!code) return;
+    // The number of an order, as on a receipt: an exchange.
+    if (exch && /-\d{8}-[a-f0-9]{8}$/.test(code)) { const id = q.value.trim(); q.value = ''; draw(); return openExchange(id); }
     let unit = null, product = null;
     for (const p of items) {
       const u = p.units.find((x) => x.codes.some((c) => c.toLowerCase() === code));
@@ -168,6 +170,7 @@
   let key = newKey();
   let quoted = null;      // the server's last answer for exactly this sale
   let turn = 0, wait = 0; // only the newest quote counts
+  let back = null;        // what comes back: { order, lines: [{ slug, name, qty }], reason, restock }
   let locked = false;     // a charge was sent and its answer is not known
   let sent = null;
 
@@ -232,8 +235,9 @@
     return {
       lines: Array.from(cart.values(), (l) => (Object.keys(l.picks).length ? { slug: l.slug, qty: l.qty, addons: l.picks } : { slug: l.slug, qty: l.qty })),
       codes: form.elements.code.value.trim() ? [form.elements.code.value.trim()] : [],
-      tip, email: form.elements.email.value.trim() || null, note: form.elements.note.value.trim() || null,
+      tip: back ? null : tip, email: form.elements.email.value.trim() || null, note: form.elements.note.value.trim() || null,
       location: place && place.value ? Number(place.value) : null,
+      exchange: back ? { order: back.order, lines: back.lines.map((l) => ({ slug: l.slug, qty: l.qty })), reason: back.reason, restock: back.restock } : null,
     };
   }
   /** Anything about the sale changed: the shown total is no longer the server's, so Charge waits for a new one. */
@@ -255,6 +259,13 @@
   }
   function drawCart() {
     show($('[data-cart-empty]'), !cart.size);
+    $('[data-cart-empty]').textContent = back ? 'Now pick what the customer takes instead.' : 'Nothing here yet. Tap a product, or scan one.';
+    show($('[data-back-box]'), !!back); show($('[data-tip-box]'), !back);
+    if (back) {
+      $('[data-back-order]').textContent = back.order;
+      $('[data-back-lines]').replaceChildren(...back.lines.map((l) => { const li = el('li'); li.append(el('span', 'pos-name', l.qty + ' × ' + l.name)); return li; }));
+      $$('[data-back-box] button').forEach((b) => { b.disabled = locked; });
+    }
     show(form, cart.size > 0);
     const n = Array.from(cart.values()).reduce((a, l) => a + l.qty, 0);
     // The answer has the lines in the order they were sent.
@@ -271,19 +282,20 @@
     const sum = $('[data-sum]');
     sum.replaceChildren();
     for (const [a, b] of quoted ? quoted.rows : []) sum.append(el('dt', '', a), el('dd', '', b));
-    sum.append(el('dt', 'grand', 'Total'), el('dd', 'grand', quoted ? quoted.total : '…'));
+    sum.append(el('dt', 'grand', back ? 'To pay' : 'Total'), el('dd', 'grand', quoted ? quoted.total : '…'));
+    if (quoted && quoted.left) sum.append(el('dt', '', 'Left for the customer'), el('dd', '', quoted.left), el('dt', 'pos-sum-note', 'The owner refunds it on the old order, in Orders.'));
     const bad = quoted && quoted.codeErrors[0];
     $('[data-code-msg]').textContent = bad ? bad.message : '';
     form.elements.code.setAttribute('aria-invalid', bad ? 'true' : 'false');
     if (bad) $('.pos-extra').open = true;
     $('[data-lock]').disabled = locked;
     charge.disabled = !locked && (!quoted || !!bad);
-    charge.textContent = locked ? 'Check what happened' : quoted ? 'Charge ' + quoted.total : 'Charge';
-    $('[data-show-cart]').textContent = 'View sale · ' + n + (n === 1 ? ' item' : ' items') + (quoted ? ' · ' + quoted.total : '');
+    charge.textContent = locked ? 'Check what happened' : quoted ? (back && !quoted.due ? 'Finish the exchange' : 'Charge ' + quoted.total) : 'Charge';
+    $('[data-show-cart]').textContent = (back ? 'View exchange · ' : 'View sale · ') + n + (n === 1 ? ' item' : ' items') + (quoted ? ' · ' + quoted.total : '');
     layout();
   }
   function reset() {
-    cart.clear(); tip = null; locked = false; sent = null; quoted = null; key = newKey(); cartOpen = false; turn++;
+    cart.clear(); back = null; tip = null; locked = false; sent = null; quoted = null; key = newKey(); cartOpen = false; turn++;
     clearTimeout(wait);
     form.reset(); $('.pos-extra').open = false;
     pressTip('');
@@ -303,6 +315,61 @@
     pressTip(tip ? '-' : ''); changed();
   });
   for (const n of ['code', 'email', 'note']) form.elements[n].addEventListener('input', () => { quoted = null; turn++; clearTimeout(wait); drawCart(); wait = setTimeout(quote, 600); });
+
+  // ── Exchange: what comes back ─────────────────────────────────────────
+  const exch = $('[data-exchange]');
+  let found = null;
+  function drawFound() {
+    show($('[data-e-form]'), !!found);
+    if (!found) return;
+    $('[data-e-sold]').textContent = found.id + ' · ' + found.sold;
+    const why = $('[data-e-form]').elements.reason;
+    if (!why.options.length) for (const x of found.reasons) { const o = el('option', '', x.label); o.value = x.id; why.append(o); }
+    $('[data-e-lines]').replaceChildren(...found.lines.map((l) => {
+      const li = el('li'), box = el('div', 'pos-qty'), out = el('output', '', String(l.qty)), name = el('span', 'pos-name', l.name);
+      name.append(el('span', 'muted pos-extra-text', 'Up to ' + l.left + (l.extras ? ' · ' + l.extras : '')));
+      const btn = (d, text, what) => { const b = el('button', 'btn', text); b.type = 'button'; b.setAttribute('aria-label', what + ' ' + l.name); b.addEventListener('click', () => { l.qty = Math.min(l.left, Math.max(0, l.qty + d)); out.textContent = String(l.qty); }); return b; };
+      box.append(btn(-1, '−', 'One fewer'), out, btn(1, '+', 'One more'));
+      li.append(name, el('span'), box);
+      return li;
+    }));
+  }
+  async function findOrder(id) {
+    const msg = $('[data-e-msg]'), b = $('[data-e-find] button');
+    msg.textContent = ''; found = null; drawFound(); b.disabled = true;
+    const r = await ask('/exchange?order=' + encodeURIComponent(id));
+    b.disabled = false;
+    if (!r.ok) { msg.textContent = r.status ? r.body.message : 'No answer from the shop. Try again.'; return; }
+    found = r.body;
+    const was = back && back.order === found.id ? back : null;
+    for (const l of found.lines) { const x = was && was.lines.find((y) => y.slug === l.slug); l.qty = x ? Math.min(x.qty, l.left) : found.lines.length === 1 && l.left === 1 ? 1 : 0; }
+    drawFound();
+    if (was) { $('[data-e-form]').elements.reason.value = was.reason; $('[data-e-form]').elements.restock.checked = was.restock; }
+    $('[data-e-lines] button').focus();
+  }
+  function openExchange(id) {
+    if (locked) return say('Finish the sale that was just charged first.');
+    found = null; drawFound(); $('[data-e-msg]').textContent = '';
+    const f = $('[data-e-find]').elements.order;
+    f.value = id || '';
+    if (view !== 'sell') go('sell');
+    exch.showModal();
+    if (id) findOrder(id); else f.focus();
+  }
+  if (exch) {
+    $('[data-open-exchange]').addEventListener('click', () => openExchange(back ? back.order : ''));
+    $('[data-back-edit]').addEventListener('click', () => openExchange(back.order));
+    $('[data-e-find]').addEventListener('submit', (e) => { e.preventDefault(); findOrder(e.target.elements.order.value.trim()); });
+    $('[data-e-form]').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const lines = found.lines.filter((l) => l.qty > 0).map((l) => ({ slug: l.slug, name: l.name, qty: l.qty }));
+      if (!lines.length) { $('[data-e-msg]').textContent = 'Say with + how many of which item come back.'; return; }
+      back = { order: found.id, lines, reason: e.target.elements.reason.value, restock: e.target.elements.restock.checked };
+      exch.close(); changed();
+      if (!wide.matches) { cartOpen = cart.size > 0; layout(); }
+    });
+  }
+  $('[data-back-drop]').addEventListener('click', () => { back = null; changed(); });
 
   // One tap, one order: the button locks, and the same key goes with every retry of the same sale.
   form.addEventListener('submit', async (e) => {
@@ -362,6 +429,9 @@
     swap.textContent = usePage ? 'Show the Bitcoin code' : 'Other ways to pay';
     show($('[data-retry]'), s.canRetry); show($('[data-cancel]'), s.canCancel);
     const receipt = $('[data-receipt]');
+    const note = $('[data-back-note]');
+    show(note, !!s.back);
+    if (s.back) note.replaceChildren(el('b', '', s.back.text), el('div', '', s.back.items.join(', ') + ' · ' + s.back.order), ...(s.back.left ? [el('div', '', 'Left for the customer: ' + s.back.left + '. The owner refunds it on that order, in Orders.')] : []));
     show(receipt, s.receipt); receipt.href = '/admin/pos/sales/' + encodeURIComponent(s.id) + '/receipt';
     $('[data-id]').textContent = s.id;
     $('[data-sold]').replaceChildren(...s.lines.map((l) => { const li = el('li'); const name = el('span', 'pos-name', l.quantity + ' × ' + l.name); for (const x of l.extras) name.append(el('span', 'muted pos-extra-text', x)); li.append(name, el('span', '', l.total)); return li; }));

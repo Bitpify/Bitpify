@@ -6,7 +6,7 @@ Sell at a counter, market stall or fair from a phone or tablet. The customer pay
 
 1. Connect a payment app in **Settings → Payments**, if you have not yet.
 2. Open **Settings → Point of sale**, tick *Turn on Point of sale*, pick the country of your counter and save.
-3. For each cashier, tick **Point of sale** in **Settings → Users and permissions**. A cashier with only that can sell and see today's counter sales. They can't open other orders, customers, products or settings, change a price, or give a discount without a code.
+3. For each cashier, tick **Point of sale** in **Settings → Users and permissions**. A cashier with only that can sell and see today's counter sales. They can't open other orders, customers, products or settings, change a price, or give a discount without a code. If you turn on [exchanges](#exchange-items), they can also enter an order number to see and exchange its items.
 4. Open **Point of sale** in the menu (`/admin/pos`) on the device at the counter.
 
 ## Make a sale
@@ -39,7 +39,24 @@ If the connection drops while you charge, the button turns into *Check what happ
 
 *Cancel sale* works while nothing has been paid. The items go back in stock and the invoice is voided in the payment app. If a payment arrives anyway, the order shows in *Orders → Payment issues* as *Paid after the order closed*. The till looks for such payments for a day after the sale closes.
 
-A sale with any money on it can't be cancelled at the till. To take goods back later, record a return on the order (*Orders*), refund it there, and ring up the replacement as a new sale.
+A sale with any money on it can't be cancelled at the till. To take goods back later, [exchange](#exchange-items) them, or record a return on the order (*Orders*) and refund it there.
+
+## Exchange items
+
+The customer brings something back and takes something else, in one sale. Off by default: enter the days after a sale in **Settings → Point of sale → Exchanges**.
+
+1. Press **Exchange**. Scan the code on the receipt, or type the order number from the receipt or the order email. The search field takes it too.
+2. Say how many of which items come back, why, and whether they can be sold again.
+3. Tap the new items as in any sale. What the customer paid for the old ones comes off the total.
+4. **Charge** what is left. With nothing left to pay, the button says *Finish the exchange* and it is done at once, without a code.
+
+- **Which orders:** counter sales and online orders that were handed over, shipped or picked up, for the days you set. They count from the handover or delivery. Staff who can open Orders have no limit. Not at the till: orders sold under reverse charge or on open payment terms, an order that is itself an exchange, downloads and gift cards.
+- **What an item is worth:** what the customer paid for it, after discounts and with VAT, but without shipping, tip and [add-ons](selling.md#add-ons), as in every [exchange](selling.md#exchanges). The new items have today's prices and the discounts of any counter sale. An exchange has no tip.
+- **The new items cost less:** the till shows what is left for the customer. It pays nothing out: the owner refunds it on the old order, in *Orders*.
+- **The returned items** count as received when the new sale is paid. They then go back in stock at the location of the sale, unless you unticked it. If the sale is cancelled or runs out, nothing changed: give the items back.
+- **What a cashier sees:** the items of the order whose number they enter, and nothing about the buyer. The buyer of the old order gets the receipt by email if they gave an address then.
+
+Code: `src/lib/posExchange.ts`, migration `0095`. Tests: `test/pos.test.ts` ("exchange:") and *Exchange at the counter* in `test/run.mjs`.
 
 ## What is sold there
 

@@ -23,11 +23,14 @@ import { tipSettings } from '../../core/pwyw';
 import { t, withLang } from '../../i18n/index.ts';
 import { addonLines, lineTotal } from '../../lib/addons';
 import { addonDefs } from '../../views/addonForm';
-import { flash } from '../../lib/auth';
+import { flash, recordFailure, tooManyAttempts } from '../../lib/auth';
 import { btcpayReady } from '../../lib/autoInvoice';
 import { orderLang } from '../../lib/mail';
 import { getLines, invoiceTotal, refreshFromBtcpay } from '../../lib/orders';
 import { cancelSale, chargeSale, listSales, loadSale, payView, posOn, quoteSale, retrySale, saleView, sellingLocations, shopCountry, type Quote, type Refused } from '../../lib/pos';
+import { exchangeOn, lookupExchange, MAX_EXCHANGE_DAYS } from '../../lib/posExchange';
+import { canOpen } from '../../lib/permissions';
+import { qrSvg } from '../../lib/qr';
 import { saveSettings } from '../../lib/settings';
 import { vatRows } from '../../lib/taxView';
 import { readStockAt } from '../../core/bundles';
@@ -41,7 +44,7 @@ import { logActivity, render, who } from './common';
 
 const r = new Hono<AppEnv>();
 
-const seller = (c: Context<AppEnv>) => ({ id: c.var.admin!.id, name: who(c) });
+const seller = (c: Context<AppEnv>) => ({ id: c.var.admin!.id, name: who(c), orders: canOpen(c.var.admin!, '/admin/orders') });
 const refused = (c: Context<AppEnv>, x: Refused) => c.json({ error: x.code, message: x.error, slug: x.slug }, x.status);
 
 // Off: the till and everything behind it answers 404, for the owner too.
@@ -71,6 +74,7 @@ r.get('/', async (c) => {
           <a class="btn" href="/admin" aria-label="Close the till"><Icon name="back" /></a>
           <h1>{s.store_name}</h1>
           {locations.length ? <select data-location aria-label="Location you sell from">{locations.length > 1 ? <option value="">Pick a location</option> : null}{locations.map((l) => <option value={String(l.id)}>{l.name}</option>)}</select> : null}
+          {exchangeOn(s) ? <button type="button" class="btn" data-open-exchange>Exchange</button> : null}
           <button type="button" class="btn" data-open-sales>Sales<span data-open-count></span></button>
         </header>
         {!btcpayReady(c.env) ? <p class="pos-note">No payment app is connected, so nothing can be charged. The owner connects one in Settings → Payments.</p> : null}
@@ -89,13 +93,14 @@ r.get('/', async (c) => {
           <section class="pos-cart" data-cart aria-label="This sale" hidden>
             <button type="button" class="btn btn-block pos-back mb-12" data-back>← Add more items</button>
             <h2>This sale</h2>
+            <div class="pos-back-box" data-back-box hidden><div><b>Comes back</b> <span class="muted mono" data-back-order></span></div><ul class="pos-lines" data-back-lines></ul><div class="pos-acts-row"><button type="button" class="btn" data-back-edit>Change</button><button type="button" class="btn" data-back-drop>No exchange</button></div></div>
             <p class="pos-empty" data-cart-empty>Nothing here yet. Tap a product, or scan one.</p>
             <form data-charge-form hidden>
               <fieldset data-lock>
                 <legend class="sr-only">Items and details</legend>
                 <ul class="pos-lines" data-lines></ul>
                 {tips.enabled ? (
-                  <fieldset>
+                  <fieldset data-tip-box>
                     <legend class="lbl mb-8">Tip</legend>
                     <div class="pos-tips" data-tips>
                       <button type="button" class="btn" data-tip="" aria-pressed="true">None</button>
@@ -135,6 +140,7 @@ r.get('/', async (c) => {
             <a class="btn" data-receipt target="_blank" rel="noopener" hidden>Print receipt</a>
             <button type="button" class="btn btn-critical" data-cancel hidden>Cancel sale</button>
           </div>
+          <div class="pos-note is-back" data-back-note hidden></div>
           <p class="muted"><span class="mono" data-id></span></p>
           <ul class="pos-lines" data-sold></ul>
         </main>
@@ -149,6 +155,21 @@ r.get('/', async (c) => {
         <dialog class="modal" data-variants aria-labelledby="pos-v-title"><div class="modal-card"><h2 id="pos-v-title" data-v-title></h2><div class="pos-variants" data-v-list></div><button type="button" class="btn btn-block" data-close>Close</button></div></dialog>
         <dialog class="modal" data-extras aria-labelledby="pos-x-title"><form class="modal-card" data-x-form><h2 id="pos-x-title" data-x-title></h2><div class="pos-extras" data-x-list></div><div class="pos-acts"><button type="submit" class="btn btn-primary">Add to the sale</button><button type="button" class="btn" data-close>Close</button></div></form></dialog>
         <dialog class="modal" data-ask aria-labelledby="pos-a-title"><div class="modal-card"><h2 id="pos-a-title">Cancel this sale?</h2><p class="mt-8">The items go back in stock and the code stops working. Tell the customer not to pay it.</p><div class="pos-acts"><button type="button" class="btn btn-danger" data-yes>Cancel sale</button><button type="button" class="btn" data-close>Keep it open</button></div></div></dialog>
+        {exchangeOn(s) ? (
+          <dialog class="modal" data-exchange aria-labelledby="pos-e-title"><div class="modal-card">
+            <h2 id="pos-e-title">Exchange items</h2>
+            <form data-e-find><div class="field"><label for="pos-e-id">Order number</label><input id="pos-e-id" name="order" type="text" required autocomplete="off" autocapitalize="off" spellcheck={false} maxlength={40} aria-describedby="pos-e-hint" /><span class="hint" id="pos-e-hint">Scan the code on the receipt, or type the number from the receipt or the order email.</span></div><button type="submit" class="btn btn-primary btn-block">Find the order</button></form>
+            <p class="field-error" data-e-msg role="alert"></p>
+            <form data-e-form hidden>
+              <p class="muted" data-e-sold></p>
+              <ul class="pos-lines" data-e-lines></ul>
+              <div class="field"><label for="pos-e-why">Reason</label><select id="pos-e-why" name="reason"></select></div>
+              <label class="check"><input type="checkbox" name="restock" checked /> The items can be sold again: put them back in stock</label>
+              <div class="pos-acts"><button type="submit" class="btn btn-primary">Pick the new items</button></div>
+            </form>
+            <button type="button" class="btn btn-block" data-close>Close</button>
+          </div></dialog>
+        ) : null}
         <script src="/js/pos.js" defer></script>
       </body>
     </html>
@@ -182,12 +203,14 @@ const quoteJson = (q: Quote) => ({
   due: q.dueCents, total: money(q.dueCents),
   lines: q.lines.map((l) => ({ slug: l.slug, name: l.name, qty: l.quantity, each: money(l.unitCents), total: money(l.lineCents) })),
   rows: [
-    ...(q.discounts.length || q.tipCents || q.vatAdded ? [['Subtotal', money(q.subtotalCents)]] : []),
+    ...(q.discounts.length || q.tipCents || q.vatAdded || q.exchange ? [['Subtotal', money(q.subtotalCents)]] : []),
     ...q.discounts.map((d) => [d.title, `−${money(d.cents)}`]),
+    ...(q.exchange ? [['Returned items', `−${money(q.exchange.creditCents)}`]] : []),
     ...(q.tipCents ? [['Tip', money(q.tipCents)]] : []),
     ...q.vat.map((v) => [v.label, money(v.cents)]),
   ],
   codeErrors: q.codeErrors,
+  left: q.exchange?.refundCents ? money(q.exchange.refundCents) : null,
 });
 
 const body = async (c: Context<AppEnv>, charge: boolean) => {
@@ -200,15 +223,32 @@ const body = async (c: Context<AppEnv>, charge: boolean) => {
 r.post('/quote', async (c) => {
   const p = await body(c, false);
   if (!p.ok) return c.json({ error: 'invalid', message: p.error }, 400);
-  const q = await quoteSale(c.env, c.var.settings, p.sale);
+  if (p.sale.exchange && await guessing(c)) return c.json(PAUSE, 429);
+  const q = await quoteSale(c.env, c.var.settings, p.sale, seller(c));
+  if (!q.ok && q.code === 'exchange_unknown') await guessed(c);
   return q.ok ? c.json(quoteJson(q.quote)) : refused(c, q);
 });
 
 r.post('/charge', async (c) => {
   const p = await body(c, true);
   if (!p.ok) return c.json({ error: 'invalid', message: p.error }, 400);
+  if (p.sale.exchange && await guessing(c)) return c.json(PAUSE, 429);
   const x = await chargeSale(c.env, c.var.settings, p.sale, seller(c));
+  if (!x.ok && x.code === 'exchange_unknown') await guessed(c);
   return x.ok ? c.json({ sale: await saleView(c.env, x.order) }) : refused(c, x);
+});
+
+/** A cashier may mistype an order number, not try them out: 6 unknown ones in 15 minutes, then a pause. Staff who can open Orders see them anyway. */
+const guessing = async (c: Context<AppEnv>) => !seller(c).orders && await tooManyAttempts(c, 'posorder', c.var.admin!.id);
+const guessed = async (c: Context<AppEnv>) => { if (!seller(c).orders) await recordFailure(c, 'posorder', c.var.admin!.id); };
+const PAUSE = { error: 'exchange', message: 'Too many unknown order numbers. Wait 15 minutes, or ask someone who can open Orders.' };
+
+/** What of an order can come back in an exchange. Nothing about the buyer is in the answer. */
+r.get('/exchange', async (c) => {
+  if (await guessing(c)) return c.json(PAUSE, 429);
+  const x = await lookupExchange(c.env.DB, c.var.settings, (c.req.query('order') ?? '').slice(0, 40), !!seller(c).orders);
+  if (!x.ok && x.unknown) await guessed(c);
+  return x.ok ? c.json(x) : c.json({ error: 'exchange', message: x.error }, 409);
 });
 
 r.get('/sales', async (c) => c.json({ sales: (await listSales(c.env, c.var.settings)).map((x) => ({ ...x, when: fmtDate(x.at) })) }));
@@ -242,6 +282,7 @@ const RECEIPT_CSS = `
 *{box-sizing:border-box}body{font:13px/1.45 -apple-system,"Segoe UI",Inter,Helvetica,Arial,sans-serif;color:#111;margin:0;background:#f4f4f5}
 .r{background:#fff;width:100%;max-width:80mm;margin:16px auto;padding:6mm 5mm}h1{font-size:17px;margin:0;text-align:center}.c{text-align:center;color:#444}.c p{margin:4px 0}
 table{width:100%;border-collapse:collapse;margin:10px 0}td{padding:3px 0;vertical-align:top;overflow-wrap:anywhere}.n{text-align:right;white-space:nowrap;padding-left:8px}
+.q svg{display:block;width:26mm;height:auto;margin:8px auto 0}
 .t td{border-top:1px solid #111;font-weight:700;font-size:16px;padding-top:6px}.s{font-size:11px;overflow-wrap:anywhere}
 .bar{display:flex;gap:8px;justify-content:center;margin:16px}.bar button{font:600 16px sans-serif;min-height:48px;padding:0 24px;border-radius:12px;border:0;background:#111;color:#fff}
 @media print{body{background:#fff}.r{margin:0;max-width:none;padding:0}.bar{display:none}@page{margin:4mm}}`;
@@ -260,9 +301,10 @@ export const Receipt = ({ o, lines, store, url, seller: from }: { o: OrderView; 
       <tr class="t"><td>{t('Total')}</td><td class="n">{money(invoiceTotal(o))}</td></tr>
       {o.vat_mode !== 'exclusive' ? vatRows(o).map((v) => <tr><td>{v.label}</td><td class="n">{money(v.cents)}</td></tr>) : null}
     </tbody></table>
-    <p class="c">{t('Paid in Bitcoin')}</p>
+    {invoiceTotal(o) > 0 ? <p class="c">{t('Paid in Bitcoin')}</p> : null}
     {o.btcpay_invoice_id ? <p class="c s">{o.btcpay_invoice_id}</p> : null}
     <p class="c">{t('Thank you')}</p>
+    <div class="q">{raw(qrSvg(o.id, o.id))}</div>
   </section>
 );
 
@@ -304,6 +346,8 @@ posSettings.get('/', async (c) => {
           <div class="field"><label for="pos-country">Country of your counter</label>
             <select id="pos-country" name="pos_country"><option value="" selected={!country}>Pick a country</option>{COUNTRIES.map((x) => <option value={x.code} selected={x.code === country}>{x.name}</option>)}</select>
             <span class="hint">The goods change hands there, so its VAT rate applies to every counter sale (rates: Settings → Taxes). A stock location with a country of its own uses that one.</span></div>
+          <div class="field"><label for="pos-exchange">Exchanges: days after the sale</label><input id="pos-exchange" type="number" name="pos_exchange_days" value={String(s.pos_exchange_days)} min="0" max={String(MAX_EXCHANGE_DAYS)} style="max-width:140px" />
+            <span class="hint">Cashiers can take back items of an order, from the counter or the online store, and sell others for their value. 0: no exchanges at the till. Staff who can open Orders have no limit.</span></div>
           <p class="hint">The till shows “Paid” once your shop’s own payment terms say so: with {paymentPolicy.confirmationsBeforeShipment ? 'confirmations required, that usually takes 10 minutes or more' : 'no confirmations required, that is as soon as the payment is seen'} (<a href="/admin/settings/checkout">Settings → Payments</a>).</p>
         </div>
       </section>
@@ -320,9 +364,15 @@ posSettings.post('/', async (c) => {
     flash(c, 'err', 'Pick the country of your counter: it decides the VAT.', { field: 'pos_country' });
     return c.redirect('/admin/settings/pos', 303);
   }
+  const days = f.pos_exchange_days === undefined ? c.var.settings.pos_exchange_days : Number(str(f.pos_exchange_days, 5) || '0');
+  if (!Number.isInteger(days) || days < 0 || days > MAX_EXCHANGE_DAYS) {
+    flash(c, 'err', `Exchanges: enter a number of days from 0 to ${MAX_EXCHANGE_DAYS}.`, { field: 'pos_exchange_days' });
+    return c.redirect('/admin/settings/pos', 303);
+  }
   const before = c.var.settings;
-  await saveSettings(c.env.DB, { pos_enabled: on, ...(country ? { pos_country: country } : {}) });
+  await saveSettings(c.env.DB, { pos_enabled: on, pos_exchange_days: days, ...(country ? { pos_country: country } : {}) });
   if (before.pos_enabled !== on) await logActivity(c, `Point of sale: ${on ? 'on' : 'off'}`);
+  if (before.pos_exchange_days !== days) await logActivity(c, days ? `Exchanges at the counter: up to ${days} days after the sale` : 'Exchanges at the counter: off');
   if (country && before.pos_country !== country) await logActivity(c, `Point of sale country: ${country}`);
   flash(c, 'ok', 'Saved.');
   return c.redirect('/admin/settings/pos', 303);

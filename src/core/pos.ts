@@ -15,9 +15,13 @@ import { cleanPicks, mergeLines, type LineAddons, type Picks } from './addons.ts
 import { STOCK_KEY_RE, type Product } from './catalog.ts';
 import { parseCodes } from './placeOrder.ts';
 import { parseTipChoice, type TipChoice } from './pwyw.ts';
+import { isOrderId, RETURN_REASONS, type ReturnReason } from './stock.ts';
 
 export const MAX_SALE_LINES = 50;
 export const SALE_KEY_RE = /^[a-f0-9]{32}$/;
+
+/** What comes back in an exchange: pieces of an earlier order, why, and whether they can be sold again. */
+export type SaleExchange = { orderId: string; lines: { slug: string; quantity: number }[]; reason: ReturnReason; restock: boolean };
 
 export type Sale = {
   /** One per item, whatever was added to its pieces (core/addons.ts). */
@@ -29,13 +33,15 @@ export type Sale = {
   note: string | null;
   email: string | null;
   locationId: number | null;
+  /** Absent or null: an ordinary sale. */
+  exchange?: SaleExchange | null;
   /** Made by the till for this sale (idempotency); null on a quote. */
   key: string | null;
   /** The total the cashier was shown, in cents; null on a quote. */
   expectCents: number | null;
 };
 
-const FIELDS = new Set(['lines', 'codes', 'tip', 'note', 'email', 'location', 'key', 'expect']);
+const FIELDS = new Set(['lines', 'codes', 'tip', 'note', 'email', 'location', 'exchange', 'key', 'expect']);
 const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[a-z]{2,}$/i;
 
 const text = (v: unknown, max: number): string | null | false => {
@@ -44,6 +50,21 @@ const text = (v: unknown, max: number): string | null | false => {
   const t = v.replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim();
   return t.length > max ? false : t || null;
 };
+
+function parseExchange(v: unknown): SaleExchange | null | false {
+  if (v == null) return null;
+  if (typeof v !== 'object' || Array.isArray(v)) return false;
+  const { order, lines, reason, restock, ...rest } = v as Record<string, unknown>;
+  if (Object.keys(rest).length || typeof order !== 'string' || !isOrderId(order) || typeof restock !== 'boolean') return false;
+  if (typeof reason !== 'string' || !Object.hasOwn(RETURN_REASONS, reason) || !Array.isArray(lines) || !lines.length || lines.length > MAX_SALE_LINES) return false;
+  const back: SaleExchange['lines'] = [];
+  for (const l of lines as unknown[]) {
+    const { slug, qty, ...more } = (l && typeof l === 'object' ? l : {}) as Record<string, unknown>;
+    if (Object.keys(more).length || typeof slug !== 'string' || !STOCK_KEY_RE.test(slug) || !Number.isInteger(qty) || (qty as number) < 1 || (qty as number) > 1000 || back.some((x) => x.slug === slug)) return false;
+    back.push({ slug, quantity: qty as number });
+  }
+  return { orderId: order, lines: back, reason: reason as ReturnReason, restock };
+}
 
 /** The body of a quote or a charge, or what is wrong with it. */
 export function parseSale(body: unknown, charge: boolean): { ok: true; sale: Sale } | { ok: false; error: string } {
@@ -71,6 +92,9 @@ export function parseSale(body: unknown, charge: boolean): { ok: true; sale: Sal
   if (!codes) return bad('That is not a discount code.');
   const tip = parseTipChoice(b.tip);
   if (tip === 'invalid') return bad('That tip is not offered.');
+  const exchange = parseExchange(b.exchange);
+  if (exchange === false) return bad('Bad request.');
+  if (exchange && tip) return bad('An exchange has no tip.');
   const note = text(b.note, 500);
   if (note === false) return bad('The note is too long.');
   const email = text(b.email, 254);
@@ -79,7 +103,7 @@ export function parseSale(body: unknown, charge: boolean): { ok: true; sale: Sal
   if (charge && (typeof b.key !== 'string' || !SALE_KEY_RE.test(b.key) || !Number.isSafeInteger(b.expect))) return bad('Bad request.');
   return {
     ok: true,
-    sale: { lines, sent, codes, tip, note, email, locationId: (b.location as number | null | undefined) ?? null, key: charge ? (b.key as string) : null, expectCents: charge ? (b.expect as number) : null },
+    sale: { lines, sent, codes, tip, note, email, locationId: (b.location as number | null | undefined) ?? null, exchange, key: charge ? (b.key as string) : null, expectCents: charge ? (b.expect as number) : null },
   };
 }
 

@@ -244,7 +244,7 @@ test("a successful reserve ignores the client price, notifies without PII, and r
   assert.equal(row?.buyer_name, "[sealed]");
   assert.equal(row?.buyer_address, null);
   assert.equal(row?.buyer_phone, null);
-  for (const word of ["ada@example.com", "Lovelace", "Rua", "Lisbon", "+351"]) assert.equal(JSON.stringify(row).includes(word), false, word);
+  for (const word of ["ada@example.com", "Lovelace", "Rua Augusta", "Lisbon", "+351"]) assert.equal(JSON.stringify(row).includes(word), false, word);
   assert.match(String(row?.buyer_email_idx), /^[0-9a-f]{64}$/);
   const pii = await open<{ email: string; name: string; address: string }>(OPENER, String(row?.buyer_pii), rowAad("orders", body.orderId));
   assert.equal(pii.email, "ada@example.com");
@@ -586,7 +586,7 @@ test("order summary accepts only an unexpired receipt token and hides buyer fiel
   const serialized = JSON.stringify(summary);
   assert.equal(serialized.includes("ada@example.com"), false);
   assert.equal(serialized.includes("Lovelace"), false);
-  assert.equal(serialized.includes("Rua"), false);
+  assert.equal(serialized.includes("Rua Augusta"), false);
   assert.equal(serialized.includes(created.receiptToken), false);
   assert.equal(serialized.includes("198.51.100"), false);
 

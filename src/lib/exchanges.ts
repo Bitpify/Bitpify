@@ -39,7 +39,7 @@ import { emitWebhook } from './webhooks';
 export type ItemQty = { slug: string; quantity: number };
 export type ExchangeRequest = { returned: ItemQty[]; replacement: (ItemQty & { picks?: Picks })[]; waive?: boolean };
 
-export type ReturnedRow = { id: number; lines: string; exchange_order_id: string | null; received_at: number | null; restocked: number; void: number; replacement_status: string | null };
+export type ReturnedRow = { id: number; lines: string; exchange_order_id: string | null; received_at: number | null; restocked: number; void: number; replacement_status: string | null; counter_restock: number | null };
 
 /** Every return of the order, with what became of its exchange. */
 export async function listReturnRows(db: D1Database, orderId: string): Promise<ReturnedRow[]> {
@@ -71,13 +71,13 @@ export async function exchangeLinks(db: D1Database, orderId: string): Promise<{ 
   };
 }
 
-/** Why this order can't have an exchange, or null. Staff text. */
-export async function exchangeBlocked(db: D1Database, o: OrderView): Promise<string | null> {
-  if (o.channel === 'pos') return 'This was sold at the counter. Record the return here, then sell the replacement at the till.';
+/** Why this order can't have an exchange, or null. Staff text. `counter`: at the till, where the goods change hands and nothing is sent. */
+export async function exchangeBlocked(db: D1Database, o: OrderView, counter = false): Promise<string | null> {
+  if (o.channel === 'pos' && !counter) return 'This was sold at the counter. Exchange it at the till, once that is on in Settings → Point of sale. Or record a return.';
   if (o.status !== 'shipped') return 'Exchanges start once the whole order has shipped. Before that, record a return or cancel.';
   if (onTerms(o)) return 'This order is on payment terms and not paid yet. Record a return and take it off what is owed, then create a new order.';
   if (o.shipping_kind === 'pickup' && !o.delivered_at) return 'This order has not been picked up yet.';
-  if (o.pii_erased_at) return 'The buyer’s details were erased, so nothing can be sent. Create a new order with the address they give you.';
+  if (o.pii_erased_at && !counter) return 'The buyer’s details were erased, so nothing can be sent. Create a new order with the address they give you.';
   if (o.flag === 'needs_attention') return 'This order’s payment needs attention first.';
   if (o.currency !== CURRENCY) return `This order is in ${o.currency}, not the shop currency.`;
   if (owedCents(o, refundedCents(await listRefunds(db, o.id)))) return `Refund the ${money(owedCents(o, refundedCents(await listRefunds(db, o.id))))} owed from the change to this order first.`;
@@ -115,24 +115,48 @@ export type Quote = ExchangeMoney & {
   terms: TaxTerms;
 };
 
+/** What comes back, checked against the order, and what the buyer paid for it. */
+export async function returnedValue(db: D1Database, o: OrderView, wanted: readonly ItemQty[]) {
+  const fail = (error: string) => ({ ok: false as const, error });
+  const [lines, rows] = [await getLines(db, o.id), await listReturnRows(db, o.id)];
+  const gone = returnedPieces(rows);
+  const asked = wanted.filter((r) => r.quantity !== 0);
+  if (!asked.length) return fail('Pick at least one item that comes back.');
+  const returned: (ItemQty & { name: string })[] = [];
+  for (const r of asked) {
+    const line = lines.find((l) => l.slug === r.slug);
+    const left = line ? line.quantity - (gone.get(r.slug) ?? 0) : 0;
+    if (!line || line.digital || !Number.isInteger(r.quantity) || r.quantity < 0 || r.quantity > left || returned.some((n) => n.slug === r.slug)) {
+      return fail(line?.digital ? `${line.name} is a digital item and can’t be exchanged.` : `You can exchange at most ${Math.max(0, left)} of ${line?.name ?? r.slug}.`);
+    }
+    returned.push({ ...r, name: line.name });
+  }
+  const sold = stampedTerms(o, lines);
+  // Value still out on gift cards this order bought can't pay for a replacement too.
+  const lockedCents = (await giftContext(db, o.id)).lockedCents;
+  const spent = refundedCents(await listRefunds(db, o.id)) + await exchangedCents(db, o.id) + lockedCents;
+  return { ok: true as const, lines, seen: rows.length, returned, sold, lockedCents, paidLines: paidPerLine(o, lines, sold), refundableCents: paidCents(o) - spent };
+}
+
+/**
+ * Checked inside the transaction that writes the return: the order still stands, nobody added a return meanwhile (a
+ * double submit), and no piece or cent is used twice.
+ */
+export const returnGuard = (db: D1Database, o: OrderView, seen: number, lockedCents: number) => db.prepare(
+  `INSERT INTO exchange_guard (sentinel) SELECT 1
+    WHERE NOT EXISTS (SELECT 1 FROM orders WHERE id = ?1 AND status = 'shipped')
+       OR (SELECT COUNT(*) FROM order_returns WHERE order_id = ?1) <> ?2
+       OR (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1) + ${exchangedSql} > ?3
+       OR ${overReturnedSql}`,
+).bind(o.id, seen + 1, paidCents(o) - lockedCents);
+
 export async function quoteExchange(db: D1Database, s: Settings, o: OrderView, input: ExchangeRequest): Promise<{ ok: true; quote: Quote } | { ok: false; error: string }> {
   const fail = (error: string) => ({ ok: false as const, error });
   const blocked = await exchangeBlocked(db, o);
   if (blocked) return fail(blocked);
-  const lines = await getLines(db, o.id);
-  const rows = await listReturnRows(db, o.id);
-  const gone = returnedPieces(rows);
-  const returned = input.returned.filter((r) => r.quantity !== 0);
-  if (!returned.length) return fail('Pick at least one item that comes back.');
-  const named: Quote['returned'] = [];
-  for (const r of returned) {
-    const line = lines.find((l) => l.slug === r.slug);
-    const left = line ? line.quantity - (gone.get(r.slug) ?? 0) : 0;
-    if (!line || line.digital || !Number.isInteger(r.quantity) || r.quantity < 0 || r.quantity > left || named.some((n) => n.slug === r.slug)) {
-      return fail(line?.digital ? `${line.name} is a digital item and can’t be exchanged.` : `You can exchange at most ${Math.max(0, left)} of ${line?.name ?? r.slug}.`);
-    }
-    named.push({ ...r, name: line.name });
-  }
+  const back = await returnedValue(db, o, input.returned);
+  if (!back.ok) return back;
+  const { lines, returned, sold, refundableCents } = back;
   // The same key twice is one line.
   const wanted = staffLines(input.replacement.filter((r) => r.quantity !== 0).map((r) => ({ slug: r.slug, quantity: r.quantity, picks: r.picks ?? {} })));
   if (!wanted.length) return fail('Pick at least one replacement item and its quantity.');
@@ -152,17 +176,13 @@ export async function quoteExchange(db: D1Database, s: Settings, o: OrderView, i
   }
   const mode = taxMode(s);
   // Under reverse charge the replacement is too: it is part of the same sale, to the same business and country.
-  const sold = stampedTerms(o, lines);
   const terms = await taxTermsFor(db, { mode, country: o.buyer_country, slugs: replacement.map((l) => l.slug), reverse: !!sold?.reverse });
   const newLines = priced.map((l) => ({ slug: l.slug, cents: l.lineCents, extraCents: l.addonCents }));
-  // Value still out on gift cards this order bought can't pay for a replacement too.
-  const locked = (await giftContext(db, o.id)).lockedCents;
-  const spent = refundedCents(await listRefunds(db, o.id)) + await exchangedCents(db, o.id) + locked;
   // Extras are worked out line by line: a credit comes off the products first (core/orderTax.ts).
   const oneRate = !newLines.some((l) => l.extraCents) && singleRate(terms, newLines) && (!sold || singleRate(sold, taxLinesOf(lines)));
   const m = !oneRate ? priceMixedExchange({
-    paidLines: paidPerLine(o, lines, sold),
-    returned, terms, replacement: newLines, refundableCents: paidCents(o) - spent, waive: input.waive,
+    paidLines: back.paidLines,
+    returned, terms, replacement: newLines, refundableCents, waive: input.waive,
   }) : priceExchange({
     // Gift card lines are never discounted, so none of the order's discount belongs to them. A price rule's saving
     // belongs to its own line (break_cents); only the rest of the discount is shared out.
@@ -172,14 +192,14 @@ export async function quoteExchange(db: D1Database, s: Settings, o: OrderView, i
     soldTax: { mode: (o.vat_mode ?? 'off') as TaxMode, rateBps: o.vat_rate_bps ?? 0 },
     tax: { mode, rateBps: orderTax(terms, newLines, 0, 0).rateBps },
     replacementCents: replacement.map((l) => l.lineCents),
-    refundableCents: paidCents(o) - spent,
+    refundableCents,
     waive: input.waive,
   });
   const vat = orderTax(terms, newLines, m.discountCents, 0);
   return {
     ok: true,
     quote: {
-      ...m, lockedCents: locked, returned: named, replacement, seen: rows.length,
+      ...m, lockedCents: back.lockedCents, returned, replacement, seen: back.seen,
       subtotalCents: replacement.reduce((n, l) => n + l.lineCents, 0),
       tax: { mode, rateBps: vat.rateBps, vatCents: vat.vatCents }, terms,
     },
@@ -250,16 +270,9 @@ export async function createExchange(env: Env, s: Settings, o: OrderView, input:
         `INSERT INTO order_returns (order_id, lines, reason, note, restocked, refund_cents, author, created_at, exchange_order_id, credit_cents)
          VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, ?9)`,
       ).bind(o.id, JSON.stringify(returnedLines), input.reason, input.note.slice(0, 1000), quote.refundCents, input.author, at, id, quote.creditCents),
-      // Checked inside the transaction, after the rows above: the order still stands, nobody added a return
-      // meanwhile (a double submit), no piece or cent is used twice, and the price is the one previewed.
-      db.prepare(
-        `INSERT INTO exchange_guard (sentinel) SELECT 1
-          WHERE NOT EXISTS (SELECT 1 FROM orders WHERE id = ?1 AND status = 'shipped')
-             OR (SELECT COUNT(*) FROM order_returns WHERE order_id = ?1) <> ?2
-             OR (SELECT COALESCE(SUM(amount_cents), 0) FROM order_refunds WHERE order_id = ?1) + ${exchangedSql} > ?3
-             OR ${overReturnedSql}
-             OR (SELECT subtotal_cents FROM orders WHERE id = ?4) <> ?5`,
-      ).bind(o.id, quote.seen + 1, paidCents(o) - quote.lockedCents, id, quote.subtotalCents),
+      // After the rows above, and at the price previewed.
+      returnGuard(db, o, quote.seen, quote.lockedCents),
+      db.prepare('INSERT INTO exchange_guard (sentinel) SELECT 1 WHERE (SELECT subtotal_cents FROM orders WHERE id = ?1) <> ?2').bind(id, quote.subtotalCents),
       db.prepare('INSERT INTO cms_order_meta (order_id, source, shipping_cents, paid_at, customer_id, updated_at) VALUES (?1, \'admin\', 0, ?2, ?3, ?4)')
         .bind(id, free ? at : null, o.customer_id ?? null, at),
       ...(free ? [db.prepare("UPDATE orders SET status = 'paid' WHERE id = ?1").bind(id)] : []),

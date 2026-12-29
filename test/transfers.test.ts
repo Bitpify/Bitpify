@@ -116,6 +116,19 @@ test("an order can't take units that are on the way; a waiting backorder gets th
   await checkStock(db, "backorder");
 });
 
+test("only what was sent can arrive: no other item, none twice, no odd numbers", async () => {
+  await db.prepare("UPDATE stock_levels SET qty = 9 WHERE slug IN ('bar', 'gone')").run();
+  const id = await draft({ bar: 2 }), before = await readAllStock(db);
+  await send(db, id);
+  const sentStock = await readAllStock(db);
+  for (const items of [[{ slug: "gone", qty: 1 }], [{ slug: "bar", qty: 1 }, { slug: "bar", qty: 1 }], [{ slug: "bar", qty: 1 }, { slug: "gone", qty: 1 }], [{ slug: "bar", qty: -1 }], [{ slug: "bar", qty: 0.5 }]]) {
+    assert.match(((await receive(db, id, { token: `odd${JSON.stringify(items)}`, items, by: "Ann", note: "" })) as any).error, /not on this transfer/, JSON.stringify(items));
+  }
+  assert.deepEqual(await readAllStock(db), sentStock);
+  assert.ok((await receive(db, id, { token: "fine", items: [{ slug: "bar", qty: 2 }], by: "Ann", note: "" })).ok);
+  assert.equal(before.gone, (await readAllStock(db)).gone);
+});
+
 test("an item deleted while on the way: it can only be written off", async () => {
   const id = await draft({ gone: 3 });
   await send(db, id);

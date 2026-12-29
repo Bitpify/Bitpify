@@ -58,6 +58,10 @@ CREATE TRIGGER stock_transfers_receive
 BEFORE INSERT ON stock_transfer_receipts
 BEGIN
   SELECT RAISE(ABORT, 'transfer_not_open') WHERE NOT EXISTS (SELECT 1 FROM stock_transfers WHERE id = NEW.transfer_id AND status = 'sent');
+  -- Only items of this transfer, each once: anything else would be units from nowhere.
+  SELECT RAISE(ABORT, 'transfer_bad_item') WHERE (SELECT COUNT(*) <> COUNT(DISTINCT json_extract(value, '$.slug')) FROM json_each(NEW.items))
+    OR EXISTS (SELECT 1 FROM json_each(NEW.items) j WHERE json_type(j.value, '$.qty') IS NOT 'integer' OR json_extract(j.value, '$.qty') < 1
+         OR NOT EXISTS (SELECT 1 FROM stock_transfer_lines l WHERE l.transfer_id = NEW.transfer_id AND l.slug = json_extract(j.value, '$.slug')));
   UPDATE stock_transfer_lines SET received = received + (SELECT json_extract(value, '$.qty') FROM json_each(NEW.items) WHERE json_extract(value, '$.slug') = stock_transfer_lines.slug)
    WHERE transfer_id = NEW.transfer_id AND slug IN (SELECT json_extract(value, '$.slug') FROM json_each(NEW.items));
   INSERT INTO stock_moves (slug, location_id, units)

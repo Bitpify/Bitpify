@@ -463,6 +463,8 @@ export interface Settings {
   pos_enabled: number;
   /** ISO code of the country the counter is in, for VAT; empty = store.config.ts shipping.defaultCountry. */
   pos_country: string;
+  /** Days after a sale that its items can be exchanged at the counter (lib/posExchange.ts). 0: not there. */
+  pos_exchange_days: number;
   /** 1: the admin API answers (routes/adminApi.ts). Off by default. */
   api_enabled: number;
   /** Up to three suggested tip percentages, "5,10,15". */

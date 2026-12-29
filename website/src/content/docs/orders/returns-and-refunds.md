@@ -25,7 +25,7 @@ A return and a refund are two separate steps. **Record a return** notes which it
 
 A return cannot be recorded while a change to the order is waiting for payment.
 
-If the buyer asked for a return, a banner shows their request on the order. Select **Mark as handled** when you have dealt with it. **Set up an exchange** on a shipped order starts an exchange instead.
+If the buyer asked for a return, a banner shows their request on the order. Select **Mark as handled** when you have dealt with it. **Set up an exchange** on a shipped order starts an exchange instead. If the customer comes to your counter, use [Exchange at the till](/sell/point-of-sale/#exchange-items).
 
 ## Send a refund through your payment app
 
