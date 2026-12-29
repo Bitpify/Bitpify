@@ -49,6 +49,14 @@ Your other pages are not touched.
 
 ## Keep, move or share your theme
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/theme-file-save-still.webp" />
+<img src="/media/theme-file-save.webp" alt="A theme is named and saved with the shop’s logo and links left out, and its file is downloaded." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>From the theme you see to a file. The pictures use example data.</figcaption>
+</figure>
+
 A theme file holds your whole theme: colors, sections, pictures, fonts and the pages you choose.
 
 To make one:
@@ -57,6 +65,14 @@ To make one:
 2. Give it a name. Leave **Take out what belongs to your shop** ticked if you want to share it. Untick it for your own copy.
 3. Tick the pages that should come with it, then select **Save theme**.
 4. Look it over, then select **Download file**.
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/theme-file-add-still.webp" />
+<img src="/media/theme-file-add.webp" alt="A theme file is added, its contents are checked, and it is loaded into the draft." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>From a file to your draft. The pictures use example data.</figcaption>
+</figure>
 
 To use a file you have:
 

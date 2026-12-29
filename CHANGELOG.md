@@ -4,6 +4,18 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+## 1.12.0 — 2026-12-29
+
+Reports you build yourself, content you write once and show on many products, and themes you can save, move and share as a file. Nothing changes for buyers until you use one.
+
+### Upgrading from 1.11.0
+1. `git pull && npm ci`, then `npm run upgrade:check`.
+2. **Migrations `0098` to `0100`:** run `wrangler d1 migrations apply` **before** `deploy`. All of them only add.
+3. **Staff who load themes:** to bring a theme's pages along they now need *Pages, blog and policies* too.
+4. **If your site uses `/info/…` for something else,** for example in a proxy in front of the shop: content entries with a page of their own now live there.
+
+### Changes
+
 - **Build your own report** (*Analytics → Reports → Your reports*). Count orders or items sold, choose up to two groupings (from day to hour, country, delivery method, first or repeat order, tag, product, vendor, collection and more), up to ten figures and a choice of filters. Preview it, save it for everyone who sees Analytics, export it as CSV, and have it sent to the owner accounts every week or month. The figures are those of the ready-made reports. Cost, profit and margin stay behind *Cost per item*. Migration `0098_custom_reports`.
 - **Content types** (*Content → Content types*). Write something once and show it on every product it belongs to: size guides, makers, materials, questions and answers. A type has fields of your choice (text, formatted text, a table you can paste from a spreadsheet, number, date, web address and more). A custom field of the new kind *Entries of a content type* points products and collections to its entries. An entry opens on the product page, or has a page of its own at `/info/<type>/<entry>` that lists its products. A new theme section, *Content*, lists entries as cards or rows. Entries are in search, the sitemap, the product CSV, the Admin API and the Translate pages. Migration `0099_content_types`.
 - **Theme files** (*Online store → Themes → Your themes*). Save your theme, download it as one file with its pictures, fonts and the pages you choose, and add it to another shop. Your logo, social links and chosen products stay out unless you say otherwise. A file you add is checked, shows what is inside, and goes into the draft only when you load it. Its custom code comes along only if the owner ticks it. See [docs/theme-files.md](docs/theme-files.md). Migration `0100_theme_library`.
