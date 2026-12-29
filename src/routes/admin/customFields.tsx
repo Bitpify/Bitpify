@@ -36,7 +36,7 @@ const EntryPicker = ({ d, id, name, formId, chosen }: { d: FieldDef; id: string;
   return (
     <>
       <input type="hidden" form={formId} name={name} value="" />
-      {list.length ? <select id={id} form={formId} name={name} multiple size={Math.min(6, Math.max(3, list.length))} data-picker="entries">{list.map((x) => <option value={x.handle} selected={on.includes(x.handle)}>{x.title}{x.hidden ? ' (hidden)' : ''}</option>)}</select>
+      {list.length ? <select id={id} form={formId} name={name} multiple size={Math.min(6, Math.max(3, list.length))} data-picker="entries" data-picker-order>{list.map((x) => <option value={x.handle} selected={on.includes(x.handle)}>{x.title}{x.hidden ? ' (hidden)' : ''}</option>)}</select>
         : <span class="hint">Nothing to pick yet. <a href={`/admin/content/types/${d.content?.type}/new`}>Add the first entry →</a></span>}
     </>
   );

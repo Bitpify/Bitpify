@@ -22,7 +22,7 @@ export type EntryField = { key: string; label: string; type: EntryFieldType };
 export type ContentType = { handle: string; name: string; description: string; fields: EntryField[]; pages: boolean; updatedAt: number };
 export type Entry = { type: string; handle: string; title: string; image: string | null; fields: Record<string, string>; status: 'published' | 'hidden'; position: number; seoDescription: string; updatedAt: number };
 
-export const CONTENT_LIMITS = { types: 50, fields: 20, entries: 500, name: 60, title: 120, description: 1000, markdown: 20_000, rows: 100, columns: 12, table: 10_000, typeHandle: 40, handle: 60 };
+export const CONTENT_LIMITS = { types: 50, fields: 20, entries: 500, name: 60, title: 120, description: 1000, markdown: 20_000, rows: 100, columns: 12, table: 10_000, typeHandle: 40, handle: 60, searched: 1000 };
 /** Paths under a type in the admin and on the storefront that are not entries. */
 export const RESERVED = new Set(['new', 'edit', 'delete', 'translate', 'all', 'feed']);
 const HANDLE_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -121,12 +121,18 @@ async function inLanguage(db: D1Database, types: ContentType[], entries: Entry[]
   };
 }
 
-/** Published entries with their type, in the page's language: of `type`, or the ones named by `wanted`, or all. */
-export async function shownEntries(db: D1Database, q: { type?: string; wanted?: readonly { type: string; handle: string }[]; withPages?: boolean }): Promise<ShownEntry[]> {
+const WITH_PAGES = 'AND type IN (SELECT handle FROM content_types WHERE pages = 1)';
+/** Type, handle and title of every entry with a page of its own, without its text: for lists of links. */
+export const linkedEntries = (db: D1Database): Promise<{ type: string; handle: string; title: string }[]> =>
+  rows(db, `SELECT type, handle, title FROM content_entries WHERE status = 'published' ${WITH_PAGES} ${ORDER}`);
+
+/** Published entries with their type, in the page's language: of `type`, or the ones named by `wanted`, or all; with `limit`, the ones changed last. */
+export async function shownEntries(db: D1Database, q: { type?: string; wanted?: readonly { type: string; handle: string }[]; withPages?: boolean; limit?: number }): Promise<ShownEntry[]> {
   if (q.wanted && !q.wanted.length) return [];
+  const paged = q.withPages ? WITH_PAGES : '';
   const found = (await (q.wanted
     ? rows<EntryRow>(db, `SELECT e.* FROM content_entries e JOIN json_each(?1) j ON e.type = json_extract(j.value, '$.type') AND e.handle = json_extract(j.value, '$.handle') WHERE e.status = 'published'`, JSON.stringify(q.wanted.map(({ type, handle }) => ({ type, handle }))))
-    : rows<EntryRow>(db, `SELECT * FROM content_entries WHERE status = 'published' ${q.type === undefined ? '' : 'AND type = ?1'} ${ORDER} LIMIT ${CONTENT_LIMITS.types * CONTENT_LIMITS.entries}`, ...(q.type === undefined ? [] : [q.type])))).map(toEntry);
+    : rows<EntryRow>(db, `SELECT * FROM content_entries WHERE status = 'published' ${paged} ${q.type === undefined ? '' : 'AND type = ?1'} ${q.limit ? 'ORDER BY updated_at DESC, handle' : ORDER} LIMIT ${q.limit ?? CONTENT_LIMITS.types * CONTENT_LIMITS.entries}`, ...(q.type === undefined ? [] : [q.type])))).map(toEntry);
   if (!found.length) return [];
   const used = new Set(found.map((e) => e.type)), types = (await loadTypes(db)).filter((t) => used.has(t.handle) && (!q.withPages || t.pages));
   const l = await inLanguage(db, types, found.filter((e) => types.some((t) => t.handle === e.type))), by = new Map(l.types.map((t) => [t.handle, t]));

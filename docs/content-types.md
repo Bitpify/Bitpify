@@ -13,7 +13,7 @@
 |---|---|
 | Text, long text | Up to 200 or 5,000 characters |
 | Formatted text | Markdown like a page: headings, lists, links, your own pictures |
-| Table | Cells pasted from a spreadsheet, or with `|` between them. The first line has the column names. Up to 100 rows and 12 columns |
+| Table | Cells pasted from a spreadsheet, or with `|` between them. The first line has the column names. Up to 100 lines, that one included, and 12 columns |
 | Number, yes/no, date, web address | As in custom fields |
 
 A field keeps its type once it is saved. Renaming it keeps its values; removing it hides them, and they are gone the next time an entry is saved.
@@ -23,7 +23,7 @@ A field keeps its type once it is saved. Renaming it keeps its values; removing 
 - **On the product.** An entry of a type without pages opens in place: *Size guide: Rings*. An entry with a page is a link to it.
 - **On a page of its own**, when the type has *Give every entry a page of its own*: `/info/<type>/<entry>`, with the products it is picked on. `/info/<type>` lists the entries.
 - **In your theme.** The section *Content* shows the entries of one type as cards with a picture, or as rows that open. Good for questions and answers.
-- **Also:** store search and the sitemap (entries with a page), and the link suggestions of the theme editor.
+- **Also:** store search (the 1,000 entries changed last) and the sitemap (entries with a page), and the link suggestions of the theme editor.
 
 A hidden entry shows nowhere. It stays picked on its products, and comes back when you make it visible.
 

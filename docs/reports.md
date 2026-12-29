@@ -21,7 +21,7 @@
 - **First or repeat:** an order is a repeat when the same email address paid for an order before it. Counter sales without an email, and orders whose email was erased, are under *No email on record*.
 - **Tags and collections:** an order or item with two of them counts under each, so rows can add up to more than the total. The total counts everything once.
 - **Product type, vendor, tags and collections** are those of today, not of the day of the sale.
-- **Cost** is what an item cost on the day of the sale. A dash means that an item in the row has no cost.
+- **Cost** is what an item cost on the day of the sale. Sales from before that was kept, and items without a cost then, use today's cost. A dash means that an item in the row has no cost.
 - With orders counted, a product filter keeps the orders that hold such an item, and counts them whole.
 - A row can't be compared with the period before when the rows are days, weeks, months, quarters or years. The totals always are.
 - The page shows 200 rows, a CSV file up to 10,000.

@@ -21,7 +21,7 @@ import { fmtDate, relTime } from '../../lib/util';
 import { Icon, PageHeader } from '../../views/ui';
 import { keepOwnerOnly } from '../../theme/guard';
 import { editorSchema, LIMITS, normalizeTheme, type Theme } from '../../theme/schema';
-import { entryPath, loadTypes, shownEntries, typePath } from '../../core/contentTypes';
+import { entryPath, linkedEntries, loadTypes, typePath } from '../../core/contentTypes';
 import { loadFieldDefs } from '../../core/customFields';
 import { baseTheme, discardDraft, listHistory, loadDraft, loadLiveTheme, publishDraft, restoreToDraft, saveDraft } from '../../theme/store';
 import { PREVIEW_PAGES, renderPreview } from '../../theme/preview';
@@ -451,7 +451,7 @@ r.get('/editor', async (c) => {
     publishedPolicies(c.env.DB),
     loadFieldDefs(c.env.DB),
     loadTypes(c.env.DB),
-    shownEntries(c.env.DB, { withPages: true }),
+    linkedEntries(c.env.DB),
   ]);
   const data = {
     theme: draft.theme,
@@ -471,7 +471,7 @@ r.get('/editor', async (c) => {
       ...blogs.map((b) => ({ label: `Blog: ${b.title}`, url: `/blogs/${b.handle}` })),
       ...policies.map((p) => ({ label: `Policy: ${p.title}`, url: `/policies/${p.path}` })),
       ...contentTypes.filter((x) => x.pages).map((x) => ({ label: `Content: ${x.name}`, url: typePath(x.handle) })),
-      ...entries.map((e) => ({ label: `${e.of.name}: ${e.title}`, url: entryPath(e.type, e.handle) })),
+      ...entries.map((e) => ({ label: `${contentTypes.find((x) => x.handle === e.type)?.name ?? e.type}: ${e.title}`, url: entryPath(e.type, e.handle) })),
       ...collections.map((x) => ({ label: `Collection: ${x.title}`, url: `/collections/${x.handle}` })),
       ...products.filter((p) => p.status === 'active').map((p) => ({ label: `Product: ${p.name}`, url: `/shop/${p.slug}` })),
     ],

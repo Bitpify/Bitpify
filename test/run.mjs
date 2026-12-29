@@ -1941,6 +1941,13 @@ console.log('Content types');
   ok((await visitor.get('/info/makers')).text.includes('Ann Example') && (await visitor.get('/info/makers/bob-hidden')).status === 404 && (await visitor.get('/info/size-guides')).status === 404 && (await visitor.get('/info/size-guides/rings')).status === 404, 'content types: a list; nothing for hidden entries or types without pages');
   ok((await visitor.get('/search?q=casts')).text.includes('/info/makers/ann-example') && (await visitor.get('/sitemap.xml')).text.includes('/info/makers/ann-example') && !(await visitor.get('/sitemap.xml')).text.includes('bob-hidden'), 'content types: in search and the sitemap');
   ok((await admin.get('/admin/products/export.csv')).text.includes('"ann-example, bob-hidden"'), 'content types: in the product file');
+  // A collection takes several entries too, in the order they were picked.
+  await admin.post('/admin/settings/custom-fields', { resource: 'collection', type: 'entries:makers', label: 'Makers here', key: 'makershere', show: '1' });
+  await admin.post(`${T}/makers/new`, { title: 'Cat Example' });
+  await admin.post('/admin/collections/new', { title: 'By makers', handle: 'by-makers', kind: 'manual', status: 'active', sort: 'manual', cf_makershere: ['', 'cat-example', 'ann-example'] });
+  r = await visitor.get('/collections/by-makers');
+  ok(one("SELECT value v FROM custom_field_values WHERE resource = 'collection' AND entity_id = 'by-makers'")?.v === 'cat-example,ann-example' && r.text.indexOf('Cat Example') > 0 && r.text.indexOf('Cat Example') < r.text.indexOf('Ann Example'), 'content types: several entries on a collection, in their order');
+  await admin.post('/admin/collections/by-makers/delete', {}); await admin.post('/admin/settings/custom-fields/collection/makershere/delete', {}); await admin.post(`${T}/makers/cat-example/delete`, {});
   // The theme section.
   const before = JSON.parse((await admin.get('/admin/theme/editor')).text.match(/id="editor-data">([\s\S]*?)<\/script>/)[1]);
   ok(before.contentTypes.some((x) => x.value === 'makers') && before.links.some((x) => x.url === '/info/makers/ann-example'), 'content types: in the theme editor');

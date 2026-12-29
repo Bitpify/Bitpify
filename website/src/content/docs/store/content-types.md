@@ -37,6 +37,8 @@ Then, on each product:
 2. Choose **Browse entries**, tick one or more, and choose **Select**.
 3. Choose **Save**.
 
+The page shows them in the order you ticked them. To move one to the end, remove it and pick it again.
+
 For many products at once, use the [product file](/sell/products/#import-and-export). The column holds the last part of the entry's address, such as `ring-sizes`.
 
 ## List entries in your theme

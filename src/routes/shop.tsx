@@ -52,7 +52,7 @@ import { GroupSections, type RenderCtx } from '../theme/render';
 import { collectionProducts, getCollection, loadCollections, sortProducts, unitsSold, type CollectionSort } from '../core/collections';
 import { getArticle, getBlog, getPage, isLive, loadArticles, loadBlogs, loadPages, loadPolicies, policyByPath, publishedPolicies } from '../core/content';
 import { plainText } from '../core/markdown';
-import { entryPath, entryText, shownEntries, shownType, typePath, usersOf } from '../core/contentTypes';
+import { CONTENT_LIMITS, entryPath, entryText, linkedEntries, shownEntries, shownType, typePath, usersOf } from '../core/contentTypes';
 import { entityFields } from '../core/customFields';
 import { MAX_QUERY, searchStore, type SearchResult } from '../core/search';
 import { shippableCountries } from '../core/shipping';
@@ -197,7 +197,7 @@ export async function storeSearch(c: Context<AppEnv>, q: string): Promise<{ d: L
     loadCollections(c.env.DB, { status: 'active' }),
     loadPages(c.env.DB, { published: true }),
     loadArticles(c.env.DB, { live: true, limit: 100 }),
-    shownEntries(c.env.DB, { withPages: true }),
+    shownEntries(c.env.DB, { withPages: true, limit: CONTENT_LIMITS.searched }),
   ]);
   return { d, r: searchStore(q, { products: d.products, collections, pages, articles: posts.articles, entries }) };
 }
@@ -648,7 +648,7 @@ shop.get('/sitemap.xml', async (c) => {
   const products = await loadProducts(c.env.DB, { status: 'active' });
   const cols = await loadCollections(c.env.DB, { status: 'active' });
   const [pages, blogs, posts, policies, entries] = await Promise.all([
-    loadPages(c.env.DB, { published: true }), loadBlogs(c.env.DB), loadArticles(c.env.DB, { live: true, limit: 100 }), publishedPolicies(c.env.DB), shownEntries(c.env.DB, { withPages: true }),
+    loadPages(c.env.DB, { published: true }), loadBlogs(c.env.DB), loadArticles(c.env.DB, { live: true, limit: 100 }), publishedPolicies(c.env.DB), linkedEntries(c.env.DB),
   ]);
   const urls = [
     '/', '/shop', '/collections', '/pay-with-bitcoin', ...cols.map((x) => `/collections/${x.handle}`), ...products.map((p) => `/shop/${p.slug}`),
