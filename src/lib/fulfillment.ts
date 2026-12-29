@@ -107,7 +107,10 @@ export async function outForDelivery(env: Env, s: Settings, o: OrderView, p: How
 export async function markDelivered(env: Env, o: OrderView, by: string): Promise<{ ok: true } | Refused> {
   if (o.status !== 'shipped') return no('Only an order that is on its way, or ready for pickup, can be delivered.');
   if (o.delivered_at) return { ok: true };
-  await updateMeta(env.DB, o.id, { delivered_at: now() });
+  // The first time counts, also when two say it at once; and not once the order moved on.
+  await env.DB.prepare('INSERT OR IGNORE INTO cms_order_meta (order_id, source, updated_at) VALUES (?1, ?2, ?3)').bind(o.id, 'web', now()).run();
+  const res = await env.DB.prepare("UPDATE cms_order_meta SET delivered_at = ?2, updated_at = ?2 WHERE order_id = ?1 AND delivered_at IS NULL AND EXISTS (SELECT 1 FROM orders WHERE id = ?1 AND status = 'shipped')").bind(o.id, now()).run();
+  if (!res.meta.changes) return (await getOrder(env.DB, o.id))?.delivered_at ? { ok: true } : no('The order changed meanwhile. Look at it again.');
   await addEvent(env.DB, o.id, 'fulfillment', o.shipping_kind === 'pickup' ? 'Picked up' : 'Marked as delivered', by);
   return { ok: true };
 }

@@ -15,7 +15,9 @@ import { addShipment, listShipments } from "../src/core/shipments.ts";
 import { createOrderId, ensureStockRows, reserveOrder } from "../src/core/stock.ts";
 import { API_BASE, createToken } from "../src/lib/apiTokens.ts";
 import { setLocalRateSource } from "../src/lib/btcRate.ts";
-import { initPii, orderSealKeys } from "../src/lib/pii.ts";
+import { eraseShippingDetails, getOrder } from "../src/lib/orders.ts";
+import { markDelivered } from "../src/lib/fulfillment.ts";
+import { initPii, orderSealKeys, sealOrderPii } from "../src/lib/pii.ts";
 import { loadSettings } from "../src/lib/settings.ts";
 import adminApi, { API_BUYERS_PER_DAY } from "../src/routes/adminApi.ts";
 import type { Env } from "../src/types.ts";
@@ -210,4 +212,24 @@ test("refunds are read, never made", async () => {
   assert.ok(!JSON.stringify(r.body).includes("claim"), "the claim link is money");
   assert.equal((await call("POST", `/orders/${id}/refund`, t, { amount_cents: 1 })).status, 404);
   assert.equal((await call("POST", `/orders/${id}/refunds`, t, { amount_cents: 1 })).status, 404);
+});
+
+test("delivered: the first of two at once counts, and not on an order that moved on", async () => {
+  const id = await order("shipped"), o = (await getOrder(db, id))!, env = { DB: db } as Env;
+  assert.deepEqual(await Promise.all([markDelivered(env, o, "a"), markDelivered(env, o, "b")]), [{ ok: true }, { ok: true }]);
+  assert.equal((await one("SELECT COUNT(*) n FROM cms_order_events WHERE order_id = ?1 AND message = 'Marked as delivered'", id)).n, 1);
+  const gone = await order("shipped"), seen = (await getOrder(db, gone))!;
+  await db.prepare("UPDATE orders SET status = 'cancelled' WHERE id = ?1").bind(gone).run();
+  assert.equal((await markDelivered(env, seen, "a")).ok, false);
+  assert.equal((await one("SELECT delivered_at d FROM cms_order_meta WHERE order_id = ?1", gone)).d, null);
+});
+
+test("answers from checkout go with the address when an unpaid order closes; name and email stay a while", async () => {
+  const id = await order("cancelled");
+  const { pii } = await sealOrderPii(id, { name: "Ann Example", email: "ann@example.com", address: "1 Example Street", city: "Lisbon", postalCode: "1000-001", phone: null, note: null, answers: [{ label: "Gift message", value: "For Kim" }] });
+  await db.prepare("UPDATE orders SET buyer_pii = ?2 WHERE id = ?1").bind(id, pii).run();
+  assert.equal((await getOrder(db, id))!.buyer_answers?.length, 1);
+  await eraseShippingDetails(db, id, "system");
+  const o = (await getOrder(db, id))!;
+  assert.deepEqual([o.buyer_answers, o.buyer_address, o.buyer_name, o.buyer_email], [null, null, "Ann Example", "ann@example.com"]);
 });

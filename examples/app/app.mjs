@@ -14,6 +14,10 @@ const hmac = async (secret, text) => {
 /** Compares without giving away where two texts differ. */
 const same = (a, b) => { let d = a.length ^ b.length; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ (b.charCodeAt(i) || 0); return d === 0; };
 const read = (body) => { try { const m = JSON.parse(body); return m && typeof m === 'object' ? m : null; } catch { return null; } };
+/** An address on the public web. A message to /connect names the shop, and anyone can send one: never let it point at your own network. */
+export const isPublic = (address) => {
+  try { const u = new URL(address); return u.protocol === 'https:' && !u.port && !u.username && /^(?!\d+(\.\d+)*$)[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z][a-z0-9-]+$/.test(u.hostname) && !/\.(local|localhost|internal|lan|home|corp|arpa)$/.test(u.hostname); } catch { return false; }
+};
 const fresh = (t) => Math.abs(Date.now() / 1000 - Number(t)) < 300;
 
 /** Did this shop send this body? The header is `t=<seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. */
@@ -39,7 +43,7 @@ export function createApp({ base, store = new Map(), fetchImpl = fetch }) {
     connect_url: `${base}/connect`, webhook_url: `${base}/events`, open_url: `${base}/`, links: [{ place: 'order', label: 'See the count', url: `${base}/` }],
   };
   /** Calls the shop's admin API with the token it gave us. */
-  const api = (shop, path, init = {}) => fetchImpl(`${shop.api}${path}`, { ...init, headers: { authorization: `Bearer ${shop.token}`, ...(init.body ? { 'content-type': 'application/json' } : {}) } });
+  const api = (shop, path, init = {}) => fetchImpl(`${shop.api}${path}`, { ...init, redirect: 'manual', headers: { authorization: `Bearer ${shop.token}`, ...(init.body ? { 'content-type': 'application/json' } : {}) } });
 
   return async function handle(request) {
     const url = new URL(request.url), at = `${request.method} ${url.pathname}`;
@@ -51,9 +55,12 @@ export function createApp({ base, store = new Map(), fetchImpl = fetch }) {
       if (!m) return new Response('not a message', { status: 400 });
       const known = store.get(m.installation);
       if (m.type === 'app.connected') {
-        // Anyone can send this. Only a token that this shop accepts proves that the shop did. Anyone can run a shop, too: limit how many you take.
+        // Anyone can send this, for a shop that they run. A token that the named address accepts shows that it comes from there, and no more:
+        // take only public addresses, limit how many shops you take, or keep a list of the shops you serve.
+        const local = base.startsWith('http://127.0.0.1'); // on your own computer, with a shop that runs there too
+        if (!local && (typeof m.shop !== 'string' || !isPublic(m.shop))) return new Response('not a shop we can reach', { status: 400 });
         const shop = { ...known, shop: m.shop, api: m.api, token: m.token, secret: m.secret, countries: known?.countries ?? {}, done: known?.done ?? new Set() };
-        if (!m.api.startsWith(`${m.shop}/`) || (known && known.shop !== m.shop) || (await api(shop, '')).status !== 200) return new Response('not a shop we can reach', { status: 400 });
+        if (typeof m.api !== 'string' || !m.api.startsWith(`${m.shop}/`) || (known && known.shop !== m.shop) || (await api(shop, '')).status !== 200) return new Response('not a shop we can reach', { status: 400 });
         store.set(m.installation, shop);
         return new Response(null, { status: 204 });
       }

@@ -10,7 +10,7 @@ import type { Miniflare } from "miniflare";
 import { newMiniflare } from "./miniflare.ts";
 import { applyMigrations } from "./sql.ts";
 // @ts-expect-error plain JavaScript, for people who write an app
-import { createApp, opened, signed } from "../examples/app/app.mjs";
+import { createApp, isPublic, opened, signed } from "../examples/app/app.mjs";
 import { checkAppUrl, manifestChanges, readManifest, type AppManifest } from "../src/core/apps.ts";
 import { b64url } from "../src/core/seal.ts";
 import { initPii } from "../src/lib/pii.ts";
@@ -21,6 +21,7 @@ import { addApp, APP_TOKEN_DAYS, appLinks, connectApp, fetchManifest, getApp, li
 import { loadSettings } from "../src/lib/settings.ts";
 import { deliverDueWebhooks, emitEvent } from "../src/lib/webhooks.ts";
 import { required } from "../src/lib/permissions.ts";
+import { sha256Hex } from "../src/lib/crypto.ts";
 import adminApi from "../src/routes/adminApi.ts";
 
 const URL_ = "https://app.example.com/bitpify-app.json", DAY = 86_400_000;
@@ -179,6 +180,18 @@ test("paused, removed", async () => {
   assert.ok((await one("SELECT COUNT(*) n FROM api_token_log")).n > 0, "what it did stays in the log");
 });
 
+test("a new version that can't be saved after the app took it: the wider token ends by itself, and the old one goes on", async () => {
+  const { got, fetchImpl } = fake(), now = Date.now();
+  const { id } = await addApp(env, { url: URL_, app: good({ scopes: ["orders:read"] }), by: "own" }, fetchImpl, now) as { id: string };
+  await db.exec("CREATE TRIGGER no_save BEFORE UPDATE OF manifest ON apps BEGIN SELECT RAISE(ABORT, 'no'); END");
+  try { await assert.rejects(connectApp(env, id, "own", good({ scopes: ["orders:read", "buyers:read"] }), fetchImpl, now)); } finally { await db.exec("DROP TRIGGER no_save"); }
+  assert.deepEqual((await getApp(db, id))!.manifest.scopes, ["orders:read"]);
+  const ends = async (n: number) => (await one("SELECT expires_at e FROM api_tokens WHERE token_hash = ?1", await sha256Hex(got[n]!.body.token))).e - now;
+  assert.ok((await ends(1)) <= 2 * 60_000, "the one with more rights");
+  assert.equal(await ends(0), APP_TOKEN_DAYS * DAY, "the one in use");
+  assert.equal((await call("/orders", got[0]!.body.token)).status, 200);
+});
+
 test("the owner who let it in leaves: it stops, says so, and another owner connects it again; waiting events stay", async () => {
   const { got, fetchImpl } = fake(), { id } = await addApp(env, { url: URL_, app: good({ scopes: ["products:read"], events: ["review.submitted"], webhook_url: "https://app.example.com/hook" }), by: "two" }, fetchImpl, Date.now() - 61 * DAY) as { id: string };
   await emitEvent(env, "review.submitted", { id: 1 });
@@ -229,8 +242,11 @@ test("the example app: connected, told, and opened by a person; forgeries are re
   assert.equal(store.size, 1);
   const kept = store.get(made.id);
 
+  for (const no of ["http://shop.example.com", "https://127.0.0.1", "https://[::1]", "https://10.0.0.1", "https://localhost", "https://db.internal", "https://intranet", "https://shop.example.com:8443", "https://a@shop.example.com", "x"]) assert.equal(isPublic(no), false, no);
+  assert.equal(isPublic("https://shop.example.com"), true);
   const forged = (body: object, headers = {}) => handle(new Request("https://app.example.com/connect", { method: "POST", body: JSON.stringify(body), headers }));
   assert.equal((await forged({ type: "app.connected", installation: "x", shop: SHOP_URL, api: `${SHOP_URL}${API_BASE}`, token: `bp_api_${"a".repeat(43)}`, secret: "s" })).status, 400, "a token the shop doesn't know");
+  assert.equal((await forged({ type: "app.connected", installation: "y", shop: "https://10.0.0.1", api: "https://10.0.0.1/x", token: "t", secret: "s" })).status, 400, "an address in its own network");
   assert.equal((await forged({ type: "app.removed", installation: made.id }, { "bitpify-signature": `t=${Math.floor(Date.now() / 1000)},v1=00` })).status, 401);
   assert.equal((await handle(new Request("https://app.example.com/events", { method: "POST", body: "{}", headers: { "bitpify-endpoint": made.id } }))).status, 401);
 

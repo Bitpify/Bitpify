@@ -86,6 +86,7 @@ export async function movePart(db: D1Database, id: number, up: boolean, together
  * All parts of one program, replaced in one go: those it no longer sends go, and one the owner turned off stays off.
  * What an app wants buyers to read waits for an owner's yes, the first time and each time it changes: it stands where they
  * pay. So does a rule, with when it applies, since it can stop orders. When a block shows follows at once.
+ * An app's part never changes its kind: the API refuses that, and here nothing of the other kind is taken.
  */
 export function replaceParts(db: D1Database, appId: string | null, parts: readonly { ext: string; part: PartDraft }[], now = Date.now()): D1PreparedStatement[] {
   return [
@@ -95,7 +96,7 @@ export function replaceParts(db: D1Database, appId: string | null, parts: readon
       return db.prepare(
         `INSERT INTO checkout_parts (kind, content, conditions, app_id, ext_id, position, created_at, updated_at, enabled, pending) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?4 IS NULL, ?8)
            ON CONFLICT (COALESCE(app_id, ''), ext_id) WHERE ext_id IS NOT NULL DO UPDATE SET
-             pending = CASE WHEN app_id IS NULL OR (content = excluded.content AND (?9 = 0 OR conditions = excluded.conditions) AND (enabled = 1 OR pending IS NULL)) THEN NULL ELSE excluded.pending END,
+             pending = CASE WHEN app_id IS NOT NULL AND kind <> excluded.kind THEN pending WHEN app_id IS NULL OR (content = excluded.content AND (?9 = 0 OR conditions = excluded.conditions) AND (enabled = 1 OR pending IS NULL)) THEN NULL ELSE excluded.pending END,
              updated_at = CASE WHEN app_id IS NOT NULL OR (kind = excluded.kind AND content = excluded.content) THEN updated_at ELSE excluded.updated_at END,
              conditions = CASE WHEN app_id IS NULL OR ?9 = 0 THEN excluded.conditions ELSE conditions END,
              kind = CASE WHEN app_id IS NULL THEN excluded.kind ELSE kind END, content = CASE WHEN app_id IS NULL THEN excluded.content ELSE content END`,

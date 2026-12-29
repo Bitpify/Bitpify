@@ -74,7 +74,10 @@ After the owner's yes, the shop posts to `connect_url`:
   "token": "bp_api_…", "token_expires_at": "2027-06-29T12:00:00.000Z", "secret": "whsec_…", "scopes": ["orders:read"], "events": ["order.paid"] }
 ```
 
-1. **Check that it is real.** Anyone can post to you. Call `GET {api}` with the token: only the shop that sent it answers 200. Make sure `api` starts with `shop`, and that an `installation` you know still belongs to the same `shop`.
+1. **Check where it comes from.** Anyone can post to you, and anyone can run a shop. This first message can't be signed with a secret you know, because it brings the secret.
+   - Take `shop` only as an `https://` address on the public web, never an IP address or a name in your own network, and follow no redirects. Otherwise a stranger could make your server call something inside it.
+   - Make sure `api` starts with `shop` and a slash, and that an `installation` you know still belongs to the same `shop`.
+   - Call `GET {api}` with the token. A 200 shows that the message comes from that address, not that you know its owner. Limit how many shops you take, or keep a list of those you serve.
 2. Store `installation`, `shop`, `api`, `token` and `secret`, encrypted.
 3. Answer with a 2xx within 10 seconds. With anything else the shop throws the token away and shows the owner that you are not connected.
 

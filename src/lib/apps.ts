@@ -78,17 +78,24 @@ async function tell(env: Needs, a: Pick<App, 'id' | 'manifest' | 'secret'>, m: M
   } catch (e) { return (e as Error)?.name === 'TimeoutError' ? 'The app did not answer in time.' : 'The app could not be reached.'; }
 }
 
+/** A new token first works for just this long: enough for the app to try it while it is being connected. */
+const TRIAL = 2 * 60_000;
 /**
- * Makes a token and gives it to the app. Only when the app took it do the tokens before it end: at once when what it may do
- * changed, after a day otherwise. A token the app did not take is revoked.
+ * Makes a token and gives it to the app. Once the app took it, the token gets its full life and those before it end: at once when
+ * what it may do changed, after a day otherwise. `also` is written in that same step, so if it can't be, the new token ends by
+ * itself in two minutes and the old one goes on. A token the app did not take is revoked.
  */
-async function handOver(env: Needs, a: App, type: 'app.connected' | 'app.renewed', now: number, fetchImpl?: typeof fetch): Promise<string | null> {
+async function handOver(env: Needs, a: App, type: 'app.connected' | 'app.renewed', now: number, fetchImpl?: typeof fetch, also: D1PreparedStatement[] = []): Promise<string | null> {
   const db = env.DB, token = TOKEN_PREFIX + randomToken(32), id = newId(12), ends = now + APP_TOKEN_DAYS * DAY;
   await db.prepare('INSERT INTO api_tokens (id, token_hash, name, scopes, hint, created_by, created_at, expires_at, app_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)')
-    .bind(id, await sha256Hex(token), a.manifest.name, a.manifest.scopes.join(','), token.slice(-4), a.createdBy, now, ends, a.id).run();
+    .bind(id, await sha256Hex(token), a.manifest.name, a.manifest.scopes.join(','), token.slice(-4), a.createdBy, now, now + TRIAL, a.id).run();
   const error = await tell(env, a, { type, token, token_expires_at: new Date(ends).toISOString(), scopes: a.manifest.scopes, events: a.manifest.events }, fetchImpl);
   if (error) { await db.prepare('UPDATE api_tokens SET revoked_at = ?2 WHERE id = ?1').bind(id, now).run(); return error; }
-  await db.prepare('UPDATE api_tokens SET expires_at = MIN(expires_at, ?3) WHERE app_id = ?1 AND id <> ?2 AND revoked_at IS NULL').bind(a.id, id, type === 'app.renewed' ? now + OVERLAP : now).run();
+  await db.batch([
+    db.prepare('UPDATE api_tokens SET expires_at = ?2 WHERE id = ?1').bind(id, ends),
+    db.prepare('UPDATE api_tokens SET expires_at = MIN(expires_at, ?3) WHERE app_id = ?1 AND id <> ?2 AND revoked_at IS NULL').bind(a.id, id, type === 'app.renewed' ? now + OVERLAP : now),
+    ...also,
+  ]);
   return null;
 }
 
@@ -100,13 +107,9 @@ async function handOver(env: Needs, a: App, type: 'app.connected' | 'app.renewed
 export async function connectApp(env: Needs, id: string, by: string, next: AppManifest | null = null, fetchImpl?: typeof fetch, now = Date.now()): Promise<string | null> {
   const db = env.DB, old = await getApp(db, id);
   if (!old || (next && next.handle !== old.manifest.handle)) return 'The app is gone.';
-  const a = { ...old, manifest: next ?? old.manifest, createdBy: by }, error = await handOver(env, a, 'app.connected', now, fetchImpl);
-  if (error) {
-    await db.prepare("UPDATE apps SET last_error = ?2, status = CASE status WHEN 'connecting' THEN 'failed' ELSE status END WHERE id = ?1").bind(id, error).run();
-    return error;
-  }
-  const secret = (await openSecret(env.PASSWORD_PEPPER!, sealName(id), a.secret))!;
-  await db.batch([
+  const a = { ...old, manifest: next ?? old.manifest, createdBy: by }, secret = env.PASSWORD_PEPPER ? await openSecret(env.PASSWORD_PEPPER, sealName(id), a.secret) : null;
+  // What its page shows and what its token can do change in one step (handOver).
+  const error = await handOver(env, a, 'app.connected', now, fetchImpl, secret === null ? [] : [
     db.prepare("UPDATE apps SET status = CASE status WHEN 'paused' THEN 'paused' ELSE 'on' END, last_error = '', renew_at = ?2, manifest = ?3, created_by = ?4, updated_at = ?5 WHERE id = ?1").bind(id, now + RENEW_AFTER_DAYS * DAY, JSON.stringify(a.manifest), a.createdBy, now),
     // Changed in place: events that wait for another try stay.
     ...(a.manifest.events.length ? [db.prepare(`INSERT INTO webhook_endpoints (id, url, secret, events, enabled, include_buyer, created_at, created_by, app_id)
@@ -114,7 +117,8 @@ export async function connectApp(env: Needs, id: string, by: string, next: AppMa
       ON CONFLICT (id) DO UPDATE SET url = excluded.url, secret = excluded.secret, events = excluded.events, enabled = excluded.enabled, created_by = excluded.created_by`)
       .bind(id, a.manifest.webhookUrl, await sealSecret(env.PASSWORD_PEPPER!, secretName(id), secret), a.manifest.events.join(','), now, a.createdBy)] : [db.prepare('DELETE FROM webhook_endpoints WHERE app_id = ?1').bind(id)]),
   ]);
-  return null;
+  if (error) await db.prepare("UPDATE apps SET last_error = ?2, status = CASE status WHEN 'connecting' THEN 'failed' ELSE status END WHERE id = ?1").bind(id, error).run();
+  return error;
 }
 
 /** Adds an approved app, then connects it. The limit and "one of each" are part of the insert. */

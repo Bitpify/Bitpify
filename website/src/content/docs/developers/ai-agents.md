@@ -84,7 +84,7 @@ Extensions: `dev.ucp.shopping.discount` (carts and checkouts) and `dev.ucp.shopp
 
 - **Headers:** `UCP-Agent: profile="https://…"` and `Request-Id` on every request; `Idempotency-Key` on those that change something. A repeat with the same key and body does nothing twice and answers with the checkout as it is now. The same key with another body is `409`.
 - **Profile:** the shop fetches it (public https host, port 443, no redirects, 5 seconds, 128 KB) and keeps it for 10 minutes. One address can name 6 new profiles a minute. It must be for version `2026-08-25` and list `dev.ucp.shopping.checkout` or `dev.ucp.shopping.cart`. An extension it does not list is left out of the answers. Errors: `400 invalid_profile_url`, `424 profile_unreachable`, `422 profile_malformed` or `version_unsupported`, and `200` with `capabilities_incompatible`. The catalog needs none of this.
-- **Id:** whoever has it can read and change the checkout, so treat it as a secret. The link does not contain it. The same goes for the `Idempotency-Key`: whoever repeats a request with the same key and body gets that checkout, so use a random one each time.
+- **Id:** whoever has it can read and change the checkout, so treat it as a secret. The link does not contain it. The same goes for the `Idempotency-Key`: whoever repeats a request with the same key and body gets that checkout, so use a long random one each time, never a counter or an order number.
 
 ### What the answers say
 
