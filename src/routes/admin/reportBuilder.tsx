@@ -193,6 +193,9 @@ async function submit(c: Context<AppEnv>, saved: Saved | null) {
   if (!seesCost(c)) {
     const kept = saved?.spec.source === spec.source ? saved.spec.figures.filter((x) => figure(x).cost) : [];
     spec.figures = [...spec.figures.filter((x) => !figure(x).cost), ...kept];
+    // Sorted by one of those, and nothing else picked: it stays so.
+    const by = saved?.spec.sort;
+    if (!spec.sort && by && kept.includes(by as FigureId)) { spec.sort = by; if (saved.spec.dir) spec.dir = saved.spec.dir; }
     if (!spec.figures.length) spec.figures = [spec.source === 'items' ? 'lineSales' : 'sales'];
   }
   if (error || !name) return editor(c, saved, name, spec, { error: error ?? 'Give the report a name.', show: false });

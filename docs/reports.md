@@ -28,6 +28,7 @@
 
 ## Who sees what
 
+- No report has a name, email or address. A narrow one can still show a single order: its amount, hour, country, delivery method and tags. Give *Analytics* only to people who may see that.
 - Staff with *Analytics* create, change and delete reports. Changes are in the activity log.
 - *Cost*, *profit* and *margin* are left out for staff without *Cost per item*, also in the CSV. If they change a report that has them, they stay in it for the others.
 - Only the owner has a report emailed: every week or month, to the owner accounts, for the last full week or month. The email has the totals and the first 20 rows, and no buyer details.

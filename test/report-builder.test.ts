@@ -134,6 +134,16 @@ test("sorting, the first rows, the period before, refunds and units", async () =
   assert.match(reportCsv((await run({ source: "items", by: ["product"], figures: ["units"] })).table), /^Product,Units\r\n'=1\+1,4\r\n/);
 });
 
+test("a day of its own for five years at most", async () => {
+  const p = periodOf({ range: "custom", from: "2000-01-01", to: "2099-12-31" }, NOW), b = await build(db, S({ by: ["day"], figures: ["orders"] }), { period: p, cost: false, now: NOW });
+  assert.deepEqual([p.days, b.table.rows.length], [1830, 1830]);
+  // Long periods end with their last days, in the ready-made report too.
+  const long = periodOf({ range: "custom", from: "2023-01-01", to: "2026-12-16" }, NOW), sales = (await totals(db, long, NOW)).sales, sum = (t: { rows: any[] }) => t.rows.reduce((k, r) => k + Number(r.sales), 0);
+  assert.ok(sales > 0);
+  assert.equal(sum(await report(db, "time", { period: long, by: "month", now: NOW })), sales);
+  assert.equal(sum((await build(db, S({ by: ["month"], figures: ["sales"] }), { period: long, cost: false, now: NOW })).table), sales);
+});
+
 test("without the cost permission there is no cost figure, however it is asked for", async () => {
   const spec = S({ source: "items", by: ["product"], figures: ["units", "cost", "profit", "margin"], sort: "profit" }), b = await build(db, spec, { period: P(), cost: false, now: NOW });
   assert.deepEqual(b.table.columns.map((c) => c.key), ["product", "units"]);
@@ -168,6 +178,11 @@ test("saved, changed, emailed once per week, deleted", async () => {
   assert.match(sent[0].text, /Units: 2\b[\s\S]*Profit: €10\.00[\s\S]*Germany \| 2 \| €10\.00[\s\S]*custom\/\d+\?range=custom&from=2026-12-07&to=2026-12-13/);
   assert.match(sent[0].html, /&lt;country&gt;/);
   assert.deepEqual(await go(NOW + 7 * 86400_000), { sent: 1, failed: 0 });
+  // A report that can't be made waits an hour and gives up after five times; the others still go out.
+  const next = NOW + 14 * 86400_000, bad = { ...(env as object), DB: { prepare: (sql: string) => { if (/FROM orders o/.test(sql)) throw new Error("no"); return db.prepare(sql); }, batch: db.batch.bind(db) } } as never;
+  const tries = [];
+  for (let h = 0; h < 8; h++) { tries.push((await sendScheduledReport(bad, { store_name: "Shop" } as never, next + h * 3600_000, send as never)).failed); await sendScheduledReport(bad, { store_name: "Shop" } as never, next + h * 3600_000 + 60_000, send as never); }
+  assert.deepEqual([tries, sent.length], [[1, 1, 1, 1, 1, 0, 0, 0], 2]);
   await db.prepare("UPDATE custom_reports SET spec = '{broken' WHERE id = ?1").bind(id).run();
   assert.deepEqual((await getSaved(db, id))!.spec, readSpec(null));
   await deleteSaved(db, id);

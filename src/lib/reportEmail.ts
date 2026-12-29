@@ -115,7 +115,8 @@ async function sendOne(env: Env, job: { frequency: 'weekly' | 'monthly'; key: st
       ORDER BY a.created_at LIMIT 10`,
   ).bind(id, now - LEASE_MS, MAX_ATTEMPTS).all<{ id: string; email: string }>()).results ?? [];
   if (!owners.length) return;
-  const mail = await job.mail(period);
+  // Claimed before the figures are read: a report that can't be made is tried again an hour later, five times, like a send that failed.
+  const mine: typeof owners = [];
   for (const owner of owners) {
     const claim = await env.DB.prepare(
       `INSERT INTO report_sends (period, admin_id, claimed_at) VALUES (?1, ?2, ?3)
@@ -123,7 +124,11 @@ async function sendOne(env: Env, job: { frequency: 'weekly' | 'monthly'; key: st
          WHERE sent_at IS NULL AND claimed_at <= ?4 AND attempts < ?5
        RETURNING attempts`,
     ).bind(id, owner.id, now, now - LEASE_MS, MAX_ATTEMPTS).first();
-    if (!claim) continue;
+    if (claim) mine.push(owner);
+  }
+  if (!mine.length) return;
+  const mail = await job.mail(period);
+  for (const owner of mine) {
     const res = await send(env, { to: owner.email, ...mail, idempotencyKey: `report/${id}/${owner.id}` });
     // 409: Resend already holds a request with this key, so an earlier try reached it.
     if (res.ok || /^resend 409/.test(res.error ?? '')) {
