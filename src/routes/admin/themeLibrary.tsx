@@ -10,7 +10,7 @@ import { flash } from '../../lib/auth';
 import { contentDisposition } from '../../core/digital.ts';
 import { formatMb } from '../../lib/limits';
 import { mediaConfigured } from '../../lib/media';
-import { isOwner } from '../../lib/permissions';
+import { can, isOwner } from '../../lib/permissions';
 import { addFromFile, addPages, deleteKept, exportKept, getKept, keepTheme, renameKept, type KeptTheme } from '../../lib/themeLibrary';
 import { fmtDate } from '../../lib/util';
 import { assetsOf, FILE_LIMITS, fileName, forSharing, hasCode, line, linksOut, mentions, pagesLinked, withoutCode } from '../../theme/files';
@@ -32,6 +32,8 @@ const HOME = '/admin/theme/library';
 
 export const pagesNote = (made: number, replaced: number): string =>
   [made ? `${made} page${made === 1 ? ' was' : 's were'} created` : '', replaced ? `${replaced} page${replaced === 1 ? ' was' : 's were'} replaced` : ''].filter(Boolean).join(' and ');
+/** Pages go live at once, so making them takes the Content permission, as it does under Content. */
+export const mayAddPages = (c: Context<AppEnv>) => can(c.var.admin!, 'content');
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** The card on the Themes page. */
@@ -185,7 +187,7 @@ r.get('/:id{[0-9]+}', async (c) => {
       <form class="card stack mt-16" method="post" action={`${url}/load`} data-nosavebar data-confirm={`Replace your draft with “${k.name}”? Your live store does not change until you publish.`}>
         <h2>Use it</h2>
         <span class="muted">It replaces your draft. Your live store stays as it is until you publish.</span>
-        {k.pages.length ? (
+        {k.pages.length && !mayAddPages(c) ? <span class="hint">Its pages stay out: that takes the <i>Content</i> permission.</span> : k.pages.length ? (
           <>
             <label class="check"><input type="checkbox" name="pages" value="1" checked /> Also create its pages if they don't exist yet</label>
             <label class="check"><input type="checkbox" name="replace_pages" value="1" /> Replace the text of those pages if they already exist <span class="muted">(changes them on the live store now)</span></label>
@@ -230,7 +232,7 @@ r.post('/:id{[0-9]+}/load', async (c) => {
   // Staff can't change the custom CSS, by loading a theme either.
   if (!owner) theme = keepOwnerOnly(theme, (await loadDraft(c.env.DB, c.var.settings)).theme);
   await saveDraft(c.env.DB, c.var.settings, theme, who(c));
-  const { made, replaced } = f.pages ? await addPages(c.env.DB, k.pages, !!f.replace_pages) : { made: 0, replaced: 0 };
+  const { made, replaced } = f.pages && mayAddPages(c) ? await addPages(c.env.DB, k.pages, !!f.replace_pages) : { made: 0, replaced: 0 };
   const note = pagesNote(made, replaced);
   await logActivity(c, `theme loaded into the draft: ${k.name}${note ? ` (${note})` : ''}${owner && f.code ? ', with its custom code' : ''}`);
   flash(c, 'ok', `${k.name} is in your draft${note ? `, and ${note}` : ''}. Customize it, then publish.`, { cta: { label: 'Customize', href: '/admin/theme/editor' } });

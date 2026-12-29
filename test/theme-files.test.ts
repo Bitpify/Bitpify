@@ -77,7 +77,7 @@ test("what someone should know before sharing or using a theme", () => {
   assert.deepEqual(mentions(t, [page], "Example Store").emails, ["shop@example.com", "hello@example.com"], "the contact address of the default footer counts too");
   assert.equal(mentions(withoutCode(t), [], "Nobody Else Ltd").name, false);
   assert.equal(mentions(t, [{ ...page, body: "We are EXAMPLE store" }], "Example Store").name, true);
-  assert.ok(linksOut(t).includes("example.org") && linksOut(t).includes("x.com"));
+  assert.deepEqual(linksOut(withoutCode(t)), ["example.org", "x.com"]);
   assert.deepEqual(pagesLinked(t).filter((h) => h === "about"), ["about"]);
   assert.deepEqual(assetsOf(t, [page]).sort(), [FONT, IMG].sort());
 });

@@ -97,6 +97,7 @@ Under **Online store**, **Preferences** holds settings for the whole store:
 
 ## Watch out for
 
+- Staff need the **Content** permission to bring a theme's pages along.
 - Add theme files only from people you trust. Custom code in a file stays out unless the owner ticks **Take its custom code along**.
 - Before you share a theme, read its texts. Bitpify points out email addresses and your shop's name, not other private details.
 - Only the owner can change custom CSS. Other staff saves keep the stored CSS as it was.

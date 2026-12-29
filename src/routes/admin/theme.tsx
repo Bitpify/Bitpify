@@ -28,7 +28,7 @@ import { PREVIEW_PAGES, renderPreview } from '../../theme/preview';
 import { themeLibrary } from '../../theme/library';
 import { addPages, getKept, listKept } from '../../lib/themeLibrary';
 import { withoutCode } from '../../theme/files';
-import { KeptThemes, pagesNote } from './themeLibrary';
+import { KeptThemes, mayAddPages, pagesNote } from './themeLibrary';
 import { EDITOR_CSS } from '../../theme/editorCss';
 import { render, who, logActivity } from './common';
 import { Annotated, Banner } from '../../views/ui';
@@ -123,7 +123,7 @@ r.get('/', async (c) => {
             <form method="post" action={`/admin/theme/presets/${p.id}`} class="preset" data-confirm={`Replace your draft with “${p.name}”? Your live store does not change until you publish.`}>
               <b>{p.name}</b>
               <p class="muted">{p.about}</p>
-              {p.pages.length ? (
+              {p.pages.length && mayAddPages(c) ? (
                 <>
                   <label class="check"><input type="checkbox" name="pages" value="1" checked /> Also create its pages ({p.pages.map((x) => x.label).join(', ')}) if they don't exist yet</label>
                   <label class="check"><input type="checkbox" name="replace_pages" value="1" /> Replace the text of those pages if they already exist <span class="muted">(changes them on the live store now; your other pages are not touched)</span></label>
@@ -164,7 +164,7 @@ r.get('/', async (c) => {
  * "pages", also creates the pages its menus link to; existing pages with the
  * same address are left alone unless "replace_pages" is ticked too, which
  * rewrites their title, text, description and template (pages have no draft,
- * so that change is live at once).
+ * so that change is live at once). Both take the Content permission.
  */
 r.post('/presets/:id', async (c) => {
   const preset = themeLibrary().find((p) => p.id === c.req.param('id'));
@@ -178,7 +178,7 @@ r.post('/presets/:id', async (c) => {
   }
   await saveDraft(c.env.DB, c.var.settings, built, who(c));
   let made = 0, replaced = 0;
-  if (f.pages && preset.pages.length) {
+  if (f.pages && preset.pages.length && mayAddPages(c)) {
     ({ made, replaced } = await addPages(c.env.DB, preset.pages, !!f.replace_pages));
   }
   const pageNote = pagesNote(made, replaced);
