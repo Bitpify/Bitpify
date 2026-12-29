@@ -134,7 +134,11 @@ test("tags and notes", async () => {
   for (const b of [{}, { add: [] }, { add: ["!!"] }, { add: "gift" }, { add: [1] }, { add: Array(11).fill("a") }]) assert.equal((await call("POST", `/orders/${id}/tags`, t, b)).status, 400, JSON.stringify(b));
   assert.equal((await call("POST", `/orders/${id}/tags`, t, { add: Array.from({ length: 10 }, (_, i) => `a${i}`) })).status, 200);
   assert.equal((await call("POST", `/orders/${id}/tags`, t, { add: Array.from({ length: 10 }, (_, i) => `b${i}`) })).status, 409, "20 at most");
-  assert.equal((await call("GET", "/orders?tag=call%20back", t)).body.orders.length, 1);
+  await call("POST", `/orders/${id}/tags`, t, { add: ["z"] });
+  const full = await one("SELECT COUNT(*) n FROM order_tags WHERE order_id = ?1", id);
+  assert.equal((await call("POST", `/orders/${id}/tags`, t, { add: Array.from({ length: 10 }, (_, i) => `c${i}`), remove: ["a0"] })).status, 409);
+  assert.equal((await one("SELECT COUNT(*) n FROM order_tags WHERE order_id = ?1", id)).n, full.n, "a refused request removes nothing either");
+  assert.equal((await call("GET", "/orders?tag=Call%20Back", t)).body.orders.length, 1);
   assert.equal((await call("GET", "/orders?tag=gift", t)).body.orders.length, 0);
   assert.equal((await call("POST", `/orders/${id}/notes`, t, { text: "Packed by <b>robot</b>" })).status, 200);
   const e = await one("SELECT message, author FROM cms_order_events WHERE order_id = ?1 AND kind = 'comment'", id);
@@ -145,12 +149,12 @@ test("tags and notes", async () => {
 
 test("wrong requests change nothing", async () => {
   const t = await token("orders:write"), id = await order();
-  for (const b of [{}, { tracking_number: "" }, { tracking_number: "x".repeat(41) }, { tracking_number: "A", carrier: "nobody" }, { tracking_number: "A", notify: "yes" }, { tracking_number: "A", items: [] }, { tracking_number: "A", items: [{ key: "nope", quantity: 1 }] },
+  for (const b of [{}, { tracking_number: "" }, { tracking_number: "x".repeat(41) }, { tracking_number: "<a>" }, { tracking_number: "A", carrier: "nobody" }, { tracking_number: "A", notify: "yes" }, { tracking_number: "A", items: [] }, { tracking_number: "A", items: [{ key: "nope", quantity: 1 }] },
     { tracking_number: "A", items: [{ key: BAR, quantity: 0 }] }, { tracking_number: "A", items: [{ key: BAR, quantity: 1 }, { key: BAR, quantity: 1 }] }, { tracking_number: "A", weight: 1 }]) assert.equal((await call("POST", `/orders/${id}/parcels`, t, b)).status, 400, JSON.stringify(b));
   assert.equal((await call("POST", "/orders/nope/parcels", t, { tracking_number: "A" })).status, 404);
   assert.equal((await listShipments(db, id)).length, 0);
   assert.equal((await one("SELECT COUNT(*) n FROM cms_activity")).n, 0);
-  assert.equal((await call("GET", "/orders?created_after=yesterday", t)).status, 400);
+  for (const x of ["yesterday", "2027-99-99T99:99:99Z"]) assert.equal((await call("GET", `/orders?created_after=${x}`, t)).status, 400);
   assert.equal((await call("GET", `/orders?created_after=${new Date(Date.now() + 60_000).toISOString()}`, t)).body.orders.length, 0);
 });
 

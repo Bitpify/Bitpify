@@ -25,9 +25,9 @@ import { claimIpSlot } from '../core/placeOrder';
 import { cleanBarcode } from '../core/pricing';
 import { ensureStockRows, isOrderId, readAllStock } from '../core/stock';
 import { fillStatement, readBackorderDates, today } from '../core/backorders';
-import { cancelOrder, markDelivered, outForDelivery, readyForPickup, shipParcel, type Refused } from '../lib/fulfillment';
+import { cancelOrder, markDelivered, outForDelivery, physicalLines, readyForPickup, shipParcel, type Refused } from '../lib/fulfillment';
 import { carrierOf } from '../lib/carrierChoice';
-import { addEvent, ERASED, getOrder } from '../lib/orders';
+import { addEvent, ERASED, getLines, getOrder } from '../lib/orders';
 import { addOrderTags, orderTagsOf, removeOrderTags } from '../lib/orderTags';
 import { listShipments } from '../core/shipments';
 import { MAX_TAGS_PER_ACTION, MAX_TAGS_PER_ORDER, parseOrderTags, splitTagList } from '../core/orderTags';
@@ -555,8 +555,8 @@ api.get('/orders', need('orders:read'), async (c) => {
     mark = isOrderId(before) ? await c.env.DB.prepare('SELECT created_at FROM orders WHERE id = ?1').bind(before).first<{ created_at: string }>() : null;
     if (!mark) return fail(c, 400, 'invalid_request', 'before is the id of an order.');
   }
-  const tag = c.req.query('tag') ?? '', since = c.req.query('created_after') ?? '';
-  if (since && !/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(since)) return fail(c, 400, 'invalid_request', 'created_after is a time in UTC, like 2027-03-31T12:00:00Z.');
+  const tag = parseOrderTags(c.req.query('tag') ?? '')[0] ?? '', since = c.req.query('created_after') ?? '';
+  if (since && (!/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(since) || Number.isNaN(Date.parse(since)))) return fail(c, 400, 'invalid_request', 'created_after is a time in UTC, like 2027-03-31T12:00:00Z.');
   const limit = limitOf(c);
   const { results } = await c.env.DB.prepare(
     `${ORDER_SQL} WHERE (?5 = '' OR EXISTS (SELECT 1 FROM order_tags t WHERE t.order_id = o.id AND t.tag = ?5)) AND (?6 = '' OR o.created_at > ?6) AND (?1 = '' OR o.status = ?1) AND (?2 = '' OR o.created_at < ?3 OR (o.created_at = ?3 AND o.id < ?2))
@@ -631,7 +631,7 @@ const changeOrder = (known: string[], run: (c: Ctx, o: OrderView, body: Record<s
   if (body instanceof Response) return body;
   const odd = unknownKeys(body, known);
   if (odd) return fail(c, 400, 'invalid_request', odd);
-  const line = (await logStatement(db, { tokenId: t.id, tokenName: t.name, method: c.req.method, path: c.req.path, status: 0 }).run()).meta.last_row_id;
+  const line = (await logStatement(db, { tokenId: t.id, tokenName: t.name, method: c.req.method, path: c.req.path, status: 0, change: `order ${id}: not finished` }).run()).meta.last_row_id;
   c.set('apiLogged', true);
   const close = (status: number, what: string | null) => db.prepare('UPDATE api_token_log SET status = ?2, change = ?3 WHERE id = ?1').bind(line, status, what);
   const done = await run(c, o, body, `API “${t.name}”`);
@@ -652,7 +652,7 @@ const later = (c: Ctx) => { try { return c.executionCtx; } catch { return null; 
 
 api.post('/orders/:id/parcels', need('orders:write'), changeOrder(['carrier', 'tracking_number', 'items', 'notify'], async (c, o, b, by) => {
   const tracking = typeof b.tracking_number === 'string' ? b.tracking_number.replace(/\s+/g, '') : '';
-  if (!tracking || tracking.length > 40) return bad('tracking_number is required, up to 40 characters.');
+  if (!/^[A-Za-z0-9._/-]{1,40}$/.test(tracking)) return bad('tracking_number is required: up to 40 letters, digits and . _ / -');
   const carrier = b.carrier === undefined ? 'other' : typeof b.carrier === 'string' ? carrierOf(c.var.settings, b.carrier)?.id : undefined;
   if (!carrier) return bad('carrier is the id of a carrier your shop uses, such as "dhl", or "other".');
   if (!flag(b.notify)) return bad('notify is true or false.');
@@ -664,9 +664,11 @@ api.post('/orders/:id/parcels', need('orders:write'), changeOrder(['carrier', 't
       if (!x || typeof x.key !== 'string' || x.key in items || !whole(x.quantity, 1, 100_000)) return bad('Each item has the key of an order item, once, and a quantity.');
       items[x.key] = x.quantity;
     }
-    const keys = new Set((await c.env.DB.prepare('SELECT slug FROM order_lines WHERE order_id = ?1').bind(o.id).all<{ slug: string }>()).results.map((l) => l.slug));
+    const keys = new Set((await c.env.DB.prepare('SELECT slug FROM order_lines WHERE order_id = ?1').bind(o.id).all<{ slug: string }>()).results.map((l) => l.slug)), ships = new Set(physicalLines(await getLines(c.env.DB, o.id)).map((l) => l.slug));
     const odd = Object.keys(items).find((k) => !keys.has(k));
     if (odd) return bad(`This order has no item “${odd.slice(0, 100)}”.`);
+    const file = Object.keys(items).find((k) => !ships.has(k));
+    if (file) return bad(`“${file.slice(0, 100)}” is downloaded, not shipped.`);
   }
   const r = await shipParcel(c.env, c.var.settings, o, { carrier, tracking, items, notify: b.notify === true, by, ctx: later(c), once: true });
   return r.ok ? { ok: true, change: `${r.completes ? 'shipped' : 'part shipped'}, ${r.count} item${r.count === 1 ? '' : 's'} with ${carrier}`, extra: { parcel_id: r.id } } : r;
@@ -698,9 +700,10 @@ api.post('/orders/:id/tags', need('orders:write'), changeOrder(['add', 'remove']
   };
   const add = read(b.add), remove = read(b.remove);
   if (!add || !remove || !(add.length + remove.length)) return bad(`Send add, remove or both: lists of up to ${MAX_TAGS_PER_ACTION} tags of letters, digits, spaces and - _ : .`);
+  const have = (await orderTagsOf(c.env.DB, o.id)).filter((t) => !remove.includes(t)), fresh = add.filter((t) => !have.includes(t));
+  // Refused before anything is written.
+  if (have.length + fresh.length > MAX_TAGS_PER_ORDER) return { ok: false, error: `An order holds up to ${MAX_TAGS_PER_ORDER} tags.` };
   await removeOrderTags(c.env.DB, [o.id], remove);
-  const have = new Set(await orderTagsOf(c.env.DB, o.id)), fresh = add.filter((t) => !have.has(t));
-  if (have.size + fresh.length > MAX_TAGS_PER_ORDER) return { ok: false, error: `An order holds up to ${MAX_TAGS_PER_ORDER} tags.` };
   await addOrderTags(c.env.DB, [o.id], fresh);
   return { ok: true, change: [fresh.length ? `tagged ${fresh.join(', ')}` : '', remove.length ? `untagged ${remove.join(', ')}` : ''].filter(Boolean).join('; ') || 'tags unchanged' };
 }));

@@ -139,9 +139,9 @@ A program goes through the same steps as staff and is refused what they would be
 { "carrier": "dhl", "tracking_number": "00340434161094042557", "items": [{ "key": "silver-bar-1oz", "quantity": 1 }], "notify": true }
 ```
 
-- `tracking_number` is required, up to 40 characters.
+- `tracking_number` is required: up to 40 letters, digits and `.` `_` `/` `-`. Spaces are taken out.
 - `carrier` is the id of a carrier your shop uses (*Settings → Shipping and delivery*), or `other`, which is also the default.
-- `items` is what is in the parcel. Leave it out for everything that is left. The order is `shipped` when nothing is left.
+- `items` is what is in the parcel. Leave it out for everything that is left. Downloads don't go in a parcel. The order is `shipped` when nothing is left.
 - `notify` emails the buyer. It is off unless you send `true`.
 - A tracking number that is on the order already is refused, so after a lost answer you can send the same request again.
 
