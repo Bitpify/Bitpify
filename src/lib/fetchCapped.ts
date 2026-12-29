@@ -10,6 +10,7 @@ export async function fetchCapped(url: string, opts: { max: number; tooBig: stri
   try {
     const r = await (opts.fetchImpl ?? fetch)(url, { redirect: 'manual', signal: AbortSignal.timeout(opts.timeout ?? 10_000), headers: { accept: opts.accept ?? 'application/json', 'user-agent': `${opts.agent}/1` } });
     if (r.status !== 200) { await r.body?.cancel().catch(() => {}); return no(r.status >= 300 && r.status < 400 ? 'That address sends you on to another one. Enter the final address.' : `That address answered with an error (${r.status}).`); }
+    if (Number(r.headers.get('content-length')) > opts.max) { await r.body?.cancel().catch(() => {}); return no(opts.tooBig); }
     const parts: Uint8Array[] = [], reader = r.body?.getReader();
     let size = 0;
     while (reader) {

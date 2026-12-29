@@ -67,7 +67,7 @@ const net = (files: Record<string, unknown>, seen: Request[] = []) => (async (ur
   return f === undefined ? new Response("no", { status: 404 }) : f instanceof Response ? f : new Response(typeof f === "string" || f instanceof Uint8Array ? (f as BodyInit) : JSON.stringify(f));
 }) as typeof fetch;
 
-test("fetched with a limit, without following, and saying nothing about the shop", async () => {
+test("fetched with a limit, without following, and with nothing about the shop in it", async () => {
   const seen: Request[] = [];
   forgetDirectory();
   const got = await loadDirectory({}, { fetchImpl: net({ [OFFICIAL_DIRECTORY]: { ...index(), site: "", themes: [], apps: [appEntry()] } }, seen), now: 1000 });
@@ -106,7 +106,7 @@ test("a theme by link, and from the directory only the very file that was looked
   const sha256 = createHash("sha256").update(text).digest("hex"), add = (u: string, o: object = {}) => addFromLink(env, s, u, "own@example.com", { fetchImpl: net({ [url]: text, "https://x.example.com/no.json": "{}" }), ...o });
   assert.ok("id" in (await add(url)));
   assert.ok("id" in (await add(url, { sha256 })));
-  assert.deepEqual((await listKept(env.DB)).map((k) => [k.name, k.source, k.origin]), [["Calm", "file", "directory"], ["Calm", "file", "dir.example.com"]]);
+  assert.deepEqual((await listKept(env.DB)).map((k) => [k.name, k.source, k.origin]), [["Calm", "file", "directory dir.example.com"], ["Calm", "file", "dir.example.com"]]);
   const changed = await add(url, { sha256: SHA });
   assert.ok("error" in changed && /not the file that was reviewed/.test(changed.error));
   for (const [u, said] of [["http://dir.example.com/f/calm.json", /https/], ["https://10.0.0.1/x", /public host/], ["https://x.example.com/no.json", /not a theme file/], ["https://x.example.com/gone", /error \(404\)/]] as const) {
@@ -129,7 +129,9 @@ test("an app that was taken out: the owner hears of it once, and nothing is swit
     const out = index({ withdrawn: [{ id: "counter", host: "app.example.com", reason: "It kept buyers' details.", at: "2027-02-01" }] }), row = () => env.DB.prepare("SELECT status, withdrawn FROM apps").first();
     assert.equal(await look(index(), 2), 0);
     assert.equal(await look(index({ withdrawn: [{ id: "counter", host: "other.example.com", reason: "x", at: "2027-02-01" }] }), 3), 0, "another app of that name");
-    assert.equal(await look(out, 4), 1);
+    forgetDirectory();
+    const both = await Promise.all([1, 2].map(() => checkWithdrawn(e, { fetchImpl: net({ [AT]: out }), now: 4 })));
+    assert.equal(both[0]! + both[1]!, 1, "two runs at once say it once");
     assert.equal(await look(out, 5), 0, "once");
     assert.deepEqual(await row(), { status: "on", withdrawn: "It kept buyers' details." });
     assert.equal(sent.filter((x) => x.includes("kept buyers")).length, 1);
@@ -141,6 +143,6 @@ test("an app that was taken out: the owner hears of it once, and nothing is swit
 });
 
 test("who may open them", () => {
-  assert.equal(required("/admin/settings/apps/directory"), "owner");
-  assert.deepEqual(required("/admin/theme/library/directory"), required("/admin/theme/library/add"));
+  assert.equal(required("/settings/apps/directory"), "owner");
+  for (const [p, m] of [["directory", "GET"], ["directory/calm/picture", "GET"], ["directory/calm", "POST"], ["link", "POST"], ["add", "POST"]]) assert.deepEqual(required(`/theme/library/${p}`), ["theme"], `${m} ${p}`);
 });

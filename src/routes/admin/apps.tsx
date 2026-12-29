@@ -126,7 +126,7 @@ r.get('/directory', async (c) => {
         );
       }) : <div class="card empty"><b>No apps yet</b><span>Got one from a developer? Add it with its address.</span></div>}
       {got.ok && got.dir.newer ? <p class="hint">{got.dir.newer === 1 ? '1 more app needs' : `${got.dir.newer} more apps need`} a newer Bitpify.</p> : null}
-      {got.ok ? <p class="hint mt-16">From {got.dir.site ? <a href={got.dir.site} target="_blank" rel="noopener">{got.dir.name}</a> : got.dir.name}. Your shop asks for the list when you open this page, and says nothing about itself.</p> : null}
+      {got.ok ? <p class="hint mt-16">From {got.dir.site ? <a href={got.dir.site} target="_blank" rel="noopener">{got.dir.name}</a> : got.dir.name}. Your shop asks for the list when you open this page. Its keeper can see your shop’s domain, and nothing else about it.</p> : null}
     </div>
   ));
 });
@@ -134,7 +134,7 @@ r.get('/directory', async (c) => {
 // ── Before it is let in ─────────────────────────────────────────────────
 type Got = { app: AppManifest; hash: string };
 async function review(c: Context<AppEnv>, url: string, got: Got, error?: string) {
-  const { app } = got, listed = directoryUrl(c.env) ? await loadDirectory(c.env, { local: local(c) }) : null, stand: Standing = listed?.ok ? standingOf(listed.dir, url, app) : { is: 'unlisted' };
+  const { app } = got, listed = directoryUrl(c.env) ? await loadDirectory(c.env, { local: local(c) }) : null, stand: Standing = listed?.ok ? standingOf(listed.dir, url, app) : { is: listed ? 'unknown' : 'unlisted' };
   return render(c, `Add ${app.name}`, 'settings', (
     <form class="page-narrow" method="post" action={`${HOME}/add`} data-nosavebar autocomplete="off">
       <PageHeader title={`Let ${app.name} into your shop?`} back={HOME} sub={app.about} />
@@ -147,8 +147,9 @@ async function review(c: Context<AppEnv>, url: string, got: Got, error?: string)
         {stand.is === 'reviewed' ? <Banner tone="ok" title={`Reviewed ${fmtDate(Date.parse(stand.at), false)}.`}>It is in the {listed!.ok ? listed!.dir.name : ''} directory, and asks for nothing else than it did then.</Banner>
           : stand.is === 'changed' ? <Banner tone="warn" title="It asks for something else than when it was reviewed.">{stand.changes.join('. ')}. Ask its developer why, or wait until the directory has the new version.</Banner>
           : stand.is === 'withdrawn' ? <Banner tone="err" title="This app was taken out of the directory.">{stand.reason}</Banner>
-          : stand.is === 'other' ? <Banner tone="err" title="This is not the app of that name in the directory.">The one called {stand.name} runs on {stand.host}.</Banner> : null}
-        <p class="muted m-0">{stand.is === 'reviewed' ? 'Its developer can change what the app does at any time. ' : 'Nobody at Bitpify has checked this app. '}Whatever it reads leaves your shop for {hostOf(url)}. Removing it ends its access, not what it has read by then.{app.scopes.includes('buyers:read') ? ' For your buyers’ details, name the developer in your privacy policy.' : ''}</p>
+          : stand.is === 'other' ? <Banner tone="err" title="This is not the app of that name in the directory.">The one called {stand.name} runs on {stand.host}.</Banner>
+          : stand.is === 'unknown' ? <Banner tone="warn" title="The directory can’t be reached.">So this page can’t say whether the app was reviewed, or taken out. If you are not in a hurry, come back in a few minutes.</Banner> : null}
+        <p class="muted m-0">{stand.is === 'reviewed' ? 'Its developer can change what the app does at any time. ' : stand.is === 'unlisted' ? 'Nobody at Bitpify has checked this app. ' : ''}Whatever it reads leaves your shop for {hostOf(url)}. Removing it ends its access, not what it has read by then.{app.scopes.includes('buyers:read') ? ' For your buyers’ details, name the developer in your privacy policy.' : ''}</p>
         <Password c={c} />
         <div class="hstack"><button class="btn btn-primary" type="submit">Let it in</button><a class="btn" href={HOME}>Cancel</a></div>
       </div>

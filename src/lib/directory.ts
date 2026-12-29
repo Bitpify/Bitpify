@@ -17,7 +17,7 @@ let kept: { url: string; until: number; got: Got } | null = null;
 export type Got = { ok: true; dir: Directory } | { ok: false; error: string };
 export const forgetDirectory = () => { kept = null; };
 
-/** The directory, kept for ten minutes (not while developing). It is told nothing about the shop. */
+/** The directory, kept for ten minutes (not while developing). The request says nothing about the shop itself; Cloudflare adds the domain of the Worker that sends it (`CF-Worker`). */
 export async function loadDirectory(env: DirectoryEnv, opts: { local?: boolean; fetchImpl?: typeof fetch; now?: number } = {}): Promise<Got> {
   const url = directoryUrl(env), now = opts.now ?? Date.now();
   if (!url) return { ok: false, error: 'The directory is turned off for this shop (DIRECTORY_URL).' };
@@ -54,10 +54,12 @@ export async function checkWithdrawn(env: DirectoryEnv & Parameters<typeof notif
   for (const a of apps) {
     const reason = isWithdrawn(got.dir, a.manifest.handle, a.manifestUrl)?.reason ?? '';
     if (reason === a.withdrawn) continue;
-    await env.DB.prepare('UPDATE apps SET withdrawn = ?2 WHERE id = ?1').bind(a.id, reason).run();
-    if (!reason || a.withdrawn) continue;
+    // One run says it, also when two overlap.
+    const first = (await env.DB.prepare('UPDATE apps SET withdrawn = ?2 WHERE id = ?1 AND withdrawn = ?3').bind(a.id, reason, a.withdrawn).run()).meta.changes === 1;
+    if (!first || !reason || a.withdrawn) continue;
     told++;
-    await notifyOwner(env, { title: `App “${a.manifest.name}” was taken out of the directory`, body: `${got.dir.name} says: ${reason} It still works in your shop. Pause or remove it under Settings → Apps.` }).catch(() => undefined);
+    // The reason is the directory's own words, and reads as such.
+    await notifyOwner(env, { title: `App “${a.manifest.name}” was taken out of the directory`, body: `The directory at ${new URL(directoryUrl(env)!).host} gives this reason: “${reason}” It still works in your shop. Pause or remove it under Settings → Apps.` }).catch(() => undefined);
   }
   return told;
 }

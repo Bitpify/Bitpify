@@ -41,7 +41,7 @@ const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** The card on the Themes page. */
 /** Where a theme came from, for the list and its page. */
-const fromText = (k: Pick<KeptRow, 'source' | 'origin'>) => (k.source === 'saved' ? 'This shop' : k.origin === 'directory' ? 'The directory' : k.origin ? `A link on ${k.origin}` : 'A file');
+const fromText = (k: Pick<KeptRow, 'source' | 'origin'>) => (k.source === 'saved' ? 'This shop' : k.origin.startsWith('directory ') ? `The directory on ${k.origin.slice(10)}` : k.origin ? `A link on ${k.origin}` : 'A file');
 export const KeptThemes = ({ kept, directory }: { kept: KeptRow[]; directory: boolean }) => (
   <section class="card card-flush mt-16" aria-labelledby="kept-h" id="your-themes">
     <div class="card-h" style="padding:16px 16px 12px">
@@ -172,7 +172,7 @@ r.get('/directory', async (c) => {
           </section>
         ))}</div>
       ) : <div class="card empty"><b>No themes yet</b><span>You can add one from a file or a link.</span></div>}
-      {got.ok ? <p class="hint mt-16">From {got.dir.site ? <a href={got.dir.site} target="_blank" rel="noopener">{got.dir.name}</a> : got.dir.name}. Your shop asks for the list when you open this page, and says nothing about itself.</p> : null}
+      {got.ok ? <p class="hint mt-16">From {got.dir.site ? <a href={got.dir.site} target="_blank" rel="noopener">{got.dir.name}</a> : got.dir.name}. Your shop asks for the list when you open this page. Its keeper can see your shop’s domain, and nothing else about it.</p> : null}
       <style>{raw('.dir-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:16px}.dir-grid .card{margin:0;display:flex;flex-direction:column}.dir-grid img{width:100%;height:auto;aspect-ratio:3/2;object-fit:cover;object-position:top;border:1px solid var(--border);border-radius:10px;margin-bottom:14px;background:var(--bg-2)}.dir-grid p{margin:6px 0 0}.dir-grid form{margin-top:auto;padding-top:14px}')}</style>
     </div>
   ));
@@ -213,7 +213,7 @@ r.get('/:id{[0-9]+}', async (c) => {
   const url = `${HOME}/${k.id}`, sections = Object.values(k.theme.groups).reduce((n, g) => n + g.length, 0);
   return render(c, k.name, 'theme', (
     <div class="page">
-      <PageHeader title={k.name} back="/admin/theme" sub={k.about || (k.source === 'file' ? `Added from: ${fromText(k).toLowerCase()}.` : 'Saved from this shop.')}>
+      <PageHeader title={k.name} back="/admin/theme" sub={k.about || (k.source === 'file' ? `Added from ${fromText(k).replace(/^[AT]/, (l) => l.toLowerCase())}.` : 'Saved from this shop.')}>
         <a class="btn" href={`/admin/theme/frame?kept=${k.id}`} target="_blank" rel="noopener">Preview</a>
         <a class="btn" href={`${url}/download`}>Download file</a>
       </PageHeader>

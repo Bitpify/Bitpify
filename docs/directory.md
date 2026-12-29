@@ -20,6 +20,7 @@ Before you let an app in, its page says where it stands:
 | It asks for something else than when it was reviewed | You see what changed. Wait, or ask its developer |
 | This is not the app of that name in the directory | One with the same id is listed at another address. Look twice |
 | This app was taken out of the directory | And why |
+| The directory can't be reached | So nothing can be said. Come back in a few minutes |
 | Nobody at Bitpify has checked this app | It is not listed. Most apps made for one shop are not |
 
 A review looks at an app on one day. It runs on its developer's server and can change what it does there at any time, so it is no promise about tomorrow. What it can't do is give itself more rights: that always takes your yes.
@@ -32,7 +33,7 @@ Your shop looks once a day, only when it has apps. If one you use was taken out,
 
 ### What it learns about you
 
-Your shop's server asks for the list when someone opens it in the admin, and once a day when you have apps. It sends no cookie, no name and no address of your shop. Pictures come through your shop too, so your browser asks the directory for nothing. The list is kept for ten minutes.
+Your shop's server asks for the list when someone opens it in the admin, and once a day when you have apps. The request holds no cookie and nothing about your shop or about you. **Cloudflare adds the domain of your shop to it** (the header `CF-Worker`), as to every request a Worker sends, so whoever keeps the directory can see which shops ask. bitpify.com serves the list as a plain file and keeps no record of who asked. Pictures come through your shop too, so your browser asks the directory for nothing. The list is kept for ten minutes.
 
 Turn it off with the variable `DIRECTORY_URL = "off"`, or give the address of another directory.
 

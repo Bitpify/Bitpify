@@ -18,7 +18,7 @@ import { checkAppUrl } from '../core/apps';
 import { hex } from '../core/webhooks';
 
 export const MAX_KEPT = 30;
-export type KeptTheme = { id: number; name: string; about: string; author: string; source: 'saved' | 'file'; /** Not from this computer: 'directory', or the host of a link. */ origin: string; theme: Theme; pages: PresetPage[]; createdBy: string; createdAt: number };
+export type KeptTheme = { id: number; name: string; about: string; author: string; source: 'saved' | 'file'; /** Not from this computer: 'directory <host>', or the host of a link. */ origin: string; theme: Theme; pages: PresetPage[]; createdBy: string; createdAt: number };
 type Meta = Pick<KeptTheme, 'name' | 'about' | 'author' | 'source'> & { origin?: string };
 
 const toKept = (r: any, s: Settings): KeptTheme => {
@@ -111,7 +111,7 @@ export async function addFromLink(env: AppEnv['Bindings'], s: Settings, url: str
   const got = await fetchCapped(url, { max: FILE_LIMITS.bytes, tooBig: `That file is over ${formatMb(FILE_LIMITS.bytes)}.`, agent: 'Bitpify-Themes', timeout: 20_000, fetchImpl: opts.fetchImpl });
   if (!got.ok) return { error: got.error };
   if (opts.sha256 && hex(await crypto.subtle.digest('SHA-256', got.bytes)) !== opts.sha256) return { error: 'This is not the file that was reviewed. Nothing was added. Tell whoever keeps the directory.' };
-  return addFromFile(env, s, new File([got.bytes], 'theme.json'), by, opts.sha256 ? 'directory' : new URL(url).host);
+  return addFromFile(env, s, new File([got.bytes], 'theme.json'), by, `${opts.sha256 ? 'directory ' : ''}${new URL(url).host}`);
 }
 
 /** The pages a theme comes with: made when missing, rewritten only with `replace` (pages have no draft, so that is live at once). */

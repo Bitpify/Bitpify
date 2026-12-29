@@ -58,7 +58,7 @@ export const isWithdrawn = (d: Pick<Directory, 'withdrawn'>, handle: string, url
 /** What the directory says about an app at this address, before an owner lets it in. */
 export type Standing =
   | { is: 'reviewed'; at: string } /** It is listed, and asks for something else now. */ | { is: 'changed'; at: string; changes: string[] }
-  | { is: 'withdrawn'; reason: string; at: string } /** Listed under this id is an app at another address. */ | { is: 'other'; name: string; host: string } | { is: 'unlisted' };
+  | { is: 'withdrawn'; reason: string; at: string } /** Listed under this id is an app at another address. */ | { is: 'other'; name: string; host: string } | { is: 'unlisted' } /** The directory did not answer, so nothing can be said. */ | { is: 'unknown' };
 export function standingOf(d: Directory, url: string, app: AppManifest): Standing {
   const gone = isWithdrawn(d, app.handle, url), listed = d.apps.find((x) => x.app.handle === app.handle);
   if (gone) return { is: 'withdrawn', reason: gone.reason, at: gone.at };

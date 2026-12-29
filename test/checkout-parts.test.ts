@@ -269,5 +269,5 @@ test("the admin API for an app: its words wait, its kind stays, and it sees nobo
 });
 
 test("only an owner opens the page", () => {
-  for (const p of ["/admin/settings/checkout-blocks", "/admin/settings/checkout-blocks/3/yes", "/admin/settings/checkout-blocks/text/translate"]) assert.equal(required(p), "owner", p);
+  for (const p of ["/settings/checkout-blocks", "/settings/checkout-blocks/3/yes", "/settings/checkout-blocks/text/translate"]) assert.equal(required(p), "owner", p);
 });
