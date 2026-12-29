@@ -11,8 +11,8 @@ import { newId, randomToken, sha256Hex } from './crypto.ts';
 export const API_BASE = '/api/admin/v1';
 
 /** Area, label, and whether it can be written. Nothing else exists: a token cannot reach what has no scope here. */
-export const API_AREAS = [['products', 'Products', true], ['inventory', 'Inventory', true], ['orders', 'Orders', false]] as const;
-export type ApiScope = 'products:read' | 'products:write' | 'inventory:read' | 'inventory:write' | 'orders:read';
+export const API_AREAS = [['products', 'Products', true], ['inventory', 'Inventory', true], ['orders', 'Orders', true], ['buyers', 'Buyer details', false]] as const;
+export type ApiScope = 'products:read' | 'products:write' | 'inventory:read' | 'inventory:write' | 'orders:read' | 'orders:write' | 'buyers:read';
 export const API_SCOPES: readonly ApiScope[] = API_AREAS.flatMap(([a, , write]) => (write ? [`${a}:read`, `${a}:write`] : [`${a}:read`]) as ApiScope[]);
 
 /** Anything unknown is dropped. */
@@ -84,6 +84,7 @@ export async function revokeToken(db: D1Database, id: string, now = Date.now()):
   return row?.name ?? null;
 }
 
+/** `status` 0: begun, and not finished. */
 export type LogEntry = { tokenId: string; tokenName: string; method: string; path: string; status: number; change?: string | null };
 
 /** A token put in the address by mistake is not kept. */

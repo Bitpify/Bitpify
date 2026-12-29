@@ -3,7 +3,7 @@ title: Admin API
 description: Read and change products, stock and orders from your own programs, with a scoped bearer token. Off until the owner turns it on.
 ---
 
-The admin API lets your own programs read products, read and change stock, and read orders. It is for servers you run. It does not serve the storefront, and it does not read cookies, so an admin sign-in means nothing to it.
+The admin API lets your own programs read and change products, stock and orders. It is for servers you run. It does not serve the storefront, and it does not read cookies, so an admin sign-in means nothing to it.
 
 It is off by default. The owner turns it on under Settings → API access.
 
@@ -18,7 +18,7 @@ It is off by default. The owner turns it on under Settings → API access.
 </figure>
 
 1. Open Settings → API access and select **Turn the API on**. This asks for the owner's password, and for a code from the authenticator app if one is set up.
-2. Select **New token**. Give it a name of up to 60 characters. Choose **No access**, **Read** or **Read and write** for each area. Orders can only be read.
+2. Select **New token**. Give it a name of up to 60 characters. Choose **No access**, **Read** or **Read and write** for each area. **Buyer details** can only be read.
 3. Choose how long the token lasts: 7, 30, 90, 180 or 365 days. Every token expires.
 4. Copy the token. It is shown once. Bitpify keeps only a hash of it.
 
@@ -34,13 +34,15 @@ Creating a token asks for the same password and code. When email is set up, Bitp
 | `products:write` | Change a product's name, description, status, prices, variants and custom fields |
 | `inventory:read` | List and read stock |
 | `inventory:write` | Add or remove units, or set a count |
-| `orders:read` | List and read orders |
+| `orders:read` | List and read orders, without their buyers |
+| `orders:write` | Ship, mark as ready or delivered, tag, add a note, cancel |
+| `buyers:read` | Read the name, contact and address of the buyer of one order |
 
 A write scope includes the read scope for the same area.
 
 ## Endpoints
 
-Send the token as `Authorization: Bearer <token>`. Send `Content-Type: application/json` with every `PATCH`.
+Send the token as `Authorization: Bearer <token>`. Send `Content-Type: application/json` with every `PATCH`, and with every `POST` that has a body.
 
 | Method and path | Scope | Purpose |
 |---|---|---|
@@ -51,8 +53,16 @@ Send the token as `Authorization: Bearer <token>`. Send `Content-Type: applicati
 | `GET /inventory` | `inventory:read` | List stock. Query: `limit`, `after` |
 | `GET /inventory/:key` | `inventory:read` | Stock of one key |
 | `PATCH /inventory/:key` | `inventory:write` | Change stock |
-| `GET /orders` | `orders:read` | List orders, newest first. Query: `status`, `before`, `limit` |
-| `GET /orders/:id` | `orders:read` | One order |
+| `GET /orders` | `orders:read` | List orders, newest first. Query: `status`, `tag`, `created_after`, `before`, `limit` |
+| `GET /orders/:id` | `orders:read` | One order, with its parcels and refunds |
+| `POST /orders/:id/parcels` | `orders:write` | Ship all or some of the items |
+| `POST /orders/:id/ready-for-pickup` | `orders:write` | A pickup order can be collected |
+| `POST /orders/:id/out-for-delivery` | `orders:write` | Your own delivery is on its way |
+| `POST /orders/:id/delivered` | `orders:write` | It arrived, or was picked up |
+| `POST /orders/:id/tags` | `orders:write` | Add and remove tags |
+| `POST /orders/:id/notes` | `orders:write` | Add a note for staff |
+| `POST /orders/:id/cancel` | `orders:write` | Cancel, without a refund |
+| `GET /orders/:id/buyer` | `buyers:read` | The buyer of one order |
 
 A stock key is a product slug, or a slug and a variant id joined by a colon.
 
@@ -73,6 +83,24 @@ Send `if_updated_at` with the value you read. If the product changed since, the 
 - With [several locations](/sell/locations/), these numbers are the total buyers can order. An increase goes to the first location that sells online, and a decrease is taken from the top of the list. Set the count of one location in the admin.
 
 Gift cards and bundles get `403`. A bundle has no stock of its own, so change the stock of its items.
+
+### Changing an order
+
+A program is refused what staff would be refused, with `409`, the reason and the order's status now. Every answer has the order after the change.
+
+- **Ship:** `{"carrier": "dhl", "tracking_number": "…", "items": [{"key": "silver-bar-1oz", "quantity": 1}], "notify": true}`. Leave out `items` to ship everything that is left. `carrier` is the id of a carrier your shop uses, or `other`. The buyer is emailed only with `"notify": true`. The same tracking number is taken once per order, so you can safely send a request again after a lost answer.
+- **Ready for pickup, out for delivery:** `{"notify": true}`, or no body.
+- **Tags:** `{"add": ["gift"], "remove": ["call back"]}`.
+- **Notes:** `{"text": "Packed by station 2"}`. Staff see it, the buyer does not.
+- **Cancel:** `{"expected_status": "paid", "restock": true}`. If the order is no longer in that status, nothing happens. Cancelling refunds nothing: do that in the admin.
+
+### Reading a buyer
+
+`GET /orders/:id/buyer` gives the name, email, phone, company, note and address of one order, and its tracking numbers. Give `buyers:read` only to a program that ships for you.
+
+- There is no list of buyers. A token can open 500 orders in 24 hours.
+- Each one is in the access log under **Settings → Privacy & data**.
+- Once an order's details were erased, `buyer` is `null`.
 
 ## Errors
 
@@ -100,11 +128,11 @@ Every error body is `{"error": "code", "message": "what happened"}`.
 
 Order answers give ids, status, amounts in minor units, country, dates, and items with their keys, SKUs, titles and quantities. Status is one of `reserved`, `awaiting_payment`, `paid`, `shipped`, `cancelled` or `expired`.
 
-They never include buyer names, emails, addresses, phone numbers, notes, tracking data or receipts.
+They also give tags, parcels without their tracking numbers, and what was refunded. They never include buyer names, emails, addresses, phone numbers, notes, tracking numbers or receipts. Those need the separate scope `buyers:read`.
 
 ## Watch out for
 
-- Every change is written to the API log and to the activity log in the same step. The owner can see the last 100 requests in Settings → API access. Requests that only read are kept for 30 days. Changes are kept for a year.
+- Every change is written to the API log and to the activity log. The owner can see the last 100 requests in Settings → API access. Requests that only read are kept for 30 days. Changes are kept for a year.
 - Cloudflare Access protects `/admin`, not `/api/admin/`. The token is what protects the API. The owner can add a Cloudflare rule to limit `/api/admin/*` to known addresses.
 - The API sends no CORS headers, so a web page on another site cannot call it.
 

@@ -105,7 +105,7 @@ test("a token is shown once: only its hash is kept", async () => {
 
 test("a token needs a name, a scope and one of the offered lifetimes; names and the number of live ones are limited", async () => {
   const make = (over: object) => createToken(db as never, { name: "x", scopes: ["products:read"], days: 30, by: "own", ...over });
-  for (const bad of [{ name: "  " }, { name: "x".repeat(61) }, { scopes: [] }, { scopes: ["settings:write", "refunds:write", "orders:write"] }, { days: 0 }, { days: 3650 }, { days: NaN }]) {
+  for (const bad of [{ name: "  " }, { name: "x".repeat(61) }, { scopes: [] }, { scopes: ["settings:write", "refunds:write", "buyers:write"] }, { days: 0 }, { days: 3650 }, { days: NaN }]) {
     assert.equal((await make(bad)).ok, false, JSON.stringify(bad));
   }
   const first = await make({ name: "Sync" });
@@ -185,7 +185,8 @@ test("every endpoint asks for its own scope", async () => {
   const routes: [string, string, string, unknown?][] = [
     ["GET", "/products", "products:read"], ["GET", `/products/${BAR}`, "products:read"], ["PATCH", `/products/${BAR}`, "products:write", { price_cents: 100 }],
     ["GET", "/inventory", "inventory:read"], ["GET", `/inventory/${BAR}`, "inventory:read"], ["PATCH", `/inventory/${BAR}`, "inventory:write", { adjust: 1 }],
-    ["GET", "/orders", "orders:read"], ["GET", "/orders/BP-20260101-00000000", "orders:read"],
+    ["GET", "/orders", "orders:read"], ["GET", "/orders/BP-20260101-00000000", "orders:read"], ["GET", "/orders/BP-20260101-00000000/buyer", "buyers:read"],
+    ...["parcels", "ready-for-pickup", "out-for-delivery", "delivered", "tags", "notes", "cancel"].map((x): [string, string, string, unknown] => ["POST", `/orders/BP-20260101-00000000/${x}`, "orders:write", {}]),
   ];
   // A route added later must be listed here with its scope.
   const registered = new Set(adminApi.routes.filter((r) => r.method !== "ALL" && r.path !== "/").map((r) => `${r.method} ${r.path}`));

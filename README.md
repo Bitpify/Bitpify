@@ -147,7 +147,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 | **Accounts** | Password or emailed code with optional two-step; order history, returns, saved addresses; shoppers can download or delete their data. |
 | **Privacy and security** | Buyer details sealed and erased on schedule, a strict content security policy, passkeys, breach-checked passwords, order limits. [More](#security-and-privacy). |
 | **Team and operations** | Staff access per area, owner-only refunds and activity log, cookie-free analytics, reports by product, variant, country, discount and channel with CSV, [reports you build yourself](docs/reports.md), a scheduled summary by email, signed webhooks, order alerts by email (with optional ntfy and Telegram). |
-| **Your own programs** | Optional [admin API](docs/api.md) with scoped tokens that expire. |
+| **Your own programs** | Optional [admin API](docs/api.md) with scoped tokens that expire: products, stock, and [orders](docs/api.md#changing-an-order) your programs can ship, tag and cancel. The buyer of an order needs a scope of its own, and each look is logged. |
 
 ## Screenshots
 
