@@ -110,12 +110,12 @@ const money = (cents: number) => (cents / 100).toFixed(2);
 export const fieldColumn = (f: Pick<FieldDef, 'key'>) => `field:${f.key}`;
 
 // ── Export ──────────────────────────────────────────────────────────────
-/** `cost: false` leaves the cost column empty, for staff who may not see what products cost. */
+/** `cost: false` leaves the cost columns out, for staff who may not see what products cost: empty cells would clear the costs when the file is imported. */
 export function exportCsv(products: readonly Product[], stock: Record<string, number>, opts: { cost?: boolean; fields?: readonly FieldDef[]; values?: ReadonlyMap<string, Record<string, string>>; backorder?: Record<string, string>; time?: (ms: number) => string } = {}): string {
   const time = opts.time ?? ((ms: number) => toTzInput(ms));
   const withCost = opts.cost !== false;
   const fields = opts.fields ?? [];
-  const columns: string[] = [...CSV_COLUMNS, ...fields.map(fieldColumn)];
+  const columns: string[] = [...CSV_COLUMNS.filter((c) => withCost || (c !== 'cost_per_item' && c !== 'variant_cost')), ...fields.map(fieldColumn)];
   const lines = [csvLine(columns)];
   for (const p of products) {
     const head = (extra: Record<string, string | number>): (string | number)[] => {
@@ -128,7 +128,7 @@ export function exportCsv(products: readonly Product[], stock: Record<string, nu
       title: p.name, status: p.status, description: p.description, type: p.productType, tags: p.tags.join(', '),
       specs: p.specs.map((s) => `${s.label}: ${s.value}`).join('\n'), weight_g: p.weightG ?? '', edition_size: p.mintage ?? '',
       position: p.sortKey, images: p.images.join('|'), seo_title: p.seoTitle, seo_description: p.seoDescription, preorder_note: p.preorderNote, vendor: p.vendor, kind: p.kind, publish_at: p.publishAt ? time(p.publishAt) : '', deposit_percent: p.depositPct || '', min_quantity: p.minQty > 1 ? p.minQty : '', case_size: p.qtyStep > 1 ? p.qtyStep : '', max_quantity: p.maxQty ?? '', company_only: p.companyOnly ? 'yes' : '',
-      cost_per_item: !withCost || p.costCents == null ? '' : money(p.costCents),
+      cost_per_item: p.costCents == null ? '' : money(p.costCents),
     };
     if (!p.variants.length) {
       lines.push(csvLine(head({ ...product, price: money(p.priceCents), compare_at_price: p.compareAtCents == null ? '' : money(p.compareAtCents), barcode: p.barcode, quantity: p.bundle ? '' : stock[p.slug] ?? 0, backorder_date: p.bundle ? '' : opts.backorder?.[p.slug] ?? '' })));
@@ -137,7 +137,7 @@ export function exportCsv(products: readonly Product[], stock: Record<string, nu
     p.variants.forEach((v, i) => {
       const opt: Record<string, string> = {};
       p.options.forEach((o, k) => { opt[`option${k + 1}_name`] = o.name; opt[`option${k + 1}_value`] = v.options[k] ?? ''; });
-      lines.push(csvLine(head({ ...(i === 0 ? product : {}), price: money(v.priceCents), compare_at_price: v.compareAtCents == null ? '' : money(v.compareAtCents), barcode: v.barcode, sku: v.sku, variant_cost: !withCost || v.costCents == null ? '' : money(v.costCents), quantity: stock[v.key] ?? 0, backorder_date: opts.backorder?.[v.key] ?? '', ...opt })));
+      lines.push(csvLine(head({ ...(i === 0 ? product : {}), price: money(v.priceCents), compare_at_price: v.compareAtCents == null ? '' : money(v.compareAtCents), barcode: v.barcode, sku: v.sku, variant_cost: v.costCents == null ? '' : money(v.costCents), quantity: stock[v.key] ?? 0, backorder_date: opts.backorder?.[v.key] ?? '', ...opt })));
     });
   }
   return lines.join('\r\n') + '\r\n';

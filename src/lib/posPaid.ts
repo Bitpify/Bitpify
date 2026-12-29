@@ -17,8 +17,10 @@ import type { Env, OrderLine, OrderView, Settings } from '../types';
 import { getInvoice, getInvoicePaymentMethods, markInvoiceInvalid, type Invoice } from './btcpay';
 import { posReceiptEmail, sendMail } from './mail';
 // The cycle (orders imports this file) is safe: only called inside a request.
-import { addEvent, applyInvoice, fromOtherConnection, getOrder, issuedInvoice, ORDER_SELECT, orderLink, raiseIssue, updateMeta } from './orders';
+import { addEvent, applyInvoice, bitcoinDue, fromOtherConnection, getLines, getOrder, issuedInvoice, ORDER_SELECT, orderLink, raiseIssue, updateMeta } from './orders';
 import { receiveStatements, returnOfSale } from './posExchange';
+import { loadSettings } from './settings';
+import { money } from './util';
 import { emitWebhook } from './webhooks';
 
 /** Never throws: the order is paid either way. */
@@ -37,8 +39,16 @@ export async function handOver(env: Env, o: OrderView): Promise<OrderView> {
     ...receiveStatements(env.DB, o.id, t),
   ]);
   if (moved!.meta.changes === 1) {
-    await addEvent(env.DB, o.id, 'fulfillment', 'Paid at the counter: handed over');
     const back = await returnOfSale(env.DB, o.id);
+    // An exchange with nothing to pay: no payment tells anyone, so this does. Here, because a repeat after a crash comes here too.
+    if (back && bitcoinDue(o) === 0) {
+      const s = await loadSettings(env.DB);
+      // Read again: the every-minute job lists orders with the buyer's details still sealed.
+      await emailReceipt(env, s, (await getOrder(env.DB, o.id))!, await getLines(env.DB, o.id));
+      await notifyOwner(env, { title: `🔁 ${o.id} exchanged`, body: `At the counter, for items of order ${back.orderId}. Nothing to pay.${back.refundCents ? ` ${money(back.refundCents)} left to refund.` : ''}` });
+      await emitWebhook(env, 'order.paid', o.id);
+    }
+    await addEvent(env.DB, o.id, 'fulfillment', 'Paid at the counter: handed over');
     if (back) await addEvent(env.DB, back.orderId, 'return', `Exchanged items received at the counter with sale ${o.id}`);
     await emitWebhook(env, 'order.shipped', o.id);
   }

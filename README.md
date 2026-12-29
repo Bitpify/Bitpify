@@ -122,6 +122,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 |---|---|
 | **Payments** | On-chain to your Bitpify Payments or BTCPay Server. Underpaid, overpaid, paid twice or late each have a one-click fix. Refunds from the order page (BTCPay), or from your own wallet (Bitpify Payments). |
 | **Orders** | Tags, saved views, bulk actions, draft orders, partial shipments, packing slips and invoices. [Change a paid order](docs/selling.md#changing-a-paid-order) before it ships. |
+| **Rules** | [Rules](docs/rules.md) that run by themselves: when a large order is paid or an item runs low, email you or your staff, or tag the order or the customer. |
 | **Returns** | Returns with restock and refund, and [exchanges](docs/selling.md#exchanges) that invoice the difference for a dearer item. |
 | **Shipping and taxes** | Zones with flat, free-over and weight-based rates, pickup and parcel lockers. [Local delivery](docs/local-delivery.md) to the postal codes you choose, at a time the buyer picks. Over 140 carriers with tracking links, or add your own. Live tracking for DHL, FedEx, UPS, InPost, Nova Poshta and Ukrposhta. [Labels and live prices](docs/carriers.md) (beta) with FedEx, UPS, DHL Express, InPost and Nova Poshta, on your own account. VAT per country with reduced rates, EU reverse charge with VIES checks, and a VAT report. |
 | **Point of sale** | [A till](docs/point-of-sale.md) for a phone or tablet at a counter, paid in Bitcoin by QR code, with a cashier-only permission. [Exchanges](docs/point-of-sale.md#exchange-items) in one step: scan the receipt, take the old item back, pay the difference. |
@@ -509,7 +510,7 @@ src/lib/             auth, BTCPay, mail, media (R2), retention, passkeys, BTC ra
 src/routes/          shop, account, api, admin/
 src/theme/           theme schema, defaults, renderer, fonts, CSS
 src/views/           JSX layouts and pages, CSS
-migrations/          D1 schema (0001_shop … 0095_counter_exchanges)
+migrations/          D1 schema (0001_shop … 0096_rules)
 scripts/             key generation, stock seeding, demo data
 test/                unit tests (node --test) and end-to-end checks
 docs/                threat model, settings map, managed hosting, admin design rules

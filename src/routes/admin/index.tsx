@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MrCryptHODL, trading as Bitpify.com, and the Bitpify contributors.
 
 /** @jsxImportSource hono/jsx */
+import rulesAdmin from './rules';
 import { rememberShopAddress } from '../../lib/setupAfterDeploy';
 import { Hono } from 'hono';
 import subscriptionsAdmin from './subscriptions';
@@ -811,6 +812,7 @@ admin.route('/settings/shipping/carrier-list', carrierListAdmin);
 admin.route('/settings/shipping', shipping);
 admin.route('/settings/taxes', taxes);
 admin.route('/settings/markets', marketsAdmin);
+admin.route('/settings/rules', rulesAdmin);
 admin.route('/analytics/reports', reportsAdmin);
 admin.route('/settings/locations', locations);
 admin.route('/analytics', analytics);

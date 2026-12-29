@@ -30,7 +30,7 @@ Each sale keeps what its items cost on the day it was paid (`order_lines.cost_ce
 
 ## In files
 
-In the product CSV, `cost_per_item` is the product's cost and `variant_cost` a variant's own. Both are empty for staff without *Cost per item*, who can't import them either. The Admin API does not show or change costs.
+In the product CSV, `cost_per_item` is the product's cost and `variant_cost` a variant's own. Both columns are left out for staff without *Cost per item*, who can't import them either. An empty cell clears a cost; a missing column leaves the costs alone. A file exported before goods arrived brings its older costs back. The Admin API does not show or change costs.
 
 ## Suppliers
 

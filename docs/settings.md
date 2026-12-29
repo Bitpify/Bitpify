@@ -41,6 +41,7 @@ The rule: the owner edits business settings in the admin; platform and security 
 | Tax report and its CSV | Settings → Taxes → Report (staff: Store settings and Orders; the CSV also needs Export) | In the admin |
 | Policies, pages, blog | Settings → Policies, Pages, Blog | In the admin |
 | Email wording, and the email look (logo in the top bar, light or dark) | Settings → Email templates | In the admin |
+| Rules: email staff or tag orders and customers when something happens (none by default; see [rules.md](rules.md)) | Settings → Rules (owner) | In the admin |
 | Webhooks | Settings → Webhooks | In the admin |
 | Retention periods (after delivery, after shipping, contact after an unpaid order closes, expired invoices, logs) and order-request expiry | Settings → Privacy & data | In the admin |
 | Email, alerts and tracking keys (Resend API key and webhook signing secret, email alert recipients, ntfy, Telegram, carriers) | Settings → Notifications & integrations | In the admin, sealed |

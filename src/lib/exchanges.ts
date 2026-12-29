@@ -327,7 +327,7 @@ export async function receiveExchange(db: D1Database, orderId: string, returnId:
     ...(restock ? [forOrder(db, orderId)] : []),
     db.prepare(
       `UPDATE order_returns SET received_at = ?1, restocked = ?2
-        WHERE id = ?3 AND order_id = ?4 AND exchange_order_id IS NOT NULL AND received_at IS NULL AND NOT ${voidExchangeSql('order_returns')}
+        WHERE id = ?3 AND order_id = ?4 AND exchange_order_id IS NOT NULL AND counter_restock IS NULL AND received_at IS NULL AND NOT ${voidExchangeSql('order_returns')}
         RETURNING id`,
     ).bind(Date.now(), restock ? 1 : 0, returnId, orderId),
     ...(restock ? [

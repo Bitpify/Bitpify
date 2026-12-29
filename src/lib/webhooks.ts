@@ -4,6 +4,7 @@
 import type { Env } from '../types';
 import { DELIVERY_KEEP_MS, DELIVERY_TIMEOUT_MS, eventBody, retryDelay, signWebhook, wantsEvent, webhookBody, type LineRow, type OrderRow } from '../core/webhooks';
 import { newId } from './crypto';
+import { queueRules } from './ruleQueue';
 import { openSecret, sealSecret } from './secrets';
 import { openOrder } from './pii';
 import type { OrderView } from '../types';
@@ -130,6 +131,7 @@ async function queueEvent(env: Needs, event: string, build: (id: string, tSecond
 
 /** An event about one order. The body has the order's ids, amounts, country and items, and `extra`; no buyer fields. */
 export async function emitWebhook(env: Needs, event: string, orderId: string, opts: { ctx?: { waitUntil(p: Promise<unknown>): void } | null; extra?: Record<string, unknown>; fetchImpl?: typeof fetch } = {}): Promise<void> {
+  await queueRules(env.DB, event, orderId);
   await queueEvent(env, event, async (id, t) => {
     const order = await env.DB.prepare('SELECT o.id, o.status, o.company_id, o.currency, o.total_cents, o.subtotal_cents, o.discount_cents, o.tip_cents, o.tender_cents, o.vat_relief_cents, o.buyer_country, o.created_at, o.deposit_cents, o.balance_open, o.terms_days, o.owed_less_cents, o.po_number, o.duty_cents, o.market_id, o.buyer_currency, o.buyer_rate, (SELECT due_at FROM order_balances b WHERE b.order_id = o.id) AS due_at, o.vat_mode, o.vat_cents, o.shipping_quote_cents, m.shipping_cents FROM orders o LEFT JOIN cms_order_meta m ON m.order_id = o.id WHERE o.id = ?1').bind(orderId).first<OrderRow & BalanceOrder>();
     if (!order) return null;
