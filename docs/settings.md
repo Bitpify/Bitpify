@@ -8,6 +8,7 @@ The rule: the owner edits business settings in the admin; platform and security 
 |---|---|---|
 | Store name, contact email, low-stock alert | Settings → Store details | In the admin |
 | Scheduled report email (off, weekly or monthly, to the owner accounts; needs email set up; not sent while the store is suspended) | Analytics → Reports (owner) | In the admin |
+| [Reports you build yourself](reports.md), up to 100; each can be emailed weekly or monthly (owner) | Analytics → Reports → Your reports | In the admin |
 | Search engine description | Settings → Store details | In the admin (part 1) |
 | Time zone | Settings → Store details | In the admin (part 1) |
 | Backorders: the ship date of a product or variant (none by default) | Inventory, or the product CSV | In the admin |

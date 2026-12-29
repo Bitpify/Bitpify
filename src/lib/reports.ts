@@ -108,7 +108,7 @@ export async function totals(db: D1Database, span: Span, now = Date.now()): Prom
   return t;
 }
 
-export type Kind = 'text' | 'int' | 'money' | 'pct' | 'days';
+export type Kind = 'text' | 'int' | 'money' | 'pct' | 'days' | 'dec';
 export type Column = { key: string; label: string; kind: Kind };
 export type Row = Record<string, string | number | null>;
 export type Table = { columns: Column[]; rows: Row[]; sort: string; dir: 'asc' | 'desc' };
@@ -150,7 +150,7 @@ async function timeReport(db: D1Database, p: Period, off: number, by: By): Promi
 const LINES = `FROM (SELECT o.id, o.vat_relief_cents AS relief ${PAID}) s JOIN order_lines l ON l.order_id = s.id`;
 
 /** What one unit cost when it was sold (migrations/0091), or costs today for a sale without that. */
-const LINE_COST = 'COALESCE(l.cost_cents, cv.cost_cents, cp.cost_cents)';
+export const LINE_COST = 'COALESCE(l.cost_cents, cv.cost_cents, cp.cost_cents)';
 
 async function lineReport(db: D1Database, p: Period, off: number, variants: boolean, cost: boolean): Promise<Table> {
   const group = variants ? 'l.slug' : keySlugSql('l.slug');
@@ -190,9 +190,9 @@ async function orderReport(db: D1Database, p: Period, off: number, expr: string)
   return { rows, prev: new Map(before.map((r) => [r.key, r.sales])) };
 }
 
-const CHANNELS: Record<string, string> = { web: 'Online store', admin: 'Staff order', pos: 'Point of sale' };
+export const CHANNELS: Record<string, string> = { web: 'Online store', admin: 'Staff order', pos: 'Point of sale' };
 /** Where an order was sold: orders.channel where set, else whether staff made it. */
-const CHANNEL_SQL = "COALESCE(NULLIF(o.channel, ''), m.source, 'web')";
+export const CHANNEL_SQL = "COALESCE(NULLIF(o.channel, ''), m.source, 'web')";
 
 async function splitReport(db: D1Database, p: Period, off: number, id: 'country' | 'channel'): Promise<Table> {
   const { rows, prev } = await orderReport(db, p, off, id === 'country' ? 'o.buyer_country' : CHANNEL_SQL);

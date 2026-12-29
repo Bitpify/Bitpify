@@ -118,7 +118,7 @@ export function required(path: string): null | Permission[] | 'owner' {
   if (under('/theme')) return ['theme'];
   if (under('/settings/shipping')) return ['shipping'];
   // The report email goes to the owner accounts, so only the owner turns it on.
-  if (p === '/analytics/reports/email') return 'owner';
+  if (p === '/analytics/reports/email' || /^\/analytics\/reports\/custom\/[^/]+\/email$/.test(p)) return 'owner';
   if (under('/analytics')) return ['analytics'];
   // A cashier with only this sees counter sales, never the Orders area (routes/admin/pos.tsx limits it to today and open ones).
   if (under('/pos')) return ['pos'];

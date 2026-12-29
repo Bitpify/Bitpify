@@ -62,6 +62,8 @@ input[type=file]{color:var(--text-2);font-size:13px}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .catalog-items input{min-width:76px;width:90px}.po-items input{min-width:76px}.po-items td:first-child{min-width:170px}.person-row{padding:10px 0;border-bottom:1px solid var(--border);gap:12px;flex-wrap:wrap}.addr-row{padding:10px 0;border-bottom:1px solid var(--border)}.person-row+.card-section,.addr-row+.card-section{border-top:0}
 .row3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+[data-when][hidden]{display:none!important}
+.rb-filters{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 16px}.rb-filters select[name^=n_]{width:auto;margin-bottom:6px}
 .stack{display:flex;flex-direction:column;gap:16px}
 .hstack{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .spread{display:flex;align-items:center;justify-content:space-between;gap:12px}

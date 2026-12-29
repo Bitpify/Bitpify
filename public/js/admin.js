@@ -569,6 +569,6 @@ document.addEventListener('change',function(e){
 // (several choices with a space between them).
 document.querySelectorAll('[data-when]').forEach(function(box){
   var sel=document.getElementById(box.getAttribute('data-when'));if(!sel)return;
-  function upd(){box.hidden=box.getAttribute('data-when-value').split(' ').indexOf(sel.value)<0}
+  function upd(){box.hidden=box.getAttribute('data-when-value').split(' ').indexOf(sel.value)<0;if(box.tagName==='OPTGROUP')box.disabled=box.hidden}
   sel.addEventListener('change',upd);upd();
 });
