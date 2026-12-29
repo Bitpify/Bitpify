@@ -254,7 +254,7 @@ Prices always come from the products table, never from the browser. The payment 
 |---|---|
 | `/`, `/shop`, `/shop/<product>` | Storefront: home, all products, product pages |
 | `/sitemap.xml`, `/robots.txt` | Generated from your products, collections, pages and posts |
-| `/search?q=` | Store search: products (by name, SKU, type, tags, specs, description), collections, pages and blog posts |
+| `/search?q=` | Store search: products (by name, SKU, type, tags, specs, description), collections, pages, blog posts and content entries |
 | `/collections`, `/blogs/<blog>`, `/pages/<page>` | Collection pages, the blog, and the pages you write |
 | `/shop/cart`, `/shop/checkout`, `/shop/order/received` | Cart, checkout, order confirmation |
 | `/download/<order>/<file>` | Paid digital downloads, behind a signed link |
@@ -453,7 +453,7 @@ Route only `/admin*`, `/account*` and `/api/cms/*` to the Worker. Your checkout 
 | `429 rate_limited` | This IP placed the maximum number of orders in the last hour |
 | `503 not_configured` | The encryption keys, Turnstile or the database aren't set up |
 
-Search from your own site with `GET /api/cms/search?q=<words>&limit=20`. It returns `products`, `collections`, `pages` and `articles`, each with a `url`, and finds only what the store shows visitors. Account pages can use your site's header and footer: set `SITE_SHELL_URL` to a page on your site that contains a `#cms-root` element.
+Search from your own site with `GET /api/cms/search?q=<words>&limit=20`. It returns `products`, `collections`, `pages`, `articles` and `entries`, each with a `url`, and finds only what the store shows visitors. Account pages can use your site's header and footer: set `SITE_SHELL_URL` to a page on your site that contains a `#cms-root` element.
 
 </details>
 

@@ -34,7 +34,7 @@ A hidden entry shows nowhere. It stays picked on its products, and comes back wh
 - Deleting an entry takes it off its products. A type can't be deleted while a custom field points to it.
 - With more languages on, *Translate* on a type or an entry translates its texts. Each text is translated once for the whole shop.
 - Limits: 50 types, 500 entries of each.
-- Staff need the *Content* permission. Everything in an entry is public once it is visible.
+- Staff need the *Pages, blog and policies* permission. Everything in an entry is public once it is visible.
 
 ## For programs
 

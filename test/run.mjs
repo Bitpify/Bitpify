@@ -1939,6 +1939,7 @@ console.log('Content types');
   ok(r.status === 200 && r.text.includes('<strong>casts</strong>') && !r.text.includes('<script>alert(1)') && r.text.includes('Bonn &lt;b&gt;') && r.text.includes('content="Meet Ann."') && r.text.includes(`href="/shop/${JAR}"`), 'content types: the maker’s page, safe, with the product');
   cspCheck('content entry page');
   ok((await visitor.get('/info/makers')).text.includes('Ann Example') && (await visitor.get('/info/makers/bob-hidden')).status === 404 && (await visitor.get('/info/size-guides')).status === 404 && (await visitor.get('/info/size-guides/rings')).status === 404, 'content types: a list; nothing for hidden entries or types without pages');
+  ok(JSON.parse((await visitor.get('/api/cms/search?q=casts')).text).entries[0]?.url === '/info/makers/ann-example', 'content types: in the search other sites use');
   ok((await visitor.get('/search?q=casts')).text.includes('/info/makers/ann-example') && (await visitor.get('/sitemap.xml')).text.includes('/info/makers/ann-example') && !(await visitor.get('/sitemap.xml')).text.includes('bob-hidden'), 'content types: in search and the sitemap');
   ok((await admin.get('/admin/products/export.csv')).text.includes('"ann-example, bob-hidden"'), 'content types: in the product file');
   // A collection takes several entries too, in the order they were picked.
