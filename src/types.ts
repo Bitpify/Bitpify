@@ -185,7 +185,7 @@ export interface SiteOrder {
   local_delivery?: string | null;
   created_at: string;
   updated_at: string;
-  /** 'pos': sold at the counter (lib/pos.ts). NULL: the online store or staff (source tells which). */
+  /** 'pos': sold at the counter (lib/pos.ts); 'storefront': sent here by a shop front of the owner's own (core/storefrontApi.ts). NULL: the online store or staff (source tells which). */
   channel?: string | null;
 }
 
@@ -443,6 +443,10 @@ export interface Settings {
   ucp_catalog: number;
   /** 1 = publish the product feed for shopping services (routes/productFeed.ts, docs/product-feed.md). Off by default. */
   product_feed: number;
+  /** 1: the Storefront API answers (routes/storefrontApi.ts). */
+  storefront_api: number;
+  /** The addresses whose pages may call it, one per line. */
+  storefront_origins: string;
   /** Storefront language without a URL prefix (i18n/languages.ts code). */
   default_language: string;
   /** Other storefront languages that are on, comma-separated codes, each under /<code>/. Empty = one language. */

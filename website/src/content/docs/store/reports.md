@@ -31,7 +31,7 @@ Each figure is compared with the period of the same length before it.
 | **By product**, **By variant** | What sells best, and the profit if you filled in **Cost per item** |
 | **By country** | Where your buyers are |
 | **By discount** | What each code or automatic discount brought in and cost |
-| **By sales channel** | Online store, orders made in the admin, and [point of sale](/sell/point-of-sale/) |
+| **By sales channel** | Online store, orders made in the admin, [point of sale](/sell/point-of-sale/), and [your own shop front](/developers/storefront-api/) |
 | **New and returning** | How many buyers came back |
 | **Stock** | What you hold, what it is worth and how many days it will last |
 

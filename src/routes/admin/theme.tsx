@@ -15,6 +15,7 @@ import { loadProducts, productImageUrl } from '../../core/catalog';
 import { loadCollections } from '../../core/collections';
 import { loadBlogs, loadPages, publishedPolicies } from '../../core/content';
 import { PAY_INFO_PATH, SHOP_URL } from '../../core/store';
+import { parseOrigins, STOREFRONT_API } from '../../core/storefrontApi';
 import { FEED_PATH } from '../../core/productFeed';
 import { listThemeImages, mediaConfigured, storeFont, storeImage, MAX_UPLOAD_BYTES } from '../../lib/media';
 import { fmtDate, relTime } from '../../lib/util';
@@ -256,6 +257,20 @@ r.get('/preferences', async (c) => {
           </div>
         </Annotated>
       </form>
+      <form method="post" action="/admin/theme/preferences/storefront-api">
+        <Annotated id="storefront-api" title="Storefront API" about="For a shop front you or your developer builds yourself: another website, an app, a kiosk. It reads your products, collections, pages and blog from here, keeps a cart, and sends the buyer to your checkout with it. You keep one admin, one stock and one checkout.">
+          <div class="card">
+            <label class="check"><input type="checkbox" name="storefront_api" value="1" checked={!!s.storefront_api} /> Answer requests from other shop fronts</label>
+            <span class="hint">Address: <code>{SHOP_URL}{STOREFRONT_API}</code>. It gives what any visitor of your shop sees, and also published content entries of types without pages of their own. No orders, no buyers, no drafts. While the store is password protected it answers “not found”.</span>
+            <div class="field mt-16">
+              <label for="storefront-origins">Websites that may use it</label>
+              <textarea id="storefront-origins" name="storefront_origins" rows={3} placeholder="https://www.example.com" spellcheck={false}>{s.storefront_origins}</textarea>
+              <span class="hint">One address per line, without a path. Buyers can only be sent back to a page on one of these. While you build, <code>http://localhost:3000</code> works too. Leave it empty if only a server reads from here.</span>
+            </div>
+            <div class="mt-16"><button class="btn btn-primary" type="submit">Save</button></div>
+          </div>
+        </Annotated>
+      </form>
       <form method="post" action="/admin/theme/preferences/feed">
         <Annotated id="product-feed" title="Product feed" about="A list of your products that shopping comparison services can read, in the common RSS 2.0 product feed format. It holds what any visitor sees: active products with a picture, their prices in your store currency and whether they are in stock. Some shopping services require at least one conventional payment method and may reject a Bitcoin-only shop, so acceptance is not guaranteed.">
           <div class="card">
@@ -281,6 +296,21 @@ r.post('/preferences/languages', async (c) => {
   if (names(before) !== names(next)) await logActivity(c, `Online store: languages ${names(next)} (default ${LANGUAGES[next.def].name})`);
   flash(c, 'ok', next.others.length ? `Saved. The shop is in ${names(next)}.` : `Saved. The shop is in ${LANGUAGES[next.def].name} only.`);
   return c.redirect('/admin/theme/preferences#languages', 303);
+});
+
+r.post('/preferences/storefront-api', async (c) => {
+  const body = await c.req.parseBody(), before = c.var.settings, on = body.storefront_api === '1' ? 1 : 0;
+  const read = parseOrigins(String(body.storefront_origins ?? '').slice(0, 5000));
+  if (!read.ok) {
+    flash(c, 'err', `Nothing was saved. This is not the address of a website: ${read.bad}. Write it like https://www.example.com, with no path after it.`);
+    return c.redirect('/admin/theme/preferences#storefront-api', 303);
+  }
+  const origins = read.origins.join('\n');
+  await saveSettings(c.env.DB, { storefront_api: on, storefront_origins: origins });
+  if (!!before.storefront_api !== !!on) await logActivity(c, `Online store: Storefront API ${on ? 'turned on' : 'turned off'}`);
+  if (before.storefront_origins !== origins) await logActivity(c, `Online store: Storefront API websites: ${read.origins.join(', ') || 'none'}`);
+  flash(c, 'ok', on ? 'Saved. Your shop answers other shop fronts.' : 'Saved. The Storefront API is turned off.');
+  return c.redirect('/admin/theme/preferences#storefront-api', 303);
 });
 
 r.post('/preferences/feed', async (c) => {

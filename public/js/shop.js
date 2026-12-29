@@ -1178,6 +1178,7 @@ function safeUrl(u) {
       } else show(message, typed && applied > want ? ruleText(ruleFor(ref.slug), asked) : '');
     };
     showCartCodes(storedCodes());
+    try { if (sessionStorage.getItem('bitpifyCartNote')) { show(message, tr('Some items could not be added. Check your cart before you order.')); sessionStorage.removeItem('bitpifyCartNote'); } } catch (e) { /* storage off */ }
     renderCart();
     window.addEventListener('bitpify:cart', renderCart);
     linesEl.addEventListener('click', function (e) {
@@ -1365,6 +1366,46 @@ function safeUrl(u) {
     history.replaceState(null, '', location.pathname + location.search);
   }
 
+  // ── A shop front of the owner's own (src/core/storefrontApi.ts) ───────
+  // It sends the buyer to /shop/cart/open with the cart after the #. The server says what of it is on sale; that becomes
+  // the cart of this browser, and the links back lead to the page the buyer came from for as long as this tab is open.
+  var FRONT_KEY = 'bitpifyFront', VIA_KEY = 'bitpifyVia';
+  function frontUrl(ordered) {
+    try {
+      var u = new URL(sessionStorage.getItem(FRONT_KEY) || '');
+      if (!/^https?:$/.test(u.protocol)) return null;
+      if (ordered) u.searchParams.set('ordered', '1');
+      return u.href;
+    } catch (e) { return null; }
+  }
+  function linkFront() {
+    if (!frontUrl()) return;
+    document.querySelectorAll('[data-back-to-front]').forEach(function (a) { a.href = frontUrl(a.getAttribute('data-back-to-front') === 'ordered'); });
+    document.querySelectorAll('[data-front-only]').forEach(function (el) { el.hidden = false; });
+  }
+  linkFront();
+  var opening = document.querySelector('[data-open-cart]');
+  if (opening) {
+    var sentCart = location.hash.slice(1), openFailed = function () { linkFront(); opening.querySelector('[data-opening]').hidden = true; opening.querySelector('[data-open-failed]').hidden = false; };
+    history.replaceState(null, '', location.pathname);
+    Promise.resolve().then(function () {
+      return new TextDecoder().decode(Uint8Array.from(atob(sentCart.replace(/-/g, '+').replace(/_/g, '/')), function (ch) { return ch.charCodeAt(0); }));
+    }).then(function (body) {
+      return fetch('/api/cms/cart/open', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: body });
+    }).then(function (r) { return r.ok ? r.json() : null; }).then(function (r) {
+      try { if (r && r.returnUrl) sessionStorage.setItem(FRONT_KEY, r.returnUrl); } catch (e) { /* storage off */ }
+      if (!r || !r.lines.length) return openFailed();
+      writeLines(r.lines); storeCodes(codeList(r.codes.join(',')));
+      try {
+        sessionStorage.setItem(VIA_KEY, 'storefront');
+        if (r.country) sessionStorage.setItem('bitpifyPrefillCountry', r.country);
+        if (!r.all) sessionStorage.setItem('bitpifyCartNote', '1');
+      } catch (e) { /* storage off */ }
+      // Something was left out: the buyer sees the cart first.
+      location.replace(here(r.to === 'checkout' && r.all ? '/shop/checkout' : '/shop/cart'));
+    }).catch(openFailed);
+  }
+
   // ── Cart recovery link ────────────────────────────────────────────────
   // /shop/recover/<token> (emailed by the shop): puts the saved cart back, adopts the checkout, opens checkout.
   var recover = document.querySelector('[data-recover]');
@@ -1400,6 +1441,10 @@ function safeUrl(u) {
       var emailEl = document.getElementById('f-email');
       if (pre && emailEl && !emailEl.value) emailEl.value = pre;
       sessionStorage.removeItem('bitpifyPrefillEmail');
+      // The country a shop front priced the cart for.
+      var from = sessionStorage.getItem('bitpifyPrefillCountry'), countryIn = document.getElementById('f-country');
+      if (from && countryIn && !countryIn.value) { countryIn.value = from; if (countryIn.selectedIndex === -1) countryIn.value = ''; }
+      sessionStorage.removeItem('bitpifyPrefillCountry');
     } catch (e) { /* storage off */ }
     // Every item digital (the server says so in the totals preview): no address or phone, no shipping.
     var digitalOnly = false;
@@ -1601,6 +1646,7 @@ function safeUrl(u) {
         if (checked('use-credit')) payload.useCredit = true;
         if (appliedGift) payload.giftCard = appliedGift;
       }
+      try { if (sessionStorage.getItem(VIA_KEY) === 'storefront') payload.via = 'storefront'; } catch (e) { /* storage off */ }
       if (clean(val('f-po'))) payload.poNumber = clean(val('f-po'));
       // The server checks the VAT number itself; "reverse" only says which total this page showed.
       // Ordering for a company: the server puts its own name and VAT number on the order.
@@ -1672,6 +1718,7 @@ function safeUrl(u) {
       }).then(function (r) {
         if (r.status === 201 && r.body.orderId && r.body.receiptToken) {
           writeLines([]);
+          try { sessionStorage.removeItem(VIA_KEY); } catch (e) { /* storage off */ }
           forgetCheckoutToken();
           storeCodes([]);
           // The server only returns a checkout URL on the BTCPay origin. Anything else

@@ -162,4 +162,5 @@ export const CLIENT_KEYS: readonly string[] = [
   "You pay now; we ship by {date}.",
   "Some items are now on backorder. Check the ship date in your order, then send again.",
   "{percent}% deposit",
+  "Some items could not be added. Check your cart before you order.",
 ];

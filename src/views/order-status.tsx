@@ -123,6 +123,8 @@ export const OrderStatusView: FC<{ o: OrderView; lines: OrderLine[]; s: Settings
   const isLocker = !digitalOnly && o.shipping_kind === 'locker';
   return (
     <div class="stack">
+      {/* Shown by shop.js to a buyer who came from a shop front of the owner's own. */}
+      <p class="m-0" data-front-only hidden><a class="btn btn-soft" href="/shop" data-back-to-front="ordered">{t('Back to the shop')}</a></p>
       <div class="spread">
         <div>
           <h1>{t('Order {id}', { id: o.id })}</h1>

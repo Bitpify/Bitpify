@@ -149,6 +149,7 @@ Everything below ships in the box and is covered by the test suite. Parts that h
 | **Team and operations** | Staff access per area, owner-only refunds and activity log, cookie-free analytics, reports by product, variant, country, discount and channel with CSV, [reports you build yourself](docs/reports.md), a scheduled summary by email, signed webhooks, order alerts by email (with optional ntfy and Telegram). |
 | **Apps** | Let programs by other developers work with your shop ([docs/apps.md](docs/apps.md)). They run on their developer's server, you read and approve what each may do, and you can pause or remove it at once. An [example app](examples/app/app.mjs) shows how to build one. |
 | **Your own programs** | Optional [admin API](docs/api.md) with scoped tokens that expire: products, stock, and [orders](docs/api.md#changing-an-order) your programs can ship, tag and cancel. The buyer of an order needs a scope of its own, and each look is logged. |
+| **Your own shop front** | Optional [Storefront API](docs/storefront-api.md): build the pages yourself, on any address, and read products, collections, pages and blog posts from your shop. It prices the cart, and a link opens your checkout with it. No key and no buyer data. A [small example](examples/storefront/front.mjs) works without a build step. |
 
 ## Screenshots
 
@@ -266,6 +267,7 @@ Prices always come from the products table, never from the browser. The payment 
 | `/api/cms/*` | Checkout, order summary, discount and shipping preview, store search, analytics beacon, BTCPay and Resend webhooks, checkout prefill, newsletter |
 | `/email/*` | Bitpify Email click counter: counts the click on a link, then redirects |
 | `/api/admin/v1/*` | Admin API for your own programs, when turned on: bearer token only ([docs/api.md](docs/api.md)) |
+| `/api/storefront/v1/*` | Storefront API for a shop front on another address, when turned on (Online store → Preferences → Storefront API): what visitors see, and a priced cart ([docs/storefront-api.md](docs/storefront-api.md)) |
 | `/.well-known/ucp`, `/ucp/catalog/*` | UCP profile and read-only catalog search for AI shopping agents, when turned on (Online store → Preferences → AI shopping agents) |
 | `/product-feed.xml` | Product feed for shopping comparison services, when turned on (Online store → Preferences → Product feed). Some services require a conventional payment method and may reject a Bitcoin-only shop, so acceptance is not guaranteed ([docs](docs/product-feed.md)) |
 
@@ -422,6 +424,8 @@ export default defineConfig({
 
 <details>
 <summary><b>External storefront</b>: keep your own site and use Bitpify for checkout and the admin</summary>
+
+If your site may send buyers to the shop's own checkout, use the [Storefront API](docs/storefront-api.md): it works from any address and is much less to build. What follows is for a site on the **same** address that also has a checkout page of its own.
 
 Route only `/admin*`, `/account*` and `/api/cms/*` to the Worker. Your checkout then POSTs JSON to `/api/cms/orders`, from the same origin:
 

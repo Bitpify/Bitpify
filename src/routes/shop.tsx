@@ -243,6 +243,18 @@ shop.get('/shop/cart', async (c) => {
   return page(c, t('Cart'), <><CartPage /><ShopDataScript data={shopData(d.products, d.stock, d.rate, d.backorder)} /></>, { noindex: true, active: 'cart' });
 });
 
+// The cart of a shop front of the owner's own (core/storefrontApi.ts cartLink). It is in the part of the address that no
+// server is sent, so shop.js reads it, asks POST /api/cms/cart/open what of it is on sale, and goes on to the cart.
+shop.get('/shop/cart/open', (c) => {
+  if (!c.var.settings.storefront_api) return c.notFound();
+  c.header('referrer-policy', 'no-referrer');
+  return page(c, t('Your cart'), <div class="section narrow card empty" data-open-cart>
+    <b data-opening role="status">{t('Loading your cart…')}</b>
+    <div data-open-failed role="alert" hidden><b>{t('This cart can’t be opened')}</b><p class="muted">{t('Nothing in it is on sale any more, or the link is not complete.')}</p><a href="/shop" data-back-to-front>{t('Back to the shop →')}</a></div>
+    <noscript><p class="muted">{t('Turn on JavaScript in your browser to open this cart.')}</p></noscript>
+  </div>, { noindex: true });
+});
+
 shop.get('/shop/checkout', async (c) => {
   const zones = await shippingZones(c.env.DB, c.var.settings);
   const d = await load(c);
