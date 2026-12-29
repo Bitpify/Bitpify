@@ -86,6 +86,14 @@ Your live store does not change until you publish. The exception is the pages: t
 
 ## Pick a free theme from the directory
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/theme-directory-still.webp" />
+<img src="/media/theme-directory.webp" alt="A theme is added from the directory and loaded into the draft." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>From the directory to your draft. The pictures use example data.</figcaption>
+</figure>
+
 1. Go to **Online store**, then **Themes**. Under **Your themes**, select **Browse the directory**.
 2. Look at the pictures, and select **Add to your themes** under the one you like.
 3. Select **Preview** to see it with your own products.

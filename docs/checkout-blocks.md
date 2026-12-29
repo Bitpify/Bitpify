@@ -51,6 +51,16 @@ In your online store, for a front end of your own over the [Storefront API](stor
 
 Not for orders you create in the admin, sales at the counter, exchanges and subscription renewals.
 
+## For a checkout page of your own
+
+A page on the shop's own address that posts to `/api/cms/orders` (README, *External storefront*) does not get your texts and questions by itself. With only optional questions its orders go through without answers. A required one, or a rule, needs this:
+
+- `POST /api/cms/discounts/preview` returns `stops` (messages: show them, and don't let the order be sent), `asks` (the labels of what is required) and `blocks` (the keys of all that this order sees, in your order). Options hidden by a rule are left out of `shipping.rates`. `shipping.asksPostal` is `true` when a rule depends on the postal code: send `postalCode` too.
+- Send `answers` with the order: `{ "<key>": "text" }`, `true` for a tick, `"2027-01-31"` for a date, one of the choices word for word. The key changes when you change the question.
+- `409 order_stopped` has `messages`. `409 checkout_changed`: a question was reworded after your page was opened; load it again. `400 invalid` with `field: "answers"` has `part` (the key) and a `message`.
+
+The words of a question are not in these answers, except the labels in `asks`, so write them in your page. When that is too much, send buyers to the shop's own checkout with the [Storefront API](storefront-api.md).
+
 ## Languages
 
 *Translate* on the page has the text, questions, help, choices and messages. The buyer reads the translation; the answer you get is in your own words, so "Eiche" reaches you as "Oak".

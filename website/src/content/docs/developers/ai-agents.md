@@ -52,6 +52,14 @@ SKUs are not shown. Search matches them, but lookup by id does not.
 
 ## Preparing an order
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/assistant-order-still.webp" />
+<img src="/media/assistant-order.webp" alt="Both settings are turned on, and the link of an assistant opens a checkout with the item and the address filled in." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>From the setting to the checkout an assistant prepared. The pictures use example data.</figcaption>
+</figure>
+
 **A setting of its own, off by default:** *Let them prepare an order for the buyer*, under the catalog's tick. No order is ever placed by an assistant:
 
 1. The assistant sends the items and, as it learns them, the buyer, the address, the delivery option and discount codes. The shop answers with its own prices and says what is missing.

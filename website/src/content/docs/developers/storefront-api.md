@@ -15,6 +15,14 @@ A whole front end in two files, with no build step, is in [`examples/storefront`
 
 ## Turn it on
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/storefront-api-on-still.webp" />
+<img src="/media/storefront-api-on.webp" alt="The Storefront API is turned on for one website, and the example front end shows the shop’s products." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>From the setting to a front end of your own. The pictures use example data.</figcaption>
+</figure>
+
 In *Online store → Preferences → Storefront API*, tick the box and list the websites that may use it, one per line: `https://www.example.com`, without a path. `http://localhost:3000` works while you build. Requests from a page on another website get `403 origin_not_allowed`, and the browser keeps the answer from it.
 
 There is **no key**. Everything here is public in your shop already, and a key in a web page can be read by anyone. A program on a server sends no `Origin` and gets the same answers.

@@ -451,6 +451,8 @@ Route only `/admin*`, `/account*` and `/api/cms/*` to the Worker. Your checkout 
 | `409 market_changed` | The shop has [markets](docs/markets.md#for-programs), and `market` is not the one of the delivery country at today's rate. Load the prices again with `GET /api/cms/cart-lines?keys=…&country=…`, show the new total, then retry |
 | `409 terms_changed` | `payLater` is not the company's [payment terms](docs/business.md#payment-terms) any more, or the order goes over its limit. Ask `POST /api/cms/discounts/preview` again and look at `terms` |
 | `409 deposit_changed` | `deposit` is not what these items ask for now. Ask `POST /api/cms/discounts/preview` again, show the buyer `deposit.nowCents`, then retry |
+| `409 order_stopped` + `messages` | A [rule of yours](docs/checkout-blocks.md#for-a-checkout-page-of-your-own) stops this order; show the messages |
+| `409 checkout_changed` | A checkout question was reworded since the page was opened; load it again. A required one without an answer is `400 invalid` with `field: "answers"`, `part` and `message` |
 | `403 turnstile_failed` | The bot check failed |
 | `409 out_of_stock` + `slug` | Not enough stock; nothing was reserved |
 | `409 backorder_changed` + `slug`, `stock`, `backorder` | Part of the order would be [backordered](docs/selling.md#backorders) and `lines[].backorder` did not carry that date; show `backorder` to the buyer and send it again. Nothing was reserved |

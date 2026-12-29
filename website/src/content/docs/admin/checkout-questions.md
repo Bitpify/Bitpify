@@ -7,6 +7,14 @@ You can add your own text, questions and tick boxes to checkout. You can also se
 
 ## Ask your buyers something
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/checkout-question-still.webp" />
+<img src="/media/checkout-question.webp" alt="A gift message is added in the settings, and a buyer fills it in at checkout." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>A gift message, from the settings to checkout. The pictures use example data.</figcaption>
+</figure>
+
 1. Go to **Settings → Checkout questions and rules**. Choose one of the examples, or **Add a question**.
 2. Enter the **Question**, and a **Help text** if it needs one.
 3. Under **Answer**, pick a line of text, several lines, a choice from a list, or a date.
@@ -27,6 +35,14 @@ You find the answer on the order, on the packing slip and in the orders file.
 Choose **Add a text**, for example to say that you are away for a week. Tick **Make it stand out, in a box** so that nobody misses it.
 
 ## Stop an order you can't take
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/checkout-rule-still.webp" />
+<img src="/media/checkout-rule.webp" alt="A rule for three or more silver rounds is added, and a buyer with three in the cart reads the message." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>No more than two per order. The pictures use example data.</figcaption>
+</figure>
 
 1. Choose **Stop an order**.
 2. Enter a **Name** for your staff, and **What the buyer reads**. Say why, and what they can do about it.

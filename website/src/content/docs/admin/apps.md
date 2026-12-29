@@ -18,6 +18,14 @@ An app gets all it asks for, or nothing. Every owner is told when an app is adde
 
 ## Find an app
 
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/app-add-still.webp" />
+<img src="/media/app-add.webp" alt="An app is picked in the directory, its rights are read, and it is let in with the password." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>From the directory to a connected app. The pictures use example data.</figcaption>
+</figure>
+
 1. Open **Settings → Apps**, and select **Browse the directory**. It is free.
 2. Read what each app does and who made it. **Look twice** names the rights that can change orders or show who your buyers are.
 3. Select **See what it asks for**. Nothing is connected until you enter your password.
@@ -31,6 +39,14 @@ If an app you use is taken out of the directory, you get an alert and see the re
 Select **Open** next to the app. Some apps also add a button to each order or product, under **Apps**. It opens the app in a new tab.
 
 ## When an app adds to your checkout
+
+<figure class="walkthrough">
+<picture>
+<source media="(prefers-reduced-motion: reduce)" srcset="/media/app-checkout-words-still.webp" />
+<img src="/media/app-checkout-words.webp" alt="An app wants to add a tick box to checkout. The owner reads it and says yes." width="1200" height="808" loading="lazy" decoding="async" />
+</picture>
+<figcaption>What an app wants to show waits for your yes. The pictures use example data.</figcaption>
+</figure>
 
 An app with that right can suggest a text, a question, a tick box or a rule for your checkout. Nothing shows until you say yes: go to **Settings → Checkout questions and rules**, read it, and choose **Use it at checkout** or **No**. See [Checkout questions and rules](/admin/checkout-questions/).
 

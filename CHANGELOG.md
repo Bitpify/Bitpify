@@ -4,6 +4,19 @@ All notable changes to Bitpify. Versions follow [Semantic Versioning](https://se
 
 ## Unreleased
 
+Bitpify opens up: orders in the admin API, apps by other developers, a shop front of your own on any address, orders prepared by AI assistants, your own questions and rules at checkout, and a free directory of apps and themes. Nothing changes for buyers until you use one.
+
+### Upgrading from 1.12.0
+1. `git pull && npm ci`, then `npm run upgrade:check`.
+2. **Migrations `0101` to `0104`:** run `wrangler d1 migrations apply` **before** `deploy`. All of them only add.
+3. **If you read the orders CSV by column position:** `checkout_answers` is a new last column.
+4. **API tokens you have** keep exactly the rights they had. To ship or change orders, read a buyer or add to checkout, make a new token with the new scopes.
+5. **If you have your own checkout page** (it posts to `/api/cms/orders`): it doesn't show checkout questions. Before you add a required one or a stop rule, read [for a checkout page of your own](docs/checkout-blocks.md#for-a-checkout-page-of-your-own).
+6. **The directory** is asked for when someone opens it in the admin, when an owner looks at an app, when a theme is added from it, and once a day if you use apps. The request comes from your shop and holds nothing about it but its domain. To turn it off, set `DIRECTORY_URL = "off"` under `[vars]` in `wrangler.toml`.
+7. **If AI shopping agents may read your catalog:** agents that name the buyer's country now get that market's prices. Preparing orders is a tick of its own and stays off.
+
+### Changes
+
 - **A directory of apps and themes,** free, in the admin and on bitpify.com. *Settings → Apps → Browse the directory* and *Online store → Themes → Browse the directory*. Each entry was looked at before it was listed. Before you let an app in, its page says whether it still asks for the same as then, whether another app of that name is the listed one, or whether it was taken out and why. A theme is added only when it is byte for byte the file that was looked at. If an app you use is taken out, you hear of it once; nothing is switched off for you. Your shop asks for the list itself, so the keeper sees your shop's domain and nothing else; `DIRECTORY_URL` turns it off or names another directory. See [docs/directory.md](docs/directory.md). Migration `0104` only adds.
 - **Add a theme by link** (*Online store → Themes → Add a theme*), next to adding one from a file.
 - **Checkout questions and rules** (*Settings → Checkout questions and rules*). Add a text, a question or a tick box to your checkout, in one of five places. Stop an order with your own message, or hide a delivery option. Each for every order, or only by product, collection, tag, quantity, amount, country, postal code, delivery, company or signed-in customer. Answers are encrypted with the buyer's details, erased with them, and shown on the order, the packing slip, the orders file and the buyer's order page. They can be translated. A front end of your own and AI assistants follow the same rules. See [docs/checkout-blocks.md](docs/checkout-blocks.md). Migration `0103` only adds.
