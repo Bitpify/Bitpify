@@ -123,7 +123,9 @@ export function unknownSections(raw: unknown): string[] {
   return [...out].slice(0, 10);
 }
 
-/** A file's theme and pages made fit for this shop: `renamed` gives the new key of each stored asset; pictures without one are taken out. */
+/** A picture or font of this shop named in the text of a page. */
+const LOCAL_FILE = new RegExp(`(?:/media/|media:)(${ASSET_KEY.source})`, 'g');
+/** A file's theme and pages made fit for this shop: `renamed` gives the new key of each stored asset; pictures without one are taken out, also from the pages. */
 export function fit(file: Pick<ThemeFile, 'theme' | 'pages'>, renamed: ReadonlyMap<string, string>, base: Theme): { theme: Theme; pages: PresetPage[] } {
   const swap = (s: string) => s.replace(ASSET_KEY, (k) => renamed.get(k) ?? k);
   const theme = normalizeTheme(JSON.parse(swap(JSON.stringify(file.theme))), base), known = new Set(renamed.values());
@@ -132,5 +134,5 @@ export function fit(file: Pick<ThemeFile, 'theme' | 'pages'>, renamed: ReadonlyM
   const fonts = theme.fonts.filter((f) => known.has(f.ref.slice(6)));
   const clean = fonts.length === theme.fonts.length ? theme : normalizeTheme({ ...theme, fonts }, base);
   const templates = new Set(clean.pageTemplates.map((t) => t.id));
-  return { theme: clean, pages: file.pages.map((p) => ({ ...p, body: swap(p.body), template: templates.has(p.template) ? p.template : '' })) };
+  return { theme: clean, pages: file.pages.map((p) => ({ ...p, body: swap(p.body).replace(LOCAL_FILE, (all, k: string) => (known.has(k) ? all : '')), template: templates.has(p.template) ? p.template : '' })) };
 }

@@ -22,10 +22,10 @@ const toKept = (r: any, s: Settings): KeptTheme => {
   const parse = (v: string) => { try { return JSON.parse(v); } catch { return null; } };
   return { id: r.id, name: r.name, about: r.about, author: r.author, source: r.source, theme: normalizeTheme(parse(r.json), baseTheme(s)), pages: readPages(parse(r.pages)), createdBy: r.created_by, createdAt: r.created_at };
 };
-export async function listKept(db: D1Database, s: Settings): Promise<KeptTheme[]> {
-  const { results } = await db.prepare(`SELECT * FROM theme_library ORDER BY id DESC LIMIT ${MAX_KEPT}`).all();
-  return results.map((r) => toKept(r, s));
-}
+export type KeptRow = Omit<KeptTheme, 'theme' | 'pages' | 'createdBy'>;
+/** The list, without the themes themselves. */
+export const listKept = async (db: D1Database): Promise<KeptRow[]> =>
+  (await db.prepare(`SELECT id, name, about, author, source, created_at AS createdAt FROM theme_library ORDER BY id DESC LIMIT ${MAX_KEPT}`).all<KeptRow>()).results;
 export async function getKept(db: D1Database, s: Settings, id: number): Promise<KeptTheme | null> {
   const r = await db.prepare('SELECT * FROM theme_library WHERE id = ?1').bind(id).first();
   return r ? toKept(r, s) : null;

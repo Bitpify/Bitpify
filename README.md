@@ -255,7 +255,7 @@ Prices always come from the products table, never from the browser. The payment 
 | `/`, `/shop`, `/shop/<product>` | Storefront: home, all products, product pages |
 | `/sitemap.xml`, `/robots.txt` | Generated from your products, collections, pages and posts |
 | `/search?q=` | Store search: products (by name, SKU, type, tags, specs, description), collections, pages, blog posts and content entries |
-| `/collections`, `/blogs/<blog>`, `/pages/<page>` | Collection pages, the blog, and the pages you write |
+| `/collections`, `/blogs/<blog>`, `/pages/<page>`, `/info/<type>/<entry>` | Collection pages, the blog, the pages you write, and content entries |
 | `/shop/cart`, `/shop/checkout`, `/shop/order/received` | Cart, checkout, order confirmation |
 | `/download/<order>/<file>` | Paid digital downloads, behind a signed link |
 | `/health` | `{ok, suspended, version}` for uptime checks |

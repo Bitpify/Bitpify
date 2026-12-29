@@ -86,7 +86,7 @@ async function readJson(c: Context<AppEnv>): Promise<unknown | null> {
 
 // ── Themes page ─────────────────────────────────────────────────────────
 r.get('/', async (c) => {
-  const [draft, history, kept] = await Promise.all([loadDraft(c.env.DB, c.var.settings), listHistory(c.env.DB), listKept(c.env.DB, c.var.settings)]);
+  const [draft, history, kept] = await Promise.all([loadDraft(c.env.DB, c.var.settings), listHistory(c.env.DB), listKept(c.env.DB)]);
   return render(c, 'Themes', 'theme', (
     <div class="page">
       <PageHeader title="Themes" sub="How your storefront looks: logo, colors, fonts, header, footer and home page.">
